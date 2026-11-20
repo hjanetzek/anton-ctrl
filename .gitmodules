@@ -1,0 +1,3 @@
+[submodule "firmware-mk1"]
+	path = firmware-mk1
+	url = https://github.com/electraone/firmware-mk1

@@ -1,0 +1,630 @@
+# Electra One mk1 firmware on Linux: plan
+
+Status: 2026-11-20. A plan and hand-over for the agent who implements it. Nothing is built
+yet. The repository holds `firmware-mk1` as a submodule (github.com/electraone/firmware-mk1 at
+93ad374, 2026-10-30, v5.0.6) and this file.
+
+Marks: **verified** = read in the code or measured; **assumed** = an estimate or a guess still
+to be checked. The paths below are relative to this repository unless they start with `~`.
+
+## 1. Goal and scope
+
+**The goal:** the real Electra One mk1 firmware, i.e. the MIDI Controller app
+(`firmware-mk1/apps/controller`), running as a desktop program on Linux x86-64. It is built
+from the unmodified firmware sources against a host board layer, the way the MicroDexed-touch
+port runs MDT on the PC (`~/bastel/cynthian/port`, §2.3). The host build has to be faithful:
+the same preset parser, parameter map, Lua 5.4, windows and components, the same SysEx
+answers, and the same rendering as far as the display emulation is exact.
+
+In scope:
+
+- **An SDL2 window** at 1024×600 (scalable): the screen with touch, the 12 knobs with knob
+  touch, and the 6 buttons.
+- **A headless mode** with a UDP control port, PNG screenshots, a page walker and `*.sim`
+  regression scripts.
+- **MIDI over the ALSA sequencer:**
+  - the 3 USB device cables (Port 1, Port 2, CTRL);
+  - the 2 DIN ports;
+  - the 2 USB host sockets (ALSA clients that appear as USB MIDI devices).
+- **The SD card** as a host directory.
+- **Presets as `.epr` files**, Lua as the firmware's own Lua 5.4 (`lib/lua`).
+- **Tests** with the firmware's own presets (`firmware-mk1/tools/compat/presets/*.epr` and
+  `*.lua`, the generators `tools/compat/make_*_preset.py`) and its SysEx API, driven by
+  `electraone-cli` and by our scripts.
+- **`--model mk1|mk2`:** the info reply reports the model (§3.10).
+
+Out of scope:
+
+- the Electra One Mini;
+- QEMU-style emulation of the MCU;
+- hardware timing fidelity: the host is much faster than the 180 MHz Cortex-M4.
+
+An optional extension for later is a frame and event socket for another front end (§3.11).
+
+### What the mk1 firmware gives for mk2 parity
+
+The real mk2 firmware is not public. The public mk1 firmware was brought close to the mk2 in
+2026. Here is what that means for `--model mk2` (verified in `LUA-API.md`, `SYSEX-API.md`,
+`COMMANDS.md` unless marked).
+
+**At parity:**
+
+- **The Lua API:** the mk2's module and function names, both spellings where the names
+  differ.
+- **The commands:** `Commands.inc`, the mk2's names.
+- **The SysEx API:** the live control, preset, Lua, configuration, snapshot, event, logger,
+  file-read and staged-upload messages.
+- **The preset format:** `.epr` version 2 or 3. `Preset.cpp` reads `version`; the mk2's
+  "control set chosen the mk2 way" and "Custom control from the mk2's Lua" are recent commits.
+
+**Missing in the mk1 firmware:**
+
+- **Lua:** data pipes (`pipe.*`) and the capture API.
+- **SysEx, NACKed:**
+  - captures (`02 30`, `02 31`, `14 33`, `01 30`, …);
+  - the Lua debugger (`14 40`, `02 40`);
+  - the device overrides, performance and persisted Lua data files (`0F`, `11`, `12`);
+  - snapshot bank names (`02 38`, `04 37`, `05 37`, `05 38`);
+  - pinned presets (several presets in memory; the mk1 holds one);
+  - the parameter map dump (`02 41`);
+  - the file API locations `slots`, `modules`, `presets`, `updates`, `assets`;
+  - staged-upload destinations other than slot preset/Lua and the config (preloaded modules,
+    asset packs, firmware images).
+- **Commands:** captures, performances, the on-device editor, morphing, button learn.
+- **The machine:** the mk2's MCU and memory (the mk1 refuses presets that leave less than
+  62,000 bytes of RAM). The mk1 stores on an SD card where the mk2 has internal storage.
+  The mk2's hardware revision and serial format are not known here.
+
+So `--model mk2` is "the mk1 firmware saying it is an mk2": useful for hosts that check the
+model, not a mk2 emulation.
+
+## 2. Sources to read
+
+### 2.1 The firmware documents (`firmware-mk1/`)
+
+| File | What it tells |
+| --- | --- |
+| `ARCHITECTURE.md` | the execution contexts (no RTOS: a cooperative TaskScheduler plus a 500 µs MIDI timer ISR), the queues, the data model, the parameter map, the hot paths with measurements, windows and repainting, Lua, the host protocol. **Read first.** |
+| `SYSEX-API.md` | every SysEx message answered and refused |
+| `LUA-API.md` | the Lua modules and objects |
+| `COMMANDS.md` | the named commands (`Commands.inc`) |
+| `POTS.md` | how a knob turn becomes a value step (the dual-gang decoder, `ChangeAccumulator`, sensitivity) |
+| `README.md`, `Makefile` | the build: sources, include paths, defines (`-DF_CPU=180000000 -D__MK66FX1M0__ -DARDUINOJSON_ENABLE_STD_STRING -DARDUINOJSON_ENABLE_ARDUINO_STRING=0 -DARDUINO=182 -DTEENSYDUINO -DSD_FORCE_1BIT_BUS=0`, `-std=gnu++17 -fshort-enums`), `APPPATH=apps/controller` |
+| `tools/compat/README.md`, `electra_midi.py`, `electra_preset.py`, `scenarios.py`, `presets/`, `baseline/` | the compatibility harness: port names (`Electra Controller Electra Port 1`, `… Port 2`, `… Electra CTRL`), upload paths, scenarios with recorded baselines from v3.5.4 |
+| `examples/` | `commands.cfg` (a configuration), `pot-scaling.lua` |
+| `apps/link/README.md` | the third app (Electra Link); not needed, but it shows how `app.mk` adds sources |
+
+### 2.2 The code at the boundary (`firmware-mk1/`)
+
+- **`bsp/`:** Electra's copy of the Teensy 3.6 core.
+  - `main.cpp`: `initialise()` once, then `processEvents()` forever.
+  - `Arduino.h`, `core_pins.h`, `mk66fx1m0.*`, `compat.h`.
+  - `IntervalTimer.*`, `SPI.*`, `DMAChannel.*`, `Uart.*` (DIN), `eeprom.*`.
+  - `Print`, `Stream`, `Random`, `new`.
+  - `usb/` (`usb_midi.c/.h` with 3 cables and Electra's partial-SysEx callback with a cable
+    argument; `usb_desc.h`: `MIDI_NUM_CABLES 3`, VID/PID 0x1FC9:0x82CF).
+- **`src/Hardware/`:** `Hardware.h` holds the statics `pots`, `potTouch`, `buttons`, `adc`,
+  `touch`, `screen`, `sdcard`, `memory`, `ram`. Also `Pot.*`, `Pots.*`, `PotTouch.h`,
+  `Buttons.*`, `HardwareButton.*`, `Touch.h` (`class Touch : public FT5x16`),
+  `PersistentStorage.*`, `RamMonitor.h`, `USBDevice.*`, `Compatibility/compat.h`.
+- **`src/System/`:**
+  - `SystemTasks.cpp`: the task table; `timerReadMidi.begin(readMidi, 500)`,
+    `readCtrlMidi` at 6 µs during a CTRL upload, `timerSpinner`.
+  - `TaskReadMidi.cpp`, `TaskProcessSysex.cpp` (the `__disable_irq` sections).
+  - `Logger.cpp`: the log goes to `usbMIDI.sendSysEx` as `F0 00 21 45 7F 00 text F7`.
+  - `Trace.cpp`, `Profile.h` (DWT).
+- **`src/Graphics/`:**
+  - `Graphics.*`, `FrameBuffer.*` (`class FrameBuffer : public RA8876`; double buffer
+    `FRAME_BUFFER_1/2` through `setCanvasAddress`/`setMainWindowAddress` and
+    `bteCopyNoWait`);
+  - `TextAtlas.cpp` (glyph atlas and masks in display memory; `bteCopyChroma`,
+    `bteExpansion`), `VideoRam.*`, `ScreenCapture.*`;
+  - `src/Memory/VramStore.cpp` (strings in display memory, `writeRamData`),
+    `BitmapPool.*`.
+- **`src/Midi/`:**
+  - `MidiUsbDev.h`, `MidiUsbHost.*` (`USBHost usbHost; USBHub hub1; MIDIDevice midiDevice1,
+    midiDevice2`);
+  - `MidiIo.cpp` (`MIDI1(Serial1)`, `MIDI2(Serial2)` over `arduino_midi_library`);
+  - `MidiOutput.cpp` (events, info reply, ACK/NACK), `SysexCallbacks.cpp`,
+    `SysexHandlerCtrl.h`.
+- **`src/Lua/`** and **`apps/controller/src/Lua/`:** the bindings; `luaBridge.cpp` routes
+  Lua's file access to the SD layer.
+- **`lib/`:**
+  - the hardware libraries to replace: `RA8876` (`RA8876.h` 677 lines, `RA8876.cpp` 1,612),
+    `FT5x16`, `BU21072`, `ADC`, `i2c_t3`, `SdFat`, `USBHost_t36`, `SEGGER_RTT`;
+  - the portable ones to build: `lua` (5.4), `ArduinoJson`, `base64`, `CircularBuffer`,
+    `TaskScheduler`, `arduino_midi_library`.
+- **`tests/`:** CppUTest, stale (tests a removed `extram.cpp`). Useful only as a seed:
+  `tests/fakes/RA8876.*` (a 16 MB SDRAM array with read/write), `tests/fakes/SdFat.*`,
+  `tests/stubs/arduino.*`.
+
+### 2.3 The MicroDexed-touch port's host build (`~/bastel/cynthian/port`)
+
+This is the owner's own work. Its files may be copied freely; note the origin in the file
+header ("from cynthian/port host/…, at 11dc641").
+
+It is layered:
+
+1. the sketch;
+2. `addon/arduino` (the Arduino/Teensy API on Circle, plus a Teensy 4 core subset in
+   `addon/arduino/teensycore`, see its `ORIGIN`);
+3. Circle;
+4. on Linux, `host/shim/circle` + `host/core` + `host/linux`.
+
+The Electra brings its own Teensy 3 core and has no Circle layer. Take the **host** pieces and
+the method, not layers 2–3.
+
+| File | Use here |
+| --- | --- |
+| `README.md` ("Linux desktop build"), `LINUX_BUILD_PLAN.md` | the method: the syntax survey first, the step list, the pitfalls (a 64-bit `uint32_t` address bug, a sketch relying on a zeroed heap, both found with ASan) |
+| `host/CMakeLists.txt`, `host/core/HostCore.cmake`, `cmake/MakeVars.cmake` | CMake that reads the original Makefile's source lists; `-include hostcompat.h`; `SANITIZE` option; `--gc-sections`, `--wrap=malloc` |
+| `host/shim/hostcompat.h` | the force-included compatibility header (newlib-isms vs. glibc) |
+| `host/core/arduino_time_host.cpp` | `millis`/`micros`/`delay` on `clock_gettime`/`nanosleep` |
+| `host/core/hostcontrol.cpp/.h`, `tools/mdtctl.py` | the UDP control port (127.0.0.1:5000: `ping`, `uptime`, `quit`, `inject`, `touch`, `screenshot` to the sender's port 5002) and its client |
+| `host/core/hostdisplay.cpp/.h` | touch state (with a minimum hold time, 80 ms there), touch injection, PNG screenshots with zlib |
+| `host/linux/hostwindow.cpp/.h` | the SDL2 window: scaled canvas with kept aspect, mouse = touch, keys = encoders/buttons, F12/SIGUSR1 screenshot, `--replay` |
+| `host/linux/main.cpp` | the options (`--headless`, `--port`, `--no-alsa`, `--midi-connect`, `--midi-trace`, `--replay`) and the threads |
+| `host/linux/alsamidi.cpp/.h` | the ALSA sequencer client: reader thread, `snd_midi_event` encode/decode, hotplug, connection by name, `--midi-trace` |
+| `host/core/hostmidi.cpp`, `hostmididevice.h` | ALSA clients and virtual devices as `USBHost_t36` `MIDIDevice`s (a client = a USB device, its ports = cables); `vmidi attach/send` over the control port |
+| `addon/arduino/teensycore/usb_midi.c/.h` | the pattern for USB device MIDI: the Teensy parser kept, the transport replaced by packet rings (`usb_midi_rx_packet`, `usb_midi_tx_packet`) |
+| `addon/arduino/include/USBHost_t36.h` (+ `mididevicebase.inc`) | a host `USBHost_t36` with `MIDIDevice`, the same API the Electra's `MidiUsbHost` uses (assumed to match, check) |
+| `addon/arduino/include/EEPROM.h` | EEPROM to a file |
+| `addon/arduino/zeromalloc.cpp` | zeroed allocations (`--wrap=malloc`, `operator new`) |
+| `host/core/hostboard.cpp` | the virtual-chip pattern: an I²C shim answering as an MCP23017 (for the FT5x16/BU21072, if emulated at the bus) |
+| `app/mdt/ili9341emu.cpp/.h`, `nativefont.cpp` | a display controller emulated at its command level (CASET/PASET/RAMWR …). Only the pattern: the RA8876 is a different, larger chip |
+| `tools/uiwalk.py`, `tools/screenshot.py` | the page walker: jump to each page, screenshot, contact sheet |
+| `tests/host/run.sh`, `tests/host/*.sim` | the regression runner: a headless binary with its own control port and `--no-alsa`, a script of commands with `expect` lines, PASS/FAIL per script |
+
+## 3. Architecture
+
+### 3.1 Overview
+
+```
+ firmware-mk1/src, apps/controller, lib/{lua,ArduinoJson,base64,CircularBuffer,TaskScheduler,arduino_midi_library}
+        (unmodified, plus the ELECTRA_HOST patches of §3.9)
+                 │
+ host/bsp        Arduino.h, core_pins.h, IntervalTimer, SPI/DMA/Uart, usb_midi transport, EEPROM, Print/Stream
+ host/ra8876     RA8876 in software (16 MB display memory, primitives, BTE)        ← lib/RA8876
+ host/storage    SdFat v2 subset on a directory                                    ← lib/SdFat
+ host/input      FT5x16, BU21072, ADC/pots, buttons from injected events           ← lib/FT5x16, BU21072, ADC, i2c_t3
+ host/usbhost    USBHost_t36 MIDIDevice on ALSA clients                            ← lib/USBHost_t36
+ host/linux      main loop, SDL window, ALSA client, control port, screenshots
+```
+
+**Threads.** The firmware runs on the **main thread**: `initialise()`, then a loop that calls
+`processEvents()` and, between tasks, the due timer callbacks (§3.7).
+
+Other threads only move data in and out through lock-protected rings:
+
+- the ALSA reader;
+- the SDL event loop (SDL needs the main thread on some platforms, so either SDL runs on the
+  main thread and the firmware on a second one, or SDL is polled from the firmware loop; the
+  MDT port runs the sketch on its own thread and SDL on the main thread, so copy that);
+- the control port.
+
+### 3.2 The board layer (`host/bsp`, replaces `firmware-mk1/bsp`)
+
+- **Headers** under the names the firmware includes: `Arduino.h`, `WProgram.h`, `core_pins.h`,
+  `core_id.h`, `pins_electra.h`, `mk66fx1m0.h`, `kinetis.h` as needed, `compat.h`.
+  - Pins and register macros become no-ops or dummies. `DMAMEM` and `FASTRUN` are empty,
+    and so are the section attributes the firmware uses for SRAM placement (13 uses of
+    sections, `LOWRAM`).
+  - `__disable_irq`/`__enable_irq` take and release the "interrupt" lock (§3.7).
+  - `String.h` → `<string.h>`.
+- **Portable core files** taken from `firmware-mk1/bsp` as they are, through the include path:
+  `Print.cpp`, `Stream.cpp`, `Random.cpp` (watch the `random()` clash with glibc),
+  `elapsedMillis.h`, `new.cpp` if needed.
+- **`IntervalTimer`** registers callback and period with the host timer list (§3.7).
+- **`SPI`, `DMAChannel`:** stubs. Nothing talks SPI once the RA8876 class is replaced.
+- **`Uart` (`Serial1`, `Serial2`, the DIN ports):** a `Stream` on byte rings, connected to the
+  ALSA ports `MIDI 1` and `MIDI 2` (§3.5). `availableForWrite` reports the 256-byte transmit
+  buffer, so `MidiRouter`'s `canSend()` logic behaves as documented. Real line timing (31,250
+  baud) can be simulated later as an option.
+- **`Serial`** (the debug serial) goes to stderr.
+- **EEPROM** goes to a file in the card directory (copy from the MDT port).
+- **`ADC`:** a stub. The pots are injected above it (§3.4).
+- **Time:** `millis`, `micros`, `delay`, `delayMicroseconds`, `systick_millis_count` (copy
+  `arduino_time_host.cpp`).
+- **`yield()`** is empty, as in `bsp/main.cpp`.
+
+### 3.3 The RA8876 in software (`host/ra8876`, replaces `lib/RA8876`)
+
+Keep `RA8876.h`'s class interface (`Graphics` and `FrameBuffer` derive from it) and implement
+the methods in software. Don't emulate the chip at its SPI register level: the firmware calls
+the methods, and the method level is far less work.
+
+- **State:**
+  - display memory: 16 MB (`SDRAM_SIZE`), 16 bit per pixel (RGB565; check `RA8876_REG_AW_COLOR`);
+  - the canvas address and width (where drawing goes);
+  - the main window address (what the panel shows);
+  - the active window (clip rectangle);
+  - foreground colour and text settings;
+  - the BTE chroma colour;
+  - the memory cursor for `setAddress`/`writeRAM*`/`readRAM*`;
+  - the memory mode;
+  - the backlight (dimming in the output).
+- **Methods the firmware calls (verified, call sites in `src/` and `apps/controller`):**
+  - `fillRect` (71), `fillAll` (34), `drawLine` (22), `fillRoundRect` (19);
+  - `setCanvasAddress` (17), `fillTriangle` (16), `drawRoundRect` (15);
+  - `fillSmoothRoundRect` (13), `fillCircle` (13), `setForegroundColor` (11), `drawPixel` (11);
+  - `drawRect` (10), `setMemoryMode` (9), `setAddress` (9);
+  - `fillElipse`, `drawElipse`, `drawCircle` (7 each), `setBteChromaColor` (6);
+  - `fillTextBox`, `drawString`, `drawSmoothRoundRect` (5 each), `clearScreen` (5);
+  - `setBacklightbrightness`, `fillRounded`, `drawVertical`, `drawKnobCurve`, `drawCurve`
+    (4 each);
+  - `setActiveWindow`, `fillCurve`, `drawTriangle`, `drawStringExpanded`, `bteCopyChroma`
+    (3 each);
+  - two each: `writeReg`, `writeRAM8`, `setMainWindowAddress`, `setActiveWindowSize`,
+    `setActiveWindowPosition`, `bteExpansion`, `bteCopyRop`, `bteCopyNoWait`;
+  - one each: `writeRamBulk`, `writeRAM32`, `writeRAM16`, `writeData`, `setBacklight`,
+    `readRamBulk`, `readRAM8`, `readRAM32`, `readRAM16`, `armMemoryWrite`;
+  - plus `writeRamData` (`TextAtlas`, `VramStore`).
+  - Some of these (`fillSmoothRoundRect`, `drawKnobCurve`, `drawString`, …) are `Graphics`
+    methods built on the chip primitives; implement only what stays in `RA8876`. The list
+    comes from `grep` over the callers. Get the exact set from the link errors once
+    `lib/RA8876/RA8876.cpp` is left out.
+- **The drawing primitives** follow the RA8876's geometry: line, rectangle, rounded
+  rectangle, triangle, circle, ellipse, quarter curve; filled and outlined; clipped to the
+  active window; drawn into the canvas.
+- **The BTE (block transfer engine):**
+  - **copy** between memory areas with source/destination addresses and widths (the double
+    buffer copy in `FrameBuffer.cpp`);
+  - **copy with ROP** (the raster operations used: check the `bteCopyRop` callers);
+  - **chroma-key copy**: copy except pixels of the key colour (the glyph atlas,
+    `TextAtlas.cpp:253–268`, bitmaps in `BitmapTools.cpp`);
+  - **colour expansion**: 1-bit mask → foreground/background, with the key handling of
+    `TextAtlas::setExpansionKey` (`TextAtlas.cpp:305–365`).
+  - "NoWait" variants are the same, synchronous.
+- **CGRAM and the internal fonts** (`loadCGRAMFonts`, `printFixed`, `selectExternalFont`): the
+  firmware builds its fonts itself (`Hardware::screen.system().uploadFonts()` in
+  `src/main.cpp`, `TextAtlas`). Implement them only if the link or the screen shows that they
+  are used.
+- **Output:** after each buffer swap (`setMainWindowAddress`), the window and the screenshot
+  read 1024×600 pixels at the main window address and convert RGB565 to RGB888. The swap is
+  also the hook for a later frame socket (§3.11).
+- **Size (assumed):** 1,500–2,000 lines. `firmware-mk1/lib/RA8876/RA8876.cpp` shows which
+  registers each method sets, which is the best description of its semantics short of the
+  chip's datasheet (RAiO RA8876; find it for the BTE and geometry details).
+
+### 3.4 Input: touch, knobs, knob touch, buttons (`host/input`)
+
+- **Screen touch** (`Touch : public FT5x16`, polled every 40 ms by `readLCDTouch`): replace
+  `lib/FT5x16` with a class of the same interface fed from the SDL mouse (left button down,
+  move, up) and from the control port (`touch X Y [ms]`).
+  - Keep a minimum hold of at least two polls (the MDT port uses 80 ms for a 40 ms poll).
+  - Multi-touch (`TOUCH_POINT_1..5` in Lua) is a later option (e.g. a second point with Ctrl).
+- **Knobs** (`Pots`, `Pot`, read through the ADC and a multiplexer in `readPots`): inject the
+  turn as a phase delta into `Pot`, the counts per revolution of `POTS.md` (8192).
+  - Then `ChangeAccumulator` and the sensitivity work unchanged. Find the narrowest seam in
+    `Pot.cpp`/`Pots.cpp` (probably a host `Pot::process()` that returns injected deltas).
+  - A later option is to synthesize the two gangs' ADC values and run the real decoder.
+- **SDL mapping for the knobs** (proposal):
+  - the mouse wheel over a knob's area on the panel image turns it;
+  - keys `1`–`6` and `Q`–`Y` select the knob under the keyboard; arrows or the wheel turn it;
+  - Shift gives fine steps.
+- **Knob touch** (`PotTouch`, BU21072 over I²C, `readPotTouch` 10 ms): replace with injected
+  state. In the window a knob counts as touched while the mouse button is held on it or its
+  key is down. The control port has `potTouch N 0|1`.
+- **The 6 buttons** (`Buttons`, `HardwareButton`, read by `readPots` and while asleep by
+  `readButtons`): from keys (e.g. F1–F3 left top/middle/bottom, F4–F6 right) and the control
+  port (`button leftTop|leftMiddle|leftBottom|rightTop|rightMiddle|rightBottom [down|up]`).
+- **The window:** the screen at 1024×600 scaled, with a panel drawn around it: 12 knob
+  circles in two rows of six under the screen, the 6 buttons at the sides, with knob touch
+  and pressed states shown. Keep the panel simple; it is SDL drawing, not part of the firmware.
+
+### 3.5 MIDI: ALSA sequencer ports
+
+One ALSA client **`Electra Controller`**, duplex ports:
+
+| Port | Firmware side | Notes |
+| --- | --- | --- |
+| `Electra Port 1` | USB device cable 0 | `usb_midi` with packet rings, as in the MDT port's `teensycore/usb_midi.c`: keep Electra's own `bsp/usb/usb_midi.c` parser (3 cables, `usb_midi_handleSysExPartial(cable, …)`), replace the USB transport by rings filled and drained by the ALSA thread |
+| `Electra Port 2` | USB device cable 1 | |
+| `Electra CTRL` | USB device cable 2 | the SysEx API, the logger. Long uploads arrive fragmented; feed them as USB packets so `SysexHandlerCtrl` sees what the USB stack would deliver |
+| `MIDI 1`, `MIDI 2` | `Serial1`, `Serial2` (DIN) | byte streams through the host `Uart` |
+| (USB host) | `MIDIDevice midiDevice1/2` | the MDT port's model: other ALSA clients, matched by `--usb-host NAME[,NAME]`, appear as the two USB host devices; plus virtual devices over the control port |
+
+With those names, ALSA shows the ports as `Electra Controller Electra Port 1` etc., the names
+the compat harness and `electraone-cli` look for (`tools/compat/electra_midi.py`). Check what
+`electraone-cli --port "Electra CTRL"` matches on Linux.
+
+**Virtual cables** for tests without ALSA (`--no-alsa`): `vmidi send CABLE HEX` over the
+control port, and replies come back as `vmidi CABLE HEX` lines. This is the MDT port's `vmidi`
+idea, applied to the device cables.
+
+`--midi-trace` logs every message in and out per port.
+
+### 3.6 Storage: SdFat on a host directory (`host/storage`, replaces `lib/SdFat`)
+
+The firmware uses SdFat v2: `SdFs` (12 uses), `FsFile` (10), `openNext`, `SdioConfig`,
+`FIFO_SDIO`, behind `src/Hardware/PersistentStorage.*`, `src/Memory/LocalFile.*` and
+`FileIoStream.h`. Provide a header-compatible subset on POSIX files under `--card DIR`:
+
+- `SdFs` with `begin`, `exists`, `mkdir`, `remove`, `rename`, `rmdir`, `open`;
+- `FsFile` with `read`, `write`, `seek`, `position`, `size`, `available`, `peek`, `close`,
+  `isDirectory`, `openNext`, `getName`, `truncate`, `sync`, `find`/`findUntil` (from
+  `Stream`). The parser uses `Stream::find` heavily.
+
+Notes:
+
+- **The card layout** comes from the firmware: `ctrlv2/pNNN.epr`, Lua scripts, snapshots,
+  config. Start from an empty directory and let the firmware create it.
+- **`tools/mkcard.sh DIR`** copies the compat presets into slots, so a test starts from a known
+  card. Each test works on a copy, like the MDT runner's pristine image.
+- **Case sensitivity:** the firmware is developed on macOS (§3.9). If it opens a file under
+  another case than it created it, a case-folding lookup is needed. Watch for it in the log.
+
+### 3.7 Timers and the cooperative loop
+
+On the chip, `readMidi` runs every 500 µs as a timer ISR (priority 150). It can preempt the
+main loop anywhere except inside `__disable_irq` sections, and the main loop never runs during
+it. A host thread for the ISR would let both run at once, which is a race the firmware never
+has. So:
+
+- Host `IntervalTimer`s are entries in a list (callback, period, next due).
+- The main loop runs `processEvents()` (one TaskScheduler pass). Before and after each pass,
+  and inside `delay()`/`delayMicroseconds()`, it calls the due timer callbacks. That
+  reproduces "the ISR runs between main-loop instructions" at task granularity, deterministic,
+  with no data race.
+- Long tasks (a full page repaint takes 90 ms on the chip, much less here) delay the ISR, as a
+  masked section would. The USB rings buffer in the meantime, as the USB stack does.
+  `System::repaintActive` already makes `readMidi` skip its reads during a repaint.
+- The 6 µs `readCtrlMidi` rate during a CTRL upload becomes "drain the CTRL ring each time".
+- **The interrupt lock:** with everything on one thread, `__disable_irq` only has to keep the
+  ALSA/SDL threads out of the rings. The rings get their own mutex, and `__disable_irq` can be
+  a no-op. Keep a debug assert that it is only called on the firmware thread.
+- **SysTick:** `millis()` from `clock_gettime`.
+- **Idle:** sleep 100–200 µs when no task was due (the MDT port sleeps 200 µs between
+  `loop()` calls, about 5 % CPU).
+
+### 3.8 Memory stubs
+
+- **`_sbrk` and the heap/stack checks** (`bsp/mk66fx1m0.c`, `src/Hardware/RamMonitor.h`,
+  `adj_free()`): the host uses glibc's heap. `RamMonitor` reports a model of the Teensy's
+  256 KB (heap used = allocated bytes tracked by the wrapped `malloc`). Then
+  `Presets::loadPreset`'s refusal below 62,000 bytes of `adj_free()` still happens for
+  presets too big for the unit.
+  - The sizes differ on 64-bit (pointers), so the model is approximate. Make it an option
+    (`--ram-model teensy|unlimited`), with `teensy` the default (assumed sensible; review once
+    the stress presets load).
+- **SRAM placement** (`LOWRAM`, `DMAMEM`, the SRAM_L/SRAM_U boundary): empty attributes.
+  `tools/check-sram-boundary.py` is irrelevant here.
+- **`SEGGER_RTT`, `Trace.cpp`, `Profile.h`:** build without `TRACE`/`PROFILE`. DWT reads are
+  stubbed if anything references them.
+- **Zeroed heap:** `--wrap=malloc` and a zeroing `operator new` as in the MDT port
+  (`addon/arduino/zeromalloc.cpp`). newlib on the Teensy does not zero `malloc` either, so
+  this is a crutch. Run ASan once without it (§5) to find code that relies on zeroed memory.
+
+### 3.9 Firmware patches behind `ELECTRA_HOST`
+
+These are from the syntax survey (verified, §6 phase 1). They are small, and each is guarded
+by `#ifdef ELECTRA_HOST` or is a portable fix that upstream can take as it is:
+
+| Where | Problem on the host | Fix |
+| --- | --- | --- |
+| `apps/controller/src/Model/Span.h:117` | `static_assert(sizeof(Span<int>) == 5)`, a packed pointer + count: 9 bytes on 64-bit (41 files include it) | guard: the size is a RAM budget for the Teensy, not a layout contract |
+| `apps/controller/src/Model/Control.cpp:56` | `static_assert(sizeof(Control) == 32)` | guard |
+| `apps/controller/src/Model/Message.h:382`, `Group.h:285` | `sizeof(Message) == 12`, `sizeof(Group) == 20` held in the survey (no pointers inside) | none; guard only if a later change breaks them |
+| `bsp/compat.h:167` | `#include "String.h"`, resolves only on a case-insensitive file system | the host BSP replaces `compat.h` |
+| `apps/controller/src/Midi/Midi.h:4` | `#include <String>` (the same; a file named `String` exists only on macOS by case folding) | include what is meant (`<string.h>` or `WString.h`) |
+| `std::find` (2 files) | `<algorithm>` was included transitively on ARM | add `#include <algorithm>` |
+| `apps/controller/src/Model/Database.h:93, 256` | `write(int)` ambiguous between `Print::write` overloads on x86-64 | cast to the intended type |
+| `random()` | clashes with glibc's `long random()` (`bsp/Random.*`) | the host BSP declares it compatibly, or the firmware renames it |
+| SdFat `File` vs `FsFile` (8 places) | `File` is `File32` in the host configuration of the real SdFat | goes away with the host SdFat subset, which defines `File` as the firmware expects |
+| `src/Lua/luabridge.cpp` and `luaBridge.cpp` (and `.h`) | two files whose names differ only in case | check which one the Makefile builds and exclude the other in CMake |
+| `src/Midi/MidiOutput.cpp` (`sendElectraInfo`) | the info reply has no `model` | `--model mk2` adds `"model":"mk2"` (and the `modelNum` the vendor documents); default mk1 without the key, as the firmware does |
+
+**Keep the submodule unmodified and carry the patches as files** in `patches/firmware-mk1/`
+(`git format-patch` style). `tools/apply-patches.sh` applies them to a separate worktree
+(`build/firmware-mk1-patched`, made with `git worktree add` from the submodule's commit); CMake
+builds from there. Reasons:
+
+- the submodule stays exactly upstream's pinned commit;
+- a pin bump is "move the submodule, re-run the script, fix what fails";
+- the patch files are what gets offered upstream.
+
+A branch in a fork of the submodule is the alternative, but it needs a fork URL in
+`.gitmodules` and makes the pin a merge.
+
+### 3.10 The model flag
+
+`--model mk1` (default) or `--model mk2` sets only the info reply (`02 7F` → `01 7F`: `model`,
+`modelNum`) and `controller.getModel()`/`getNumModel()` in Lua (`luaController.cpp`). There is
+no other behaviour change. §1 says what mk2 parity does and doesn't mean.
+
+### 3.11 Later: a frame and event socket (optional)
+
+For another front end, e.g. a QML shell or a tablet:
+
+- frames from the buffer-swap hook (RGB565, 1.2 MB, at most 40 a second) on a UNIX socket;
+- events in as the control port's commands (`touch`, `pot`, `potTouch`, `button`);
+- the MIDI trace out.
+
+Not part of this plan's phases. Keep the swap hook and the event injection functions shaped
+so that it can be added without touching the firmware side.
+
+## 4. Directory layout
+
+```
+electra-one/
+├── PLAN.md                     this file
+├── README.md                   build and run (phase 1)
+├── CMakeLists.txt              top level: options, the firmware source lists, targets
+├── cmake/
+│   └── MakeVars.cmake          read the firmware Makefile's variables (from the MDT port)
+├── firmware-mk1/               submodule, unmodified
+├── patches/
+│   └── firmware-mk1/           *.patch, applied by tools/apply-patches.sh
+├── host/
+│   ├── hostcompat.h            force-included
+│   ├── bsp/                    Arduino.h, core_pins.h, IntervalTimer, SPI, DMAChannel, Uart, EEPROM, usb_midi transport, time
+│   ├── ra8876/                 RA8876.h (interface from lib/RA8876), ra8876.cpp
+│   ├── storage/                SdFat.h subset (SdFs, FsFile) on POSIX
+│   ├── input/                  FT5x16.h, BU21072.h, ADC.h, pot/button injection
+│   ├── usbhost/                USBHost_t36.h (MIDIDevice), from the MDT port
+│   └── linux/                  main.cpp, loop.cpp, alsamidi.cpp, window.cpp (SDL2), control.cpp (UDP), screenshot.cpp (PNG, zlib)
+├── tools/
+│   ├── electra_ctl.py          one control-port command (like mdtctl.py)
+│   ├── electra_walk.py         every page of the loaded preset: screenshots, contact sheet
+│   ├── mkcard.sh               a card directory with the compat presets in slots
+│   ├── apply-patches.sh
+│   └── survey.sh               the host syntax survey (§6 phase 1), kept for pin bumps
+└── tests/
+    ├── run.sh                  headless binary per script, PASS/FAIL (like the MDT tests/host/run.sh)
+    ├── *.sim                   scripts: commands and expect lines
+    └── fixtures/               reference PNGs, expected SysEx replies
+```
+
+Build output goes to `build/` (ignored). The binary is `build/electra`.
+
+Dependencies: CMake, Ninja, a C++17 compiler, SDL2, ALSA (libasound), zlib, and Python 3 for
+the tools (stdlib only).
+
+## 5. Tooling
+
+- **Options of `build/electra`:**
+  - `--card DIR`;
+  - `--headless` (no window);
+  - `--port N` (UDP control port on 127.0.0.1, default 5000, 0 = none);
+  - `--no-alsa` (virtual cables only);
+  - `--model mk1|mk2`;
+  - `--midi-trace`;
+  - `--usb-host NAMES`;
+  - `--scale N`;
+  - `--ram-model teensy|unlimited`;
+  - `--replay EVENTS` (a test aid, as in the MDT port).
+- **Control port commands** (text over UDP, one reply each, like `hostcontrol.cpp`):
+
+  | Command | Effect |
+  | --- | --- |
+  | `ping`, `uptime`, `quit` | as in the MDT port |
+  | `screenshot [FILE]` | PNG of the main window's buffer; without FILE, to the sender's port + 2 |
+  | `touch X Y [MS]`, `touchdown X Y`, `touchup` | screen touch |
+  | `pot N STEPS` | turn knob N (1–12) by STEPS (signed, in detents of the decoder; define the unit in phase 4) |
+  | `potTouch N 0\|1` | knob touch |
+  | `button NAME [down\|up]` | a hardware button; without down/up: press and release |
+  | `vmidi send CABLE HEX` | MIDI in on a cable (`port1`, `port2`, `ctrl`, `din1`, `din2`, `host1`, `host2`) |
+  | `vmidi log on\|off` | MIDI out comes back as `vmidi CABLE HEX` datagrams |
+  | `log` | the last N firmware log lines (the logger's SysEx text, also on stderr) |
+  | `state` | page, control set, open windows, loaded slot; via the firmware's own objects where it is cheap |
+
+- **`tools/electra_ctl.py CMD …`:** sends one command, prints the reply.
+- **`tools/electra_walk.py OUTDIR`:** for the loaded preset, every page (`09 0A` on the CTRL
+  cable, or the `button` path through the page selection), each control set, and the detail
+  window of a few controls. It saves a screenshot each, a contact sheet and an index.
+- **`tests/run.sh`:** for each `tests/*.sim`:
+  1. copy a pristine card;
+  2. start `build/electra --headless --no-alsa --port 5100`;
+  3. play the script;
+  4. PASS/FAIL, with the log kept.
+- **The `.sim` lines:**
+  - control-port commands;
+  - `send ctrl F0 00 21 45 02 7F F7`;
+  - `expect ctrl F0 00 21 45 01 7F …` (prefix or regex);
+  - `expect port1 B0 07 40`;
+  - `expect log REGEX`;
+  - `expect pixel X Y RRGGBB [TOL]`;
+  - `expect screenshot NAME [TOL]` (compare with `tests/fixtures/NAME.png`);
+  - `wait MS`.
+- **`electraone-cli`** (github.com/electraone/electraone-cli, GPL-3.0, C++): the vendor's
+  complete protocol client. Build it once; use it in tests over ALSA (not `--no-alsa`) for
+  preset/Lua upload, slot switching, config upload and file fetches. `tools/compat/README.md`
+  shows the commands (`electraone --port "Electra CTRL" preset upload …`).
+- **The compat harness:** `tools/compat/electra_compat.py` records over J-Link RTT, which the
+  host doesn't have. Its MIDI side (`electra_midi.py`, `scenarios.py`, the
+  `baseline/v3.5.4-*.json` wire recordings) can be replayed against the host build: same
+  stimuli, compare the MIDI on the wire. This is a strong fidelity test; adapt it in phase 7.
+- **Sanitizers:** `-DSANITIZE=ON` builds with ASan + UBSan. `tests/run.sh` with
+  `ELECTRA=build-asan/electra` runs every script under it.
+
+## 6. Phases
+
+Each phase ends with its acceptance criteria met and a commit. Effort estimates are assumed;
+the whole is about 2–3 weeks of agent work, half of it the RA8876.
+
+| # | Phase | Acceptance |
+| --- | --- | --- |
+| 1 | **Survey and skeleton.** `tools/survey.sh`: host `g++ -std=gnu++17 -fsyntax-only -fshort-enums` with the Makefile's defines over every `.cpp` of `src/` and `apps/controller/src`, then over the libraries; record the failures. The first host BSP headers (`Arduino.h`, `core_pins.h`, `compat.h`, `String.h`), the patches of §3.9, CMake from the Makefile's lists with `lib/RA8876`, `FT5x16`, `BU21072`, `ADC`, `i2c_t3`, `SdFat`, `USBHost_t36`, `SEGGER_RTT` left out | every firmware `.cpp` compiles (survey: 0 failures); the survey output and the patch list are committed |
+| 2 | **Link and boot with a null display.** Stubs for everything left out: a null RA8876 that draws nothing, the SdFat subset on `--card DIR`, null input, USB MIDI rings with no ALSA, `IntervalTimer` in the cooperative loop, the memory stubs. `main` runs `initialise()` and the loop | `build/electra --headless --card /tmp/card` boots: the log (stderr) shows the boot to the main loop, the card directory gets the firmware's layout, `quit` over the control port ends it, and no task stalls (loop counter in `uptime`) |
+| 3 | **The RA8876 in software and screenshots.** Primitives, display memory, double buffer, BTE copy/ROP/chroma/expansion; `screenshot` | the boot screen and an empty page are legible in a PNG; the compat preset (`tools/compat/presets/compat.epr` placed in a slot by `mkcard.sh`) shows its controls with names and values; `tests/boot.sim` checks a few pixels; ASan clean |
+| 4 | **The SDL window and input.** The window with the panel; mouse touch; knobs (wheel/keys), knob touch, the 6 buttons; the same over the control port | by hand: switch pages and control sets with the buttons, turn a fader with a knob and see its value change, open the detail view by touch. `tests/input.sim`: `pot 1 +10` changes the value shown (pixel or `state`) |
+| 5 | **MIDI.** ALSA client `Electra Controller` with Port 1, Port 2, CTRL, MIDI 1, MIDI 2; virtual cables; `--midi-trace`; the logger | `tests/sysex.sim` (`--no-alsa`): `02 7F` → `01 7F` with `versionText` v5.0.6; `02 04` → the preset list; `09 0A 01` → ACK + `7E 06 01`; an unknown request → NACK; a knob turn → the compat preset's CC on Port 1; an incoming CC moves the control. Over ALSA: `aseqdump` and `sendmidi`/`amidi` see the ports; `electraone-cli` reads the info and uploads a preset and a Lua script into a slot, and the firmware loads them |
+| 6 | **The USB host and DIN ports.** `--usb-host` connects ALSA clients as `midiDevice1/2`; DIN through the `Uart` rings; the router | a message into `MIDI 1` is routed as the configuration says; a client given by `--usb-host` shows in the USB host window (`02 10` lists it) |
+| 7 | **Fidelity tests.** The compat scenarios replayed over ALSA against the host build and compared with `tools/compat/baseline/*.json`; the stress presets (`stress-max`, `stress-mixed`, `stress-sysex` with their Lua) load or are refused as on the unit; `electra_walk.py` over each compat preset; reference PNGs | the scenario MIDI matches the baselines (differences explained in a findings file); the walker's contact sheets are committed as fixtures |
+| 8 | **`--model mk2`, sanitizers, upstream.** The model flag; an ASan/UBSan run of all scripts, once without the zeroing allocator; the patches prepared for upstream | `02 7F` reports `"model":"mk2"` with the flag; clean sanitizer run, or findings fixed as patches; `patches/` ready to send |
+
+**The first thing to do:** phase 1, the survey. The previous survey (below) gives the starting
+list.
+
+**The previous survey** (2026-11-20, verified; host `g++` 64-bit, `-fsyntax-only`, against the
+**unchanged** `bsp/`, include paths: `firmware-mk1`, `src`, `bsp`, `bsp/usb` and every directory
+under `src`, `lib`, `apps/controller`; defines as in the Makefile):
+
+- **Of 194 `.cpp` files, 29 compile.** Run the script with `bash`: zsh does not split an
+  unquoted `$INC`, which makes every include fail.
+- **All but a handful fail in the Teensy core headers:**
+  - `DMAChannel.h` and the register macros cast pointers to `uint32_t`/`int32_t` (133 files);
+  - `bsp/compat.h` redeclares `exp10`, `exp10f`, `exp10l` with a different exception
+    specification than glibc (158 files).
+  - Both go away with the host BSP.
+- **The application-level errors:**
+  - `Span.h` static assert (41 files) and `Control.cpp` static assert;
+  - `File`/`FsFile` conversions (8);
+  - `#include <String>` in `apps/controller/src/Midi/Midi.h` (4 files through it:
+    `ControlComponent.cpp`, `MainWindow.cpp`, `ControllerApp.cpp`, `Midi.cpp`);
+  - `write(int)` ambiguous in `Model/Database.h` (4);
+  - `std::find` without `<algorithm>` (2);
+  - `random()` ambiguating glibc's declaration (1).
+- **First, before anything compiled:** `bsp/compat.h:167` `#include "String.h"` fails on Linux
+  (167 files), and so does `<String>`. That had to be shimmed (a `String.h` that includes
+  `<string.h>`) for the survey to get further.
+
+## 7. Risks
+
+- **The RA8876 emulation.** It is the largest piece, and the text needs an exact BTE: the
+  chroma key, the expansion with its key colours, widths and strides, and the colour depth. A
+  wrong detail shows as garbled or missing text. Mitigation:
+  - screenshots from phase 3 on;
+  - read `lib/RA8876/RA8876.cpp` for the register semantics of each method, and get the RAiO
+    RA8876 datasheet;
+  - if a unit is at hand, compare with the firmware's own screenshot (`7F 76`, fetched with
+    `02 35`; `src/Graphics/ScreenCapture.cpp`).
+- **64-bit.** The size asserts are known. Pointers stored in 32-bit fields, or a pointer
+  difference stored in `uint16_t` indexes, are not known but plausible (the MDT port had one).
+  Mitigation: ASan/UBSan from phase 3.
+- **Hidden hardware answers at boot:** `Hardware::initialise()` may wait for a chip (touch
+  controller ID, SD card detect, the RA8876's status bits through `waitForStatus`). The stubs
+  have to answer "ready". Find these in phase 2 from where the boot hangs.
+- **Timing differences:**
+  - the host is fast, so bugs that need a slow repaint or a full DIN line (the 600-message
+    burst of `ARCHITECTURE.md` §5.3) may hide;
+  - the cooperative timer keeps the order of events, not their durations;
+  - optional later: a throttle (repaint cost per pixel, DIN at 31,250 baud).
+- **Long SysEx through ALSA:** the sequencer delivers big SysEx in fragments. Feed them to the
+  USB rings as 4-byte USB MIDI packets in order, so the CTRL upload path (which writes large
+  transfers straight to a temporary file) is exercised as on the unit. Test with
+  `electraone-cli` uploads of the stress presets (100 KB+).
+- **Case-sensitive file names** (macOS-developed firmware): includes (known, patched) and
+  maybe runtime file names on the card. Watch the log in phases 2 and 5.
+- **Upstream churn:** the firmware is very active. A pin bump can break the boundary: a new
+  RA8876 call, a new hardware task, a new static assert, a patch that no longer applies.
+  Mitigation: `tools/survey.sh` and `tests/run.sh` after each bump, and the patches upstream.
+- **`electraone-cli` port matching:** it may look for a port name in a form the ALSA client
+  doesn't give. Check in phase 5; the client and port names are configurable.
+
+## 8. Open questions
+
+1. **Upstream:** offer the host BSP and the patches to Electra (Martin Pavlas is actively
+   working on firmware-mk1), and when: after phase 3, or after phase 8?
+2. **The panel drawing in the SDL window:** a simple schematic panel (proposed), or a photo of
+   the unit as the background?
+3. **The knob step unit** for `pot N STEPS` and the wheel: one decoder detent, or a fraction of
+   a revolution? Proposed: 1/64 revolution per wheel step (128 counts), with Shift for 1/8 of
+   that. Decide in phase 4 against how the firmware's sensitivity feels.
+4. **The RAM model** (`--ram-model teensy` as the default): should the host refuse presets the
+   unit refuses (the default here), or load anything?
+5. **DIN line timing:** simulate 31,250 baud on `MIDI 1/2` from the start, or leave it for
+   later?
+6. **The licence of this repository:** GPL-3.0-or-later like the firmware (assumed). The files
+   copied from the MDT port carry their origin in the header; the Teensy core parts keep
+   PJRC's MIT-style notice; Lua and ArduinoJson are MIT, SdFat MIT (assumed).
