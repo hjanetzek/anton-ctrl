@@ -114,4 +114,8 @@ private:
     uint8_t count;
 };
 
+/* The size is the Teensy's RAM budget, not a layout anything depends on: a
+ * 64-bit host build (ELECTRA_HOST) has eight-byte pointers. */
+#ifndef ELECTRA_HOST
 static_assert(sizeof(Span<int>) == 5, "Span is meant to be five bytes");
+#endif
