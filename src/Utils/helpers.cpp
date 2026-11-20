@@ -75,7 +75,11 @@ int approxRollingAverage(int avg, int input)
 void copyString(char *dest, const char *src, uint16_t maxLength)
 {
     if (src) {
-        strncpy(dest, src, maxLength);
+        /* a string set to itself (MainWindow::switchPage passes the info
+         * text back in): strncpy's buffers may not overlap */
+        if (src != dest) {
+            strncpy(dest, src, maxLength);
+        }
         dest[maxLength] = '\0';
     } else {
         dest[0] = '\0';
