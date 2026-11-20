@@ -1,7 +1,7 @@
 #pragma once
 
 #include <vector>
-#include <String>
+#include <string>
 #include <functional>
 #include "MidiOutput.h"
 #include "Device.h"
