@@ -128,7 +128,7 @@ void usb_midi_send_sysex_buffer_partial (const uint8_t *data, uint32_t length, u
   int remainingLength = length;
 	while (remainingLength > 2)
 	{
-		usb_midi_write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		usb_midi_write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 		data += 3;
 		remainingLength -= 3;
 	}
@@ -149,14 +149,14 @@ void usb_midi_send_sysex_buffer_has_term (const uint8_t *data, uint32_t length, 
 	while (remainingLength > 3)
 	{
 		//System::logger.write(LOG_ERROR, "%08X", 0x04 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
-		usb_midi_write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		usb_midi_write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 		data += 3;
 		remainingLength -= 3;
 	}
 	if (remainingLength == 3)
 	{
 		//System::logger.write(LOG_ERROR, "%08X", 0x07 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
-		usb_midi_write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		usb_midi_write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 	}
 	else if (remainingLength == 2)
 	{
@@ -183,24 +183,24 @@ void usb_midi_send_sysex_add_term_bytes (const uint8_t *data, uint32_t length, u
 	}
 	else if (remainingLength == 1)
 	{
-		usb_midi_write_packed (0x07 | cable | (0xF0 << 8) | (data[0] << 16) | (0xF7 << 24));
+		usb_midi_write_packed (0x07 | cable | (0xF0 << 8) | (data[0] << 16) | ((uint32_t)0xF7 << 24));
 		return;
 	}
 	else
 	{
-		usb_midi_write_packed (0x04 | cable | (0xF0 << 8) | (data[0] << 16) | (data[1] << 24));
+		usb_midi_write_packed (0x04 | cable | (0xF0 << 8) | (data[0] << 16) | ((uint32_t)data[1] << 24));
 		data += 2;
 		remainingLength -= 2;
 	}
 	while (remainingLength >= 3)
 	{
-		usb_midi_write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		usb_midi_write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 		data += 3;
 		remainingLength -= 3;
 	}
 	if (remainingLength == 2)
 	{
-		usb_midi_write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | (0xF7 << 24));
+		usb_midi_write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)0xF7 << 24));
 	}
 	else if (remainingLength == 1)
 	{
