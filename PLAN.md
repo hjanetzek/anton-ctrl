@@ -557,6 +557,45 @@ code, not in `LookAndFeel`. Reimplementing 39 `paint()`s would fork the UI.
 addresses that have a shadow (`FRAME_BUFFER_1/2`, `FRAME_MASK`). Any operation on another
 address only touches the 1× memory.
 
+**Step 2, optional: a forked hi-res UI, opt-in per component.** The owner accepts a fork of the
+UI on the `electra-host` branch. It builds on the shadow canvases above and does not replace
+them, in the way MDT's phase B (native layouts page by page) builds on its phase A.
+
+- **The hook:** under `ELECTRA_HOST`, `Component` gets
+  `virtual bool paintHiRes(HiResGraphics &g) { return false; }`.
+  - `RepaintManager::paintComponent` always runs the normal `paint(g)` for the exact 1×
+    buffer (tests, screenshots, the firmware's own reads).
+  - It then calls `paintHiRes` with the component's bounds scaled by N. If that returns
+    true, the shadow canvas takes the hi-res drawing, and the shadow path of the component's
+    1× primitives is suppressed for that rectangle.
+  - Components without an override keep the shadow path, so the fork can grow one widget at
+    a time.
+- **`HiResGraphics`:** a host API in float coordinates and logical (1×) units, scaled
+  inside. It offers anti-aliased paths, arcs and rounded rectangles, gradients if wanted,
+  text with real font metrics, and images. It is a thin wrapper over `QPainter` or a
+  similar library.
+- **What to fork first:** a fork of `LookAndFeel` (`HiResLookAndFeel`, about 35 functions)
+  plus the `paintHiRes` of the widgets that cover most of a page:
+  - `Knob`/`KnobControl`: this removes the `FRAME_MASK` arc trick;
+  - the faders and sliders, `ListControl`, `PadControl`, the envelopes, `XyPadControl`;
+  - `BottomBar`, `StatusBar`.
+
+  The detail windows and rarer widgets come later or never.
+- **The state comes from the real objects:** value, colour, name and dimmed state come from
+  the `ControlComponent` and its model, never from a copy. The fork changes only the
+  drawing; the behaviour, layout, bounds and hit-testing stay the firmware's. Touch keeps
+  working unchanged.
+- **The costs:**
+  - **Drift:** upstream changes a widget's look, and the fork is stale. Mitigation: the
+    walker's contact sheets at 1× and N× side by side after each pin bump, and a list of the
+    forked widgets with the upstream commit each was taken from.
+  - **Fidelity:** the hi-res picture is no longer the firmware's rendering, only its state.
+    The 1× buffer stays the reference for all tests.
+  - **Effort:** a widget is roughly 50–200 lines (assumed); the first few set the style.
+- **Beyond the device's look:** the fork can also change the layout for the window (bigger
+  touch targets, more text), like MDT's phase B. That changes bounds and hit-testing, so it
+  means real firmware changes. Keep it out of scope unless it is asked for.
+
 **Open:**
 
 - Qt (`QPainter`) or a rasteriser of our own: Qt would add a dependency to an SDL build.
@@ -674,7 +713,7 @@ the whole is about 2–3 weeks of agent work, half of it the RA8876.
 | 6 | **The USB host and DIN ports.** `--usb-host` connects ALSA clients as `midiDevice1/2`; DIN through the `Uart` rings; the router | a message into `MIDI 1` is routed as the configuration says; a client given by `--usb-host` shows in the USB host window (`02 10` lists it) |
 | 7 | **Fidelity tests.** The compat scenarios replayed over ALSA against the host build and compared with `tools/compat/baseline/*.json`; the stress presets (`stress-max`, `stress-mixed`, `stress-sysex` with their Lua) load or are refused as on the unit; `electra_walk.py` over each compat preset; reference PNGs | the scenario MIDI matches the baselines (differences explained in a findings file); the walker's contact sheets are committed as fixtures |
 | 8 | **`--model mk2`, sanitizers, upstream.** The model flag; an ASan/UBSan run of all scripts, once without the zeroing allocator; the `electra-host` commits prepared for upstream | `02 7F` reports `"model":"mk2"` with the flag; clean sanitizer run, or findings fixed as commits; `git format-patch 93ad374..electra-host` ready to send |
-| 9 | **Hi-res display (optional, later).** §3.12: shadow canvases at N× in the host RA8876 for the frame buffers and `FRAME_MASK`; primitives drawn anti-aliased and BTE copies scaled there; the `ELECTRA_HOST` text hook with a vector font; nearest-neighbour fallback for bitmaps and pixel data; `--hires N` in the window and for screenshots | at 2× and 3× every compat preset page is legible and sharp (contact sheet from `electra_walk.py --hires`); the 1× screenshots and every `tests/*.sim` are unchanged with and without `--hires`; touch hits the controls drawn |
+| 9 | **Hi-res display (optional, later).** §3.12: shadow canvases at N× in the host RA8876 for the frame buffers and `FRAME_MASK`; primitives drawn anti-aliased and BTE copies scaled there; the `ELECTRA_HOST` text hook with a vector font; nearest-neighbour fallback for bitmaps and pixel data; `--hires N` in the window and for screenshots. Step 2 (optional): the per-component `paintHiRes` fork, starting with `LookAndFeel` and the knob/fader/list widgets | at 2× and 3× every compat preset page is legible and sharp (contact sheet from `electra_walk.py --hires`); the 1× screenshots and every `tests/*.sim` are unchanged with and without `--hires`; touch hits the controls drawn |
 
 **The first thing to do:** phase 1, the survey. The previous survey (below) gives the starting
 list.
