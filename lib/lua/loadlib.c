@@ -431,6 +431,8 @@ static int ll_loadlib (lua_State *L) {
 */
 
 
+int lua_compat_exists(const char *filename);  /* luabridge.cpp */
+
 static int readable (const char *filename) {
   if (!lua_compat_exists(filename)) {
     return 0;
