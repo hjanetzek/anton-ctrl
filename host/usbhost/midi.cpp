@@ -127,7 +127,7 @@ void MIDIDevice::send_sysex_buffer_partial (const uint8_t *data, uint32_t length
 	cable = (cable & 0x0F) << 4;
 	while (length > 0)
 	{
-		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 		data += 3;
 		length -= 3;
 	}
@@ -138,13 +138,13 @@ void MIDIDevice::send_sysex_buffer_has_term (const uint8_t *data, uint32_t lengt
 	cable = (cable & 0x0F) << 4;
 	while (length > 3)
 	{
-		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 		data += 3;
 		length -= 3;
 	}
 	if (length == 3)
 	{
-		write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 	}
 	else if (length == 2)
 	{
@@ -167,24 +167,24 @@ void MIDIDevice::send_sysex_add_term_bytes (const uint8_t *data, uint32_t length
 	}
 	else if (length == 1)
 	{
-		write_packed (0x07 | cable | (0xF0 << 8) | (data[0] << 16) | (0xF7 << 24));
+		write_packed (0x07 | cable | (0xF0 << 8) | (data[0] << 16) | ((uint32_t)0xF7 << 24));
 		return;
 	}
 	else
 	{
-		write_packed (0x04 | cable | (0xF0 << 8) | (data[0] << 16) | (data[1] << 24));
+		write_packed (0x04 | cable | (0xF0 << 8) | (data[0] << 16) | ((uint32_t)data[1] << 24));
 		data += 2;
 		length -= 2;
 	}
 	while (length >= 3)
 	{
-		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | (data[2] << 24));
+		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
 		data += 3;
 		length -= 3;
 	}
 	if (length == 2)
 	{
-		write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | (0xF7 << 24));
+		write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)0xF7 << 24));
 	}
 	else if (length == 1)
 	{

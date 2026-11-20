@@ -1,0 +1,172 @@
+/*
+ * hostmemory.cpp - the heap of the host build (PLAN.md 3.8).
+ *
+ * - The allocations of the firmware thread are counted, for the RAM model
+ *   behind RamMonitor (HostRamMonitor.h).
+ * - Every allocation is zeroed (HOST_ZERO_MALLOC, on by default): newlib on
+ *   the Teensy does not zero either, so this is a crutch against code that
+ *   relies on fresh memory being zero; run without it under ASan to find
+ *   such code.
+ *
+ * Linked with --wrap=malloc,calloc,realloc,free; operator new and delete
+ * are defined here because the shared libstdc++'s call malloc() from
+ * outside our objects, which --wrap does not reach. The pattern is from
+ * cynthian/port addon/arduino/zeromalloc.cpp, at 11dc641.
+ */
+#include "HostRamMonitor.h"
+#include "hostapi.h"
+
+#include <atomic>
+#include <malloc.h>
+#include <new>
+#include <stdlib.h>
+#include <string.h>
+
+extern "C" {
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t n, size_t size);
+void *__real_realloc(void *p, size_t size);
+void __real_free(void *p);
+}
+
+static std::atomic<size_t> heapUsed{ 0 };
+static std::atomic<size_t> heapPeak{ 0 };
+static HostRamModel ramModel = HostRamModel::Teensy;
+#ifdef HOST_NO_ZERO_MALLOC
+static const bool zeroMalloc = false;
+#else
+static const bool zeroMalloc = true;
+#endif
+
+static void counted(void *p)
+{
+    if (p && hostOnFirmwareThread()) {
+        size_t used = heapUsed += malloc_usable_size(p);
+        size_t peak = heapPeak;
+        while (used > peak && !heapPeak.compare_exchange_weak(peak, used)) {
+        }
+    }
+}
+
+static void uncounted(void *p)
+{
+    if (p && hostOnFirmwareThread()) {
+        size_t size = malloc_usable_size(p);
+        size_t used = heapUsed;
+        while (!heapUsed.compare_exchange_weak(used, used > size ? used - size : 0)) {
+        }
+    }
+}
+
+extern "C" void *__wrap_malloc(size_t size)
+{
+    void *p = zeroMalloc ? __real_calloc(1, size) : __real_malloc(size);
+    counted(p);
+    return p;
+}
+
+extern "C" void *__wrap_calloc(size_t n, size_t size)
+{
+    void *p = __real_calloc(n, size);
+    counted(p);
+    return p;
+}
+
+extern "C" void *__wrap_realloc(void *p, size_t size)
+{
+    size_t old = p ? malloc_usable_size(p) : 0;
+    uncounted(p);
+    void *q = __real_realloc(p, size);
+    if (!q) {
+        counted(p);
+        return q;
+    }
+    if (zeroMalloc) {
+        size_t now = malloc_usable_size(q);
+        if (now > old) {
+            memset((char *)q + old, 0, now - old);
+        }
+    }
+    counted(q);
+    return q;
+}
+
+extern "C" void __wrap_free(void *p)
+{
+    uncounted(p);
+    __real_free(p);
+}
+
+void *operator new(size_t size)
+{
+    void *p = __wrap_malloc(size ? size : 1);
+    if (!p) {
+        throw std::bad_alloc();
+    }
+    return p;
+}
+void *operator new[](size_t size)
+{
+    return operator new(size);
+}
+void *operator new(size_t size, const std::nothrow_t &) noexcept
+{
+    return __wrap_malloc(size ? size : 1);
+}
+void *operator new[](size_t size, const std::nothrow_t &) noexcept
+{
+    return __wrap_malloc(size ? size : 1);
+}
+void operator delete(void *p) noexcept
+{
+    __wrap_free(p);
+}
+void operator delete[](void *p) noexcept
+{
+    __wrap_free(p);
+}
+void operator delete(void *p, size_t) noexcept
+{
+    __wrap_free(p);
+}
+void operator delete[](void *p, size_t) noexcept
+{
+    __wrap_free(p);
+}
+
+size_t hostHeapUsed(void)
+{
+    return heapUsed;
+}
+
+size_t hostHeapPeak(void)
+{
+    return heapPeak;
+}
+
+void hostSetRamModel(HostRamModel model)
+{
+    ramModel = model;
+}
+
+/* The Teensy 3.6: 256 KB of SRAM; about 59 KB of it static data in the
+ * production image (ARCHITECTURE.md 1); the stack below the top, of which a
+ * few KB are in use in the main loop (assumed). */
+static const uint32_t teensyRam = 262144;
+static const uint32_t teensyStatic = 60 * 1024;
+static const uint32_t teensyStack = 6 * 1024;
+
+HostRamFigures hostRamFigures(void)
+{
+    HostRamFigures figures;
+    figures.total = teensyRam;
+    figures.stackUsed = teensyStack;
+    figures.heapUsed = (uint32_t)heapUsed;
+    if (ramModel == HostRamModel::Unlimited) {
+        figures.unallocated = 64 * 1024 * 1024;
+    } else {
+        figures.unallocated =
+            (int32_t)(teensyRam - teensyStatic - teensyStack) - (int32_t)heapUsed;
+    }
+    return figures;
+}

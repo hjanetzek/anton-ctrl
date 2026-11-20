@@ -221,7 +221,9 @@ Other threads only move data in and out through lock-protected rings:
   buffer, so `MidiRouter`'s `canSend()` logic behaves as documented. Real line timing (31,250
   baud) can be simulated later as an option.
 - **`Serial`** (the debug serial) goes to stderr.
-- **EEPROM** goes to a file in the card directory (copy from the MDT port).
+- **EEPROM** goes to a file next to the card directory, `DIR.eeprom` (`--eeprom FILE`); an
+  absent file reads as erased (**verified**, phase 2: not inside the card, which the firmware
+  lists and formats).
 - **`ADC`:** a stub. The pots are injected above it (§3.4).
 - **Time:** `millis`, `micros`, `delay`, `delayMicroseconds`, `systick_millis_count` (copy
   `arduino_time_host.cpp`).
@@ -403,9 +405,10 @@ requirement. Prefer a guarded or portable change when it costs about the same, a
 host-only changes in separate commits from fixes upstream could take, so that the latter
 can still be offered. A change that is cleaner without a guard needs none.
 
-From the host survey of phase 1 (**verified** 2026-11-20, `tools/survey.sh`, `survey/host.txt`).
-They are small, and each is guarded by `#ifdef ELECTRA_HOST` or is a portable fix that
-upstream can take as it is. One commit each on the branch `electra-host` of the submodule:
+From the host survey of phase 1 and the boot of phase 2 (**verified** 2026-11-20,
+`tools/survey.sh`, `survey/host.txt`, ASan/UBSan boot). They are small, and each is guarded by
+`#ifdef ELECTRA_HOST` or is a portable fix that upstream can take as it is. One commit each on
+the branch `electra-host` of the submodule (`git log 93ad374..electra-host`):
 
 | Where | Problem on the host | Fix (commit on `electra-host`) |
 | --- | --- | --- |
@@ -415,6 +418,11 @@ upstream can take as it is. One commit each on the branch `electra-host` of the 
 | `apps/controller/src/Model/Span.h:117` | `static_assert(sizeof(Span<int>) == 5)`: a packed pointer + count, 9 bytes on 64-bit (41 files) | guarded: the size is the Teensy's RAM budget, not a layout contract |
 | `apps/controller/src/Model/Control.cpp:56` | `static_assert(sizeof(Control) == 32)` | guarded |
 | `bsp/Print.cpp` (`Print::printf`) | newlib's `vdprintf((int)this, …)`: the object as a file descriptor, a pointer cast to `int` | guarded: `vsnprintf` into a buffer and `write` |
+| `src/Hardware/RamMonitor.h` | walks the memory between `__brkval` and `_estack` writing markers: a crash on the host | guarded: the host's `HostRamMonitor.h` (§3.8), phase 2 |
+| `src/Hardware/Reset.h` | `CPU_RESTART` writes the AIRCR register at `0xE000ED0C` | guarded: `host_cpu_restart()` re-executes the process, phase 2 |
+| `src/System/Logger.cpp` | the logger puts only LOG_LUA messages on the wire by default (minimum level `LOG_ERROR` = 0, `level < minimumLevel`), and nothing before `usb_init`: no boot log | guarded: every message also to `host_log()` (stderr, the control port's `log`), as the trace build does, phase 2 |
+| `bsp/usb/usb_midi.c` | `data[2] << 24` shifts an `int`: undefined for bytes ≥ 0x80 (UBSan) | portable: shift a `uint32_t`, phase 2 |
+| `src/Utils/helpers.cpp` (`copyString`) | `MainWindow::switchPage` sets the info text to itself: overlapping `strncpy` (ASan) | portable: skip the copy onto itself, phase 2 |
 | `src/Midi/MidiOutput.cpp` (`sendElectraInfo`) | the info reply has no `model` | phase 8: `--model mk2` adds `"model":"mk2"` |
 
 Not firmware changes after all (**verified**):
@@ -626,12 +634,14 @@ electra-one/
 ├── survey/                     the survey results: host.txt, baseline-upstream.txt
 ├── host/
 │   ├── hostcompat.h            force-included
-│   ├── bsp/                    Arduino.h, core_pins.h, IntervalTimer, SPI, DMAChannel, Uart, EEPROM, usb_midi transport, time
-│   ├── ra8876/                 RA8876.h (interface from lib/RA8876), ra8876.cpp
+│   ├── bsp/                    Arduino.h, compat.h, core_pins.h, mk66fx1m0.h, IntervalTimer, SPI, Uart, Random, EEPROM,
+│   │                           usb/usb_host.c (usb_midi transport), hostcore.cpp (time, timers, irq, pins),
+│   │                           hostmemory.cpp + HostRamMonitor.h, hosttasks.cpp, hostapi.h (for linux/)
+│   ├── ra8876/                 RA8876.h (interface from lib/RA8876), RA8876.cpp
 │   ├── storage/                SdFat.h subset (SdFs, FsFile) on POSIX
 │   ├── input/                  FT5x16.h, BU21072.h, ADC.h, pot/button injection
 │   ├── usbhost/                USBHost_t36.h (MIDIDevice), from the MDT port
-│   └── linux/                  main.cpp, loop.cpp, alsamidi.cpp, window.cpp (SDL2), control.cpp (UDP), screenshot.cpp (PNG, zlib)
+│   └── linux/                  main.cpp (options, main loop), control.cpp (UDP); later alsamidi.cpp, window.cpp (SDL2), screenshot.cpp (PNG, zlib)
 ├── tools/
 │   ├── electra_ctl.py          one control-port command (like mdtctl.py)
 │   ├── electra_walk.py         every page of the loaded preset: screenshots, contact sheet
@@ -778,6 +788,46 @@ failures are `"String.h"`). What the survey found is in §3.9. Findings on the m
   `usb_malloc` on packet rings. For `USBHost_t36`, the host header carries the library's
   `MIDIDevice` public interface verbatim and `host/usbhost/midi.cpp` the library's parser with
   the EHCI transfers replaced by rings.
+
+**Phase 2 result** (2026-11-21, **verified**): `build/electra --headless --card DIR` links and
+boots to the main loop in about 1.1 s (1 s of it the font build with the splash fade-in delays),
+the log on stderr, `quit` over the control port ends it. On a fresh card the firmware creates
+`ctrlv2/` and `ctrlv2/snaps/` on the first boot and `ctrlv2/snaps/snapshot.db` on the second (an
+upstream quirk: `Snapshots::createSnapshotDir` returns false after creating `snaps`, so the
+first boot logs "cannot create snapshot directories"; the unit does the same). No task stalls:
+in 30 s `readPots` ran 28,866 times (1 ms), `readMidi` 57,725 (500 µs), `processMidi` and
+`sendMidi` every 2 ms, `repaintGraphics` every 25 ms; the longest main loop pass 0.3 ms; about
+3 % CPU. A boot under ASan + UBSan (`-DSANITIZE=ON -DZERO_MALLOC=OFF`, `build-asan/`) is clean
+after the two portable fixes of §3.9. Findings:
+
+- **Hidden hardware answer at boot (§7):** the buttons are active low (`GET_BUTTON_STATE`, bit
+  29 of `GPIOA_PDIR`). A zero register reads as "left top button held", which is the
+  firmware's special boot mode (no preset loaded). The host's `GPIOA_PDIR` rests at
+  `0x20000000`. Nothing else waited on hardware.
+- **The GPIO registers are host variables** (`host/bsp/mk66fx1m0.h`), so `bsp/pins_electra.h`
+  is used unchanged; the multiplexer address (`GPIOB_PDOR`) and the button input are the seam
+  for phase 4.
+- **The cooperative timers (§3.7) as planned:** `IntervalTimer`s are a list run from the main
+  loop and from `delay()`; held back while `__disable_irq` is nested or a timer callback runs.
+  The control port is polled on the firmware thread (main loop and `delay()`), so it needs no
+  thread of its own and its commands may touch firmware state directly.
+- **The task counters** come from `--wrap` on the task functions' mangled names (each
+  `void name(void)`, referenced from `SystemTasks.cpp`); no firmware change. The list is in
+  `CMakeLists.txt` (`HOST_TASKS`); `tasks` on the control port shows runs, last run, longest.
+- **The RAM model (§3.8):** the firmware thread's allocations are counted through the wrapped
+  allocator (`malloc_usable_size`); the display memory is `mmap`ed so it does not count. With
+  no preset, the firmware holds about 11 KB, and `adj_free` reads about 183 KB (budget: 256 KB
+  minus 60 KB static minus 6 KB stack, assumed). Whether stress presets are refused as on the
+  unit is for phase 7.
+- **Static destructors:** the firmware's objects are never destroyed on the unit, and at
+  `exit()` their destructors ran into host objects already gone (ASan). `quit` ends with
+  `_exit()`.
+- **The EEPROM** is a file next to the card (`DIR.eeprom`, `--eeprom FILE`), not in the card
+  directory as §3.2 said: the card is the firmware's to list and format.
+- **USB device MIDI (§3.5):** `bsp/usb/usb_midi.c` runs unchanged on `host/bsp/usb/usb_host.c`
+  (packet queues for `usb_rx`/`usb_tx`). Without a consumer (no ALSA yet) the sent packets are
+  dropped, as by a computer that reads its port and ignores it. `usb_dev.h` cannot be skipped
+  by defining its include guard: its `#else` branch then declares `usb_init(void)`.
 
 ## 7. Risks
 

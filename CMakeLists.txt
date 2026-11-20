@@ -79,6 +79,7 @@ set(FW_FLAGS -fshort-enums -funsigned-char -ffunction-sections -fdata-sections
 set(FW_CXX_FLAGS -fexceptions -Wno-reorder)
 
 option(SANITIZE "AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(ZERO_MALLOC "zeroed allocations (host/bsp/hostmemory.cpp)" ON)
 if(SANITIZE)
 	set(SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
 endif()
@@ -91,8 +92,26 @@ file(GLOB HOST_BOARD_SOURCES CONFIGURE_DEPENDS
 	"${HOST}/ra8876/*.cpp" "${HOST}/storage/*.cpp" "${HOST}/input/*.cpp"
 	"${HOST}/usbhost/*.cpp")
 
+# the firmware's tasks and timer callbacks, counted by host/bsp/hosttasks.cpp
+# through --wrap at the link (each is "void name(void)")
+set(HOST_TASKS readPots readButtons readPotTouch readLCDTouch processMidi sendMidi
+	processSysex repaintGraphics refreshMidiIndicators userTask runScheduled runTimer
+	scanUSBHost collectGarbage monitorFreeMemory readMidi readCtrlMidi spinnerTick)
+set(HOST_TASKS_INC "")
+set(HOST_TASK_WRAPS)
+foreach(TASK IN LISTS HOST_TASKS)
+	string(LENGTH "${TASK}" LEN)
+	string(APPEND HOST_TASKS_INC "#define HOST_TASK_LEN_${TASK} \"${LEN}\"\nHOST_TASK(${TASK})\n")
+	list(APPEND HOST_TASK_WRAPS "LINKER:--wrap=_Z${LEN}${TASK}v")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/hosttasks.inc" CONTENT "${HOST_TASKS_INC}")
+
 add_library(firmware OBJECT ${FW_SOURCES} ${HOST_BOARD_SOURCES})
-target_include_directories(firmware PRIVATE ${HOST_INCLUDES} ${FW_INCLUDES})
+target_include_directories(firmware PRIVATE ${HOST_INCLUDES} ${FW_INCLUDES}
+	"${CMAKE_BINARY_DIR}/generated")
+if(NOT ZERO_MALLOC)
+	target_compile_definitions(firmware PRIVATE HOST_NO_ZERO_MALLOC=1)
+endif()
 target_compile_definitions(firmware PRIVATE ${FW_DEFINES} ELECTRA_HOST=1)
 target_compile_options(firmware PRIVATE ${FW_FLAGS} ${SANITIZE_FLAGS}
 	$<$<COMPILE_LANGUAGE:CXX>:${FW_CXX_FLAGS}> -Wno-deprecated-declarations)
@@ -108,11 +127,11 @@ if(HOST_LINUX_SOURCES)
 	add_executable(electra ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>)
 	target_include_directories(electra PRIVATE "${HOST}/linux" "${HOST}/bsp")
 	target_compile_options(electra PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
-	target_link_options(electra PRIVATE "LINKER:--gc-sections" ${SANITIZE_FLAGS})
-	option(ZERO_MALLOC "zeroed allocations (host/bsp/hostmemory.cpp)" ON)
-	if(ZERO_MALLOC)
-		target_compile_definitions(electra PRIVATE HOST_ZERO_MALLOC=1)
-	endif()
+	# the allocator is wrapped (host/bsp/hostmemory.cpp); unused code is
+	# dropped, as in the firmware's own link
+	target_link_options(electra PRIVATE "LINKER:--gc-sections"
+		"LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"
+		${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
 	target_link_libraries(electra PRIVATE Threads::Threads)
 	set_target_properties(electra PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()

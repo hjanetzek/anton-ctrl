@@ -1,0 +1,415 @@
+/*
+ * hostcore.cpp - the Teensy core on the host: time, the cooperative
+ * IntervalTimers, the interrupt mask, pins, restart.
+ *
+ * The time functions follow cynthian/port host/core/arduino_time_host.cpp,
+ * at 11dc641.
+ *
+ * The timers (PLAN.md 3.7): an IntervalTimer is an entry in a list. Its
+ * callback, which is an interrupt service routine on the unit, runs on the
+ * firmware thread when it is due: from the main loop between the
+ * TaskScheduler passes and from delay(). So it runs "between main loop
+ * instructions" at task granularity, never at the same time as the main
+ * loop, as on the chip. A callback that is late runs once, not once per
+ * missed period (the PIT does not queue interrupts either).
+ */
+#include "Arduino.h"
+#include "IntervalTimer.h"
+#include "hostapi.h"
+
+#include <assert.h>
+#include <atomic>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <thread>
+#include <time.h>
+#include <unistd.h>
+#include <vector>
+
+/* --- time --- */
+
+static uint64_t nowMicros(void)
+{
+    static uint64_t start = 0;
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    uint64_t us = (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+    if (start == 0) {
+        start = us;
+    }
+    return us - start;
+}
+
+extern "C" {
+volatile uint32_t systick_millis_count = 0;
+volatile uint32_t SYST_CVR = 0;
+volatile uint32_t ARM_DEMCR = 0;
+volatile uint32_t ARM_DWT_CTRL = 0;
+
+/* port A inputs: bit 29 is the button the multiplexer points at, active
+ * low; bit 26 the knob touch chip's interrupt, active high. At rest: no
+ * button pressed (a pressed left top button at boot is the firmware's
+ * "special boot mode", which loads no preset), no touch change. */
+volatile uint32_t GPIOA_PDIR = 0x20000000;
+volatile uint32_t GPIOB_PDOR = 0;
+volatile uint32_t GPIOB_PSOR = 0;
+volatile uint32_t GPIOB_PCOR = 0;
+volatile uint32_t GPIOD_PDOR = 0;
+volatile uint32_t GPIOD_PSOR = 0;
+volatile uint32_t GPIOD_PCOR = 0;
+
+uint32_t millis(void)
+{
+    uint32_t ms = (uint32_t)(nowMicros() / 1000);
+    systick_millis_count = ms;
+    return ms;
+}
+
+uint32_t micros(void)
+{
+    return (uint32_t)nowMicros();
+}
+
+uint32_t host_cycle_count(void)
+{
+    return (uint32_t)(nowMicros() * (F_CPU / 1000000));
+}
+}
+
+/* --- the firmware thread --- */
+
+static std::thread::id firmwareThread;
+static bool firmwareThreadSet = false;
+
+void hostSetFirmwareThread(void)
+{
+    firmwareThread = std::this_thread::get_id();
+    firmwareThreadSet = true;
+}
+
+bool hostOnFirmwareThread(void)
+{
+    return !firmwareThreadSet || std::this_thread::get_id() == firmwareThread;
+}
+
+/* --- the interrupt mask --- */
+
+static uint32_t irqDepth = 0;
+static uint32_t irqDepthMax = 0;
+
+extern "C" void host_disable_irq(void)
+{
+    /* only the firmware thread masks; the other threads use the rings' own
+     * locks */
+    assert(hostOnFirmwareThread());
+    if (++irqDepth > irqDepthMax) {
+        irqDepthMax = irqDepth;
+    }
+}
+
+extern "C" void host_enable_irq(void)
+{
+    assert(hostOnFirmwareThread());
+    /* the firmware enables without having disabled, as on the chip, where
+     * cpsie is not counted */
+    if (irqDepth > 0) {
+        irqDepth--;
+    }
+}
+
+extern "C" void interrupts(void)
+{
+    host_enable_irq();
+}
+
+extern "C" void noInterrupts(void)
+{
+    host_disable_irq();
+}
+
+/* --- the timers --- */
+
+static std::vector<IntervalTimer *> &timers(void)
+{
+    /* never destroyed: the firmware's static IntervalTimers end() in their
+     * destructors at exit, after this list would be gone */
+    static std::vector<IntervalTimer *> *list = new std::vector<IntervalTimer *>;
+    return *list;
+}
+
+static bool inTimer = false;
+static uint64_t timerCalls = 0;
+static uint64_t delayCalls = 0;
+
+bool IntervalTimer::beginPeriod(void (*funct)(), double microseconds)
+{
+    end();
+    callback = funct;
+    periodUs = microseconds;
+    nextDueUs = (double)nowMicros() + microseconds;
+    active = true;
+    timers().push_back(this);
+    return true;
+}
+
+void IntervalTimer::updatePeriod(double microseconds)
+{
+    /* as the PIT's LDVAL: the new period starts with the next one */
+    periodUs = microseconds;
+}
+
+void IntervalTimer::end()
+{
+    if (!active) {
+        return;
+    }
+    active = false;
+    auto &list = timers();
+    for (auto it = list.begin(); it != list.end(); ++it) {
+        if (*it == this) {
+            list.erase(it);
+            break;
+        }
+    }
+}
+
+int hostRunDueTimers(void)
+{
+    /* an "ISR" that waits (delay) does not run the others meanwhile, and a
+     * masked section holds them back */
+    if (inTimer || irqDepth > 0 || !hostOnFirmwareThread()) {
+        return 0;
+    }
+    int count = 0;
+    double now = (double)nowMicros();
+    inTimer = true;
+    /* by index: a callback may begin() or end() timers */
+    for (size_t i = 0; i < timers().size(); i++) {
+        IntervalTimer *timer = timers()[i];
+        if (!timer->active || now < timer->nextDueUs) {
+            continue;
+        }
+        timer->nextDueUs += timer->periodUs;
+        if (timer->nextDueUs < now) {
+            timer->nextDueUs = now + timer->periodUs;
+        }
+        timer->callback();
+        timerCalls++;
+        count++;
+    }
+    inTimer = false;
+    return count;
+}
+
+double hostNextTimerDueIn(void)
+{
+    double now = (double)nowMicros();
+    double next = 1e9;
+    for (IntervalTimer *timer : timers()) {
+        if (timer->active && timer->nextDueUs - now < next) {
+            next = timer->nextDueUs - now;
+        }
+    }
+    return next < 0 ? 0 : next;
+}
+
+/* --- idle and delay --- */
+
+static void (*idleHandler)(void) = nullptr;
+
+void hostSetIdleHandler(void (*handler)(void))
+{
+    idleHandler = handler;
+}
+
+static void sleepMicros(uint64_t us)
+{
+    timespec t;
+    t.tv_sec = us / 1000000;
+    t.tv_nsec = (us % 1000000) * 1000;
+    while (nanosleep(&t, &t) != 0) {
+    }
+}
+
+static void waitUntil(uint64_t end)
+{
+    delayCalls++;
+    for (;;) {
+        hostRunDueTimers();
+        uint64_t now = nowMicros();
+        if (now >= end) {
+            break;
+        }
+        uint64_t rest = end - now;
+        double next = hostNextTimerDueIn();
+        if (next < rest) {
+            rest = (uint64_t)next;
+        }
+        if (rest > 200) {
+            rest = 200;
+        }
+        if (rest > 0) {
+            sleepMicros(rest);
+        }
+    }
+}
+
+extern "C" void delay(uint32_t msec)
+{
+    if (!hostOnFirmwareThread()) {
+        sleepMicros((uint64_t)msec * 1000);
+        return;
+    }
+    waitUntil(nowMicros() + (uint64_t)msec * 1000);
+    if (idleHandler && !inTimer) {
+        idleHandler();
+    }
+}
+
+extern "C" void delayMicroseconds(uint32_t usec)
+{
+    if (!hostOnFirmwareThread()) {
+        sleepMicros(usec);
+        return;
+    }
+    waitUntil(nowMicros() + usec);
+}
+
+extern "C" void yield(void)
+{
+}
+
+HostStats hostStats(void)
+{
+    HostStats stats;
+    stats.timerCalls = timerCalls;
+    stats.delayCalls = delayCalls;
+    stats.irqDepthMax = irqDepthMax;
+    return stats;
+}
+
+/* --- restart --- */
+
+static int savedArgc = 0;
+static char **savedArgv = nullptr;
+
+void hostSetCommandLine(int argc, char **argv)
+{
+    savedArgc = argc;
+    savedArgv = argv;
+}
+
+/* a reset of the MCU: the process starts again with the same arguments */
+extern "C" void host_cpu_restart(void)
+{
+    fprintf(stderr, "host: CPU restart\n");
+    fflush(stderr);
+    if (savedArgv) {
+        execv("/proc/self/exe", savedArgv);
+        perror("host: restart: execv");
+    }
+    exit(0);
+}
+
+extern "C" void _reboot_Teensyduino_(void)
+{
+    /* the jump to the bootloader for a firmware update; the host has none */
+    fprintf(stderr, "host: reboot to the bootloader requested, restarting\n");
+    host_cpu_restart();
+    abort();
+}
+
+extern "C" void _restart_Teensyduino_(void)
+{
+    host_cpu_restart();
+    abort();
+}
+
+/* --- pins: no-ops; the inputs are injected above them (host/input) --- */
+
+extern "C" {
+void configurePins(void)
+{
+}
+void pinMode(uint8_t pin, uint8_t mode)
+{
+}
+void digitalWrite(uint8_t pin, uint8_t val)
+{
+}
+uint8_t digitalRead(uint8_t pin)
+{
+    return 0;
+}
+void init_pins(void)
+{
+}
+void analogWrite(uint8_t pin, int val)
+{
+}
+uint32_t analogWriteRes(uint32_t bits)
+{
+    return 8;
+}
+void analogWriteFrequency(uint8_t pin, float frequency)
+{
+}
+void attachInterrupt(uint8_t pin, void (*function)(void), int mode)
+{
+}
+void detachInterrupt(uint8_t pin)
+{
+}
+int analogRead(uint8_t pin)
+{
+    return 0;
+}
+void analogReference(uint8_t type)
+{
+}
+void analogReadRes(unsigned int bits)
+{
+}
+void analogReadAveraging(unsigned int num)
+{
+}
+void analog_init(void)
+{
+}
+
+/* --- the number conversions of bsp/compat.c (newlib's fcvtf is not in
+ * glibc) --- */
+
+char *ultoa(unsigned long val, char *buf, int radix)
+{
+    char tmp[sizeof(unsigned long) * 8 + 1];
+    int i = 0;
+    do {
+        unsigned digit = val % radix;
+        tmp[i++] = (digit < 10) ? '0' + digit : 'A' + digit - 10;
+        val /= radix;
+    } while (val);
+    for (int j = 0; j < i; j++) {
+        buf[j] = tmp[i - 1 - j];
+    }
+    buf[i] = '\0';
+    return buf;
+}
+
+char *ltoa(long val, char *buf, int radix)
+{
+    if (val >= 0) {
+        return ultoa(val, buf, radix);
+    }
+    buf[0] = '-';
+    ultoa(-(unsigned long)val, buf + 1, radix);
+    return buf;
+}
+
+char *dtostrf(float val, int width, unsigned int precision, char *buf)
+{
+    sprintf(buf, "%*.*f", width, precision, (double)val);
+    return buf;
+}
+}

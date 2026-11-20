@@ -22,16 +22,37 @@ Makefile for its source lists) and Python 3.
 
 ```sh
 cmake -S . -B build -G Ninja
-cmake --build build --target firmware   # the firmware's objects
+cmake --build build                 # -> build/electra
 ```
 
-Options: `-DSANITIZE=ON` (ASan + UBSan, use a separate build directory such as
-`build-asan`), `-DZERO_MALLOC=OFF` (no zeroed allocations).
+Options: `-DSANITIZE=ON` (ASan + UBSan, use a separate build directory, e.g.
+`cmake -S . -B build-asan -G Ninja -DSANITIZE=ON -DZERO_MALLOC=OFF`), `-DZERO_MALLOC=OFF` (no
+zeroed allocations). Run the ASan build with `ASAN_OPTIONS=detect_leaks=0`.
 
 ## Run
 
-Not yet: phase 2 of PLAN.md links and boots the firmware. Phase 1 compiles it
-(`cmake --build build --target firmware`).
+```sh
+build/electra --headless --card /path/to/card
+```
+
+- `--card DIR`: the SD card (a directory; created and laid out by the firmware on its first
+  boot). Default `./card`.
+- `--headless`: no window (the only mode so far).
+- `--port N`: the UDP control port on 127.0.0.1 (default 5000, 0 = none).
+- `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
+- `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
+
+The firmware's log goes to stderr.
+
+The control port takes one text command per datagram and answers each:
+
+```sh
+tools/electra_ctl.py ping           # pong
+tools/electra_ctl.py uptime         # seconds, main loop passes, timer calls, longest pass, heap
+tools/electra_ctl.py tasks          # each firmware task: runs, last run, longest run
+tools/electra_ctl.py log 20         # the last lines of the firmware log
+tools/electra_ctl.py quit
+```
 
 ## The survey
 

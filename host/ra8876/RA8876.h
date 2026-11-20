@@ -621,8 +621,8 @@ private:
 
     /* the memory port (setAddress, readRAM*, writeRAM*) */
     uint32_t memoryAddress;
-    /* the register the next writeData() goes to (writeReg, armMemoryWrite) */
-    int pendingRegister;
+    /* the byte inside the pixel the port is at, in the block modes */
+    uint8_t portPhase;
 
     volatile SavedState savedState;
 };
