@@ -32,6 +32,11 @@
 #include <cstdio>
 #include <cstring>
 
+#ifdef ELECTRA_HOST
+/* the host build shows every message, whatever the logger's state */
+void host_log(uint8_t level, const char *message);
+#endif
+
 volatile bool loggerEnabled;
 
 Logger::Logger() : minimumLevel(LOG_ERROR), port(2), enabled(true)
@@ -73,6 +78,8 @@ void Logger::write(uint8_t level, const char *format, ...)
      * formatted once and shared, so tracing costs no extra stack in what can
      * be an interrupt context. */
     const bool traceWanted = true;
+#elif defined(ELECTRA_HOST)
+    const bool traceWanted = true;
 #else
     const bool traceWanted = false;
 #endif
@@ -87,6 +94,9 @@ void Logger::write(uint8_t level, const char *format, ...)
         va_end(ap);
 
         TRACE_LOG(level, buf + 5);
+#ifdef ELECTRA_HOST
+        host_log(level, buf + 5);
+#endif
 
         if (!((enabled && (level < minimumLevel)) || (level == LOG_LUA))) {
             return;
