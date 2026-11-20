@@ -181,7 +181,7 @@ the method, not layers 2–3.
 
 ```
  firmware-mk1/src, apps/controller, lib/{lua,ArduinoJson,base64,CircularBuffer,TaskScheduler,arduino_midi_library}
-        (unmodified, plus the ELECTRA_HOST patches of §3.9)
+        (upstream plus the ELECTRA_HOST commits of §3.9, branch electra-host)
                  │
  host/bsp        Arduino.h, core_pins.h, IntervalTimer, SPI/DMA/Uart, usb_midi transport, EEPROM, Print/Stream
  host/ra8876     RA8876 in software (16 MB display memory, primitives, BTE)        ← lib/RA8876
@@ -395,36 +395,42 @@ has. So:
   (`addon/arduino/zeromalloc.cpp`). newlib on the Teensy does not zero `malloc` either, so
   this is a crutch. Run ASan once without it (§5) to find code that relies on zeroed memory.
 
-### 3.9 Firmware patches behind `ELECTRA_HOST`
+### 3.9 Firmware changes behind `ELECTRA_HOST`
 
-These are from the syntax survey (verified, §6 phase 1). They are small, and each is guarded
-by `#ifdef ELECTRA_HOST` or is a portable fix that upstream can take as it is:
+From the host survey of phase 1 (**verified** 2026-11-20, `tools/survey.sh`, `survey/host.txt`).
+They are small, and each is guarded by `#ifdef ELECTRA_HOST` or is a portable fix that
+upstream can take as it is. One commit each on the branch `electra-host` of the submodule:
 
-| Where | Problem on the host | Fix |
+| Where | Problem on the host | Fix (commit on `electra-host`) |
 | --- | --- | --- |
-| `apps/controller/src/Model/Span.h:117` | `static_assert(sizeof(Span<int>) == 5)`, a packed pointer + count: 9 bytes on 64-bit (41 files include it) | guard: the size is a RAM budget for the Teensy, not a layout contract |
-| `apps/controller/src/Model/Control.cpp:56` | `static_assert(sizeof(Control) == 32)` | guard |
-| `apps/controller/src/Model/Message.h:382`, `Group.h:285` | `sizeof(Message) == 12`, `sizeof(Group) == 20` held in the survey (no pointers inside) | none; guard only if a later change breaks them |
-| `bsp/compat.h:167` | `#include "String.h"`, resolves only on a case-insensitive file system | the host BSP replaces `compat.h` |
-| `apps/controller/src/Midi/Midi.h:4` | `#include <String>` (the same; a file named `String` exists only on macOS by case folding) | include what is meant (`<string.h>` or `WString.h`) |
-| `std::find` (2 files) | `<algorithm>` was included transitively on ARM | add `#include <algorithm>` |
-| `apps/controller/src/Model/Database.h:93, 256` | `write(int)` ambiguous between `Print::write` overloads on x86-64 | cast to the intended type |
-| `random()` | clashes with glibc's `long random()` (`bsp/Random.*`) | the host BSP declares it compatibly, or the firmware renames it |
-| SdFat `File` vs `FsFile` (8 places) | `File` is `File32` in the host configuration of the real SdFat | goes away with the host SdFat subset, which defines `File` as the firmware expects |
-| `src/Lua/luabridge.cpp` and `luaBridge.cpp` (and `.h`) | two files whose names differ only in case | check which one the Makefile builds and exclude the other in CMake |
-| `src/Midi/MidiOutput.cpp` (`sendElectraInfo`) | the info reply has no `model` | `--model mk2` adds `"model":"mk2"` (and the `modelNum` the vendor documents); default mk1 without the key, as the firmware does |
+| `apps/controller/src/Midi/Midi.h:4` | `#include <String>`: on the case-insensitive file system it is `<string>` | `#include <string>` (portable) |
+| `src/Components/Component.cpp` | `std::find` without `<algorithm>` (came transitively on ARM); one file, not two | `#include <algorithm>` (portable) |
+| `lib/lua/loadlib.c:435` | `lua_compat_exists()` implicitly declared: an error since GCC 14 | declare it, as `lauxlib.c` declares the other `lua_compat_*` (portable) |
+| `apps/controller/src/Model/Span.h:117` | `static_assert(sizeof(Span<int>) == 5)`: a packed pointer + count, 9 bytes on 64-bit (41 files) | guarded: the size is the Teensy's RAM budget, not a layout contract |
+| `apps/controller/src/Model/Control.cpp:56` | `static_assert(sizeof(Control) == 32)` | guarded |
+| `bsp/Print.cpp` (`Print::printf`) | newlib's `vdprintf((int)this, …)`: the object as a file descriptor, a pointer cast to `int` | guarded: `vsnprintf` into a buffer and `write` |
+| `src/Midi/MidiOutput.cpp` (`sendElectraInfo`) | the info reply has no `model` | phase 8: `--model mk2` adds `"model":"mk2"` |
 
-**Keep the submodule unmodified and carry the patches as files** in `patches/firmware-mk1/`
-(`git format-patch` style). `tools/apply-patches.sh` applies them to a separate worktree
-(`build/firmware-mk1-patched`, made with `git worktree add` from the submodule's commit); CMake
-builds from there. Reasons:
+Not firmware changes after all (**verified**):
 
-- the submodule stays exactly upstream's pinned commit;
-- a pin bump is "move the submodule, re-run the script, fix what fails";
-- the patch files are what gets offered upstream.
+- `Message.h`, `Group.h` size asserts hold on the host.
+- `bsp/compat.h` (`"String.h"`, the `exp10` declarations) and `random()` (`bsp/Random.h`):
+  the host BSP has its own `compat.h` and `Random.h` (`host/bsp`).
+- SdFat `File` vs `FsFile` and `write(int)` ambiguous in `Database.h`: both came from the
+  real SdFat in its host configuration (`SDFAT_FILE_TYPE 1`, `File` = `File32`). The host
+  SdFat subset has SdFat's Teensy signatures (`File` = `FsFile`, `StreamFile`'s `write`
+  overloads), and both go away without a firmware change.
+- `src/Lua/luabridge.cpp` and `luaBridge.cpp` (and `.h`): the same blob under two names. The
+  Makefile's wildcard lists both on Linux; CMake drops `luaBridge.cpp`.
 
-A branch in a fork of the submodule is the alternative, but it needs a fork URL in
-`.gitmodules` and makes the pin a merge.
+**How the changes are kept** (changed 2026-11-20, the owner's decision): on a branch
+`electra-host` inside the submodule, one commit per change, and the outer repository's
+submodule pointer is on that branch's head. The branch is local (the submodule's remote is
+upstream's GitHub, nothing is pushed). The earlier idea, patch files in
+`patches/firmware-mk1/` applied to a worktree by `tools/apply-patches.sh`, was dropped: the
+branch is simpler to build from and `git format-patch 93ad374..electra-host` gives the same
+patch files for upstream. A pin bump is a rebase of `electra-host` onto the new upstream
+commit, then `tools/survey.sh`.
 
 ### 3.10 The model flag
 
@@ -451,10 +457,10 @@ electra-one/
 ├── README.md                   build and run (phase 1)
 ├── CMakeLists.txt              top level: options, the firmware source lists, targets
 ├── cmake/
-│   └── MakeVars.cmake          read the firmware Makefile's variables (from the MDT port)
-├── firmware-mk1/               submodule, unmodified
-├── patches/
-│   └── firmware-mk1/           *.patch, applied by tools/apply-patches.sh
+│   ├── MakeVars.cmake          the firmware Makefile's variables (from the MDT port, plus mk_query)
+│   └── printvars.mk            makes make print its evaluated source lists (mk_query)
+├── firmware-mk1/               submodule, on its local branch electra-host (§3.9)
+├── survey/                     the survey results: host.txt, baseline-upstream.txt
 ├── host/
 │   ├── hostcompat.h            force-included
 │   ├── bsp/                    Arduino.h, core_pins.h, IntervalTimer, SPI, DMAChannel, Uart, EEPROM, usb_midi transport, time
@@ -467,7 +473,6 @@ electra-one/
 │   ├── electra_ctl.py          one control-port command (like mdtctl.py)
 │   ├── electra_walk.py         every page of the loaded preset: screenshots, contact sheet
 │   ├── mkcard.sh               a card directory with the compat presets in slots
-│   ├── apply-patches.sh
 │   └── survey.sh               the host syntax survey (§6 phase 1), kept for pin bumps
 └── tests/
     ├── run.sh                  headless binary per script, PASS/FAIL (like the MDT tests/host/run.sh)
@@ -551,7 +556,7 @@ the whole is about 2–3 weeks of agent work, half of it the RA8876.
 | 5 | **MIDI.** ALSA client `Electra Controller` with Port 1, Port 2, CTRL, MIDI 1, MIDI 2; virtual cables; `--midi-trace`; the logger | `tests/sysex.sim` (`--no-alsa`): `02 7F` → `01 7F` with `versionText` v5.0.6; `02 04` → the preset list; `09 0A 01` → ACK + `7E 06 01`; an unknown request → NACK; a knob turn → the compat preset's CC on Port 1; an incoming CC moves the control. Over ALSA: `aseqdump` and `sendmidi`/`amidi` see the ports; `electraone-cli` reads the info and uploads a preset and a Lua script into a slot, and the firmware loads them |
 | 6 | **The USB host and DIN ports.** `--usb-host` connects ALSA clients as `midiDevice1/2`; DIN through the `Uart` rings; the router | a message into `MIDI 1` is routed as the configuration says; a client given by `--usb-host` shows in the USB host window (`02 10` lists it) |
 | 7 | **Fidelity tests.** The compat scenarios replayed over ALSA against the host build and compared with `tools/compat/baseline/*.json`; the stress presets (`stress-max`, `stress-mixed`, `stress-sysex` with their Lua) load or are refused as on the unit; `electra_walk.py` over each compat preset; reference PNGs | the scenario MIDI matches the baselines (differences explained in a findings file); the walker's contact sheets are committed as fixtures |
-| 8 | **`--model mk2`, sanitizers, upstream.** The model flag; an ASan/UBSan run of all scripts, once without the zeroing allocator; the patches prepared for upstream | `02 7F` reports `"model":"mk2"` with the flag; clean sanitizer run, or findings fixed as patches; `patches/` ready to send |
+| 8 | **`--model mk2`, sanitizers, upstream.** The model flag; an ASan/UBSan run of all scripts, once without the zeroing allocator; the `electra-host` commits prepared for upstream | `02 7F` reports `"model":"mk2"` with the flag; clean sanitizer run, or findings fixed as commits; `git format-patch 93ad374..electra-host` ready to send |
 
 **The first thing to do:** phase 1, the survey. The previous survey (below) gives the starting
 list.
@@ -578,6 +583,37 @@ under `src`, `lib`, `apps/controller`; defines as in the Makefile):
 - **First, before anything compiled:** `bsp/compat.h:167` `#include "String.h"` fails on Linux
   (167 files), and so does `<String>`. That had to be shimmed (a `String.h` that includes
   `<string.h>`) for the survey to get further.
+
+**Phase 1 result** (2026-11-20, **verified**): `tools/survey.sh` over the 226 sources of the
+host build (the 194 firmware `.cpp`, Lua's 29 `.c`, the portable libraries and `bsp/Print.cpp`,
+`bsp/Stream.cpp`): **226 compile, 0 fail** (`survey/host.txt`). The same 194 files against the
+upstream pin and its own `bsp/`: 26 compile (`survey/baseline-upstream.txt`, 167 of the
+failures are `"String.h"`). What the survey found is in §3.9. Findings on the method:
+
+- **CMake from the Makefile:** the Makefile builds its lists with `$(wildcard)` and
+  `$(foreach)`, which the MDT port's `mk_read` does not evaluate. `mk_query`
+  (`cmake/MakeVars.cmake`) lets make evaluate them: `make -f Makefile -f cmake/printvars.mk
+  APPPATH=apps/controller printvars` prints the lists, and no rule of the firmware Makefile
+  runs. Note that GNU make's `**` is a plain `*`: `src/**/*.cpp` is one level deep, which is
+  what the firmware has.
+- **Include order:** `host/{bsp,ra8876,storage,input,usbhost}` first, then the Makefile's
+  own list unchanged (including `bsp/` and the replaced libraries' directories). The host
+  headers shadow the replaced ones; the portable headers (`Print.h`, `Stream.h`,
+  `core_id.h`, `eeprom.h`, `pins_electra.h`, `usb/usb_midi.h`, `lib/FT5x16/TouchPoint.h`, …)
+  come from the firmware. A quoted include inside `bsp/` finds `bsp/` first, so the host
+  headers keep the original include guards (`ARDUINO_H`, `COMPAT_H`, …) and the host has its
+  own `elapsedMillis.h` (the original includes `"Arduino.h"`).
+- **Flags:** the firmware's defines, `-fshort-enums` (an ABI: classes shared between the
+  firmware and `host/` depend on it, so `host/` code that includes firmware headers gets it
+  too) and **`-funsigned-char`**, because `char` is unsigned on `arm-none-eabi` and signed on
+  x86-64 (not in the plan before; fidelity). `-include host/hostcompat.h` defines
+  `ELECTRA_HOST`.
+- **Unmodified sources compiled against host transports:** `bsp/usb/usb_midi.c` and the
+  library's `MIDIDevice` parser are kept. `usb_midi.c` is compiled through a host wrapper
+  that defines the include guard of `usb_dev.h` first and provides `usb_rx`/`usb_tx`/
+  `usb_malloc` on packet rings. For `USBHost_t36`, the host header carries the library's
+  `MIDIDevice` public interface verbatim and `host/usbhost/midi.cpp` the library's parser with
+  the EHCI transfers replaced by rings.
 
 ## 7. Risks
 

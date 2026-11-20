@@ -1,0 +1,507 @@
+host syntax survey, 2026-11-20, firmware-mk1 v3.5.4-406-g93ad374
+compiler: g++ (GCC) 16.2.1 20260810
+files: 194, compile: 26, fail: 168
+
+== apps/controller/src/Api/CommandManager.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Api/MidiApi.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Api/SysexApi.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Api/UiApi.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/ActionButton.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/BankButton.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/BottomBar.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/ControlComponent.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/CustomControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/EnvelopeControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/EnvelopeDetailControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/FaderControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/FaderDetailControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/GroupControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/KnobControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/ListButtonControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/ListControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/ListDetailControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/Lock.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/PadControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/PresetButton.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/RelativeControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/SnapsButton.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/TextBoxControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/VerticalFader4Control.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/VerticalFader4DetailControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/XyPadControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Components/XyPadDetailControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Config/Config.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/ControllerApp.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaCommands.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaControl.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaDevice.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaEvents.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaExtension.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaGroup.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaHelpers.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaHooks.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaInfo.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaIntegration.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaMessage.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaOverlay.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaPage.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaParameterMap.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaPatch.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaPreset.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaSchedule.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Lua/luaValue.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Midi/HeldNotes.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Midi/MidiCallbacks.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Midi/Midi.cpp
+apps/controller/src/Midi/Midi.h:4:10: fatal error: String: No such file or directory
+
+== apps/controller/src/Midi/MidiLearn.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Midi/SignMode.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Control.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/ControlValue.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Data.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Device.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/LookupEntry.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Message.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Page.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/ParameterMap.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Preset.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Presets.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/ScheduledFunctions.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Snapshot.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Model/Snapshots.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/Detail.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/DetailEnvelope.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/DetailVerticalFader4.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/DetailXyPad.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/MainWindow.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/PageSelection.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/PageView.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/PresetFunctions.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/PresetSelection.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/Selection.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/SnapshotBankSelection.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/SnapshotsView.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== apps/controller/src/Windows/UsbHostPorts.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/App.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/BarHorizontal.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/BarVertical.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/Component.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/Knob.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/List.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/LookAndFeel.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/MeterHorizontal.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/MultiValue.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/Pad.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/Slider.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/SliderHorizontal.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/SliderVertical.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Components/StatusBar.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Data/ListDataItem.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Events/ButtonBroadcaster.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Events/PotBroadcaster.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Events/PotListener.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Events/TouchEvent.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/BitmapReader.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/BitmapTools.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/Colours.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/FrameBuffer.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/Graphics.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/ScreenCapture.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/SplashScreen.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/TextAtlas.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/TextSystem.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/TextUser.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Graphics/VideoRam.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Hardware/Hardware.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Hardware/PersistentStorage.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Hardware/Pot.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Hardware/Pots.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Hardware/USBDevice.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luabridge.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaBridge.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaController.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaExtensionBase.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaGraphics.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaIntegrationBase.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaLazyGlobals.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaLogger.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaMidi.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaSysexBlock.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaTimer.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaTransport.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Lua/luaWindow.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/main.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Memory/BitmapPool.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Memory/LocalFile.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Memory/MemoryBlock.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Memory/MemoryPool.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Memory/SysexBlock.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Memory/VramStore.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/DeviceManager.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/FileTransfer.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/MidiAll.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/MidiInputCallback.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/MidiInterface.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/MidiIo.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/MidiMessage.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/MidiOutput.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/MidiUsbHost.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/StagedUpload.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Midi/SysexCallbacks.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/Logger.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/RepaintManager.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/System.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/SystemTasks.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskMonitorFreeMemory.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskProcessSysex.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskReadButtons.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskReadLCDTouch.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskReadMidi.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskReadPots.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskReadPotTouch.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskRefreshMidiIndicators.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskRepaintGraphics.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskRunScheduled.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskRunUserTask.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskScanUSBHost.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskSendMidi.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/System/TaskSpinner.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Utils/helpers.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Utils/JsonTools.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Utils/Md5.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Windows/Window.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory
+
+== src/Windows/WindowManager.cpp
+bsp/compat.h:167:10: fatal error: String.h: No such file or directory

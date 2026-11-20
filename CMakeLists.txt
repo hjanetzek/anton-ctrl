@@ -1,0 +1,118 @@
+# CMakeLists.txt - the Electra One mk1 firmware on the Linux desktop
+# (see PLAN.md and README.md)
+#
+#   cmake -S . -B build -G Ninja && cmake --build build      -> build/electra
+#   options: -DSANITIZE=ON (ASan + UBSan), -DZERO_MALLOC=OFF
+#
+# The firmware's source lists and include paths are its Makefile's, as make
+# evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
+# mk_query). The hardware libraries and the Teensy core are left out and
+# replaced by host/.
+#
+cmake_minimum_required(VERSION 3.20)
+project(electra C CXX)
+
+if(NOT CMAKE_BUILD_TYPE)
+	set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(FW "${CMAKE_CURRENT_SOURCE_DIR}/firmware-mk1")
+set(HOST "${CMAKE_CURRENT_SOURCE_DIR}/host")
+set(FW_APPPATH apps/controller)
+
+include(cmake/MakeVars.cmake)
+mk_query(FW_ "${FW}" "APPPATH=${FW_APPPATH}"
+	C_FILES CPP_FILES APPC_FILES APPCPP_FILES TC_FILES TCPP_FILES LC_FILES LCPP_FILES
+	INC L_INC L_APP_INC CPPFLAGS CXXFLAGS)
+
+# gnu++17, as the firmware's Makefile
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
+
+# --- the firmware sources -------------------------------------------------
+
+# the libraries replaced by host/ (PLAN.md 3.1)
+set(FW_REPLACED_LIBS ADC BU21072 FT5x16 i2c_t3 RA8876 SdFat SEGGER_RTT USBHost_t36)
+list(JOIN FW_REPLACED_LIBS "|" REPLACED)
+
+set(FW_SOURCES ${FW_C_FILES} ${FW_CPP_FILES} ${FW_APPC_FILES} ${FW_APPCPP_FILES}
+	${FW_LC_FILES} ${FW_LCPP_FILES})
+list(FILTER FW_SOURCES EXCLUDE REGEX "^lib/(${REPLACED})/")
+# src/Lua/luaBridge.cpp and src/Lua/luabridge.cpp are the same blob under
+# two names (on a case-insensitive file system they are one file); build one
+list(REMOVE_ITEM FW_SOURCES src/Lua/luaBridge.cpp)
+# the Teensy core (bsp/): only its portable files; the rest is host/bsp
+set(FW_CORE_SOURCES bsp/Print.cpp bsp/Stream.cpp)
+foreach(F IN LISTS FW_CORE_SOURCES)
+	if(NOT F IN_LIST FW_TCPP_FILES)
+		message(FATAL_ERROR "${F} is no longer in the firmware Makefile's core list")
+	endif()
+endforeach()
+list(APPEND FW_SOURCES ${FW_CORE_SOURCES})
+list(TRANSFORM FW_SOURCES PREPEND "${FW}/")
+
+# include paths: host/ first (it shadows the replaced headers), then the
+# firmware's in the Makefile's order
+set(FW_INCLUDES)
+foreach(FLAG IN LISTS FW_CPPFLAGS FW_INC FW_L_INC FW_L_APP_INC)
+	if(FLAG MATCHES "^-I(.*)$")
+		get_filename_component(DIR "${CMAKE_MATCH_1}" ABSOLUTE BASE_DIR "${FW}")
+		list(APPEND FW_INCLUDES "${DIR}")
+	endif()
+endforeach()
+set(FW_DEFINES)
+foreach(FLAG IN LISTS FW_CPPFLAGS)
+	if(FLAG MATCHES "^-D(.*)$")
+		list(APPEND FW_DEFINES "${CMAKE_MATCH_1}")
+	endif()
+endforeach()
+set(HOST_INCLUDES "${HOST}/bsp" "${HOST}/ra8876" "${HOST}/storage" "${HOST}/input"
+	"${HOST}/usbhost")
+
+# the flags of everything that includes firmware headers. -fshort-enums as
+# the firmware (it is an ABI: the layouts of classes shared with host/
+# depend on it); -funsigned-char as arm-none-eabi, where char is unsigned
+set(FW_FLAGS -fshort-enums -funsigned-char -ffunction-sections -fdata-sections
+	-include "${HOST}/hostcompat.h")
+set(FW_CXX_FLAGS -fexceptions -Wno-reorder)
+
+option(SANITIZE "AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(SANITIZE)
+	set(SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
+endif()
+
+# --- host/ ----------------------------------------------------------------
+
+# the board layer and the replaced libraries: built with the firmware's flags
+file(GLOB HOST_BOARD_SOURCES CONFIGURE_DEPENDS
+	"${HOST}/bsp/*.cpp" "${HOST}/bsp/*.c" "${HOST}/bsp/usb/*.c"
+	"${HOST}/ra8876/*.cpp" "${HOST}/storage/*.cpp" "${HOST}/input/*.cpp"
+	"${HOST}/usbhost/*.cpp")
+
+add_library(firmware OBJECT ${FW_SOURCES} ${HOST_BOARD_SOURCES})
+target_include_directories(firmware PRIVATE ${HOST_INCLUDES} ${FW_INCLUDES})
+target_compile_definitions(firmware PRIVATE ${FW_DEFINES} ELECTRA_HOST=1)
+target_compile_options(firmware PRIVATE ${FW_FLAGS} ${SANITIZE_FLAGS}
+	$<$<COMPILE_LANGUAGE:CXX>:${FW_CXX_FLAGS}> -Wno-deprecated-declarations)
+# warnings: the firmware's own -Wall; none for the third-party libraries
+set_source_files_properties(${FW_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(${HOST_BOARD_SOURCES} PROPERTIES COMPILE_OPTIONS
+	"-Wall;-Wno-unused-parameter")
+
+# the Linux front end: main loop, control port (no firmware headers)
+file(GLOB HOST_LINUX_SOURCES CONFIGURE_DEPENDS "${HOST}/linux/*.cpp")
+if(HOST_LINUX_SOURCES)
+	find_package(Threads REQUIRED)
+	add_executable(electra ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>)
+	target_include_directories(electra PRIVATE "${HOST}/linux" "${HOST}/bsp")
+	target_compile_options(electra PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
+	target_link_options(electra PRIVATE "LINKER:--gc-sections" ${SANITIZE_FLAGS})
+	option(ZERO_MALLOC "zeroed allocations (host/bsp/hostmemory.cpp)" ON)
+	if(ZERO_MALLOC)
+		target_compile_definitions(electra PRIVATE HOST_ZERO_MALLOC=1)
+	endif()
+	target_link_libraries(electra PRIVATE Threads::Threads)
+	set_target_properties(electra PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
