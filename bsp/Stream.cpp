@@ -88,7 +88,11 @@ bool Stream::find (const char *target, size_t length)
 // as find but search ends if the terminator string is found
 bool Stream::findUntil (const char *target, const char *terminator)
 {
-	return (findUntil (target, strlen (target), terminator, strlen (terminator), 0));
+	/* find() passes no terminator. strlen (NULL) happens to give 0 on the
+	 * Teensy, where address 0 is the vector table and its first byte is 0;
+	 * elsewhere it faults. */
+	return (findUntil (target, strlen (target), terminator,
+			   terminator ? strlen (terminator) : 0, 0));
 }
 
 bool Stream::findConstrained (const char *target, size_t maxLen)
