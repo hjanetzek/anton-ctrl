@@ -29,6 +29,7 @@
 #include "System.h"
 #include "Window.h"
 #include "helpers.h"
+#include <algorithm>
 
 Component::Component()
     : name(""), id(0), parentComponent(nullptr), visible(false), dimmed(false)
