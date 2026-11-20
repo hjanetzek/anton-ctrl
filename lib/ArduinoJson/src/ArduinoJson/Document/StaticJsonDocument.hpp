@@ -8,10 +8,19 @@
 
 namespace ARDUINOJSON_NAMESPACE {
 
+#ifdef ELECTRA_HOST
+// Electra One host build: a slot holds pointers, and is twice the Teensy's
+// size with 64-bit pointers, so a capacity written for the unit is scaled
+// to hold as many values.
+#define ARDUINOJSON_ELECTRA_HOST_SCALE (sizeof(void*) / 4)
+#else
+#define ARDUINOJSON_ELECTRA_HOST_SCALE 1
+#endif
+
 template <size_t desiredCapacity>
 class StaticJsonDocument : public JsonDocument {
-  static const size_t _capacity =
-      AddPadding<Max<1, desiredCapacity>::value>::value;
+  static const size_t _capacity = AddPadding<
+      Max<1, desiredCapacity * ARDUINOJSON_ELECTRA_HOST_SCALE>::value>::value;
 
  public:
   StaticJsonDocument() : JsonDocument(_buffer, _capacity) {}
