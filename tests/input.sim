@@ -1,0 +1,26 @@
+# Knobs and buttons (PLAN.md 6, phase 4), on the compat preset.
+expect log App initialisation completed
+expect pixel 40 60 4A494A
+# knob 1 (CC7, 0-127) by 10 steps of 1/64 turn: 1,280 counts less the
+# 8-count backlash of a touched knob (the pot command touches it for
+# 300 ms, as a hand would): 127 * 1272 / 8192 * 360 / 300 = 23
+pot 1 10
+expect log emitValueChange: display=23, midi=23
+# the bar now reaches past x = 40, in the fader's colour
+expect pixel 40 60 FFFFFF
+expect pixel 60 60 4A494A
+# and back down to 0
+pot 1 -20
+expect pixel 40 60 4A494A
+# the knob counts as touched for 300 ms after a turn, and a button with a
+# knob touched does something else (MainWindow::onButtonDown)
+wait 400
+# the left middle button selects control set 2: set 1 (all the compat
+# controls) is dimmed
+button leftMiddle
+expect pixel 40 60 101410
+expect pixel 200 60 100400
+# and the left top one set 1 again
+button leftTop
+expect pixel 200 60 4A1818
+screenshot tests/build/input.png

@@ -6,16 +6,23 @@
 # each with its Lua script. The firmware creates the rest of the layout on
 # its first boot.
 #
-#   tools/mkcard.sh DIR        (DIR is emptied first)
+#   tools/mkcard.sh DIR [FIRST]  (DIR is emptied first; FIRST, e.g.
+#                                stress-mixed, goes to slot 1 and the
+#                                others follow in their order)
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PRESETS="$REPO/firmware-mk1/tools/compat/presets"
-[ $# -eq 1 ] || { echo "usage: $0 DIR" >&2; exit 2; }
+[ $# -ge 1 ] && [ $# -le 2 ] || { echo "usage: $0 DIR [FIRST]" >&2; exit 2; }
 DIR=$1
+ORDER="compat stress-max stress-mixed stress-sysex"
+if [ $# -eq 2 ]; then
+	[ -f "$PRESETS/$2.epr" ] || { echo "$0: no preset $2" >&2; exit 2; }
+	ORDER="$2 $(echo $ORDER | tr ' ' '\n' | grep -vx "$2" | tr '\n' ' ')"
+fi
 rm -rf "$DIR" "$DIR.eeprom"
 mkdir -p "$DIR/ctrlv2"
 slot=0
-for name in compat stress-max stress-mixed stress-sysex; do
+for name in $ORDER; do
 	n=$(printf '%03d' $slot)
 	cp "$PRESETS/$name.epr" "$DIR/ctrlv2/p$n.epr"
 	[ -f "$PRESETS/$name.lua" ] && cp "$PRESETS/$name.lua" "$DIR/ctrlv2/p$n.lua"

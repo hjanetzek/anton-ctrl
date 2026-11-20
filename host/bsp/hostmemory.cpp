@@ -156,17 +156,25 @@ static const uint32_t teensyRam = 262144;
 static const uint32_t teensyStatic = 60 * 1024;
 static const uint32_t teensyStack = 6 * 1024;
 
+/* The host's objects are larger than the unit's: pointers, and the
+ * containers holding them, are twice the size. The heap the firmware holds
+ * here is taken at 5/8 for the model (assumed: the firmware's model objects
+ * are mixed, about half of their bytes pointers; check against the unit with
+ * the stress presets, phase 7). */
+static const uint32_t heapScaleNumerator = 5;
+static const uint32_t heapScaleDenominator = 8;
+
 HostRamFigures hostRamFigures(void)
 {
     HostRamFigures figures;
     figures.total = teensyRam;
     figures.stackUsed = teensyStack;
-    figures.heapUsed = (uint32_t)heapUsed;
+    figures.heapUsed = (uint32_t)((uint64_t)heapUsed * heapScaleNumerator / heapScaleDenominator);
     if (ramModel == HostRamModel::Unlimited) {
         figures.unallocated = 64 * 1024 * 1024;
     } else {
         figures.unallocated =
-            (int32_t)(teensyRam - teensyStatic - teensyStack) - (int32_t)heapUsed;
+            (int32_t)(teensyRam - teensyStatic - teensyStack) - (int32_t)figures.heapUsed;
     }
     return figures;
 }

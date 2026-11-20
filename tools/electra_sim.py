@@ -48,8 +48,8 @@ def check(control, words, line):
         return None
     if kind == "log":
         pattern = line.split(None, 2)[2]
-        log = control.send("log 200")
-        return None if re.search(pattern, log) else "no match in the log"
+        found = control.send("logsearch " + pattern)
+        return "no match in the log" if found.strip() in ("none", "") or found.startswith("error") else None
     if kind == "reply":
         command, pattern = line.split(None, 2)[2].split(" = ", 1)
         got = control.send(command.strip())

@@ -1,0 +1,14 @@
+# card: stress-mixed
+# The right bottom button opens the page selection; a touch on a page
+# switches to it (twelve pages in the stress-mixed preset).
+expect log preset loaded: name='STRESS MIXED'
+expect log Page switched: page=1
+button rightBottom
+# the page selection window over the lower half
+expect pixel 91 436 101010
+screenshot tests/build/pages-selection.png
+# the second tile of the first row: page 2
+touch 259 437
+expect log Page switched: page=2
+expect pixel 91 436 000000
+screenshot tests/build/pages-page2.png

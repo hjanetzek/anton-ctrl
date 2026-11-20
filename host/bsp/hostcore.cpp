@@ -47,17 +47,8 @@ volatile uint32_t SYST_CVR = 0;
 volatile uint32_t ARM_DEMCR = 0;
 volatile uint32_t ARM_DWT_CTRL = 0;
 
-/* port A inputs: bit 29 is the button the multiplexer points at, active
- * low; bit 26 the knob touch chip's interrupt, active high. At rest: no
- * button pressed (a pressed left top button at boot is the firmware's
- * "special boot mode", which loads no preset), no touch change. */
-volatile uint32_t GPIOA_PDIR = 0x20000000;
 volatile uint32_t GPIOB_PDOR = 0;
-volatile uint32_t GPIOB_PSOR = 0;
-volatile uint32_t GPIOB_PCOR = 0;
 volatile uint32_t GPIOD_PDOR = 0;
-volatile uint32_t GPIOD_PSOR = 0;
-volatile uint32_t GPIOD_PCOR = 0;
 
 uint32_t millis(void)
 {
@@ -355,11 +346,21 @@ uint32_t analogWriteRes(uint32_t bits)
 void analogWriteFrequency(uint8_t pin, float frequency)
 {
 }
+/* the interrupt service routines attached to pins: run by
+ * hostRaisePinInterrupt() on the firmware thread */
+static void (*pinInterrupts[64])(void);
+
 void attachInterrupt(uint8_t pin, void (*function)(void), int mode)
 {
+    if (pin < 64) {
+        pinInterrupts[pin] = function;
+    }
 }
 void detachInterrupt(uint8_t pin)
 {
+    if (pin < 64) {
+        pinInterrupts[pin] = nullptr;
+    }
 }
 int analogRead(uint8_t pin)
 {
@@ -412,4 +413,11 @@ char *dtostrf(float val, int width, unsigned int precision, char *buf)
     sprintf(buf, "%*.*f", width, precision, (double)val);
     return buf;
 }
+}
+
+void hostRaisePinInterrupt(int pin)
+{
+    if (pin >= 0 && pin < 64 && pinInterrupts[pin]) {
+        pinInterrupts[pin]();
+    }
 }

@@ -1,0 +1,11 @@
+# A long touch on a control opens its detail view (ControlComponent::
+# onTouchLongHold), on the compat preset.
+expect log App initialisation completed
+expect pixel 500 300 000000
+# held for 800 ms on the CC7 fader: past the 500 ms long hold
+touch 92 67 800
+expect log ParameterMap::addWindow
+# the detail window: the big fader in the middle of the screen
+expect pixel 500 300 4A494A
+expect pixel 100 320 4A494A
+screenshot tests/build/detail.png

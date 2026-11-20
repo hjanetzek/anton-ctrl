@@ -37,6 +37,12 @@ static uint64_t nowMicros(void)
     return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 
+static void firmwareIdle(void)
+{
+    controlPoll();
+    hostInputPoll();
+}
+
 static void onSignal(int)
 {
     quitRequested = true;
@@ -107,8 +113,9 @@ int main(int argc, char **argv)
     if (port != 0 && !controlOpen(port)) {
         return 1;
     }
-    /* the control port is answered also while the firmware waits */
-    hostSetIdleHandler(controlPoll);
+    /* the control port and the input are served also while the firmware
+     * waits */
+    hostSetIdleHandler(firmwareIdle);
 
     fprintf(stderr, "host: card %s, eeprom %s\n", card.c_str(), eeprom.c_str());
     fprintf(stderr, "host: initialise\n");
@@ -126,7 +133,7 @@ int main(int argc, char **argv)
             loopStats.longestPassUs = took;
         }
         loopStats.passes++;
-        controlPoll();
+        firmwareIdle();
 
         /* idle: until the next timer, at most 100 us (the 1 ms tasks and
          * the 500 us MIDI timer keep their rates) */

@@ -21,7 +21,9 @@ failed=0
 for test in "$@"; do
 	name=$(basename "$test" .sim)
 	card="$WORK/$name.card"
-	"$REPO/tools/mkcard.sh" "$card" > /dev/null
+	# "# card: NAME" in the script puts that preset in slot 1
+	first=$(sed -n 's/^# card: *//p' "$test" | head -1)
+	"$REPO/tools/mkcard.sh" "$card" $first > /dev/null
 	"$ELECTRA" --headless --port "$PORT" --card "$card" > "$WORK/$name.log" 2>&1 &
 	pid=$!
 	# up when the control port answers

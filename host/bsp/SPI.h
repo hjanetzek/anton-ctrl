@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 #include <stddef.h>
+/* as the Teensy's SPI.h: users get the Arduino API with it (lib/FT5x16) */
+#include "Arduino.h"
 
 #define SPI_MODE0 0x00
 #define SPI_MODE1 0x04

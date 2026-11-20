@@ -5,10 +5,20 @@
  *   uptime         -> seconds, main loop passes, timer calls, longest pass
  *   tasks          -> each firmware task: runs, last run, longest run
  *   log [N]        -> the last N (20) lines of the firmware log
+ *   logsearch REGEX -> the last of the kept lines (5000) that matches, or
+ *                     "none"
  *   screenshot [FILE] -> a PNG of what the panel shows; without FILE to
  *                     screenshot-N.png in the working directory; the reply
  *                     is "ok FILE"
  *   pixel X Y      -> the panel's pixel as RRGGBB
+ *   touch X Y [MS] -> a touch of MS ms (default 100) at X, Y on the screen
+ *   touchdown X Y, touchmove X Y, touchup
+ *   pot N STEPS    -> turn knob N (1-12, top row 1-6) by STEPS (signed) of
+ *                     1/64 turn; the knob counts as touched for 300 ms
+ *   potTouch N 0|1 -> touch or release knob N
+ *   button NAME [down|up] -> leftTop, leftMiddle, leftBottom, rightTop,
+ *                     rightMiddle, rightBottom (or 1-6); without down or up a
+ *                     press of 120 ms
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -19,6 +29,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <regex>
 #include <string>
 #include <sys/socket.h>
 #include <time.h>
@@ -98,6 +110,31 @@ static std::string handle(const char *command)
     if (strcmp(word, "tasks") == 0) {
         return hostTaskReport();
     }
+    if (strcmp(word, "logsearch") == 0) {
+        const char *pattern = command + strlen("logsearch");
+        while (*pattern == ' ') {
+            pattern++;
+        }
+        try {
+            std::regex re(pattern, std::regex::extended);
+            std::string log = hostLogTail(5000), found = "none";
+            size_t start = 0;
+            while (start < log.size()) {
+                size_t end = log.find('\n', start);
+                if (end == std::string::npos) {
+                    end = log.size();
+                }
+                std::string line = log.substr(start, end - start);
+                if (std::regex_search(line, re)) {
+                    found = line;
+                }
+                start = end + 1;
+            }
+            return found;
+        } catch (const std::regex_error &) {
+            return "error: bad regular expression";
+        }
+    }
     if (strcmp(word, "log") == 0) {
         return hostLogTail(argument > 0 ? argument : 20);
     }
@@ -122,6 +159,65 @@ static std::string handle(const char *command)
         char reply[16];
         snprintf(reply, sizeof reply, "%06X", hostPanelPixel(x, y));
         return reply;
+    }
+    if (strcmp(word, "touch") == 0 || strcmp(word, "touchdown") == 0
+        || strcmp(word, "touchmove") == 0) {
+        int x, y, ms = 100;
+        if (sscanf(command, "%*s %d %d %d", &x, &y, &ms) < 2) {
+            return std::string("error: ") + word + " X Y";
+        }
+        if (strcmp(word, "touch") == 0) {
+            hostInputTouch(x, y, ms);
+        } else if (strcmp(word, "touchdown") == 0) {
+            hostInputTouchDown(x, y);
+        } else {
+            hostInputTouchMove(x, y);
+        }
+        return "ok";
+    }
+    if (strcmp(word, "touchup") == 0) {
+        hostInputTouchUp();
+        return "ok";
+    }
+    if (strcmp(word, "pot") == 0) {
+        int n, steps;
+        if (sscanf(command, "%*s %d %d", &n, &steps) != 2 || n < 1 || n > 12) {
+            return "error: pot N STEPS (N 1-12)";
+        }
+        hostInputPot(n - 1, steps * hostKnobStep, true);
+        return "ok";
+    }
+    if (strcmp(word, "potTouch") == 0) {
+        int n, on;
+        if (sscanf(command, "%*s %d %d", &n, &on) != 2 || n < 1 || n > 12) {
+            return "error: potTouch N 0|1 (N 1-12)";
+        }
+        hostInputPotTouch(n - 1, on != 0);
+        return "ok";
+    }
+    if (strcmp(word, "button") == 0) {
+        static const char *const names[] = { "leftTop",  "leftMiddle",  "leftBottom",
+                                             "rightTop", "rightMiddle", "rightBottom" };
+        char name[32] = "", action[16] = "";
+        sscanf(command, "%*s %31s %15s", name, action);
+        int button = -1;
+        for (int i = 0; i < 6; i++) {
+            if (strcasecmp(name, names[i]) == 0 || (name[0] == '1' + i && name[1] == 0)) {
+                button = i;
+            }
+        }
+        if (button < 0) {
+            return "error: button leftTop|leftMiddle|leftBottom|rightTop|rightMiddle|rightBottom "
+                   "[down|up]";
+        }
+        if (strcmp(action, "down") == 0) {
+            hostInputButton(button, true);
+        } else if (strcmp(action, "up") == 0) {
+            hostInputButton(button, false);
+        } else {
+            hostInputButtonPress(button, 120);
+        }
+        return "ok";
     }
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;

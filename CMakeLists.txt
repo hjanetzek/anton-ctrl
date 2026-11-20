@@ -34,7 +34,8 @@ set(CMAKE_CXX_EXTENSIONS ON)
 # --- the firmware sources -------------------------------------------------
 
 # the libraries replaced by host/ (PLAN.md 3.1)
-set(FW_REPLACED_LIBS ADC BU21072 FT5x16 i2c_t3 RA8876 SdFat SEGGER_RTT USBHost_t36)
+# (lib/FT5x16 is kept: it runs on the host i2c_t3, host/input/i2c_t3.h)
+set(FW_REPLACED_LIBS ADC BU21072 i2c_t3 RA8876 SdFat SEGGER_RTT USBHost_t36)
 list(JOIN FW_REPLACED_LIBS "|" REPLACED)
 
 set(FW_SOURCES ${FW_C_FILES} ${FW_CPP_FILES} ${FW_APPC_FILES} ${FW_APPCPP_FILES}

@@ -94,7 +94,7 @@ void host_log(uint8_t level, const char *message)
             message);
     std::lock_guard<std::mutex> guard(logLock);
     logLines.push_back(message);
-    if (logLines.size() > 200) {
+    if (logLines.size() > 5000) {
         logLines.pop_front();
     }
 }

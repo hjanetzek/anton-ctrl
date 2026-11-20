@@ -58,3 +58,47 @@ uint32_t hostPanelPixel(int x, int y);
 void hostPanelSize(int *width, int *height);
 /* a PNG of what the panel shows */
 bool hostScreenshot(const char *file);
+
+/* --- input (host/input/hostinput.cpp, PLAN.md 3.4) --- */
+
+/* the knob step of the window and the control port's "pot N STEPS": 1/64
+ * of a turn (128 of the decoder's 8192 counts); a fine step is 1/8 of it */
+static const int hostKnobStep = 128;
+static const int hostKnobFineStep = 16;
+
+struct HostInputEvent {
+    enum Type { TouchDown, TouchMove, TouchUp, Pot, PotTouch, Button } type;
+    int a; /* x, or the knob (0-11) or button (0-5) */
+    int b; /* y, or the counts, or down/touched */
+    int c; /* Pot: touch the knob for a while (as a hand does) */
+};
+/* from any thread: applied on the firmware thread by hostInputPoll() */
+void hostInputQueue(const HostInputEvent &event);
+/* on the firmware thread: the queued events, the touch controller's
+ * interrupt, the knob touch state */
+void hostInputPoll(void);
+/* on the firmware thread (the control port) */
+void hostInputTouchDown(int x, int y);
+void hostInputTouchMove(int x, int y);
+void hostInputTouchUp(void);
+void hostInputTouch(int x, int y, int holdMs);
+void hostInputPot(int pot, int counts, bool autoTouch);
+void hostInputPotTouch(int pot, bool touched);
+void hostInputButton(int button, bool down);
+/* down now, up after holdMs (the scan reads a button every 12-24 ms and
+ * debounces it for 6) */
+void hostInputButtonPress(int button, int holdMs);
+
+/* what the panel shows, for the window (any thread) */
+struct HostPanelState {
+    int32_t knobAngle[12]; /* 8192 a turn */
+    uint16_t knobTouched;  /* a bit per knob */
+    uint8_t buttons;       /* a bit per button, 0 left top .. 5 right bottom */
+    bool touching;
+    int touchX, touchY;
+};
+HostPanelState hostPanelState(void);
+
+/* an edge on a pin the firmware attached an interrupt to (hostcore.cpp);
+ * firmware thread */
+void hostRaisePinInterrupt(int pin);
