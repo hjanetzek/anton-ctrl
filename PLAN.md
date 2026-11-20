@@ -397,6 +397,12 @@ has. So:
 
 ### 3.9 Firmware changes behind `ELECTRA_HOST`
 
+**Policy (the owner, 2026-11-20):** real firmware changes are allowed wherever they help:
+host hooks, UI forks, layout changes. Staying upstream-compatible is nice to have, not a
+requirement. Prefer a guarded or portable change when it costs about the same, and keep
+host-only changes in separate commits from fixes upstream could take, so that the latter
+can still be offered. A change that is cleaner without a guard needs none.
+
 From the host survey of phase 1 (**verified** 2026-11-20, `tools/survey.sh`, `survey/host.txt`).
 They are small, and each is guarded by `#ifdef ELECTRA_HOST` or is a portable fix that
 upstream can take as it is. One commit each on the branch `electra-host` of the submodule:
@@ -594,7 +600,8 @@ them, in the way MDT's phase B (native layouts page by page) builds on its phase
   - **Effort:** a widget is roughly 50–200 lines (assumed); the first few set the style.
 - **Beyond the device's look:** the fork can also change the layout for the window (bigger
   touch targets, more text), like MDT's phase B. That changes bounds and hit-testing, so it
-  means real firmware changes. Keep it out of scope unless it is asked for.
+  means real firmware changes, which the owner accepts. It is a later option, done page by
+  page.
 
 **Open:**
 
@@ -807,7 +814,7 @@ failures are `"String.h"`). What the survey found is in §3.9. Findings on the m
 
 ## 8. Open questions
 
-1. **Upstream:** offer the host BSP and the patches to Electra (Martin Pavlas is actively
+1. **Upstream (nice to have, §3.9 policy):** offer the host BSP and the patches to Electra (Martin Pavlas is actively
    working on firmware-mk1), and when: after phase 3, or after phase 8?
 2. **The panel drawing in the SDL window:** a simple schematic panel (proposed), or a photo of
    the unit as the background?
