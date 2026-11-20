@@ -1,0 +1,26 @@
+# Boot with the compat preset (tools/mkcard.sh: tests/build/boot.card) and
+# check the panel: the software RA8876 (PLAN.md 6, phase 3).
+expect log App initialisation completed
+expect log preset loaded: name='COMPAT TEST'
+# the empty part of the page and the status bar
+expect pixel 500 300 000000
+expect pixel 300 578 212021
+# the page indicator in the status bar (lit: the first page)
+expect pixel 36 578 ADAAAD
+# the fader bodies: CC7 white, CC14 red, NRPN blue, all at 0
+expect pixel 40 60 4A494A
+expect pixel 200 60 4A1818
+expect pixel 370 60 182C42
+# the pitch bend fader at its centre: the bar to the middle, then the body
+expect pixel 700 60 C64594
+expect pixel 800 60 391429
+# a fader's value: "S0" (the Lua formatter, colour expansion of a 1 bit
+# mask) in white on the body
+expect pixel 143 62 FFFFFF
+expect pixel 147 62 4A494A
+# a name: the top of the "7" of "CC7" (the anti-aliased glyph atlas, a
+# chroma key copy), and the black inside the "C"
+expect pixel 100 90 FFFFFF
+expect pixel 85 95 000000
+expect reply uptime = loops [1-9]
+screenshot tests/build/boot.png

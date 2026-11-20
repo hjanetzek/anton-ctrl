@@ -37,7 +37,7 @@ build/electra --headless --card /path/to/card
 
 - `--card DIR`: the SD card (a directory; created and laid out by the firmware on its first
   boot). Default `./card`.
-- `--headless`: no window (the only mode so far).
+- `--headless`: no window (the only mode so far; the display is rendered in software either way).
 - `--port N`: the UDP control port on 127.0.0.1 (default 5000, 0 = none).
 - `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
@@ -51,8 +51,23 @@ tools/electra_ctl.py ping           # pong
 tools/electra_ctl.py uptime         # seconds, main loop passes, timer calls, longest pass, heap
 tools/electra_ctl.py tasks          # each firmware task: runs, last run, longest run
 tools/electra_ctl.py log 20         # the last lines of the firmware log
+tools/electra_ctl.py screenshot /tmp/screen.png   # a PNG of the panel
+tools/electra_ctl.py pixel 40 60    # one pixel of the panel, RRGGBB
 tools/electra_ctl.py quit
 ```
+
+## Cards and tests
+
+```sh
+tools/mkcard.sh /tmp/card           # a card with the compat presets in slots 1-4 (compat in slot 1)
+build/electra --headless --card /tmp/card
+tests/run.sh                        # every tests/*.sim on a fresh card: PASS/FAIL
+ELECTRA=build-asan/electra tests/run.sh
+```
+
+A `.sim` script holds control-port commands, `wait MS` and expectations
+(`expect pixel X Y RRGGBB [TOL]`, `expect log REGEX`, `expect reply CMD = REGEX`); see
+`tools/electra_sim.py`.
 
 ## The survey
 

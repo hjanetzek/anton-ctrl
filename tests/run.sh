@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# run.sh - the regression scripts (PLAN.md 5): for each tests/*.sim, a fresh
+# card from tools/mkcard.sh (the compat presets in slots), build/electra
+# headless on its own control port, the script played by
+# tools/electra_sim.py, PASS or FAIL. The log of each run is kept next to
+# the card in tests/build/NAME.log.
+#
+#   tests/run.sh [SCRIPT.sim ...]           default: all tests/*.sim
+#   ELECTRA=build-asan/electra tests/run.sh another binary
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/.." && pwd)
+ELECTRA=${ELECTRA:-$REPO/build/electra}
+PORT=${PORT:-5100}
+WORK="$HERE/build"
+mkdir -p "$WORK"
+[ $# -gt 0 ] || set -- "$HERE"/*.sim
+export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:abort_on_error=1}
+
+failed=0
+for test in "$@"; do
+	name=$(basename "$test" .sim)
+	card="$WORK/$name.card"
+	"$REPO/tools/mkcard.sh" "$card" > /dev/null
+	"$ELECTRA" --headless --port "$PORT" --card "$card" > "$WORK/$name.log" 2>&1 &
+	pid=$!
+	# up when the control port answers
+	for _ in $(seq 50); do
+		"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+		sleep 0.1
+	done
+	if "$REPO/tools/electra_sim.py" --port "$PORT" "$test" > "$WORK/$name.out"; then
+		result=PASS
+	else
+		result=FAIL
+		failed=1
+	fi
+	"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+	wait $pid
+	status=$?
+	if [ $status -ne 0 ]; then
+		result="FAIL (exit $status)"
+		failed=1
+	fi
+	echo "$result $name (log: $WORK/$name.log)"
+	[ "$result" = PASS ] || sed 's/^/    /' "$WORK/$name.out"
+done
+exit $failed

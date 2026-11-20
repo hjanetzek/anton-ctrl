@@ -288,6 +288,43 @@ the methods, and the method level is far less work.
   registers each method sets, which is the best description of its semantics short of the
   chip's datasheet (RAiO RA8876; find it for the BTE and geometry details).
 
+**As built (phase 3, verified 2026-11-21)** in `host/ra8876/RA8876.cpp` (about 1,100 lines),
+against `lib/RA8876/RA8876.cpp` and the RAiO datasheet (v1.1 of 2017-12-27, the Chinese
+edition, ch. 12-13 and REG[76h], [91h], [92h], [B5h]):
+
+- **Pixels:** RGB565, two bytes, **low byte first**: `writeRAM16` sends the low byte first, and
+  `TextAtlas` uploads its `uint16_t` rows (little endian on the Cortex-M4) in memory order.
+- **Geometry engine:** in the canvas (width 1024) at the memory mode's depth; the library adds
+  the active window's position to every point, and the host clips to the active window
+  (datasheet: shapes must lie inside it). Curve parts (REG[76h] bits 1-0): 0 lower left, 1
+  upper left, 2 upper right, 3 lower right. The library has only the filled curve. Ellipses,
+  curves and rounded corners are rows of half widths `round(a·sqrt(1 - dy²/b²))`, outlines are
+  the filled shape's border pixels; the chip's rasteriser is not documented to the pixel, so
+  edges may differ by a pixel (**assumed** close enough; compare with a unit's own screenshot,
+  `7F 76`, when one is at hand).
+- **BTE:** windows 1024 pixels wide (set at init and never changed). S0's position is used as
+  given, S1's and the destination's get the active window's position added (as the library
+  writes them); the BTE is not clipped. Operations used by the firmware: memory copy with ROP
+  (`0xC2`, the 16 ROPs of table 13-2), chroma key copy (`0xC5`, S0 pixels other than the
+  background colour), memory copy with opacity (`0xAA` in `BitmapTools::dim`: picture mode,
+  `D = S0·(1-a) + S1·a`, `a = REG[B5h]/32 = 9/32`; S0 is the tint, S1 the destination, so a
+  dim keeps 9/32 of the picture), `0xE2` (`S0 | S1`, `BitmapTools::backdrop`), colour
+  expansion with chroma key (`0xFF`, S0 at 8 bpp, a byte per eight pixels, MSB first, 1 =
+  foreground, 0 = untouched; `BitmapPool` reverses its bits for this) and solid fill.
+  `TextAtlas::setExpansionKey` sets the background register to a colour unlike the ink; in
+  operation `0xF` the datasheet says 0 bits are left alone, so the key does not matter to the
+  emulation.
+- **Memory port:** linear byte address in the linear mode; in the block modes x, y on the
+  canvas, moving right and wrapping at the active window's right edge.
+- **CGRAM, internal and external fonts, `printFixed`, `write`, `writeChar`:** not used by the
+  firmware (no caller), left empty.
+- **Output:** `hostPanelPixel` reads the main window; `screenshot` writes a PNG
+  (`host/ra8876/hostscreen.cpp`, zlib). The backlight is not applied.
+- **Hooks for later:** `RA8876::hostFrameCallback` on each `setMainWindowAddress` (window,
+  frame socket), and `RA8876::hostDrawHook`, called with every primitive and BTE operation in
+  resolved form (absolute canvas coordinates, clip, colour, addresses) before it is carried out
+  in the display memory: the seam for the shadow canvases of §3.12.
+
 ### 3.4 Input: touch, knobs, knob touch, buttons (`host/input`)
 
 - **Screen touch** (`Touch : public FT5x16`, polled every 40 ms by `readLCDTouch`): replace
@@ -646,6 +683,7 @@ electra-one/
 │   ├── electra_ctl.py          one control-port command (like mdtctl.py)
 │   ├── electra_walk.py         every page of the loaded preset: screenshots, contact sheet
 │   ├── mkcard.sh               a card directory with the compat presets in slots
+│   ├── electra_sim.py          plays a *.sim script against the control port
 │   └── survey.sh               the host syntax survey (§6 phase 1), kept for pin bumps
 └── tests/
     ├── run.sh                  headless binary per script, PASS/FAIL (like the MDT tests/host/run.sh)
@@ -676,7 +714,8 @@ the tools (stdlib only).
   | Command | Effect |
   | --- | --- |
   | `ping`, `uptime`, `quit` | as in the MDT port |
-  | `screenshot [FILE]` | PNG of the main window's buffer; without FILE, to the sender's port + 2 |
+  | `screenshot [FILE]` | PNG of the main window's buffer; without FILE, `screenshot-N.png` in the working directory (phase 3) |
+| `pixel X Y` | the panel's pixel as `RRGGBB` (phase 3) |
   | `touch X Y [MS]`, `touchdown X Y`, `touchup` | screen touch |
   | `pot N STEPS` | turn knob N (1–12) by STEPS (signed, in detents of the decoder; define the unit in phase 4) |
   | `potTouch N 0\|1` | knob touch |
@@ -828,6 +867,30 @@ after the two portable fixes of §3.9. Findings:
   (packet queues for `usb_rx`/`usb_tx`). Without a consumer (no ALSA yet) the sent packets are
   dropped, as by a computer that reads its port and ignores it. `usb_dev.h` cannot be skipped
   by defining its include guard: its `#else` branch then declares `usb_init(void)`.
+
+**Phase 3 result** (2026-11-21, **verified**): the boot splash (logo outline, "electra one
+mk1", "v5.0.6"), the empty page (status bar with "NO NAME", the MIDI port labels) and the
+compat preset (six faders with names, Lua-formatted values `S0`, `F0`, `B0`, the bipolar pitch
+bend, the page name in the status bar) render legibly. `stress-mixed` renders with its
+inactive control sets dimmed through the opacity BTE. `tests/run.sh` runs `tests/boot.sim`
+(a compat card from `tools/mkcard.sh`, 14 pixel and log checks): PASS, also with the ASan +
+UBSan build, which stays clean. Findings:
+
+- **`Stream::findUntil` took `strlen(NULL)`** for a missing terminator (every `find()`): 0 on
+  the Teensy by accident (address 0 is the vector table, whose first byte is 0), a fault on the
+  host at the first preset name scan. Portable fix on `electra-host`.
+- **ArduinoJson capacities and 64-bit:** a variant slot holds pointers, 16 bytes on the Teensy,
+  32 here. The firmware's fixed `StaticJsonDocument<N>` capacities then hold half the values,
+  and the stress presets failed with `NoMemory`. Guarded fix on `electra-host`: capacities
+  scaled by `sizeof(void *) / 4` on the host. With it, `stress-mixed` loads (`adj_free` 51 KB
+  left) and `stress-max` and `stress-sysex` are refused as too large by the RAM model (about
+  52 KB of heap before the check). Whether the unit refuses them too is phase 7, and the RAM
+  model's numbers (§3.8) are the first suspect if not.
+- **The control port** has `screenshot [FILE]` (without FILE: `screenshot-N.png` in the
+  working directory, not a datagram to port + 2: a PNG does not fit a datagram) and
+  `pixel X Y` (`RRGGBB`). The `.sim` lines so far: commands, `wait MS`,
+  `expect pixel X Y RRGGBB [TOL]`, `expect log REGEX`, `expect reply CMD = REGEX`
+  (`tools/electra_sim.py`); expectations are retried for up to 3 s.
 
 ## 7. Risks
 

@@ -51,3 +51,10 @@ size_t hostHeapPeak(void);
 std::string hostTaskReport(void);
 /* the last lines of the firmware log */
 std::string hostLogTail(size_t lines);
+
+/* --- the panel (host/ra8876/hostscreen.cpp) --- */
+/* the pixel the panel shows, 0xRRGGBB */
+uint32_t hostPanelPixel(int x, int y);
+void hostPanelSize(int *width, int *height);
+/* a PNG of what the panel shows */
+bool hostScreenshot(const char *file);

@@ -5,6 +5,10 @@
  *   uptime         -> seconds, main loop passes, timer calls, longest pass
  *   tasks          -> each firmware task: runs, last run, longest run
  *   log [N]        -> the last N (20) lines of the firmware log
+ *   screenshot [FILE] -> a PNG of what the panel shows; without FILE to
+ *                     screenshot-N.png in the working directory; the reply
+ *                     is "ok FILE"
+ *   pixel X Y      -> the panel's pixel as RRGGBB
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -96,6 +100,28 @@ static std::string handle(const char *command)
     }
     if (strcmp(word, "log") == 0) {
         return hostLogTail(argument > 0 ? argument : 20);
+    }
+    if (strcmp(word, "screenshot") == 0) {
+        static int count = 0;
+        char file[1024] = "";
+        if (sscanf(command, "%*s %1023s", file) != 1) {
+            snprintf(file, sizeof file, "screenshot-%d.png", ++count);
+        }
+        if (!hostScreenshot(file)) {
+            return std::string("error: cannot write ") + file;
+        }
+        return std::string("ok ") + file;
+    }
+    if (strcmp(word, "pixel") == 0) {
+        int x = -1, y = -1, width, height;
+        hostPanelSize(&width, &height);
+        if (sscanf(command, "%*s %d %d", &x, &y) != 2 || x < 0 || y < 0 || x >= width
+            || y >= height) {
+            return "error: pixel X Y";
+        }
+        char reply[16];
+        snprintf(reply, sizeof reply, "%06X", hostPanelPixel(x, y));
+        return reply;
     }
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;

@@ -550,22 +550,67 @@ public:
     static uint32_t writeClock;
     static uint32_t readClock;
 
-    /* host side: the display memory (SDRAM_SIZE bytes, RGB565 pixels) and
-     * the address the panel shows (the main window) */
+    /* --- host side --- */
+
+    /* the display memory: hostMemorySize() bytes; a 16 bpp pixel is two
+     * bytes, low byte first (RGB565, as writeRAM16 and the firmware's
+     * uploads store it) */
     static uint8_t *hostMemory(void);
     static uint32_t hostMemorySize(void);
+    /* what the panel shows: the main window */
     uint32_t hostMainWindowAddress(void) const
     {
         return mainWindowAddress;
+    }
+    uint16_t hostMainWindowWidth(void) const
+    {
+        return mainWindowWidth;
     }
     uint16_t hostBacklight(void) const
     {
         return backlight;
     }
+    /* the RGB565 pixel the panel shows at x, y */
+    uint16_t hostPanelPixel(uint16_t x, uint16_t y) const;
 
     /* called after each change of the main window address (a buffer swap):
      * the hook for the window, screenshots and a frame socket */
     static void (*hostFrameCallback)(RA8876 *display);
+
+    /* every drawing operation, after the chip's geometry is resolved
+     * (absolute coordinates on the canvas, the clip, the colour): the hook
+     * for a later shadow canvas (PLAN.md 3.12). Called before the operation
+     * is carried out in the display memory. */
+    struct HostDrawOp {
+        enum Kind {
+            Line,
+            Rect,
+            RoundRect,
+            Triangle,
+            Ellipse,
+            Curve,
+            Pixel,
+            BteFill,
+            BteCopy,
+            BteCopyChroma,
+            BteCopyRop,
+            BteExpansion,
+            MemoryWrite,
+        };
+        Kind kind;
+        bool fill;
+        uint32_t canvas;     /* destination address (canvas or BTE) */
+        int x1, y1, x2, y2;  /* points or the destination rectangle */
+        int x3, y3;          /* the third point, or radii a, b */
+        uint8_t segment;     /* curve part, or ROP / operation code */
+        uint32_t source0;    /* BTE source 0 address */
+        int sx, sy;          /* BTE source 0 position */
+        uint32_t source1;
+        int s1x, s1y;
+        uint16_t colour;     /* foreground, or the chroma key */
+        int clipX, clipY, clipW, clipH;
+    };
+    static void (*hostDrawHook)(RA8876 *display, const HostDrawOp &op);
 
 protected:
     void waitCompleted(void)
@@ -597,6 +642,14 @@ private:
     void writeData(uint8_t x);
     uint8_t readData(void);
 
+    /* the renderer (RA8876.cpp) */
+    struct Span;
+    void hook(HostDrawOp &op);
+    void plot(int x, int y);
+    void spanFill(int y, int x1, int x2);
+    void drawSpans(const Span *spans, int y0, int rows, bool fill);
+    void portTransfer(uint8_t *data, const uint8_t *source, size_t length);
+
     int m_csPin;
     int m_resetPin;
     int m_width;
@@ -616,8 +669,13 @@ private:
     uint16_t mainWindowWidth;
     uint16_t cursorX;
     uint16_t cursorY;
-    uint32_t bteChromaColor;
+    uint16_t bteChromaColor;
     uint16_t backlight;
+    /* BTE windows (S0, S1, destination) in pixels; set at init as by the
+     * library */
+    uint16_t bteWindowWidth;
+    /* the BTE's alpha level, REG[B5h] */
+    uint8_t bteAlpha;
 
     /* the memory port (setAddress, readRAM*, writeRAM*) */
     uint32_t memoryAddress;

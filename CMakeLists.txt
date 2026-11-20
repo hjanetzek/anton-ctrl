@@ -132,6 +132,7 @@ if(HOST_LINUX_SOURCES)
 	target_link_options(electra PRIVATE "LINKER:--gc-sections"
 		"LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"
 		${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
-	target_link_libraries(electra PRIVATE Threads::Threads)
+	find_package(ZLIB REQUIRED)
+	target_link_libraries(electra PRIVATE Threads::Threads ZLIB::ZLIB)
 	set_target_properties(electra PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
