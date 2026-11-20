@@ -27,6 +27,12 @@
 
 #pragma once
 
+#ifdef ELECTRA_HOST
+/* the host build restarts the process */
+extern "C" void host_cpu_restart(void);
+#define CPU_RESTART host_cpu_restart()
+#else
 #define CPU_RESTART_ADDR (uint32_t *)0xE000ED0C
 #define CPU_RESTART_VAL 0x5FA0004
 #define CPU_RESTART (*CPU_RESTART_ADDR = CPU_RESTART_VAL)
+#endif

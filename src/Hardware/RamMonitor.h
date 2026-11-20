@@ -34,6 +34,12 @@
 #ifndef RAMMONITOR_H
 #define RAMMONITOR_H "1.0"
 
+#ifdef ELECTRA_HOST
+/* The host build has its own: this one walks the memory between the heap
+ * and the stack of the Teensy's linker layout, writing markers into it. */
+#include "HostRamMonitor.h"
+#else
+
 #include <malloc.h>
 #include <inttypes.h>
 
@@ -217,5 +223,7 @@ public:
         return (freeRam / (MAX_RAM / 100));
     }
 };
+
+#endif // ELECTRA_HOST
 
 #endif
