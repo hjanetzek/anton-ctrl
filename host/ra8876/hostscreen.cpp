@@ -6,6 +6,7 @@
 #include "Hardware.h"
 #include "hostapi.h"
 
+#include <mutex>
 #include <stdio.h>
 #include <string.h>
 #include <vector>
@@ -58,15 +59,13 @@ static void chunk(FILE *f, const char *type, const uint8_t *data, uint32_t lengt
     fwrite(trailer, 1, 4, f);
 }
 
-bool hostScreenshot(const char *file)
+bool hostWritePng(const char *file, const uint8_t *rgb, int width, int height)
 {
-    std::vector<uint8_t> raw((size_t)panelHeight * (1 + panelWidth * 3));
-    for (int y = 0; y < panelHeight; y++) {
-        uint8_t *row = &raw[(size_t)y * (1 + panelWidth * 3)];
+    std::vector<uint8_t> raw((size_t)height * (1 + width * 3));
+    for (int y = 0; y < height; y++) {
+        uint8_t *row = &raw[(size_t)y * (1 + width * 3)];
         row[0] = 0; /* filter: none */
-        for (int x = 0; x < panelWidth; x++) {
-            rgb888(Hardware::screen.hostPanelPixel(x, y), row + 1 + x * 3);
-        }
+        memcpy(row + 1, rgb + (size_t)y * width * 3, (size_t)width * 3);
     }
     uLongf packedLength = compressBound(raw.size());
     std::vector<uint8_t> packed(packedLength);
@@ -78,11 +77,52 @@ bool hostScreenshot(const char *file)
         return false;
     }
     fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
-    uint8_t ihdr[13] = { 0, 0, (uint8_t)(panelWidth >> 8), (uint8_t)panelWidth,
-                         0, 0, (uint8_t)(panelHeight >> 8), (uint8_t)panelHeight,
+    uint8_t ihdr[13] = { 0, 0, (uint8_t)(width >> 8), (uint8_t)width,
+                         0, 0, (uint8_t)(height >> 8), (uint8_t)height,
                          8, 2, 0, 0, 0 };
     chunk(f, "IHDR", ihdr, sizeof ihdr);
     chunk(f, "IDAT", packed.data(), (uint32_t)packedLength);
     chunk(f, "IEND", nullptr, 0);
     return fclose(f) == 0;
+}
+
+bool hostScreenshot(const char *file)
+{
+    std::vector<uint8_t> rgb((size_t)panelWidth * panelHeight * 3);
+    for (int y = 0; y < panelHeight; y++) {
+        for (int x = 0; x < panelWidth; x++) {
+            rgb888(Hardware::screen.hostPanelPixel(x, y), &rgb[((size_t)y * panelWidth + x) * 3]);
+        }
+    }
+    return hostWritePng(file, rgb.data(), panelWidth, panelHeight);
+}
+
+/* --- the panel for the window: a copy taken on the firmware thread --- */
+
+static std::mutex frameLock;
+static std::vector<uint16_t> frame;
+static uint64_t frameGeneration = 0;
+
+void hostPanelPublish(void)
+{
+    std::vector<uint16_t> pixels((size_t)panelWidth * panelHeight);
+    for (int y = 0; y < panelHeight; y++) {
+        for (int x = 0; x < panelWidth; x++) {
+            pixels[(size_t)y * panelWidth + x] = Hardware::screen.hostPanelPixel(x, y);
+        }
+    }
+    std::lock_guard<std::mutex> guard(frameLock);
+    frame.swap(pixels);
+    frameGeneration++;
+}
+
+bool hostPanelFetch(uint16_t *pixels, uint64_t *generation)
+{
+    std::lock_guard<std::mutex> guard(frameLock);
+    if (frame.empty() || frameGeneration == *generation) {
+        return false;
+    }
+    memcpy(pixels, frame.data(), frame.size() * 2);
+    *generation = frameGeneration;
+    return true;
 }

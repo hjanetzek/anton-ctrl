@@ -38,9 +38,21 @@ static const bool zeroMalloc = false;
 static const bool zeroMalloc = true;
 #endif
 
+static thread_local int uncountedDepth = 0;
+
+HostHeapUncounted::HostHeapUncounted()
+{
+    uncountedDepth++;
+}
+
+HostHeapUncounted::~HostHeapUncounted()
+{
+    uncountedDepth--;
+}
+
 static void counted(void *p)
 {
-    if (p && hostOnFirmwareThread()) {
+    if (p && uncountedDepth == 0 && hostOnFirmwareThread()) {
         size_t used = heapUsed += malloc_usable_size(p);
         size_t peak = heapPeak;
         while (used > peak && !heapPeak.compare_exchange_weak(peak, used)) {
@@ -50,7 +62,7 @@ static void counted(void *p)
 
 static void uncounted(void *p)
 {
-    if (p && hostOnFirmwareThread()) {
+    if (p && uncountedDepth == 0 && hostOnFirmwareThread()) {
         size_t size = malloc_usable_size(p);
         size_t used = heapUsed;
         while (!heapUsed.compare_exchange_weak(used, used > size ? used - size : 0)) {

@@ -79,6 +79,12 @@ void hostSetFirmwareThread(void)
     firmwareThreadSet = true;
 }
 
+void hostSetNoFirmwareThreadYet(void)
+{
+    firmwareThread = std::thread::id();
+    firmwareThreadSet = true;
+}
+
 bool hostOnFirmwareThread(void)
 {
     return !firmwareThreadSet || std::this_thread::get_id() == firmwareThread;

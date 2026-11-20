@@ -19,10 +19,18 @@
  *   button NAME [down|up] -> leftTop, leftMiddle, leftBottom, rightTop,
  *                     rightMiddle, rightBottom (or 1-6); without down or up a
  *                     press of 120 ms
+ *   wscreenshot FILE -> a PNG of the whole window (window mode)
+ *   wpixel X Y     -> a pixel of the composed window, RRGGBB
+ *   winput ...     -> SDL events into the window as if from the user
+ *                     (window.cpp: click/press/release/move X Y, wheel X Y N
+ *                     [fine], key/keydown/keyup NAME; logical window pixels)
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
 #include "hostapi.h"
+#ifdef HOST_WITH_WINDOW
+#include "window.h"
+#endif
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -219,6 +227,25 @@ static std::string handle(const char *command)
         }
         return "ok";
     }
+#ifdef HOST_WITH_WINDOW
+    if (strcmp(word, "wscreenshot") == 0) {
+        char file[1024] = "";
+        if (sscanf(command, "%*s %1023s", file) != 1) {
+            return "error: wscreenshot FILE";
+        }
+        std::string result = windowScreenshot(file);
+        return result.empty() ? std::string("ok ") + file : result;
+    }
+    if (strcmp(word, "wpixel") == 0) {
+        int x = -1, y = -1;
+        sscanf(command, "%*s %d %d", &x, &y);
+        return windowPixel(x, y);
+    }
+    if (strcmp(word, "winput") == 0) {
+        std::string result = windowInput(command + strlen("winput"));
+        return result.empty() ? "ok" : result;
+    }
+#endif
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;
         return "bye";

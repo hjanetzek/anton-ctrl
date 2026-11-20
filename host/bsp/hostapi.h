@@ -18,6 +18,9 @@ void processEvents(void);
 /* the calling thread is the firmware's: __disable_irq and the timers check */
 void hostSetFirmwareThread(void);
 bool hostOnFirmwareThread(void);
+/* until hostSetFirmwareThread(), no thread is the firmware's: the window's
+ * set-up on the main thread is not counted as the firmware's heap */
+void hostSetNoFirmwareThreadYet(void);
 /* runs the due IntervalTimer callbacks ("ISRs"); returns how many ran */
 int hostRunDueTimers(void);
 /* microseconds until the next timer is due (large when none is) */
@@ -45,6 +48,13 @@ void hostSetRamModel(HostRamModel model);
 /* bytes the firmware thread holds on the heap now, and at most */
 size_t hostHeapUsed(void);
 size_t hostHeapPeak(void);
+/* while one exists, the thread's allocations are the host's, not the
+ * firmware's (the control port, the window's frame copies); an allocation
+ * must be freed under one too */
+struct HostHeapUncounted {
+    HostHeapUncounted();
+    ~HostHeapUncounted();
+};
 
 /* --- the firmware's tasks (hosttasks.cpp) --- */
 /* one line per task: name, runs, milliseconds since the last run */
@@ -58,6 +68,13 @@ uint32_t hostPanelPixel(int x, int y);
 void hostPanelSize(int *width, int *height);
 /* a PNG of what the panel shows */
 bool hostScreenshot(const char *file);
+/* a PNG of RGB888 rows */
+bool hostWritePng(const char *file, const uint8_t *rgb, int width, int height);
+/* the window's copy of the panel: taken on the firmware thread (publish),
+ * fetched by the window (any thread) when there is a newer one; RGB565,
+ * 1024 x 600 */
+void hostPanelPublish(void);
+bool hostPanelFetch(uint16_t *pixels, uint64_t *generation);
 
 /* --- input (host/input/hostinput.cpp, PLAN.md 3.4) --- */
 

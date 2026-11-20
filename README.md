@@ -18,7 +18,8 @@ exported for upstream with `git -C firmware-mk1 format-patch 93ad374..electra-ho
 ## Build
 
 Needs CMake, Ninja, a C++17 compiler (GCC 14+ or Clang), GNU make (CMake asks the firmware's
-Makefile for its source lists) and Python 3.
+Makefile for its source lists), zlib, SDL2 (optional: without it the build is headless only)
+and Python 3.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -32,12 +33,33 @@ zeroed allocations). Run the ASan build with `ASAN_OPTIONS=detect_leaks=0`.
 ## Run
 
 ```sh
-build/electra --headless --card /path/to/card
+tools/mkcard.sh /tmp/card                # a card with the compat preset in slot 1
+build/electra --card /tmp/card           # the window
+build/electra --card /tmp/card --scale 0.75
+build/electra --headless --card /tmp/card
 ```
+
+The window (SDL2): the screen with 12 knobs in two rows under it and the 6 buttons at its
+sides.
+
+| Input | Does |
+| --- | --- |
+| left mouse button on the screen | touch (hold for a long touch: the detail view) |
+| left mouse button on a knob | knob touch while held; drag up/down to turn |
+| mouse wheel over a knob | turn it, 1/64 turn a click |
+| left mouse button on a button | press while held |
+| `1`-`6`, `Q` `W` `E` `R` `T` `Y` (or `Z`) | select knob 1-6 (top row), 7-12 (bottom row); touched while held |
+| arrow keys, wheel elsewhere | turn the selected knob |
+| Shift with wheel, arrows or drag | fine steps (1/8) |
+| `F1` `F2` `F3` | left top, middle, bottom button (control sets 1, 2, 3) |
+| `F4` `F5` `F6` | right top (request patches), middle (snapshots), bottom (pages) |
+| `F12` | `window-N.png` |
+| `Ctrl+Q` or closing the window | quit |
 
 - `--card DIR`: the SD card (a directory; created and laid out by the firmware on its first
   boot). Default `./card`.
-- `--headless`: no window (the only mode so far; the display is rendered in software either way).
+- `--headless`: no window (no display needed; the screen is rendered in software either way).
+- `--scale F`: the window's size, times 1304 × 870.
 - `--port N`: the UDP control port on 127.0.0.1 (default 5000, 0 = none).
 - `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
@@ -53,6 +75,10 @@ tools/electra_ctl.py tasks          # each firmware task: runs, last run, longes
 tools/electra_ctl.py log 20         # the last lines of the firmware log
 tools/electra_ctl.py screenshot /tmp/screen.png   # a PNG of the panel
 tools/electra_ctl.py pixel 40 60    # one pixel of the panel, RRGGBB
+tools/electra_ctl.py pot 1 10       # turn knob 1 by 10 steps of 1/64 turn
+tools/electra_ctl.py potTouch 1 1   # touch knob 1 (0: release)
+tools/electra_ctl.py touch 92 67 800    # a touch of 800 ms at 92, 67
+tools/electra_ctl.py button rightBottom # leftTop ... rightBottom, [down|up]
 tools/electra_ctl.py quit
 ```
 

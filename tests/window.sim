@@ -1,0 +1,39 @@
+# window
+# The SDL window (PLAN.md 6, phase 4) on SDL's dummy video driver: input
+# through real SDL events (winput), the composed window checked by pixel.
+# Knob 1 sits at 225,700 in the window, the left middle button at 30..110,
+# 312..368; the screen at 140,40.
+expect log App initialisation completed
+expect log preset loaded: name='COMPAT TEST'
+# the screen in the window: the CC7 fader body (40,60 on the panel)
+expect reply wpixel 180 100 = 4A494A
+# the wheel over knob 1, 10 clicks: CC7 to 23, as "pot 1 10"
+winput wheel 225 700 10
+expect log emitValueChange: display=23, midi=23
+expect pixel 40 60 FFFFFF
+expect reply wpixel 180 100 = FFFFFF
+# the knob is drawn touched (a blue ring) while the turn lasts
+wait 400
+# a click on the left middle button: control set 2
+winput click 70 340 150
+expect pixel 60 60 101410
+# F1 (left top button): set 1 again
+winput key F1
+expect pixel 200 60 4A1818
+# key 1 held: knob 1 touched, its ring drawn (225 + 39, 700)
+winput keydown 1
+expect reply wpixel 264 700 = 30A0FF
+# arrow up with the knob selected: one step more
+winput key Up
+winput keyup 1
+expect log emitValueChange: display=2[45]
+# 8 fine wheel clicks (Shift): 8 x 16 counts, one coarse step's worth
+wait 400
+winput wheel 225 700 8 1
+expect log emitValueChange: display=2[67]
+# a long press on the screen over the CC7 fader: the detail view
+winput press 232 107
+wait 800
+winput release 232 107
+expect pixel 500 300 4A494A
+wscreenshot tests/build/window.png

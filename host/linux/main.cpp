@@ -8,6 +8,9 @@
  */
 #include "control.h"
 #include "hostapi.h"
+#ifdef HOST_WITH_WINDOW
+#include "window.h"
+#endif
 
 #include <errno.h>
 #include <signal.h>
@@ -15,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
 
@@ -24,7 +28,8 @@ static void usage(const char *program)
             "usage: %s [options]\n"
             "  --card DIR                 the SD card, a directory (default ./card)\n"
             "  --eeprom FILE              the EEPROM (default DIR.eeprom next to the card)\n"
-            "  --headless                 no window (the only mode so far)\n"
+            "  --headless                 no window (the firmware on the main thread)\n"
+            "  --scale F                  the window's size, times 1304 x 870 (default 1)\n"
             "  --port N                   UDP control port on 127.0.0.1 (default 5000, 0: none)\n"
             "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n",
             program);
@@ -37,15 +42,59 @@ static uint64_t nowMicros(void)
     return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 
+static bool windowAttached = false;
+
 static void firmwareIdle(void)
 {
+    /* what is allocated here is the host's (replies, frame copies) */
+    HostHeapUncounted host;
     controlPoll();
     hostInputPoll();
+    /* the window's copy of the panel, 60 times a second (also while the
+     * firmware waits in delay(), as during the boot) */
+    static uint64_t lastPublish = 0;
+    if (windowAttached && nowMicros() - lastPublish > 16000) {
+        lastPublish = nowMicros();
+        hostPanelPublish();
+    }
 }
 
 static void onSignal(int)
 {
     quitRequested = true;
+}
+
+/* the firmware: initialise() and the main loop until quit */
+static void runFirmware(void)
+{
+    hostSetFirmwareThread();
+    fprintf(stderr, "host: initialise\n");
+    initialise();
+    fprintf(stderr, "host: main loop\n");
+
+    loopStats.mainLoopSinceMs = (uint32_t)(nowMicros() / 1000);
+    while (!quitRequested) {
+        uint64_t start = nowMicros();
+        hostRunDueTimers();
+        processEvents();
+        hostRunDueTimers();
+        uint32_t took = (uint32_t)(nowMicros() - start);
+        if (took > loopStats.longestPassUs) {
+            loopStats.longestPassUs = took;
+        }
+        loopStats.passes++;
+        firmwareIdle();
+
+        /* idle: until the next timer, at most 100 us (the 1 ms tasks and
+         * the 500 us MIDI timer keep their rates) */
+        double next = hostNextTimerDueIn();
+        uint64_t sleep = next < 100 ? (uint64_t)next : 100;
+        if (sleep > 0) {
+            timespec t = { 0, (long)sleep * 1000 };
+            nanosleep(&t, nullptr);
+        }
+    }
+
 }
 
 int main(int argc, char **argv)
@@ -54,6 +103,8 @@ int main(int argc, char **argv)
     std::string eeprom;
     unsigned port = 5000;
     HostRamModel ramModel = HostRamModel::Teensy;
+    bool headless = false;
+    double scale = 1.0;
 
     for (int i = 1; i < argc; i++) {
         std::string option = argv[i];
@@ -69,7 +120,13 @@ int main(int argc, char **argv)
         } else if (option == "--eeprom") {
             eeprom = value();
         } else if (option == "--headless") {
-            /* the only mode so far: the window is phase 4 */
+            headless = true;
+        } else if (option == "--scale") {
+            scale = atof(value());
+            if (scale <= 0.1 || scale > 8) {
+                usage(argv[0]);
+                return 2;
+            }
         } else if (option == "--port") {
             port = (unsigned)atoi(value());
         } else if (option == "--ram-model") {
@@ -101,7 +158,6 @@ int main(int argc, char **argv)
 
     controlStartClock();
     hostSetCommandLine(argc, argv);
-    hostSetFirmwareThread();
     hostCardSetRoot(card.c_str());
     hostEepromSetFile(eeprom.c_str());
     hostSetRamModel(ramModel);
@@ -118,31 +174,30 @@ int main(int argc, char **argv)
     hostSetIdleHandler(firmwareIdle);
 
     fprintf(stderr, "host: card %s, eeprom %s\n", card.c_str(), eeprom.c_str());
-    fprintf(stderr, "host: initialise\n");
-    initialise();
-    fprintf(stderr, "host: main loop\n");
 
-    loopStats.mainLoopSinceMs = (uint32_t)(nowMicros() / 1000);
-    while (!quitRequested) {
-        uint64_t start = nowMicros();
-        hostRunDueTimers();
-        processEvents();
-        hostRunDueTimers();
-        uint32_t took = (uint32_t)(nowMicros() - start);
-        if (took > loopStats.longestPassUs) {
-            loopStats.longestPassUs = took;
+#ifdef HOST_WITH_WINDOW
+    if (!headless) {
+        /* SDL on the main thread, the firmware on its own (the MDT port's
+         * model); they meet in the input queue and the published frame */
+        hostSetNoFirmwareThreadYet();
+        if (!windowOpen(scale)) {
+            fprintf(stderr, "host: no window, use --headless\n");
+            return 1;
         }
-        loopStats.passes++;
-        firmwareIdle();
-
-        /* idle: until the next timer, at most 100 us (the 1 ms tasks and
-         * the 500 us MIDI timer keep their rates) */
-        double next = hostNextTimerDueIn();
-        uint64_t sleep = next < 100 ? (uint64_t)next : 100;
-        if (sleep > 0) {
-            timespec t = { 0, (long)sleep * 1000 };
-            nanosleep(&t, nullptr);
-        }
+        windowAttached = true;
+        std::thread firmware(runFirmware);
+        windowRun();
+        quitRequested = true;
+        firmware.join();
+        windowClose();
+    } else
+#else
+    if (!headless) {
+        fprintf(stderr, "host: built without SDL2: headless\n");
+    }
+#endif
+    {
+        runFirmware();
     }
 
     fprintf(stderr, "host: quit after %llu main loop passes\n",

@@ -5,8 +5,8 @@ expect log preset loaded: name='COMPAT TEST'
 # the empty part of the page and the status bar
 expect pixel 500 300 000000
 expect pixel 300 578 212021
-# the page indicator in the status bar (lit: the first page)
-expect pixel 36 578 ADAAAD
+# (the marks at the left of the status bar are the memory gauge, which
+# follows the RAM model: not checked)
 # the fader bodies: CC7 white, CC14 red, NRPN blue, all at 0
 expect pixel 40 60 4A494A
 expect pixel 200 60 4A1818

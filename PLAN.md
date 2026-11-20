@@ -351,6 +351,46 @@ edition, ch. 12-13 and REG[76h], [91h], [92h], [B5h]):
   circles in two rows of six under the screen, the 6 buttons at the sides, with knob touch
   and pressed states shown. Keep the panel simple; it is SDL drawing, not part of the firmware.
 
+**As built (phase 4, verified 2026-11-21).** The seams are below the firmware's drivers, so
+its own code makes the events:
+
+- **Screen touch:** the firmware's `lib/FT5x16` driver is built and runs on a host `i2c_t3`
+  (`host/input/i2c_t3.h`) answering as the FT5x16 (registers 0-30, point 1). The driver makes
+  Start/Move/End/Click/DoubleClick/LongHold itself. A touch down and a touch up are separate
+  reports, so the shortest touch spans two of the 40 ms polls (the "minimum hold" of the plan,
+  without a timer); while the finger is down each report is a Move. The touch interrupt is the
+  firmware's ISR, attached with `attachInterrupt` and raised by the input poll on the firmware
+  thread. A long touch on a control opens its detail view (`onTouchLongHold`); a tap does not.
+- **Knobs:** an angle per knob; `ADC::analogSynchronizedRead` returns the gangs of the knob at
+  the multiplexer address (`GPIOB_PDOR & 0xF`) on the diamond, with the decoder's seed
+  calibration (2048 ± 1800), so `Pot`'s decoder, backlash, median and scaling run unchanged.
+- **Knob touch:** `BU21072::readSensors` returns the mask, GPIOA bit 26 is high while a change
+  is unread, `clearAllInterrupts` clears it.
+- **Buttons:** GPIOA bit 29, active low, for the button at the multiplexer address 0-5;
+  `GPIOA_PDIR` is a function of the input state, and `GPIOx_PSOR`/`PCOR` now set and clear
+  bits of `PDOR` as on the chip (`MUX_DISABLE` then really un-parks the multiplexer).
+- **Button roles (from `MainWindow::onButtonDown`):** left top/middle/bottom select control set
+  1/2/3, right top requests the patches, right middle opens the snapshots, right bottom the page
+  selection. With a knob touched the left buttons do other things (detail, next/previous
+  handle), so a script waits 300 ms after a turn before a button.
+- **Threads:** as the MDT port: in window mode SDL runs on the main thread and the firmware on
+  its own; the window queues `HostInputEvent`s (`hostInputQueue`), applied on the firmware
+  thread by `hostInputPoll()` (main loop and `delay()`), and the firmware thread publishes a
+  copy of the panel 60 times a second (`hostPanelPublish`), which the window fetches. Headless
+  runs the firmware on the main thread and never initialises SDL. The window's set-up and the
+  host's allocations on the firmware thread (control port replies, frame copies:
+  `HostHeapUncounted`) are kept out of the RAM model.
+- **The window** (`host/linux/window.cpp`): 1304 × 870 logical pixels times `--scale`,
+  resizable with the aspect kept; the screen at (140, 40), the knobs in two rows of six under
+  it (centres at y 700 and 800), the buttons beside it; touched knobs get a blue ring, pressed
+  buttons light up, the finger on the screen shows as a yellow ring. Drawn in software into
+  one picture and scaled by SDL. Key map in README.md.
+- **Control port:** `touch X Y [MS]` (default 100 ms), `touchdown`, `touchmove`, `touchup`,
+  `pot N STEPS`, `potTouch N 0|1`, `button NAME [down|up]` (without: a 120 ms press);
+  `logsearch REGEX` (for `expect log`, which no longer reads only the last 200 lines); in
+  window mode `wscreenshot FILE`, `wpixel X Y` and `winput click|press|release|move|wheel|key|
+  keydown|keyup ...` (real SDL events, for tests on SDL's dummy video driver).
+
 ### 3.5 MIDI: ALSA sequencer ports
 
 One ALSA client **`Electra Controller`**, duplex ports:
@@ -892,6 +932,26 @@ UBSan build, which stays clean. Findings:
   `expect pixel X Y RRGGBB [TOL]`, `expect log REGEX`, `expect reply CMD = REGEX`
   (`tools/electra_sim.py`); expectations are retried for up to 3 s.
 
+**Phase 4 result** (2026-11-21, **verified**): `tests/run.sh` runs five scripts, all PASS, also
+under ASan + UBSan and with no `DISPLAY`: `input.sim` (`pot 1 10` moves CC7 to 23, display and
+pixels; `pot 1 -20` back; the left buttons switch control sets, the dimming checked by pixel),
+`detail.sim` (a long touch opens the detail view), `pages.sim` (right bottom opens the page
+selection, a touch on a tile switches to page 2, stress-mixed), `window.sim` (window mode on
+the dummy video driver: wheel, fine wheel, a button click, F1, a held knob key with its ring
+drawn, an arrow key, a long press on the screen; checked in the firmware's panel and in the
+composed window). Findings:
+
+- **The RAM model was too strict for 64-bit:** stress-mixed sat on the firmware's 62,000-byte
+  threshold and loaded or not by chance. The host heap now counts at 5/8 (**assumed**:
+  64-bit model objects); stress-mixed and stress-sysex load, stress-max is refused. Static
+  initialisers of host code count as the firmware's heap (they run before `main`), so host
+  globals allocate lazily.
+- **The status bar's ten marks at its left are the memory gauge** (`getUsedMemory`), which
+  follows the RAM model; tests must not check them.
+- A blocking wait in a control command (`delay()` on the firmware thread) stalls the
+  firmware's tasks: a press and release inside one command are never seen. Timed input is
+  scheduled instead (the input layer, the window's delayed events).
+
 ## 7. Risks
 
 - **The RA8876 emulation.** It is the largest piece, and the text needs an exact BTE: the
@@ -931,9 +991,12 @@ UBSan build, which stays clean. Findings:
    working on firmware-mk1), and when: after phase 3, or after phase 8?
 2. **The panel drawing in the SDL window:** a simple schematic panel (proposed), or a photo of
    the unit as the background?
-3. **The knob step unit** for `pot N STEPS` and the wheel: one decoder detent, or a fraction of
-   a revolution? Proposed: 1/64 revolution per wheel step (128 counts), with Shift for 1/8 of
-   that. Decide in phase 4 against how the firmware's sensitivity feels.
+3. **The knob step unit** (**decided**, phase 4): 1/64 of a turn (128 of the decoder's 8192
+   counts) for a wheel click, an arrow key and one `pot N STEPS` step; Shift: 1/8 of that (16
+   counts). A proportional control spans its range in 300° = about 53 steps, a list moves one
+   entry per 45° = 8 steps. A turn touches the knob for 300 ms, so the 8-count backlash of a
+   touched knob applies (not the 24 of an untouched one) and fine steps work. Revisit if the
+   feel by hand says otherwise.
 4. **The RAM model** (`--ram-model teensy` as the default): should the host refuse presets the
    unit refuses (the default here), or load anything?
 5. **DIN line timing:** simulate 31,250 baud on `MIDI 1/2` from the start, or leave it for
