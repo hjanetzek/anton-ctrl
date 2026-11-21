@@ -5,8 +5,8 @@ protocol (github.com/electraone/electraone-cli, GPL-3.0, submodule at 1a528ac). 
 most complete independent implementation of the protocol we have. A firmware that answers
 it the way a unit does is a strong fidelity test.
 
-Status: notes from reading the sources (2026-11-21). Nothing below has run against the host
-build yet; phase 5 checks it. **Verified** = read in the code, **assumed** = still to test.
+Status: notes from reading the sources (2026-11-21), checked against the host build in
+phase 5 (`tests/alsa.sh`). **Verified** = read in the code, **assumed** = still to test.
 
 ## Build
 
@@ -36,10 +36,12 @@ ctest --test-dir build/cli          # the cli's own unit tests (no device needed
 - **Our names:** the host client is `Electra Controller` with the port `Electra CTRL`, so
   ALSA (and RtMidi) show `Electra Controller:Electra CTRL …`. `CTRL` matches it, and
   `Controller` does not contain `ctrl`. So the default works with no `--port` option
-  (assumed until phase 5).
+  (**verified**, phase 5).
 - **Collisions:** with a real Electra plugged in as well, or two host instances, `CTRL`
-  matches twice. Use `--port "Electra CTRL"` plus something unique, or `--port-index N`
-  (from `electraone list-ports`). Proposal: a host option `--client-name NAME` so that
+  matches twice and the cli refuses. Use `--port CLIENT:2` (the ALSA client number from
+  `aconnect -l`, port 2 = CTRL), or `--port-index N` (from `electraone list-ports`).
+  `tests/alsa.sh` finds its own client by pid. Global options (`--port`, `--pretty`,
+  `--timeout`) go before the subcommand. Proposal: a host option `--client-name NAME` so that
   several instances can run side by side (e.g. parallel tests).
 - **One request at a time:** the cli sends one SysEx and waits for the parsed reply
   (`--timeout`, default 3000 ms). Exit codes: 0 ACK, 1 NACK, 2 timeout or transport
@@ -53,12 +55,12 @@ From `firmware-mk1/SYSEX-API.md` and PLAN.md §1:
 | --- | --- | --- |
 | `info`, `runtime-info` | answered | `02 7F` → `01 7F`; `--model mk2` changes `model` here |
 | `preset get/list/slot-info/switch/set-slot/reload/remove` | answered | `preset list` is the `02 04` check of phase 5 |
-| `preset upload FILE` | answered | `01 01` with the whole preset as **one** SysEx, into the current slot. A 100 KB+ stress preset becomes a 100 KB+ message: this is the ALSA fragmentation test of PLAN §7 |
-| `lua get/upload/remove/exec` | answered | `lua upload` like `preset upload`: one message, current slot |
+| `preset upload FILE` | answered | `01 01` with the whole preset as **one** SysEx, into the current slot (choose it first with `preset set-slot -b B -s S`). **Limit about 16 KB** (verified: 15 KB works, 17 KB fails): RtMidi's ALSA backend sends each SysEx as one event through alsa-lib's 16 KB output buffer and fails with "MidiOutAlsa::sendMessage: error sending MIDI message to port", then times out. This is on the sending side, so a real unit over USB would hit it too. Larger presets go through `files upload`. `preset upload` replaces the slot's script, so upload the Lua after the preset |
+| `lua get/upload/remove/exec` | answered | `lua upload` like `preset upload`: one message, current slot, the same 16 KB limit |
 | `config get/upload/remove` | answered | |
 | `snapshot …` | answered except bank names | |
 | `control update/override-text`, `ui …`, `events …`, `logger …`, `window …`, `midi-learn …`, `usb-devices list` | answered | `logger listen` shows the firmware log over SysEx, interleaved with events: a second log channel next to stderr |
-| `files upload --location slots --type preset/lua`, `files upload --location root --type config` | answered | the staged transaction `01 2D/2E/2F`, `04 2D` with MD5. This writes a slot other than the current one, and a preset and its Lua as one commit. Chunks must be 7-bit (text only) |
+| `files upload --location slots --type preset/lua`, `files upload --location root --type config` | answered | the staged transaction `01 2D/2E/2F`, `04 2D` with MD5. This writes a slot other than the current one, and a preset and its Lua as one commit. Chunks must be 7-bit (text only). **Verified** with stress-mixed (150 KB) plus its Lua into slot 9: loaded and byte-identical. Send the Lua with `--id 2` after a preset sent with id 1 |
 | `files list/remove` (the managing half) | only the `tmp` location and the `screenshot` type | `files list --location slots` is NACKed on mk1. The staged upload to `slots` still works, because SYSEX-API.md refuses that location only for the managing half |
 | `screenshot` | answered (`7F 76`) | the firmware's own `ScreenCapture`, fetched with `02 35`. On the host it runs on the emulated RA8876, so it can be compared with our `screenshot` command |
 | `capture …`, `overrides`, `persisted`, `performance`, `parameter-map list`, `debug …`, `preset load-preloaded`, other `files` locations | NACKed | mk2-only features. The expected answer is a clean NACK (exit code 1), not a timeout |
@@ -106,9 +108,30 @@ From `firmware-mk1/SYSEX-API.md` and PLAN.md §1:
 
 ## Open points
 
-- Does RtMidi on ALSA deliver a 100 KB+ `preset upload` intact, and how long does it take?
-  The cli's default 3 s timeout may be too short for the reply. Use `--timeout`.
-- Exact port name strings under RtMidi's ALSA backend (`client:port clientid:portid`).
-  The `CTRL` match needs to be confirmed in phase 5.
+- ~~Does a 100 KB+ `preset upload` arrive intact?~~ The cli can't send one (the 16 KB limit
+  above). A 150 KB `01 01` sent in 256-byte sequencer events (`tests/tools/seqsysex.c`)
+  arrives intact and is ACKed after about 3 s.
+- A sequencer client can buffer only about 46 KB of input (the kernel's 2000-cell
+  maximum), and there is no flow control between clients. A sender that bursts more
+  without handling errors loses data (PLAN.md §3.5).
 - `reboot` on the host: process restart vs. what the cli expects.
 - Whether to build the cli from the top-level CMake (option) or keep a separate script.
+
+## The web editor (app.electra.one)
+
+**Verified 2026-11-21 by the owner:** the web editor's connect page finds the emulator and
+uploads a preset to it.
+
+- The page does not match port names. It sends a query to every MIDI output in turn
+  ("Asking port 0 of 1 - Midi Through Port-0") and takes whatever answers like an Electra.
+- The browser saw only `Midi Through`, not the `Electra Controller` client or the other
+  ALSA ports on the machine. The reason is not known: the browser's sandbox, the browser's
+  Web MIDI backend, or a filter on the page.
+- **Workaround:** connect the emulator's CTRL port both ways to Midi Through:
+  ```bash
+  aconnect "Electra Controller:2" "Midi Through:0"
+  aconnect "Midi Through:0" "Electra Controller:2"
+  ```
+  Midi Through then carries the editor's queries to the firmware and its replies back.
+  Anything else connected to Midi Through sees that traffic too.
+- Proposal: a host option `--through` that makes these two connections at start-up.
