@@ -1,4 +1,6 @@
 #include "ControllerApp.h"
+#include "luaMidi.h"
+#include "luaTransport.h"
 #include "luaExtension.h"
 #include "Trace.h"
 
@@ -221,6 +223,9 @@ void Controller::handleElectraSysex(uint8_t port, const SysexBlock &sysexBlock)
 void Controller::runScheduled(void)
 {
     schedule_run(L, millis());
+    /* the mk2's midi.at() sends that are due, and its internal clock */
+    midi_runPending(L, millis());
+    transport_run(L);
 }
 
 void Controller::runUserTask(void)

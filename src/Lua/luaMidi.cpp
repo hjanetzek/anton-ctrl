@@ -20,14 +20,139 @@
 */
 
 #include "luaMidi.h"
+
+#include <string.h>
+#include <vector>
 #include "MidiOutput.h"
 #include "System.h"
 #include "luaExtensionBase.h"
 
+/*
+ * midi.at(time), the mk2's (documented): every message the script sends
+ * after it is held until time, on the schedule.now() clock (milliseconds,
+ * a fraction rounded); midi.at() or a time not in the future sends at once
+ * again. More than ten seconds ahead is an error. SysEx is never held. At
+ * most 256 messages are held; more are sent at once.
+ *
+ * Each send function of the module is registered behind heldSend(), which
+ * either calls it or keeps its arguments for midi_runPending() to call it
+ * with when the time comes.
+ */
+namespace
+{
+    bool holding = false;
+    uint32_t holdUntil = 0;
+
+    struct HeldSend {
+        uint32_t due;
+        lua_CFunction send;
+        int arguments; /* a registry reference to a table of them */
+    };
+    std::vector<HeldSend> held;
+    constexpr size_t maxHeld = 256;
+
+    int heldSend(lua_State *L)
+    {
+        lua_CFunction send = lua_tocfunction(L, lua_upvalueindex(1));
+
+        if (!holding || ((int32_t)(holdUntil - millis()) <= 0)
+            || (held.size() >= maxHeld)) {
+            return (send(L));
+        }
+
+        int count = lua_gettop(L);
+        lua_createtable(L, count, 1);
+        for (int i = 1; i <= count; i++) {
+            lua_pushvalue(L, i);
+            lua_rawseti(L, -2, i);
+        }
+        lua_pushinteger(L, count);
+        lua_setfield(L, -2, "n");
+        int reference = luaL_ref(L, LUA_REGISTRYINDEX);
+
+        /* in time order; the same time in the order they were sent */
+        auto at = held.end();
+        while ((at != held.begin()) && ((int32_t)((at - 1)->due - holdUntil) > 0)) {
+            at--;
+        }
+        held.insert(at, { holdUntil, send, reference });
+        return (0);
+    }
+} // namespace
+
 int luaopen_midi(lua_State *L)
 {
     luaL_newlib(L, midi_functions);
+
+    for (const luaL_Reg *function = midi_functions; function->name; function++) {
+        if (!strcmp(function->name, "sendSysex") || !strcmp(function->name, "flush")
+            || !strcmp(function->name, "at") || !strcmp(function->name, "getPending")) {
+            continue;
+        }
+        lua_pushcfunction(L, function->func);
+        lua_pushcclosure(L, heldSend, 1);
+        lua_setfield(L, -2, function->name);
+    }
     return 1;
+}
+
+int midi_at(lua_State *L)
+{
+    lua_settop(L, 1);
+
+    if (lua_isnil(L, 1)) {
+        holding = false;
+        return (0);
+    }
+
+    lua_Number time = luaL_checknumber(L, 1);
+    uint32_t due = (uint32_t)(int64_t)(time + 0.5f);
+    int32_t ahead = (int32_t)(due - millis());
+
+    if (ahead > 10000) {
+        return (luaL_error(L, "midi.at: %d ms ahead, more than ten seconds", (int)ahead));
+    }
+    holding = (ahead > 0);
+    holdUntil = due;
+    return (0);
+}
+
+int midi_getPending(lua_State *L)
+{
+    lua_pushinteger(L, (lua_Integer)held.size());
+    return (1);
+}
+
+void midi_runPending(lua_State *L, uint32_t now)
+{
+    while (L && !held.empty() && ((int32_t)(now - held.front().due) >= 0)) {
+        HeldSend next = held.front();
+        held.erase(held.begin());
+
+        LuaStackGuard guard(L);
+        lua_pushcfunction(L, next.send);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, next.arguments);
+        lua_getfield(L, -1, "n");
+        int count = (int)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        for (int i = 1; i <= count; i++) {
+            lua_rawgeti(L, -1 - (i - 1), i);
+        }
+        lua_remove(L, -1 - count);
+        luaL_unref(L, LUA_REGISTRYINDEX, next.arguments);
+
+        if (lua_pcall(L, count, 0, 0) != 0) {
+            System::logger.write(LOG_LUA,
+                                 "error sending a held MIDI message: %s",
+                                 lua_tostring(L, -1));
+        }
+    }
+}
+
+void midi_resetPending(void)
+{
+    held.clear();
+    holding = false;
 }
 
 /**

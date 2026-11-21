@@ -118,6 +118,13 @@ void midi_onMidiSysex(lua_State *L,
                       MidiInput &midiInput,
                       SysexBlock &sysexBlock);
 
+int midi_at(lua_State *L);
+int midi_getPending(lua_State *L);
+/** The held sends that are due, every millisecond (Controller::runScheduled). */
+void midi_runPending(lua_State *L, uint32_t now);
+/** Nothing held, for the next preset (its state is about to close). */
+void midi_resetPending(void);
+
 static const luaL_Reg midi_functions[] = {
     { "sendMessage", midi_sendMessage },
     { "sendControlChange", midi_sendControlChange },
@@ -144,6 +151,9 @@ static const luaL_Reg midi_functions[] = {
      * written against either one have to load. */
     { "sendControlChange14", midi_sendControlChange14Bit },
     { "flush", midi_flush },
+    /* the mk2's: sends held until a time (luaMidi.cpp) */
+    { "at", midi_at },
+    { "getPending", midi_getPending },
     { NULL, NULL }
 };
 

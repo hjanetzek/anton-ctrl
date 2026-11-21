@@ -25,6 +25,7 @@
 #include "LinkInbox.h"
 #include "App.h" // \todo To be removed.
 #include "Trace.h"
+#include "luaTransport.h"
 
 #define USB_MIDI_PORT_CTRL 2
 
@@ -266,6 +267,8 @@ void runOptionalCallbacks(MidiInput midiInput,
 {
     // \todo optional callbacks (Replace with an indexed table???)
     if (type == MidiMessage::Type::Clock) {
+        /* for transport.getBpm(), with or without a callback */
+        transport_noteClock(midiInput);
         if (MidiInputCallback::onMidiClockCallback) {
             MidiInputCallback::onMidiClockCallback(midiInput);
         }

@@ -36,12 +36,46 @@ int transport_enable(lua_State *L);
 int transport_disable(lua_State *L);
 int transport_isEnabled(lua_State *L);
 
+/* The mk2's clock master (luaTransport.cpp, "the internal clock"). */
+int transport_setTempo(lua_State *L);
+int transport_getTempo(lua_State *L);
+int transport_getBpm(lua_State *L);
+int transport_enableClock(lua_State *L);
+int transport_disableClock(lua_State *L);
+int transport_isClockEnabled(lua_State *L);
+int transport_startClock(lua_State *L);
+int transport_stopClock(lua_State *L);
+int transport_continueClock(lua_State *L);
+int transport_setClockSource(lua_State *L);
+int transport_clearClockSource(lua_State *L);
+int transport_setClockOutputs(lua_State *L);
+
 static const luaL_Reg transport_functions[] = {
     { "enable", transport_enable },
     { "disable", transport_disable },
     { "isEnabled", transport_isEnabled },
+    { "setTempo", transport_setTempo },
+    { "getTempo", transport_getTempo },
+    { "getBpm", transport_getBpm },
+    { "enableClock", transport_enableClock },
+    { "disableClock", transport_disableClock },
+    { "isClockEnabled", transport_isClockEnabled },
+    { "startClock", transport_startClock },
+    { "stopClock", transport_stopClock },
+    { "continueClock", transport_continueClock },
+    { "setClockSource", transport_setClockSource },
+    { "clearClockSource", transport_clearClockSource },
+    { "setClockOutputs", transport_setClockOutputs },
     { NULL, NULL }
 };
+
+/** The internal clock's pulses and the callbacks it owes, every
+ *  millisecond (Controller::runScheduled). */
+void transport_run(lua_State *L);
+/** Back to no clock, for the next preset. */
+void transport_reset(void);
+/** Every MIDI clock that arrives, for getBpm() (TaskReadMidi). */
+void transport_noteClock(MidiInput midiInput);
 
 void transport_onMidiClock(MidiInput midiInput);
 void transport_onMidiStart(MidiInput midiInput);

@@ -22,6 +22,116 @@
 #include "luaTransport.h"
 #include "luaExtensionBase.h"
 #include "MidiInputCallback.h"
+#include "MidiOutput.h"
+
+#include <vector>
+
+/*
+ * The internal clock: the mk2's transport is a clock master as well as a
+ * follower. None of it is documented (the transport page of the mk2
+ * reference does not load); what it does here is inferred from the
+ * published presets, and docs/mk2-lua-gaps.md in the host build lists
+ * each assumption:
+ *
+ * - enableClock() arms the generator, disableClock() disarms it (and
+ *   stops it). startClock(), stopClock() and continueClock() do nothing
+ *   while it is disarmed.
+ * - startClock() sends Start to the outputs and runs transport.onStart(),
+ *   then the clock runs: 24 pulses a quarter note at setTempo()'s tempo,
+ *   a Clock to every output and transport.onClock() for each.
+ *   stopClock() sends Stop, runs onStop() and the pulses stop;
+ *   continueClock() sends Continue, runs onContinue() and they go on.
+ * - The callbacks get { internal = true } where an incoming message gives
+ *   { interface, port }, and run from the scheduler task, not inside the
+ *   call that caused them. Like the incoming ones they run only while
+ *   transport.enable() is in force.
+ * - setClockOutputs({ { interface = , port = }, ... }) is where it is
+ *   sent (none by default); interface 3 is all of them.
+ * - setClockSource(interface, port) follows only the clock arriving there
+ *   (interface 3: any interface); clearClockSource() follows any.
+ * - getBpm() is the tempo of the clock arriving (from the last 24 pulses),
+ *   nil until a quarter note's worth has come or when none came for half
+ *   a second; while the internal clock is armed and none arrives, its own
+ *   tempo.
+ */
+namespace
+{
+    struct ClockOutput {
+        uint8_t interface;
+        uint8_t port;
+    };
+
+    struct InternalClock {
+        bool armed = false;
+        bool running = false;
+        float bpm = 120.0f;
+        uint32_t nextPulse = 0; /* micros() */
+        double fraction = 0;    /* of a microsecond, carried */
+        std::vector<ClockOutput> outputs;
+        std::vector<uint8_t> owed; /* callbacks: 0 clock, 1 start, 2 stop, 3 continue */
+    };
+    InternalClock internalClock;
+
+    struct ClockSource {
+        bool set = false;
+        uint8_t interface = 3;
+        uint8_t port = 0;
+    };
+    ClockSource source;
+
+    /* the last 25 incoming pulses, for getBpm() */
+    constexpr uint8_t measured = 25;
+    uint32_t pulseTimes[measured];
+    uint8_t pulseCount = 0;
+    uint8_t pulseNext = 0;
+
+    bool fromSource(const MidiInput &midiInput)
+    {
+        if (!source.set) {
+            return (true);
+        }
+        bool interfaceMatches =
+            (source.interface == (uint8_t)MidiInterface::Type::MidiAll)
+            || (source.interface == (uint8_t)midiInput.getInterfaceType());
+        return (interfaceMatches && (source.port == midiInput.getPort()));
+    }
+
+    double pulseLength(void)
+    {
+        return (60000000.0 / (24.0 * internalClock.bpm));
+    }
+
+    void sendToOutputs(void (*send)(MidiInterface::Type, uint8_t))
+    {
+        for (const ClockOutput &output : internalClock.outputs) {
+            send(static_cast<MidiInterface::Type>(output.interface),
+                 output.port);
+        }
+    }
+
+    void runInternalCallback(lua_State *L, const char *function)
+    {
+        if (!L || (MidiInputCallback::onMidiClockCallback == nullptr)) {
+            return;
+        }
+        LuaStackGuard guard(L);
+
+        luaLE_getModuleFunction(L, "transport", function);
+
+        if (lua_isfunction(L, -1)) {
+            lua_newtable(L);
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, "internal");
+
+            if (lua_pcall(L, 1, 0, 0) != 0) {
+                System::logger.write(LOG_LUA,
+                                     "error running function '%s': %s",
+                                     function,
+                                     lua_tostring(L, -1));
+            }
+        }
+    }
+} // namespace
 
 int luaopen_transport(lua_State *L)
 {
@@ -71,22 +181,30 @@ int transport_isEnabled(lua_State *L)
 
 void transport_onMidiClock(MidiInput midiInput)
 {
-    midi_onSingleByte(L, "transport", "onClock", midiInput);
+    if (fromSource(midiInput)) {
+        midi_onSingleByte(L, "transport", "onClock", midiInput);
+    }
 }
 
 void transport_onMidiStart(MidiInput midiInput)
 {
-    midi_onSingleByte(L, "transport", "onStart", midiInput);
+    if (fromSource(midiInput)) {
+        midi_onSingleByte(L, "transport", "onStart", midiInput);
+    }
 }
 
 void transport_onMidiStop(MidiInput midiInput)
 {
-    midi_onSingleByte(L, "transport", "onStop", midiInput);
+    if (fromSource(midiInput)) {
+        midi_onSingleByte(L, "transport", "onStop", midiInput);
+    }
 }
 
 void transport_onMidiContinue(MidiInput midiInput)
 {
-    midi_onSingleByte(L, "transport", "onContinue", midiInput);
+    if (fromSource(midiInput)) {
+        midi_onSingleByte(L, "transport", "onContinue", midiInput);
+    }
 }
 
 void transport_onMidiSongSelect(MidiInput midiInput, uint8_t songNumber)
@@ -97,4 +215,215 @@ void transport_onMidiSongSelect(MidiInput midiInput, uint8_t songNumber)
 void transport_onMidiSongPosition(MidiInput midiInput, int position)
 {
     midi_onTwoBytes(L, "transport", "onSongPosition", midiInput, position);
+}
+
+/* --- the internal clock (see the top of the file) --- */
+
+int transport_setTempo(lua_State *L)
+{
+    lua_settop(L, 1);
+    lua_Number bpm = luaL_checknumber(L, 1);
+
+    if ((bpm < 1) || (bpm > 1000)) {
+        return (luaL_error(L, "tempo %f is out of range (1-1000)", (double)bpm));
+    }
+    internalClock.bpm = (float)bpm;
+    return (0);
+}
+
+int transport_getTempo(lua_State *L)
+{
+    lua_pushnumber(L, internalClock.bpm);
+    return (1);
+}
+
+int transport_getBpm(lua_State *L)
+{
+    const uint32_t now = micros();
+    uint8_t newest = (pulseNext + measured - 1) % measured;
+
+    if ((pulseCount >= measured) && ((now - pulseTimes[newest]) < 500000)) {
+        uint32_t span = pulseTimes[newest] - pulseTimes[pulseNext];
+        if (span > 0) {
+            lua_pushnumber(L, 60000000.0 / (double)span);
+            return (1);
+        }
+    }
+    if (internalClock.armed) {
+        lua_pushnumber(L, internalClock.bpm);
+        return (1);
+    }
+    lua_pushnil(L);
+    return (1);
+}
+
+int transport_enableClock(lua_State *L)
+{
+    lua_settop(L, 0);
+    internalClock.armed = true;
+    return (0);
+}
+
+int transport_disableClock(lua_State *L)
+{
+    lua_settop(L, 0);
+    internalClock.armed = false;
+    internalClock.running = false;
+    return (0);
+}
+
+int transport_isClockEnabled(lua_State *L)
+{
+    lua_pushboolean(L, internalClock.armed);
+    return (1);
+}
+
+int transport_startClock(lua_State *L)
+{
+    lua_settop(L, 0);
+    if (internalClock.armed) {
+        sendToOutputs(&MidiOutput::sendStart);
+        internalClock.owed.push_back(1);
+        internalClock.running = true;
+        internalClock.nextPulse = micros();
+        internalClock.fraction = 0;
+    }
+    return (0);
+}
+
+int transport_stopClock(lua_State *L)
+{
+    lua_settop(L, 0);
+    if (internalClock.armed) {
+        sendToOutputs(&MidiOutput::sendStop);
+        internalClock.owed.push_back(2);
+        internalClock.running = false;
+    }
+    return (0);
+}
+
+int transport_continueClock(lua_State *L)
+{
+    lua_settop(L, 0);
+    if (internalClock.armed) {
+        sendToOutputs(&MidiOutput::sendContinue);
+        internalClock.owed.push_back(3);
+        internalClock.running = true;
+        internalClock.nextPulse = micros();
+        internalClock.fraction = 0;
+    }
+    return (0);
+}
+
+int transport_setClockSource(lua_State *L)
+{
+    lua_settop(L, 2);
+    int interface = luaL_checkinteger(L, 1);
+    int port = luaL_optinteger(L, 2, 0);
+
+    if ((interface < 0) || (interface > (int)MidiInterface::Type::MidiAll)) {
+        return (luaL_error(L, "interface %d is out of range", interface));
+    }
+    source.set = true;
+    source.interface = (uint8_t)interface;
+    source.port = (uint8_t)port;
+    pulseCount = 0;
+    return (0);
+}
+
+int transport_clearClockSource(lua_State *L)
+{
+    lua_settop(L, 0);
+    source.set = false;
+    pulseCount = 0;
+    return (0);
+}
+
+int transport_setClockOutputs(lua_State *L)
+{
+    lua_settop(L, 1);
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    internalClock.outputs.clear();
+    int count = luaL_len(L, 1);
+
+    for (int i = 1; i <= count; i++) {
+        lua_rawgeti(L, 1, i);
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "interface");
+            int interface = luaL_optinteger(L, -1, (int)MidiInterface::Type::MidiUsbDev);
+            lua_getfield(L, -2, "port");
+            int port = luaL_optinteger(L, -1, 0);
+            lua_pop(L, 2);
+            if ((interface >= 0) && (interface <= (int)MidiInterface::Type::MidiAll)
+                && (port >= 0) && (port <= 2)) {
+                internalClock.outputs.push_back({ (uint8_t)interface, (uint8_t)port });
+            }
+        }
+        lua_pop(L, 1);
+    }
+    return (0);
+}
+
+void transport_run(lua_State *L)
+{
+    /* the callbacks owed by start/stop/continue, in order */
+    if (!internalClock.owed.empty()) {
+        std::vector<uint8_t> owed;
+        owed.swap(internalClock.owed);
+        for (uint8_t what : owed) {
+            runInternalCallback(L,
+                                (what == 1)   ? "onStart"
+                                : (what == 2) ? "onStop"
+                                              : "onContinue");
+        }
+    }
+
+    if (!internalClock.armed || !internalClock.running) {
+        return;
+    }
+
+    const uint32_t now = micros();
+    uint8_t pulses = 0;
+
+    while ((int32_t)(now - internalClock.nextPulse) >= 0) {
+        sendToOutputs(&MidiOutput::sendClock);
+        runInternalCallback(L, "onClock");
+
+        internalClock.fraction += pulseLength();
+        uint32_t whole = (uint32_t)internalClock.fraction;
+        internalClock.fraction -= whole;
+        internalClock.nextPulse += whole;
+
+        /* A late task catches up, as a follower counts pulses, not time;
+         * a stall longer than a quarter note starts again from now. */
+        if (++pulses >= 24) {
+            internalClock.nextPulse = now + (uint32_t)pulseLength();
+            internalClock.fraction = 0;
+            break;
+        }
+    }
+}
+
+void transport_reset(void)
+{
+    internalClock.armed = false;
+    internalClock.running = false;
+    internalClock.bpm = 120.0f;
+    internalClock.outputs.clear();
+    internalClock.owed.clear();
+    source.set = false;
+    pulseCount = 0;
+}
+
+void transport_noteClock(MidiInput midiInput)
+{
+    if (!fromSource(midiInput)) {
+        return;
+    }
+    pulseTimes[pulseNext] = micros();
+    pulseNext = (pulseNext + 1) % measured;
+    if (pulseCount < measured) {
+        pulseCount++;
+    }
 }

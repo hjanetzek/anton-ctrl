@@ -1,4 +1,6 @@
 #include "Presets.h"
+#include "luaMidi.h"
+#include "luaTransport.h"
 #include "Profile.h"
 #include "luaCallbacks.h"
 #include "MidiOutput.h"
@@ -257,6 +259,8 @@ void Presets::reset(void)
     /* What schedule.after(), every() and whenNotes() are holding, in the
      * registry of the state that is about to close. */
     schedule_reset(L);
+    midi_resetPending();
+    transport_reset();
 
     // Reset Lua
     closeLua();
@@ -369,6 +373,8 @@ void Presets::runPresetLuaScript(void)
 
     clearControlCallbacks(L);
     schedule_reset(L);
+    midi_resetPending();
+    transport_reset();
     closeLua();
 
     luaPreset = &preset;
