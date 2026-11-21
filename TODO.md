@@ -88,7 +88,8 @@ presets are all mk2 by now.
       the mk2's memory instead (or `--ram-model unlimited` by default).
 - [ ] More presets from the wish list (`docs/fidelity-findings.md` §5), then mk2-specific
       ones: SysEx-heavy editors, many devices, every control type.
-- [ ] Multi-touch (the FT5x16 stand-in reports one point).
+- [ ] Multi-touch (the FT5x16 stand-in reports one point): planned together with a Qt 6
+      Quick front end replacing SDL, `docs/qt-frontend-plan.md` (steps Q0–Q6).
 - [ ] Tests for button long-hold and double-click.
 - [ ] The zeroing allocator now looks unnecessary (sanitizers are clean without it). Turn it
       off by default?

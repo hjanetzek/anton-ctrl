@@ -1,0 +1,198 @@
+# Plan: a Qt 6 Quick front end, multi-touch, and dropping SDL
+
+Status: plan only (2026-11-21), nothing built. Target: Linux; Qt 6 (Quick, Svg) and PySide6
+are available on the dev machine and the target devices (owner). mk2 behaviour is the target
+(`TODO.md`).
+
+## 1. Why
+
+- **Multi-touch.** The firmware's own touch driver already handles five points:
+  `lib/FT5x16` reads `NUM_TOUCH_POINTS` 5 with ids, and Lua has `TOUCH_POINT_1..5`. Only our
+  chip stand-in reports one point (`host/input/hostinput.cpp:310`, `TD_STATUS` 0 or 1,
+  touch id 0). A front end has to produce several touches. Two cases:
+  - a real touchscreen on the targets;
+  - a mouse on the desktop, which needs a way to place a second finger.
+- **Qt is already in the process.** The hi-res display (phase 9) is QPainter on QImage
+  (`host/hires/hires.cpp`). It creates an offscreen `QGuiApplication` on the firmware
+  thread. With SDL beside it we have two toolkits and two event models, and the hi-res
+  frame is copied from QImage into an ARGB array into an SDL texture.
+- **Scaling and resizing.** SDL's logical-size handling broke input scaling (fixed in
+  `b22e9f4` by drawing into explicit rectangles), and resizing is off for now. Qt Quick
+  scales a scene graph with correct input mapping and device pixel ratio out of the box.
+- **A touch UI for the targets.** QML gives a panel that works by finger and by mouse, and
+  can grow (a settings drawer, a preset list, a MIDI monitor) without new toolkit code.
+
+## 2. Decision: Qt Quick (QML) with a C++ backend, in process
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Qt Quick (QML) + C++ items, in process** (proposed) | multi-touch by `TouchHandler`/`PointHandler` or `QQuickItem::touchEvent`; hi-DPI and resizing for free; the hi-res QImage goes to the scene graph directly; one process, no added latency; tests can inject Qt events | QML is a new language in the repo; the Quick scene graph needs OpenGL/Vulkan or the software backend |
+| Qt Widgets, in process | closest to today's SDL code (QPainter panel); no QML | touch handling is clumsier (`QTouchEvent` on a widget, no handlers); less suited to a finger UI on the targets |
+| PySide6 front end, out of process, over the §3.11 frame/event socket | decoupled; easy to iterate; also gives other front ends | needs the socket first; frames over a socket (1.2 MB at 1×, up to 22 MB at 3×, each change); harder to test as one unit |
+
+**Proposed:** Qt Quick in process. Shape the C++ backend (frame source, input sink) the way
+§3.11's socket would expose it, so a PySide6 or remote front end can be added later on the
+same interfaces.
+
+## 3. Architecture
+
+```
+main thread (GUI)                         firmware thread
+QGuiApplication + QQmlApplicationEngine   initialise(); processEvents() loop
+  Main.qml: Panel { Screen, Knob×12,        hostInput* queue  <── input sink (lock, as today)
+                    Button×6 }              RA8876 1×, hi-res QImage canvases
+  ScreenItem (QQuickItem, C++)  <── frame source: generation counter + lock
+  PanelBackend (QObject, C++): knob/button state, model, options
+```
+
+- **`QGuiApplication` on the main thread**, created in `main()` for window mode and for
+  headless `--hires` (offscreen platform, as today). `hires.cpp` stops creating its own.
+  Painting into a `QImage` with `QPainter` and `QFont` from the firmware thread is fine as
+  long as the application object exists. Keep the locale fix (`setlocale` after
+  construction).
+- **`ScreenItem`** (C++ `QQuickItem`, in `host/qt/`): on each frame generation it takes the
+  1× frame (RGB565 → `QImage::Format_RGB16`, no conversion) or, with `--hires N`, the hi-res
+  canvas. It uploads a `QSGTexture` (`QQuickWindow::createTextureFromImage`) in
+  `updatePaintNode`, so a frame is uploaded only when it changed. It also owns touch: see
+  §4.
+- **`PanelBackend`** (C++ `QObject`, exposed to QML): the knob angles, knob touch, button
+  and touch state (from `hostPanelState()`, as `window.cpp` reads them now), and slots that
+  call `hostInputPot`, `hostInputPotTouch`, `hostInputButton`, `hostInputTouch*`.
+- **`Main.qml`**: the panel at its logical 1304×870 in a `Scale`d `Item`, so any window size
+  keeps the aspect, and Qt maps input back.
+  - `Screen` at (140, 40), 1024×600 logical.
+  - 12 `Knob` items: wheel, vertical drag, Shift for fine steps, pressed = knob touch.
+  - 6 `HwButton` items.
+  - The keyboard map of today (1–6, Q–Y/Z, arrows, F1–F6, F12, Ctrl+Q) as `Shortcut`s or
+    a `Keys` handler on the root.
+- **Files:** `host/qt/frontend.cpp` (start-up, engine, the window-mode command handlers),
+  `ScreenItem.cpp`, `PanelBackend.cpp`, `qml/*.qml` compiled in with `qt_add_qml_module`.
+  CMake: `find_package(Qt6 COMPONENTS Gui Quick)`, and `QT` replaces the `SDL2` option.
+
+## 4. Multi-touch
+
+### 4.1 The firmware side (`host/input/hostinput.cpp`, the FT5x16 stand-in)
+
+- **Model five fingers:** slots 0–4, each with id, x, y and a state (down, contact, up).
+  Today there is one finger and a frame queue.
+- **The register report** `requestFrom` builds, in the FT5x16's own layout:
+  - `TD_STATUS` = the number of points;
+  - per point at `0x03 + 6·i`: the event flag in XH bits 7–6 (00 press down, 01 lift up,
+    10 contact, as `translateStateToEvent` decodes them) and the id in YH bits 7–4.
+
+  Check the bit layout against `lib/FT5x16/FT5x16.cpp` (`getState`, `getId`, `getX`,
+  `getY`) and `setup.h`. Today's report only ever sets id 0.
+- **Keep today's guarantees per finger:** down and up are separate reports, so the shortest
+  touch spans two of the firmware's 40 ms polls, and every report while down is a contact.
+  Each finger gets its own frame sequence. Simultaneous fingers go into the same report,
+  as the chip does.
+- **API:**
+  - `hostInputTouchDown(id, x, y)`, `hostInputTouchMove(id, x, y)`, `hostInputTouchUp(id)`;
+  - today's single-finger calls become id 0.
+  - `HostPanelState` carries all fingers, for the window's touch rings.
+- **Control port:** `touchdown X Y [ID]`, `touchmove X Y [ID]`, `touchup [ID]`,
+  `touch X Y [MS] [ID]`. Plus a convenience `pinch CX CY R0 R1 MS` (two fingers moving
+  apart) for tests.
+
+### 4.2 What the firmware does with several points (check first)
+
+The driver queues events per point, but which consumers use more than point 0? To find
+out, read:
+- `TaskReadLcdTouch` / `TouchEvent` / `TouchCallback`;
+- the components' `onTouch*` handlers (XY pad, pads, faders);
+- the Lua touch callbacks (`setTouchCallback(control, event)`: does `event` carry an id or
+  point?);
+- how `TOUCH_POINT_n` is used.
+
+mk2 presets may expect multi-touch on custom controls: Euclidean's and Cartesian's grids
+use `setTouchCallback`. Collect what the firmware supports, and what mk2 scripts expect,
+into `docs/mk2-lua-gaps.md` (touch section) before building the front end part. If the
+firmware routes only point 0 anywhere, multi-touch is also a firmware change (mk2 behaviour
+is the target, so that's allowed).
+
+### 4.3 The front end side
+
+- **A real touchscreen:**
+  - `ScreenItem::touchEvent(QTouchEvent*)`, or a `PointHandler` per point in QML. Each
+    `QEventPoint` id maps to a free slot 0–4: the first point takes 0, a sixth one is
+    ignored.
+  - Positions are mapped from item coordinates to the 1024×600 screen.
+  - Touches on knobs and buttons go to those items. A finger on a knob is knob touch and
+    drags turn it, so two-handed knob plus screen works on a touchscreen.
+- **A mouse on the desktop:**
+  - left button = finger 0 (as today);
+  - Ctrl+click places a **pinned finger** (a ring stays drawn) that remains down until
+    Ctrl+clicked again; up to four pinned fingers;
+  - a drag with Shift+Ctrl moves the nearest pinned finger;
+  - optionally a "pinch" mode: Alt+drag moves two fingers symmetric about the press
+    point.
+
+  The rings show every finger with its slot number.
+- **QML synthesises mouse from touch and vice versa.** Accept touch in `ScreenItem` and
+  ignore the synthesised mouse, so a touch isn't counted twice.
+
+## 5. Tests and tooling
+
+- **Window mode without a display:** `QT_QPA_PLATFORM=offscreen` replaces SDL's dummy
+  driver.
+- **`winput` over the control port:** reimplemented by posting Qt events on the GUI thread:
+  - `QMouseEvent` for click, press, release and move;
+  - `QWheelEvent`;
+  - `QKeyEvent` for key, keydown and keyup;
+  - a new `touch` verb with `QTouchEvent` from a registered `QPointingDevice` of type
+    TouchScreen (`QWindowSystemInterface::handleTouchEvent` for realistic delivery).
+- **`wscreenshot`:** `QQuickWindow::grabWindow()` captures the window as shown, hi-res
+  included. That fixes the TODO item about the 1× window capture. `wpixel` reads that
+  image.
+- **Sims:**
+  - `tests/window.sim` stays and runs against the Qt window.
+  - New `tests/multitouch.sim`:
+    - two `touchdown`s with ids, then moves, then ups, checked in the log: the driver's
+      events per point and the firmware's reaction;
+    - a two-finger gesture on an XY pad or a custom control with a Lua touch callback
+      that logs ids;
+    - window mode: a `winput touch` with two points.
+  - Every existing sim must pass unchanged in headless mode, which doesn't touch the front
+    end, and with `EXTRA_OPTIONS="--hires 2"`.
+- **Manual:** `README` gets the key and mouse map, plus "on a touchscreen: …".
+
+## 6. Steps
+
+| # | Step | Done when |
+| --- | --- | --- |
+| Q0 | **Spike** (a day): `QGuiApplication` moved to the main thread, a `QQuickWindow` with `ScreenItem` showing the 1× and hi-res frames, mouse = finger 0. Measure the frame upload cost at 1× and 3× (only on change). | the screen shows and responds to mouse touch; firmware and hi-res behave as before; the upload cost is noted |
+| Q1 | **Parity with the SDL window:** the panel in QML (knobs, buttons, rings, selection dot), the keyboard map, F12, `--scale`, **resizable** (ticks the TODO item), touch and knob mapping at any size and DPR | by hand: everything in the README's key table works at several window sizes, and on a hi-DPI screen |
+| Q2 | **Test parity:** `winput`, `wscreenshot` and `wpixel` on Qt; the offscreen platform in `tests/run.sh` (`# window` scripts) | `tests/window.sim` passes on the Qt front end, also under ASan (with suppressions for Qt if needed) |
+| Q3 | **Drop SDL:** remove `host/linux/window.cpp`'s SDL code, the `SDL2` CMake option and its docs; keep only the Qt front end | the build has no SDL dependency, and every sim and alsa.sh passes |
+| Q4 | **Multi-touch, firmware side:** five fingers in `hostinput.cpp`, the FT5x16 report with ids, the control-port commands, plus the investigation of §4.2 and any firmware change it calls for | `tests/multitouch.sim` (headless) passes: two points reach the driver with their ids, and a two-point gesture reaches its consumer |
+| Q5 | **Multi-touch, front end:** touchscreen points → slots; mouse pinned fingers and pinch mode; rings for every finger; `winput touch` | `multitouch.sim`'s window part passes; by hand on a touchscreen: two fingers on the screen, and finger plus knob |
+| Q6 | **Optional:** the frame/event socket (§3.11) on the same backend interfaces, and a small PySide6 client as a proof | a PySide6 window shows the screen and sends touches |
+
+**When to drop SDL:** right after Q2. Keeping SDL beyond that means two input paths, two
+`winput` implementations and two screenshot paths to keep in step, while the multi-touch
+work (Q4–Q5) would have to be done twice or SDL would fall behind. SDL2 can do multi-touch
+(`SDL_FINGERDOWN`), but it offers nothing Qt doesn't, and Qt is already required for
+hi-res. If Q0 shows a blocker (e.g. no GPU on a target and the software scene graph too
+slow), stop and re-plan before Q1. The software backend (`QT_QUICK_BACKEND=software`) is
+the first fallback to try.
+
+## 7. Risks and open questions
+
+- **The Quick scene graph on the targets.** OpenGL ES is fine on most ARM boards; otherwise
+  the software backend. Measure in Q0 with the 3× canvas: 3072×1800 is 22 MB per upload.
+  Uploading only on a new generation, and only the dirty rectangle, keeps it cheap
+  (`hostDrawHook` already knows the dirty areas).
+- **`QGuiApplication` and the firmware thread.** Moving the application to the main thread
+  must not change hi-res output. The phase 9 pixel-identity checks (walker 1× with and
+  without `--hires`, `tests/hires.sim`) catch regressions.
+- **Headless mode:** stays SDL-free and Quick-free; it only uses `QGuiApplication`
+  offscreen when `--hires` is given, as today.
+- **ASan with Qt.** Qt's own leaks and suppressions: keep the leak check off for Qt
+  (`detect_leaks=0` or a suppression file), as most Qt projects do.
+- **QML in the repo:** small, declarative, compiled into the binary (`qt_add_qml_module`),
+  so there are no loose files at run time.
+- **Open:**
+  - Do the targets have touchscreens (which ones, how many points)?
+  - Should the mouse multi-touch emulation be part of Q5 or wait until someone needs it?
+  - Is a settings and preset drawer in QML wanted? It would also host the `--load` item
+    from TODO.md.
