@@ -96,8 +96,8 @@ presets are all mk2 by now.
 - [ ] Icons and bitmaps are still nearest-neighbour.
 - [ ] Lua `graphics.*` custom controls at hi-res (Euclidean's and Cartesian's grids now
       draw: check them at 2×/3×).
-- [ ] Page switches with `--hires 3` take about 61 ms, against 25 ms without: fixed by
-      the render thread below (R1).
+- [x] Page switches with `--hires 3` took about 61 ms: now 4.0–4.2 ms (R1 render thread,
+      R2 emulation fixes; 1× is 3.4–3.7 ms).
 - [ ] `wscreenshot` captures the 1× window.
 - [ ] `tests/hires.sim` should skip, not fail, on a build without Qt.
 - [ ] The real Open Sans SemiCondensed face (only static faces are installed).
