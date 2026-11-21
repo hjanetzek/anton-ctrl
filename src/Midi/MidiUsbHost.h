@@ -30,6 +30,7 @@
 #include "MidiBase.h"
 #include "USBDevice.h"
 #include "usb/usb_midi.h"
+#include "settings.h"
 
 // \todo Move to the class as static members.
 extern USBDevice USBDevices[];
@@ -38,6 +39,29 @@ extern USBHost usbHost;
 class MidiUsbHost : public MidiBase
 {
 public:
+    /** The cable the Electra's messages go out on: a device's first. */
+    static constexpr uint8_t deviceCable = 0;
+
+    /**
+     * @brief Calls f for each device assigned to the Electra port.
+     *
+     * The output for a port goes to every USB host socket whose device is
+     * assigned to that port (USBDevice::midiBus, the configuration's
+     * usbHostAssigments; port 1 by default). USBDevices is indexed by socket,
+     * not by port: indexing it by the port sent port 1's output to socket 1
+     * whatever was in it, and nothing to a device in socket 2.
+     */
+    template <typename F>
+    static void forEachDeviceOn(uint8_t port, F f)
+    {
+        for (uint8_t i = 0; i < NR_OF_MIDI_INTERFACES; i++) {
+            if ((USBDevices[i].midiDevice != NULL)
+                && (USBDevices[i].midiBus == port)) {
+                f(USBDevices[i].midiDevice);
+            }
+        }
+    }
+
     MidiUsbHost() : activePort(0)
     {
     }
@@ -50,22 +74,21 @@ public:
               uint8_t data1,
               uint8_t data2) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->send(
-                static_cast<uint8_t>(type), data1, data2, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->send(
+                static_cast<uint8_t>(type), data1, data2, channel, deviceCable);
+        });
     }
 
     void send(uint8_t port, MidiMessage &message) override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->send(
-                static_cast<uint8_t>(message.getType()),
-                message.getData1(),
-                message.getData2(),
-                message.getChannel(),
-                port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->send(static_cast<uint8_t>(message.getType()),
+                         message.getData1(),
+                         message.getData2(),
+                         message.getChannel(),
+                         deviceCable);
+        });
     }
 
     void send(uint8_t port, SysexBlock &sysexBlock) override
@@ -78,10 +101,10 @@ public:
                            uint8_t value,
                            uint8_t channel) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendControlChange(
-                parameterNumber, value, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendControlChange(
+                parameterNumber, value, channel, deviceCable);
+        });
     }
 
     void sendNoteOn(uint8_t port,
@@ -89,10 +112,9 @@ public:
                     uint8_t noteNumber,
                     uint8_t velocity) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendNoteOn(
-                noteNumber, velocity, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendNoteOn(noteNumber, velocity, channel, deviceCable);
+        });
     }
 
     void sendNoteOff(uint8_t port,
@@ -100,41 +122,39 @@ public:
                      uint8_t noteNumber,
                      uint8_t velocity) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendNoteOff(
-                noteNumber, velocity, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendNoteOff(noteNumber, velocity, channel, deviceCable);
+        });
     }
 
     void sendStart(uint8_t port) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendRealTime(usbMIDI.Start, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendRealTime(usbMIDI.Start, deviceCable);
+        });
     }
 
     void sendStop(uint8_t port) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendRealTime(usbMIDI.Stop, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendRealTime(usbMIDI.Stop, deviceCable);
+        });
     }
 
     void sendTuneRequest(uint8_t port) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendTuneRequest(port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendTuneRequest(deviceCable);
+        });
     }
 
     void sendProgramChange(uint8_t port,
                            uint8_t channel,
                            uint8_t programNumber) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendProgramChange(
-                programNumber, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendProgramChange(programNumber, channel, deviceCable);
+        });
     }
 
     void sendSysEx(uint8_t port, SysexBlock &sysexBlock) override
@@ -158,10 +178,9 @@ public:
                    uint8_t *sysexData,
                    uint16_t sysexDataLength) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendSysEx(
-                sysexDataLength, sysexData, false, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendSysEx(sysexDataLength, sysexData, false, deviceCable);
+        });
     }
 
     void sendSysExPartial(uint8_t port,
@@ -169,20 +188,19 @@ public:
                           uint16_t sysexDataLength,
                           bool complete) const
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendSysExPartial(
-                sysexDataLength, sysexData, complete, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendSysExPartial(
+                sysexDataLength, sysexData, complete, deviceCable);
+        });
     }
 
     void sendPitchBend(uint8_t port,
                        uint8_t channel,
                        uint16_t value) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendPitchBend(
-                value - 8191, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendPitchBend(value - 8191, channel, deviceCable);
+        });
     }
 
     void sendAfterTouchPoly(uint8_t port,
@@ -190,64 +208,61 @@ public:
                             uint8_t noteNumber,
                             uint8_t pressure) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendPolyPressure(
-                noteNumber, pressure, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendPolyPressure(
+                noteNumber, pressure, channel, deviceCable);
+        });
     }
 
     void sendAfterTouchChannel(uint8_t port,
                                uint8_t channel,
                                uint8_t pressure) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendAfterTouch(
-                pressure, channel, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendAfterTouch(pressure, channel, deviceCable);
+        });
     }
 
     void sendClock(uint8_t port) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendRealTime(usbMIDI.Clock, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendRealTime(usbMIDI.Clock, deviceCable);
+        });
     }
 
     void sendContinue(uint8_t port) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendRealTime(usbMIDI.Continue, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendRealTime(usbMIDI.Continue, deviceCable);
+        });
     }
 
     void sendActiveSensing(uint8_t port) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendRealTime(usbMIDI.ActiveSensing,
-                                                      port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendRealTime(usbMIDI.ActiveSensing, deviceCable);
+        });
     }
 
     void sendSystemReset(uint8_t port) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendRealTime(usbMIDI.SystemReset,
-                                                      port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendRealTime(usbMIDI.SystemReset, deviceCable);
+        });
     }
 
     void sendSongSelect(uint8_t port, uint8_t song) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendSongSelect(song, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendSongSelect(song, deviceCable);
+        });
     }
 
     void sendSongPosition(uint8_t port, uint16_t beats) const override
     {
-        if (USBDevices[port].midiDevice != NULL) {
-            USBDevices[port].midiDevice->sendSongPosition(beats, port);
-        }
+        forEachDeviceOn(port, [&](MIDIDevice *device) {
+            device->sendSongPosition(beats, deviceCable);
+        });
     }
 
     void readNoAction(uint8_t port) const override
