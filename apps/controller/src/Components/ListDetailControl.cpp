@@ -342,7 +342,15 @@ void ListDetailControl::onTouchClick(const TouchEvent &touchEvent)
         return;
     }
 
-    chooseItem(touchEvent.getY() / listItemHeight);
+    /* A short list leaves the bottom of the window empty, and a touch there
+     * chooses nothing: it used to choose an item past the list's end, read
+     * out of the overlay's items. */
+    const uint16_t itemIndex = touchEvent.getY() / listItemHeight;
+    const ListData *list = getList();
+
+    if (list && (itemIndex < list->getNumItems())) {
+        chooseItem(itemIndex);
+    }
 }
 
 void ListDetailControl::onTouchUp([[maybe_unused]] const TouchEvent &touchEvent)
