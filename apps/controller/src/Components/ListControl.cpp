@@ -217,6 +217,47 @@ void ListControl::paintList(Graphics &g,
         item.paintBitmap(paddingBitmap, labelY, colour);
     }
 
+    /* thin: a strip of the bar's segments a third as tall, standing on the
+     * same bottom edge, dots or not - the thin fader's line beside it.
+     * baseline: no strip at all, only a rule under the value, as a baseline
+     * text box keeps nothing but its line. Both used to draw as the default
+     * list. */
+    const Control::Variant variant = control.getVariant();
+
+    if (variant == Control::Variant::Thin) {
+        /* The track across the control in the dark shade, the active item's
+         * share of it in the colour. (Not paintBar: its layout assumes many
+         * items, and with a few its track overran the control.) */
+        const uint16_t thinHeight = 3;
+        const uint16_t y = (graphicsEnd > thinHeight)
+                               ? (uint16_t)(graphicsEnd - thinHeight)
+                               : 0;
+        const uint16_t width = bounds.getWidth();
+        const uint16_t count = items->getNumItems();
+
+        g.setColour(Colours565::darker(colour, 0.5f));
+        g.fillRect(0, y, width, thinHeight);
+
+        if (count > 0) {
+            const uint16_t from = (uint16_t)((uint32_t)width * activeIndex / count);
+            const uint16_t to =
+                (uint16_t)((uint32_t)width * (activeIndex + 1) / count);
+
+            g.setColour(colour);
+            g.fillRect(from, y, (to > from) ? (uint16_t)(to - from) : 1, thinHeight);
+        }
+        return;
+    }
+
+    if (variant == Control::Variant::Baseline) {
+        g.setColour(Colours565::darker(colour, 0.5f));
+        g.fillRect(0,
+                   (graphicsEnd > 0) ? (uint16_t)(graphicsEnd - 1) : 0,
+                   bounds.getWidth(),
+                   1);
+        return;
+    }
+
     Rectangle dotBounds = bounds;
     dotBounds.setHeight(dotsHeight);
 

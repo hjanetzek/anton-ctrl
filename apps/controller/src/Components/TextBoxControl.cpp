@@ -112,6 +112,11 @@ void TextBoxControl::paint(Graphics &g)
 
     if (controlValue.isLabelSet()) {
         copyString(text, controlValue.getLabel(), sizeof(text) - 1);
+    } else if (valueOnly && (strlen(getName()) > 0)) {
+        /* A valueOnly box has no outline and no name beneath, so a lone dash
+         * was a speck on the panel that said neither what the box is nor that
+         * it is empty. Until there is text, it shows its name there. */
+        copyString(text, getName(), sizeof(text) - 1);
     } else {
         copyString(text, emptyPlaceholder, sizeof(text) - 1);
     }

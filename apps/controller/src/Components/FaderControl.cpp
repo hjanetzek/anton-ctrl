@@ -118,7 +118,11 @@ void FaderControl::paint(Graphics &g)
     const uint32_t colour = items ? colourOf(items->getByValue(value.get()))
                                   : control.getColour565();
 
-    if (control.getVariant() == Control::Variant::Dial) {
+    if (control.getVariant() == Control::Variant::ValueOnly) {
+        g.fillAll(getUseAltBackground() ? LookAndFeel::altBackgroundColour
+                                        : LookAndFeel::backgroundColour);
+        paintValueOnly(g, sliderBounds, colour, value.get(), items);
+    } else if (control.getVariant() == Control::Variant::Dial) {
         paintDial(g,
                   sliderBounds,
                   colour,
@@ -355,10 +359,11 @@ void FaderControl::paintValueFloating(Graphics &g,
     }
 
     /* Centred on the bar by the digits' ink rather than set at a fixed row, so
-     * a preset's bigger or smaller face still sits in the middle of it. */
-    const Control::Font font = getValueFont();
+     * a preset's bigger or smaller face still sits in the middle of it - in a
+     * face whose digits fit the bar. */
+    const Control::Font font = floatingValueFont(g, trackHeight);
     const uint16_t centreY = trackY + (trackHeight / 2);
-    const uint16_t y = valueLabelYCentredOn(g, centreY);
+    const uint16_t y = labelYCentredOn(g, font, centreY);
 
     /* The whole number used to turn black once the end of the bar had passed
      * under any of it. It splits where the bar ends now, each half in the
@@ -385,4 +390,73 @@ void FaderControl::paintValueFloating(Graphics &g,
         font.size,
         font.face,
         font.spacing);
+}
+
+uint16_t FaderControl::labelYCentredOn(Graphics &g,
+                                       const Control::Font &font,
+                                       uint16_t centreY)
+{
+    const uint16_t above =
+        (uint16_t)(g.user().getInkTop(font.size, font.face)
+                   + g.user().getInkHeight(font.size, font.face) / 2);
+
+    return ((centreY > above) ? (uint16_t)(centreY - above) : 0);
+}
+
+Control::Font FaderControl::floatingValueFont(Graphics &g,
+                                              uint16_t barHeight) const
+{
+    Control::Font font = getValueFont();
+
+    /* Down a size at a time to medium, which every bar holds. */
+    while ((font.size > TextSize::medium)
+           && (g.user().getInkHeight(font.size, font.face) > barHeight)) {
+        font.size = (TextSize)((uint8_t)font.size - 1);
+    }
+    return (font);
+}
+
+uint16_t FaderControl::trackCentre(void) const
+{
+    const uint16_t inset = controlMetrics.faderInset;
+    const uint16_t trackY =
+        (getHeight() > inset) ? (uint16_t)(getHeight() - inset) : 0;
+
+    return ((uint16_t)(trackY + controlMetrics.faderBarHeight / 2));
+}
+
+/*
+ * valueOnly: what the mk2 means by it on a list too - the value and nothing
+ * drawn for it, here centred on the row the track would take, so a valueOnly
+ * fader in a row of faders reads its number at the same height as their bars.
+ * A bitmap item is drawn there instead.
+ */
+void FaderControl::paintValueOnly(Graphics &g,
+                                  const Rectangle &bounds,
+                                  uint32_t colour,
+                                  int16_t val,
+                                  const ListData *items)
+{
+    ListDataItem item = items ? items->getByValue(val) : ListDataItem();
+    char stringValue[ControlValue::MaxLabelLength + 1];
+    const uint16_t centreY = trackCentre();
+
+    if (!resolveValueText(
+            stringValue, sizeof(stringValue), val, item, items, true)) {
+        uint16_t paddingBitmap = ((bounds.getWidth() - BITMAP_WIDTH)) / 2 - 1;
+        item.paintBitmap(paddingBitmap,
+                         (centreY > BITMAP_HEIGHT / 2)
+                             ? (uint16_t)(centreY - BITMAP_HEIGHT / 2)
+                             : 0,
+                         colour);
+        return;
+    }
+
+    printValue(g,
+               0,
+               valueLabelYCentredOn(g, centreY),
+               stringValue,
+               bounds.getWidth(),
+               TextAlign::center,
+               Colours565::white);
 }

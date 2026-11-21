@@ -127,6 +127,32 @@ private:
                             const ListData *items);
 
     /**
+     * @brief The valueOnly variant: the value alone, centred on the row the
+     * track would take, and no track.
+     */
+    void paintValueOnly(Graphics &g,
+                        const Rectangle &bounds,
+                        uint32_t colour,
+                        int16_t val,
+                        const ListData *items);
+
+    /**
+     * @brief The face the value inside the bar is drawn in: the control's,
+     * or the largest smaller one whose digits fit the bar's height. A huge
+     * face's digits are taller than the bar and ran over the name band.
+     */
+    Control::Font floatingValueFont(Graphics &g, uint16_t barHeight) const;
+
+    /** @brief The row the value's line box starts on, in the given face,
+     * for its digits to be centred on centreY. */
+    static uint16_t labelYCentredOn(Graphics &g,
+                                    const Control::Font &font,
+                                    uint16_t centreY);
+
+    /** @brief The row the track's middle is on, as paintFader() lays it. */
+    uint16_t trackCentre(void) const;
+
+    /**
      * @brief What the control has to say about its value, as text.
      *
      * Answers false when the item carries a bitmap instead, which the caller
