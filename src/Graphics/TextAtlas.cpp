@@ -29,6 +29,20 @@
 
 #include <cstring>
 
+#ifdef ELECTRA_HOST
+/* The host's hi-res display (host/ra8876/hostshadow.cpp) draws each glyph
+ * again with a vector font, where the blit below puts it: the face, the
+ * character, the ink box's position in the active window, the width it is
+ * cropped to and the colour. It changes nothing here. */
+void hostTextGlyph(RA8876 *display,
+                   const FontFace &face,
+                   uint16_t index,
+                   uint16_t x,
+                   uint16_t y,
+                   uint16_t width,
+                   uint32_t colour);
+#endif
+
 static_assert(TextAtlas::maskAddress + ((uint32_t)fontMaskRows * fontMaskWidth)
                   <= (uint32_t)FRAME_GLYPHS_END,
               "the atlas has outgrown the region reserved for it - drop a "
@@ -265,6 +279,15 @@ void TextAtlas::drawString(uint16_t x,
         /* Only the ink is stored, so the blit is the size of the ink and the
          * bearings put it back where the character cell wants it. */
         if ((glyph.width != 0) && (glyph.height != 0)) {
+#ifdef ELECTRA_HOST
+            hostTextGlyph(this,
+                          face,
+                          index,
+                          x + xPosition + pen + glyph.left,
+                          y + glyph.top,
+                          glyph.width,
+                          band.ink);
+#endif
             bteCopyChroma(FRAME_GLYPHS,
                           band.x[index],
                           band.y[index],
@@ -358,6 +381,10 @@ void TextAtlas::expandGlyph(uint32_t address,
     if (width > glyph.width) {
         width = glyph.width;
     }
+
+#ifdef ELECTRA_HOST
+    hostTextGlyph(this, face, index, x, y, width, colour);
+#endif
 
     /* The source x is a byte and not a pixel: the expansion reads eight
      * pixels at a time, which is why a mask is packed to byte columns in the
