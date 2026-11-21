@@ -10,10 +10,16 @@
  */
 #include "FrameBuffer.h"
 #include "Fonts/Fonts.h"
+#include "HiResGraphics.h"
 #include "hostapi.h"
 #include "hosthires.h"
 
+#include <string.h>
+
 static const HostHiResSink *sink = nullptr;
+/* a component drawing itself with paintHiRes(): its 1x drawing is not
+ * forwarded (HiResGraphics::suppress) */
+static bool suppressed = false;
 
 const uint8_t *hostDisplayMemory(void)
 {
@@ -34,7 +40,7 @@ static bool fromGlyphAtlas(uint32_t source)
 
 static void drawHook(RA8876 *display, const RA8876::HostDrawOp &op)
 {
-    if (!sink) {
+    if (!sink || suppressed) {
         return;
     }
     if ((op.kind == RA8876::HostDrawOp::BteCopyChroma
@@ -113,7 +119,7 @@ void hostTextGlyph(RA8876 *display,
                    uint16_t width,
                    uint32_t colour)
 {
-    if (!sink) {
+    if (!sink || suppressed) {
         return;
     }
     HostHeapUncounted host;
@@ -138,4 +144,167 @@ void hostTextGlyph(RA8876 *display,
     g.clipW = display->getActiveWindowWidth();
     g.clipH = display->getActiveWindowHeight();
     sink->glyph(&g);
+}
+
+/* --- HiResGraphics: a component's own hi-res drawing --- */
+
+HiResGraphics::HiResGraphics(uint32_t canvas, int16_t x, int16_t y, uint16_t width, uint16_t height)
+    : canvas(canvas), originX(x), originY(y), width(width), height(height)
+{
+}
+
+bool HiResGraphics::enabled(void)
+{
+    return sink != nullptr;
+}
+
+void HiResGraphics::suppress(bool on)
+{
+    suppressed = on;
+}
+
+static void emit(HostHiResShape &shape, uint32_t canvas, int x, int y, int w, int h)
+{
+    if (!sink) {
+        return;
+    }
+    HostHeapUncounted host;
+    shape.canvas = canvas;
+    shape.clipX = x, shape.clipY = y, shape.clipW = w, shape.clipH = h;
+    sink->shape(&shape);
+}
+
+#define HIRES_EMIT(s) emit(s, canvas, originX, originY, width, height)
+
+void HiResGraphics::fillRect(float x, float y, float w, float h, uint32_t colour)
+{
+    HostHiResShape s = {};
+    s.kind = hostHiResShapeFillRect;
+    s.x = originX + x, s.y = originY + y, s.w = w, s.h = h;
+    s.colour = (uint16_t)colour;
+    HIRES_EMIT(s);
+}
+
+void HiResGraphics::fillRoundRect(float x, float y, float w, float h, float radius,
+                                  uint32_t colour)
+{
+    HostHiResShape s = {};
+    s.kind = hostHiResShapeFillRoundRect;
+    s.x = originX + x, s.y = originY + y, s.w = w, s.h = h;
+    s.radius = radius;
+    s.colour = (uint16_t)colour;
+    HIRES_EMIT(s);
+}
+
+void HiResGraphics::strokeRoundRect(float x, float y, float w, float h, float radius,
+                                    float lineWidth, uint32_t colour)
+{
+    HostHiResShape s = {};
+    s.kind = hostHiResShapeStrokeRoundRect;
+    s.x = originX + x, s.y = originY + y, s.w = w, s.h = h;
+    s.radius = radius;
+    s.lineWidth = lineWidth;
+    s.colour = (uint16_t)colour;
+    HIRES_EMIT(s);
+}
+
+void HiResGraphics::line(float x1, float y1, float x2, float y2, float lineWidth, uint32_t colour)
+{
+    HostHiResShape s = {};
+    s.kind = hostHiResShapeLine;
+    s.x = originX + x1, s.y = originY + y1, s.w = originX + x2, s.h = originY + y2;
+    s.lineWidth = lineWidth;
+    s.colour = (uint16_t)colour;
+    HIRES_EMIT(s);
+}
+
+void HiResGraphics::fillEllipse(float cx, float cy, float rx, float ry, uint32_t colour)
+{
+    HostHiResShape s = {};
+    s.kind = hostHiResShapeFillEllipse;
+    s.x = originX + cx, s.y = originY + cy, s.w = rx, s.h = ry;
+    s.colour = (uint16_t)colour;
+    HIRES_EMIT(s);
+}
+
+void HiResGraphics::strokeArc(float cx, float cy, float radius, float a0, float a1,
+                              float lineWidth, uint32_t colour)
+{
+    HostHiResShape s = {};
+    s.kind = hostHiResShapeStrokeArc;
+    s.x = originX + cx, s.y = originY + cy;
+    s.radius = radius;
+    s.a0 = a0, s.a1 = a1;
+    s.lineWidth = lineWidth;
+    s.colour = (uint16_t)colour;
+    HIRES_EMIT(s);
+}
+
+/* TextAtlas::drawString's layout: measured, aligned in width, a glyph per
+ * character at the pen; the glyphs go to the renderer as the text hook's
+ * do */
+void HiResGraphics::text(int16_t x, int16_t y, const char *text, uint16_t w, TextAlign align,
+                         uint32_t colour, TextSize size, TextFace face, TextSpacing spacing)
+{
+    textClipped(0, width, x, y, text, w, align, colour, size, face, spacing);
+}
+
+void HiResGraphics::textClipped(int16_t clipFrom, int16_t clipTo, int16_t x, int16_t y,
+                                const char *text, uint16_t w, TextAlign align, uint32_t colour,
+                                TextSize size, TextFace face, TextSpacing spacing)
+{
+    if (!sink || !text || clipTo <= clipFrom) {
+        return;
+    }
+    HostHeapUncounted host;
+    /* TextUser::fontFor() (private there) */
+    uint8_t sizeIndex = (uint8_t)size < 4 ? (uint8_t)size : (uint8_t)TextSize::medium;
+    uint8_t faceIndex = (uint8_t)face < 2 ? (uint8_t)face : (uint8_t)TextFace::regular;
+    uint8_t spacingIndex = (uint8_t)spacing < 2 ? (uint8_t)spacing : 0;
+    const FontFace &font = fontUser[spacingIndex][faceIndex][sizeIndex];
+    uint16_t textWidth = 0;
+    for (const char *c = text; *c; c++) {
+        uint8_t ch = (uint8_t)*c;
+        uint16_t index = (ch >= fontFirstGlyph && ch <= fontLastGlyph) ? ch - fontFirstGlyph : 0;
+        textWidth += font.glyph[index].advance;
+    }
+    if (textWidth > w) {
+        textWidth = w;
+    }
+    uint16_t xPosition = 0;
+    if (align == TextAlign::center) {
+        xPosition = (w - textWidth) / 2;
+    } else if (align == TextAlign::right) {
+        xPosition = w - textWidth;
+    }
+    HostHiResGlyph g;
+    g.canvas = canvas;
+    if (!describe(font, g.family, g.weight, g.pixelSize)) {
+        g.family = hostHiResFontSans, g.weight = 400, g.pixelSize = font.cell - 1;
+    }
+    g.colour = (uint16_t)colour;
+    g.cropW = -1;
+    int from = clipFrom < 0 ? 0 : clipFrom;
+    int to = clipTo > width ? width : clipTo;
+    if (to <= from) {
+        return;
+    }
+    g.clipX = originX + from, g.clipY = originY, g.clipW = to - from, g.clipH = height;
+    uint16_t pen = 0;
+    for (const char *c = text; *c; c++) {
+        uint8_t ch = (uint8_t)*c;
+        uint16_t index = (ch >= fontFirstGlyph && ch <= fontLastGlyph) ? ch - fontFirstGlyph : 0;
+        const FontGlyph &glyph = font.glyph[index];
+        if (glyph.width && glyph.height) {
+            g.character = fontFirstGlyph + index;
+            g.penX = originX + x + xPosition + pen;
+            g.baseline = originY + y + font.baseline;
+            g.inkX = g.penX + glyph.left;
+            g.inkY = originY + y + glyph.top;
+            g.inkW = glyph.width;
+            g.inkH = glyph.height;
+            sink->glyph(&g);
+        }
+        pen += glyph.advance;
+    }
 }

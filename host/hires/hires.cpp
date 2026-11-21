@@ -456,9 +456,75 @@ static void onGlyph(const HostHiResGlyph *glyph)
     p.drawText(QPointF(0, 0), QString(QChar(g.character)));
 }
 
+/* --- a component's own drawing (HiResGraphics) --- */
+
+static void onShape(const HostHiResShape *shape)
+{
+    const HostHiResShape &o = *shape;
+    Shadow *shadow = shadowAt(o.canvas);
+    if (!shadow) {
+        return;
+    }
+    shadow->dirty = true;
+    QPainter p(&shadow->image);
+    p.setRenderHint(QPainter::Antialiasing, !shadow->keyed);
+    p.setClipRect(QRect(o.clipX * s, o.clipY * s, o.clipW * s, o.clipH * s));
+    p.scale(s, s);
+    QColor colour(rgbOf(o.colour));
+    switch (o.kind) {
+        case hostHiResShapeFillRect:
+            p.fillRect(QRectF(o.x, o.y, o.w, o.h), colour);
+            break;
+        case hostHiResShapeFillRoundRect: {
+            QPainterPath path;
+            double r = fmin(o.radius, fmin(o.w, o.h) / 2);
+            path.addRoundedRect(QRectF(o.x, o.y, o.w, o.h), r, r);
+            p.fillPath(path, colour);
+            break;
+        }
+        case hostHiResShapeStrokeRoundRect: {
+            QPen pen(colour, o.lineWidth);
+            p.setPen(pen);
+            double inset = o.lineWidth / 2;
+            QRectF r(o.x + inset, o.y + inset, o.w - o.lineWidth, o.h - o.lineWidth);
+            p.drawRoundedRect(r, o.radius, o.radius);
+            break;
+        }
+        case hostHiResShapeLine: {
+            QPen pen(colour, o.lineWidth);
+            pen.setCapStyle(Qt::FlatCap);
+            p.setPen(pen);
+            p.drawLine(QPointF(o.x, o.y), QPointF(o.w, o.h));
+            break;
+        }
+        case hostHiResShapeFillEllipse:
+            p.setPen(Qt::NoPen);
+            p.setBrush(colour);
+            p.drawEllipse(QPointF(o.x, o.y), o.w, o.h);
+            break;
+        case hostHiResShapeStrokeArc: {
+            QPen pen(colour, o.lineWidth);
+            pen.setCapStyle(Qt::FlatCap);
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            QRectF box(o.x - o.radius, o.y - o.radius, 2 * o.radius, 2 * o.radius);
+            /* Qt: degrees, counter-clockwise with y up; the firmware's
+             * angles grow clockwise with y down */
+            double start = -o.a0 * 180 / M_PI, span = -(o.a1 - o.a0) * 180 / M_PI;
+            QPainterPath path;
+            path.arcMoveTo(box, start);
+            path.arcTo(box, start, span);
+            p.drawPath(path);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 /* --- the interface --- */
 
-static const HostHiResSink sink = { onOp, onGlyph };
+static const HostHiResSink sink = { onOp, onGlyph, onShape };
 
 static std::mutex publishLock;
 static QImage published;

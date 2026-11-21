@@ -68,10 +68,31 @@ struct HostHiResGlyph {
     int clipX, clipY, clipW, clipH;
 };
 
+/* a shape of a component's paintHiRes() (HiResGraphics.h): absolute 1x
+ * coordinates as floats, clipped to the component */
+static const int hostHiResShapeFillRect = 0;
+static const int hostHiResShapeFillRoundRect = 1;
+static const int hostHiResShapeStrokeRoundRect = 2;
+static const int hostHiResShapeLine = 3;
+static const int hostHiResShapeFillEllipse = 4;
+static const int hostHiResShapeStrokeArc = 5;
+struct HostHiResShape {
+    int kind;
+    uint32_t canvas;
+    float x, y, w, h; /* a rectangle; a line's ends (x, y)-(w, h); a centre
+                         and radii (x, y, w, h) */
+    float radius;
+    float a0, a1; /* an arc's angles, radians, clockwise from the right */
+    float lineWidth;
+    uint32_t colour; /* RGB565 */
+    int clipX, clipY, clipW, clipH;
+};
+
 /* what the renderer gives the firmware side */
 struct HostHiResSink {
     void (*op)(const HostHiResOp *op);
     void (*glyph)(const HostHiResGlyph *glyph);
+    void (*shape)(const HostHiResShape *shape);
 };
 
 /* firmware side (hostshadow.cpp): start forwarding to sink, or stop (null) */

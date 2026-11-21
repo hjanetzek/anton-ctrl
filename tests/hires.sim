@@ -1,0 +1,16 @@
+# options: --hires 2
+# The hi-res display (PLAN.md 3.12, phase 9): with --hires the exact 1x
+# panel is what it is without (the same reference screenshots as
+# screens.sim, no tolerance), and "screenshot FILE hires" writes the
+# 2048 x 1200 picture.
+expect log App initialisation completed
+wait 1000
+expect screenshot compat-page1
+expect reply screenshot tests/build/hires-page1.png hires = ^ok
+touch 92 67 800
+wait 1300
+expect screenshot compat-detail-cc7
+expect reply screenshot tests/build/hires-detail.png hires = ^ok
+touch 1000 570
+wait 600
+expect screenshot compat-page1

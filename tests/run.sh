@@ -16,6 +16,8 @@ ELECTRA=${ELECTRA:-$REPO/build/electra}
 PORT=${PORT:-5100}
 WORK="$HERE/build"
 mkdir -p "$WORK"
+# relative paths in the scripts (screenshot FILE) are the repository's
+cd "$REPO"
 [ $# -gt 0 ] || set -- "$HERE"/*.sim
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:abort_on_error=1}
 
