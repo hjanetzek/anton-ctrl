@@ -25,8 +25,8 @@
 /*
  * USB Device constructor
  */
-USBDevice::USBDevice(uint8_t newManufacturerId,
-                     uint8_t newProductId,
+USBDevice::USBDevice(uint16_t newManufacturerId,
+                     uint16_t newProductId,
                      const char *newDriver,
                      const char *newManufacturer,
                      const char *newProduct,
@@ -44,8 +44,8 @@ USBDevice::USBDevice(uint8_t newManufacturerId,
         newMidiDevice);
 }
 
-void USBDevice::set(uint8_t newManufacturerId,
-                    uint8_t newProductId,
+void USBDevice::set(uint16_t newManufacturerId,
+                    uint16_t newProductId,
                     const char *newDriver,
                     const char *newManufacturer,
                     const char *newProduct,

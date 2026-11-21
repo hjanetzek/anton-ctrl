@@ -41,8 +41,8 @@
 class USBDevice
 {
 public:
-    USBDevice(uint8_t newManufacturerId = 0,
-              uint8_t newProductId = 0,
+    USBDevice(uint16_t newManufacturerId = 0,
+              uint16_t newProductId = 0,
               const char *newDriver = "",
               const char *newManufacturer = "",
               const char *newProduct = "",
@@ -50,8 +50,8 @@ public:
               uint8_t newMidiBus = 0,
               MIDIDevice *newMidiDevice = nullptr);
 
-    void set(uint8_t newManufacturerId,
-             uint8_t newProductId,
+    void set(uint16_t newManufacturerId,
+             uint16_t newProductId,
              const char *newDriver,
              const char *newManufacturer,
              const char *newProduct,
@@ -61,8 +61,8 @@ public:
     void reset(void);
     void setMidiBus(uint8_t newMidiBus);
 
-    uint8_t manufacturerId;
-    uint8_t productId;
+    uint16_t manufacturerId;
+    uint16_t productId;
     char driver[MAX_DRIVER_NAME_LENGTH + 1];
     char manufacturer[MAX_MANUFACTURER_LENGTH + 1];
     char product[MAX_PRODUCT_LENGTH + 1];
