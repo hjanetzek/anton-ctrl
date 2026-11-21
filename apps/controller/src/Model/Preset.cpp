@@ -1690,16 +1690,13 @@ ControlValue Preset::parseValue(Control *control,
             defaultValue = min;
         }
     } else {
-        if (controlType == Control::Type::Pad && defaultValueText) {
-            if (strcmp(defaultValueText, "on") == 0) {
-                defaultValue = message.getOnValue();
-            } else {
-                defaultValue = message.getOffValue();
-            }
-        } else {
-            if (controlType == Control::Type::Pad) {
-                defaultValue = message.getOffValue();
-            }
+        /* A pad's value is 0 or 1 (its range is set below), and that is
+         * what Control::setDefaultValue tells on from off by - not the
+         * message's onValue, which made a default of "on" come up off
+         * whenever onValue was not 1. */
+        if (controlType == Control::Type::Pad) {
+            defaultValue =
+                (defaultValueText && strcmp(defaultValueText, "on") == 0) ? 1 : 0;
         }
     }
 
