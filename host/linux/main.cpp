@@ -8,6 +8,10 @@
  */
 #include "control.h"
 #include "hostapi.h"
+#include "midi.h"
+#ifdef HOST_WITH_ALSA
+#include "alsamidi.h"
+#endif
 #ifdef HOST_WITH_WINDOW
 #include "window.h"
 #endif
@@ -31,7 +35,9 @@ static void usage(const char *program)
             "  --headless                 no window (the firmware on the main thread)\n"
             "  --scale F                  the window's size, times 1304 x 870 (default 1)\n"
             "  --port N                   UDP control port on 127.0.0.1 (default 5000, 0: none)\n"
-            "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n",
+            "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n"
+            "  --no-alsa                  no ALSA sequencer client (the virtual cables only)\n"
+            "  --midi-trace               every MIDI message in and out on stderr\n",
             program);
 }
 
@@ -50,6 +56,7 @@ static void firmwareIdle(void)
     HostHeapUncounted host;
     controlPoll();
     hostInputPoll();
+    midiPoll();
     /* the window's copy of the panel, 60 times a second (also while the
      * firmware waits in delay(), as during the boot) */
     static uint64_t lastPublish = 0;
@@ -104,6 +111,7 @@ int main(int argc, char **argv)
     unsigned port = 5000;
     HostRamModel ramModel = HostRamModel::Teensy;
     bool headless = false;
+    bool noAlsa = false;
     double scale = 1.0;
 
     for (int i = 1; i < argc; i++) {
@@ -119,6 +127,10 @@ int main(int argc, char **argv)
             card = value();
         } else if (option == "--eeprom") {
             eeprom = value();
+        } else if (option == "--no-alsa") {
+            noAlsa = true;
+        } else if (option == "--midi-trace") {
+            midiTrace = true;
         } else if (option == "--headless") {
             headless = true;
         } else if (option == "--scale") {
@@ -174,6 +186,15 @@ int main(int argc, char **argv)
     hostSetIdleHandler(firmwareIdle);
 
     fprintf(stderr, "host: card %s, eeprom %s\n", card.c_str(), eeprom.c_str());
+
+    hostMidiStart();
+#ifdef HOST_WITH_ALSA
+    if (!noAlsa) {
+        midiAlsa = alsaMidiStart();
+    }
+#else
+    (void)noAlsa;
+#endif
 
 #ifdef HOST_WITH_WINDOW
     if (!headless) {

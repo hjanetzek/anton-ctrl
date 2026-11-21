@@ -1,0 +1,21 @@
+/*
+ * midi.h - the host side of the MIDI ports: from the outside (ALSA, the
+ * control port's virtual cables) into the board, and what the firmware
+ * sends out to ALSA, the virtual cables and the trace.
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* --midi-trace: every message in and out on stderr */
+extern bool midiTrace;
+/* ALSA in use (not --no-alsa) */
+extern bool midiAlsa;
+
+/* bytes from the outside into a port (any thread); source for the trace */
+void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source);
+/* the firmware's output, on the firmware thread (the idle handler) */
+void midiPoll(void);
+/* port number of a cable name: port1 port2 ctrl din1 din2, or -1 */
+int midiPortByName(const char *name);

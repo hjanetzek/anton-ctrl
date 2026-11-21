@@ -1,0 +1,272 @@
+/*
+ * hostmidi.cpp - the MIDI ports of the board on the host (PLAN.md 3.5).
+ *
+ * Five ports, as byte streams to and from the host's MIDI layer (the ALSA
+ * client, the control port's virtual cables):
+ *
+ *   0, 1, 2  the USB device cables (Port 1, Port 2, CTRL): bytes in are made
+ *            into USB MIDI event packets (cable number, code index) and
+ *            queued for the firmware's own bsp/usb/usb_midi.c
+ *            (usb_host_receive); the packets it sends are taken apart again.
+ *            A long SysEx arriving in fragments goes in as ordered packets,
+ *            as the USB stack would deliver it.
+ *   3, 4     the DIN ports (Serial1, Serial2): the Uart rings.
+ *
+ * hostMidiIn() may be called from any thread; hostMidiPoll() runs on the
+ * firmware thread and hands complete outgoing messages to the sink.
+ */
+#include "Arduino.h"
+#include "Uart.h"
+#include "usb/usb_host.h"
+#include "hostapi.h"
+
+#include <mutex>
+#include <vector>
+
+/* --- bytes to USB MIDI event packets, per cable --- */
+
+struct Packetizer {
+    uint8_t runningStatus = 0;
+    uint8_t data[2];
+    uint8_t have = 0;
+    uint8_t need = 0;
+    bool inSysex = false;
+    uint8_t sysex[3];
+    uint8_t sysexHave = 0;
+};
+
+static inline uint32_t packet(uint8_t cable, uint8_t cin, uint8_t b1, uint8_t b2 = 0, uint8_t b3 = 0)
+{
+    return (uint32_t)((cable << 4) | cin) | ((uint32_t)b1 << 8) | ((uint32_t)b2 << 16)
+           | ((uint32_t)b3 << 24);
+}
+
+static void packetize(Packetizer &p, uint8_t cable, uint8_t b, std::vector<uint32_t> &out)
+{
+    if (b >= 0xF8) {
+        out.push_back(packet(cable, 0xF, b)); /* real time, anywhere */
+        return;
+    }
+    if (p.inSysex) {
+        if (b == 0xF7) {
+            p.sysex[p.sysexHave++] = b;
+            uint8_t cin = p.sysexHave == 1 ? 0x5 : p.sysexHave == 2 ? 0x6 : 0x7;
+            out.push_back(packet(cable, cin, p.sysex[0], p.sysexHave > 1 ? p.sysex[1] : 0,
+                                 p.sysexHave > 2 ? p.sysex[2] : 0));
+            p.inSysex = false;
+            p.sysexHave = 0;
+            return;
+        }
+        if (b < 0x80) {
+            p.sysex[p.sysexHave++] = b;
+            if (p.sysexHave == 3) {
+                out.push_back(packet(cable, 0x4, p.sysex[0], p.sysex[1], p.sysex[2]));
+                p.sysexHave = 0;
+            }
+            return;
+        }
+        /* a status byte ends an unterminated SysEx: it is dropped */
+        p.inSysex = false;
+        p.sysexHave = 0;
+    }
+    if (b == 0xF0) {
+        p.inSysex = true;
+        p.sysex[0] = b;
+        p.sysexHave = 1;
+        p.runningStatus = 0;
+        return;
+    }
+    if (b >= 0x80) {
+        p.have = 0;
+        if (b < 0xF0) {
+            p.runningStatus = b;
+            p.need = ((b & 0xF0) == 0xC0 || (b & 0xF0) == 0xD0) ? 1 : 2;
+        } else {
+            p.runningStatus = 0; /* system common clears running status */
+            if (b == 0xF1 || b == 0xF3) {
+                p.runningStatus = b;
+                p.need = 1;
+            } else if (b == 0xF2) {
+                p.runningStatus = b;
+                p.need = 2;
+            } else if (b == 0xF6) {
+                out.push_back(packet(cable, 0x5, b));
+            }
+        }
+        return;
+    }
+    if (!p.runningStatus) {
+        return; /* a data byte without a status */
+    }
+    p.data[p.have++] = b;
+    if (p.have < p.need) {
+        return;
+    }
+    uint8_t s = p.runningStatus;
+    uint8_t cin = s < 0xF0 ? (s >> 4) : (p.need == 1 ? 0x2 : 0x3);
+    out.push_back(packet(cable, cin, s, p.data[0], p.need > 1 ? p.data[1] : 0));
+    p.have = 0;
+    if (s >= 0xF0) {
+        p.runningStatus = 0;
+    }
+}
+
+/* --- complete messages out of a byte stream --- */
+
+struct Assembler {
+    std::vector<uint8_t> message;
+    uint8_t runningStatus = 0;
+    uint8_t need = 0;
+    bool inSysex = false;
+};
+
+static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink)
+{
+    auto emit = [&](const std::vector<uint8_t> &m) {
+        if (sink && !m.empty()) {
+            sink(port, m.data(), m.size());
+        }
+    };
+    if (b >= 0xF8) {
+        emit({ b });
+        return;
+    }
+    if (a.inSysex) {
+        a.message.push_back(b);
+        if (b == 0xF7) {
+            emit(a.message);
+            a.message.clear();
+            a.inSysex = false;
+        }
+        return;
+    }
+    if (b == 0xF0) {
+        a.inSysex = true;
+        a.message.assign(1, b);
+        return;
+    }
+    if (b >= 0x80) {
+        a.message.assign(1, b);
+        if (b < 0xF0) {
+            a.runningStatus = b;
+            a.need = ((b & 0xF0) == 0xC0 || (b & 0xF0) == 0xD0) ? 1 : 2;
+        } else {
+            a.runningStatus = 0;
+            a.need = (b == 0xF1 || b == 0xF3) ? 1 : (b == 0xF2) ? 2 : 0;
+            if (a.need == 0) {
+                emit(a.message);
+                a.message.clear();
+            }
+        }
+        return;
+    }
+    if (a.message.empty()) {
+        if (!a.runningStatus) {
+            return;
+        }
+        a.message.assign(1, a.runningStatus);
+    }
+    a.message.push_back(b);
+    if (a.message.size() == (size_t)a.need + 1) {
+        emit(a.message);
+        a.message.clear();
+    }
+}
+
+/* --- the ports --- */
+
+static std::mutex inLock;
+static Packetizer packetizers[3];
+static Assembler assemblers[5];
+
+void hostMidiStart(void)
+{
+    /* the computer reads the USB device's MIDI from the start */
+    usb_host_set_consumer(1);
+}
+
+void hostMidiIn(int port, const uint8_t *bytes, size_t length)
+{
+    if (port >= 0 && port < 3) {
+        std::vector<uint32_t> packets;
+        std::lock_guard<std::mutex> guard(inLock);
+        for (size_t i = 0; i < length; i++) {
+            packetize(packetizers[port], (uint8_t)port, bytes[i], packets);
+        }
+        if (!packets.empty()) {
+            usb_host_receive(packets.data(), packets.size());
+        }
+    } else if (port == 3) {
+        Serial1.hostReceive(bytes, length);
+    } else if (port == 4) {
+        Serial2.hostReceive(bytes, length);
+    }
+}
+
+void hostMidiPoll(HostMidiSink sink)
+{
+    /* the USB start of frame: the Teensy's USB interrupt sends a partly
+     * filled MIDI packet every millisecond (usb_dev.c) */
+    static uint32_t lastFrame = 0;
+    if (micros() - lastFrame >= 1000) {
+        lastFrame = micros();
+        usb_midi_flush_output();
+    }
+
+    uint32_t packets[256];
+    size_t n;
+    while ((n = usb_host_take_transmitted(packets, 256)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            uint32_t p = packets[i];
+            uint8_t cable = (p >> 4) & 0x0F;
+            uint8_t cin = p & 0x0F;
+            uint8_t b[3] = { (uint8_t)(p >> 8), (uint8_t)(p >> 16), (uint8_t)(p >> 24) };
+            int count;
+            switch (cin) {
+                case 0x2:
+                case 0xC:
+                case 0xD:
+                case 0x6:
+                    count = 2;
+                    break;
+                case 0x5:
+                case 0xF:
+                    count = 1;
+                    break;
+                case 0x3:
+                case 0x4:
+                case 0x7:
+                case 0x8:
+                case 0x9:
+                case 0xA:
+                case 0xB:
+                case 0xE:
+                    count = 3;
+                    break;
+                default:
+                    count = 0;
+                    break;
+            }
+            if (cable < 3) {
+                for (int j = 0; j < count; j++) {
+                    assemble(assemblers[cable], b[j], cable, sink);
+                }
+            }
+        }
+    }
+    uint8_t bytes[256];
+    Uart *uarts[2] = { &Serial1, &Serial2 };
+    for (int u = 0; u < 2; u++) {
+        while ((n = uarts[u]->hostTakeTransmitted(bytes, sizeof bytes)) > 0) {
+            for (size_t i = 0; i < n; i++) {
+                assemble(assemblers[3 + u], bytes[i], 3 + u, sink);
+            }
+        }
+    }
+}
+
+const char *hostMidiPortName(int port)
+{
+    static const char *const names[] = { "port1", "port2", "ctrl", "din1", "din2" };
+    return port >= 0 && port < 5 ? names[port] : "?";
+}

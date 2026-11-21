@@ -24,10 +24,15 @@
  *   winput ...     -> SDL events into the window as if from the user
  *                     (window.cpp: click/press/release/move X Y, wheel X Y N
  *                     [fine], key/keydown/keyup NAME; logical window pixels)
+ *   vmidi send CABLE HEX -> MIDI into a cable: port1 port2 ctrl din1 din2
+ *                     (HEX: bytes, spaces optional)
+ *   vmidi log on|off -> what the firmware sends comes to this sender as
+ *                     datagrams "vmidi CABLE HEX"
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
 #include "hostapi.h"
+#include "midi.h"
 #ifdef HOST_WITH_WINDOW
 #include "window.h"
 #endif
@@ -40,6 +45,7 @@
 #include <strings.h>
 #include <regex>
 #include <string>
+#include <vector>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -48,6 +54,69 @@ LoopStats loopStats = {};
 volatile bool quitRequested = false;
 
 static int controlSocket = -1;
+static bool vmidiLog = false;
+static sockaddr_in vmidiTarget;
+
+void controlVmidiOut(int port, const uint8_t *message, size_t length)
+{
+    if (!vmidiLog || controlSocket < 0) {
+        return;
+    }
+    std::string text = std::string("vmidi ") + hostMidiPortName(port);
+    char hex[4];
+    /* a datagram holds about 21,000 bytes as hex: longer ones are cut */
+    size_t n = length < 21000 ? length : 21000;
+    for (size_t i = 0; i < n; i++) {
+        snprintf(hex, sizeof hex, " %02X", message[i]);
+        text += hex;
+    }
+    if (n < length) {
+        text += " ...";
+    }
+    sendto(controlSocket, text.data(), text.size(), 0, (sockaddr *)&vmidiTarget, sizeof vmidiTarget);
+}
+
+static std::string vmidiCommand(const char *arguments, const sockaddr_in &sender)
+{
+    char verb[16] = "", cable[16] = "";
+    int consumed = 0;
+    sscanf(arguments, "%15s %15s %n", verb, cable, &consumed);
+    if (strcmp(verb, "log") == 0) {
+        if (strcmp(cable, "on") == 0) {
+            vmidiLog = true;
+            vmidiTarget = sender;
+        } else {
+            vmidiLog = false;
+        }
+        return "ok";
+    }
+    if (strcmp(verb, "send") == 0) {
+        int port = midiPortByName(cable);
+        if (port < 0 || consumed == 0) {
+            return "error: vmidi send port1|port2|ctrl|din1|din2 HEX";
+        }
+        std::vector<uint8_t> bytes;
+        const char *p = arguments + consumed;
+        while (*p) {
+            while (*p == ' ') {
+                p++;
+            }
+            if (!*p) {
+                break;
+            }
+            unsigned value;
+            int used = 0;
+            if (sscanf(p, "%2x%n", &value, &used) != 1 || used == 0) {
+                return "error: bad hex";
+            }
+            bytes.push_back((uint8_t)value);
+            p += used;
+        }
+        midiFromOutside(port, bytes.data(), bytes.size(), "vmidi");
+        return "ok";
+    }
+    return "error: vmidi send CABLE HEX | vmidi log on|off";
+}
 
 bool controlOpen(unsigned port)
 {
@@ -92,7 +161,7 @@ static double uptimeSeconds(void)
     return (now.tv_sec - startTime.tv_sec) + (now.tv_nsec - startTime.tv_nsec) / 1e9;
 }
 
-static std::string handle(const char *command)
+static std::string handle(const char *command, const sockaddr_in &sender)
 {
     char word[32] = "";
     int argument = -1;
@@ -246,6 +315,9 @@ static std::string handle(const char *command)
         return result.empty() ? "ok" : result;
     }
 #endif
+    if (strcmp(word, "vmidi") == 0) {
+        return vmidiCommand(command + strlen("vmidi"), sender);
+    }
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;
         return "bye";
@@ -271,7 +343,7 @@ void controlPoll(void)
         while (length > 0 && (buffer[length - 1] == '\n' || buffer[length - 1] == '\r')) {
             buffer[--length] = '\0';
         }
-        std::string reply = handle(buffer);
+        std::string reply = handle(buffer, sender);
         sendto(controlSocket, reply.data(), reply.size(), 0, (sockaddr *)&sender, senderLength);
     }
 }

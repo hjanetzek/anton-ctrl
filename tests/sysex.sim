@@ -1,0 +1,41 @@
+# The SysEx API and MIDI on the virtual cables (PLAN.md 6, phase 5), on the
+# compat preset, --no-alsa (tests/run.sh passes it).
+expect log App initialisation completed
+# the boot ends with "available" on the CTRL cable
+expect ctrl F0 00 21 45 7E 7F
+# Electra info
+send ctrl F0 00 21 45 02 7F F7
+expect ctrl F0 00 21 45 01 7F ~ "versionText":"v5.0.6"
+# the preset list: the four presets of tools/mkcard.sh
+send ctrl F0 00 21 45 02 04 F7
+expect ctrl F0 00 21 45 01 04 ~ "name":"COMPAT TEST"
+# subscribe to the page events (flag 1), then switch to page 1 (0-based):
+# the page switched event and the ACK
+send ctrl F0 00 21 45 14 79 01 F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 09 0A 00 F7
+expect ctrl F0 00 21 45 7E 06 00
+expect ctrl F0 00 21 45 7E 01
+# page 2 does not exist in the compat preset: NACK
+send ctrl F0 00 21 45 09 0A 01 F7
+expect ctrl F0 00 21 45 7E 00
+# an unknown request: NACK
+send ctrl F0 00 21 45 02 55 F7
+expect ctrl F0 00 21 45 7E 00
+# a transaction id is echoed on the NACK
+send ctrl F0 00 21 45 00 12 34 02 55 F7
+expect ctrl F0 00 21 45 7E 00 12 34
+# a knob turn: the compat preset's CC 7 on channel 1 out of Port 1 (and
+# MIDI 1, the device's port 1)
+pot 1 10
+expect port1 B0 07 17
+expect din1 B0 07 17
+# an incoming CC 7 on Port 1 moves the fader: 100 of 127, the bar past x 120
+expect pixel 120 60 4A494A
+send port1 B0 07 64
+expect log processMidi: Control change midi message: parameter=7, value=100
+expect pixel 120 60 FFFFFF
+# the logger: enable it on CTRL, a Lua line is a log line
+send ctrl F0 00 21 45 7F 7D 01 F7
+send ctrl F0 00 21 45 08 0D 70 72 69 6E 74 28 22 68 65 6C 6C 6F 22 29 F7
+expect ctrl F0 00 21 45 7F 00 ~ hello

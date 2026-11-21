@@ -119,3 +119,16 @@ HostPanelState hostPanelState(void);
 /* an edge on a pin the firmware attached an interrupt to (hostcore.cpp);
  * firmware thread */
 void hostRaisePinInterrupt(int pin);
+
+/* --- MIDI (host/bsp/hostmidi.cpp, PLAN.md 3.5) --- */
+/* ports: 0, 1, 2 the USB device cables (Port 1, Port 2, CTRL),
+ *        3, 4 the DIN ports (MIDI 1, MIDI 2) */
+static const int hostMidiPorts = 5;
+typedef void (*HostMidiSink)(int port, const uint8_t *message, size_t length);
+void hostMidiStart(void);
+/* bytes into a port, from any thread, in fragments of any size */
+void hostMidiIn(int port, const uint8_t *bytes, size_t length);
+/* firmware thread: what the firmware sent, as complete messages */
+void hostMidiPoll(HostMidiSink sink);
+/* port1, port2, ctrl, din1, din2 */
+const char *hostMidiPortName(int port);

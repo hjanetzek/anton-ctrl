@@ -27,10 +27,10 @@ for test in "$@"; do
 	# "# window" in the script: the window mode, on SDL's dummy video
 	# driver (no display needed)
 	if grep -q '^# window' "$test"; then
-		SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} "$ELECTRA" --port "$PORT" --card "$card" \
+		SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} "$ELECTRA" --no-alsa --port "$PORT" --card "$card" \
 			> "$WORK/$name.log" 2>&1 &
 	else
-		"$ELECTRA" --headless --port "$PORT" --card "$card" > "$WORK/$name.log" 2>&1 &
+		"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" > "$WORK/$name.log" 2>&1 &
 	fi
 	pid=$!
 	# up when the control port answers

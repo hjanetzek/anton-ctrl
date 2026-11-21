@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* the start of "uptime" */
@@ -23,6 +24,10 @@ struct LoopStats {
     uint32_t mainLoopSinceMs; /* when the main loop began */
 };
 extern LoopStats loopStats;
+
+/* a message the firmware sent: to the "vmidi log on" subscriber as a
+ * datagram "vmidi CABLE HEX" (firmware thread) */
+void controlVmidiOut(int port, const uint8_t *message, size_t length);
 
 /* set by "quit" */
 extern volatile bool quitRequested;

@@ -9,6 +9,15 @@ Lines ("#" starts a comment):
     expect pixel X Y RRGGBB [TOL] the panel's pixel, each channel within TOL
     expect log REGEX              a line of the firmware log matches
     expect reply CMD... = REGEX   the reply to a command matches
+    send CABLE HEX                MIDI into a cable (port1 port2 ctrl din1 din2),
+                                  "vmidi send"
+    expect CABLE HEX [~ TEXT]     a message the firmware sent on the cable
+                                  starts with HEX (spaces optional, ".." any
+                                  byte), and its bytes as text contain TEXT;
+                                  each message matches once
+    expect no CABLE HEX           no such message arrived (checked at once)
+The script starts with "vmidi log on": what the firmware sends comes back
+as "vmidi CABLE HEX" datagrams, collected between the replies.
 Expectations are retried for up to --timeout seconds (default 3), as the
 firmware paints and logs in its own time.
 
@@ -21,21 +30,68 @@ import sys
 import time
 
 
+CABLES = ("port1", "port2", "ctrl", "din1", "din2")
+
+
 class Control:
     def __init__(self, port):
         self.address = ("127.0.0.1", port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.settimeout(2.0)
+        self.midi = []  # (cable, [bytes]) the firmware sent, not matched yet
 
     def send(self, command):
         self.sock.sendto(command.encode(), self.address)
-        reply, _ = self.sock.recvfrom(65536)
-        return reply.decode(errors="replace")
+        while True:
+            reply, _ = self.sock.recvfrom(65536)
+            text = reply.decode(errors="replace")
+            if text.startswith("vmidi "):
+                words = text.split()
+                data = [int(w, 16) for w in words[2:] if w != "..."]
+                self.midi.append((words[1], data))
+                continue
+            return text
+
+
+def parse_hex(text):
+    text = text.replace(" ", "")
+    return [None if text[i:i + 2] == ".." else int(text[i:i + 2], 16)
+            for i in range(0, len(text), 2)]
+
+
+def find_midi(control, cable, words, line, consume=True):
+    """the index of the first message on the cable that matches, or None"""
+    spec = line.split(None, 2 if words[1] != "no" else 3)[-1]
+    text = None
+    if " ~ " in spec:
+        spec, text = spec.split(" ~ ", 1)
+    prefix = parse_hex(spec)
+    for i, (c, data) in enumerate(control.midi):
+        if c != cable or len(data) < len(prefix):
+            continue
+        if any(p is not None and p != d for p, d in zip(prefix, data)):
+            continue
+        if text is not None and text not in bytes(b for b in data if b < 0x80).decode("ascii", "replace"):
+            continue
+        if consume:
+            del control.midi[i]
+        return i
+    return None
 
 
 def check(control, words, line):
     """None when the expectation holds, else what was found"""
     kind = words[1]
+    if kind in CABLES:
+        control.send("ping")  # collects what arrived meanwhile
+        if find_midi(control, kind, words, line) is not None:
+            return None
+        seen = [" ".join("%02X" % b for b in d[:12]) for c, d in control.midi if c == kind]
+        return "not among %d: %s" % (len(seen), "; ".join(seen[-3:]))
+    if kind == "no":
+        control.send("ping")
+        found = find_midi(control, words[2], words, line, consume=False)
+        return None if found is None else "it arrived"
     if kind == "pixel":
         x, y, want = int(words[2]), int(words[3]), words[4]
         tol = int(words[5]) if len(words) > 5 else 0
@@ -65,6 +121,7 @@ def main():
     args = parser.parse_args()
 
     control = Control(args.port)
+    control.send("vmidi log on")
     failed = 0
     for number, raw in enumerate(open(args.script), 1):
         line = raw.split("#", 1)[0].strip()
@@ -75,13 +132,23 @@ def main():
         try:
             if words[0] == "wait":
                 time.sleep(int(words[1]) / 1000.0)
+            elif words[0] == "send":
+                reply = control.send("vmidi send " + line.split(None, 1)[1])
+                if reply.startswith("error"):
+                    print("FAIL %s: %s (%s)" % (where, line, reply.strip()))
+                    failed += 1
             elif words[0] == "expect":
-                deadline = time.time() + args.timeout
-                while True:
+                if words[1] == "no":
+                    # absence: one look, after a moment for it to arrive
+                    time.sleep(0.3)
                     found = check(control, words, line)
-                    if found is None or time.time() > deadline:
-                        break
-                    time.sleep(0.1)
+                else:
+                    deadline = time.time() + args.timeout
+                    while True:
+                        found = check(control, words, line)
+                        if found is None or time.time() > deadline:
+                            break
+                        time.sleep(0.1)
                 if found is None:
                     print("ok   %s: %s" % (where, line))
                 else:
