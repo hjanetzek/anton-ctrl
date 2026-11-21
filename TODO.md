@@ -1,0 +1,99 @@
+# TODO
+
+Open items. Details live in the linked docs; this file is the list.
+
+**Direction (2026-11-21):** the target is **mk2 behaviour, on Linux**. The community
+presets are all mk2 by now.
+- **mk1 fidelity is a non-goal:** mk2 semantics may replace mk1 ones without a flag.
+- **No Teensy/ARM build:** not needed.
+- **Upstream patches:** nice to have only.
+
+## mk2 Lua API (`docs/mk2-lua-gaps.md`)
+
+- [ ] `controls.get(id)` returns nil for a missing control (mk2) instead of raising. This
+      unblocks Send LFO's `onReady`. Check the other getters (`groups.get`, `pages.get`,
+      `devices.get`, `overlays.get`) against the mk2 docs and scripts as well.
+- [ ] Data pipes (`pipe.acquire/send/release`, subscriptions), real, not the stub: Send LFO
+      feeding Euclidean's modulation.
+- [ ] Overlay `setItem`, `removeItem`, `clear`.
+- [ ] Drop the leftover mk1-only gates and differences now that mk2 is the target. Review
+      what `--model` should still mean (only the info reply and the model the Lua reports?).
+- [ ] `tools/lua_api_check.py`: learn the new registrations (the snapshots table in the
+      .cpp, `pipe` via `__index`), so it stops listing them as missing.
+- [ ] The remaining mk2 API from the online reference (`docs.electra.one/developers/luaext.html`)
+      that no preset has needed yet: `controls.create/remove`, `Control:update/toTable`,
+      the device definitions API, `patch.match/apply/extract/render`, `parameterMap.map/
+      transaction/setFunction`, `midi.setSysexHeaders`, Value focus (`getActiveValueId` …).
+      Run `lua_api_check.py` over every new preset first.
+- [ ] Clock and `midi.at` timing: 1 ms resolution plus the main-loop pass. Measure jitter,
+      and consider a dedicated timing path if it matters musically.
+- [ ] Check the undocumented assumptions in `docs/mk2-lua-gaps.md` (transport arming,
+      snapshot numbering, the persist file shape) against real mk2 behaviour whenever a unit
+      or documentation turns up.
+
+## mk2 as the device (not only Lua)
+
+- [ ] `--model mk2` by default? Decide what else the info reply and the UI should say
+      (model, version, `modelNum`, hardware revision, serial).
+- [ ] mk2-only control types and buttons that the mk1 firmware doesn't draw (Euclidean's
+      MESSAGE and LOGIC buttons in the editor's SVG). List them from the preset format and
+      the SVGs, then implement them.
+- [ ] mk2 SysEx parts the mk1 firmware NACKs (`firmware-mk1/SYSEX-API.md`, PLAN.md §1):
+      captures, the Lua debugger, device overrides, performance, persisted Lua data files,
+      snapshot bank names, pinned presets, the parameter map dump, and the file API
+      locations `slots/modules/presets/updates/assets`. Prioritise by what the web editor
+      and electraone-cli use.
+- [ ] Euclidean page 1: our bottom row (tempo, loop, humanize, …) is dimmed and the device's
+      isn't (control set or page state?), `data/euclidean1.png` vs
+      `tests/build/realworld`.
+- [ ] Mini presets (800×480, `targetDevice` "mini"): out of scope so far. Decide.
+
+## Loading presets
+
+- [ ] `--load FILE [--slot N]` at start-up (`.epr` with an optional `.lua`, or `.eproj`),
+      checked before booting.
+- [ ] Control-port `load FILE [SLOT]`: write and switch, with no MIDI upload.
+- [ ] `.eproj` → `.epr` converter, so a downloaded project is enough on its own (today the
+      editor's mk2 `.epr` download is needed too).
+- [ ] A loud warning when an uploaded preset doesn't parse. Since mk1 fidelity is a
+      non-goal: consider refusing it with a NACK so the editor shows an error.
+
+## Hi-res display (phase 9, `PLAN.md` §3.12)
+
+- [ ] More `paintHiRes` widgets: pads, lists, envelopes, the bottom bar, buttons.
+- [ ] Icons and bitmaps are still nearest-neighbour.
+- [ ] Lua `graphics.*` custom controls at hi-res (Euclidean's and Cartesian's grids now
+      draw: check them at 2×/3×).
+- [ ] Page switches with `--hires 3` take about 61 ms, against 25 ms without.
+- [ ] `wscreenshot` captures the 1× window.
+- [ ] `tests/hires.sim` should skip, not fail, on a build without Qt.
+- [ ] The real Open Sans SemiCondensed face (only static faces are installed).
+- [ ] The window is not resizable (input scaling was broken; fixed in `b22e9f4`). Allow
+      resizing again once tested by hand.
+
+## MIDI and the web editor
+
+- [ ] `--virmidi` (an snd-virmidi rawmidi device, with real flow control), only if Chromium
+      can't be made to list "Electra Controller" directly.
+- [ ] `vmidi log` datagrams are cut at about 21 KB (large preset fetches over the virtual
+      cables).
+- [ ] DIN line timing (31,250 baud) on MIDI 1/2.
+- [ ] MIDIDevice receive queue: 1024 packets, so a very long SysEx from a USB host device
+      could overflow it.
+- [ ] `App::indicateMidiActivity` mixes up USB host socket and port (status bar indicator).
+
+## Fidelity and tests
+
+- [ ] RAM model heap factor 3/4 is assumed. With mk2 as the target, decide whether to model
+      the mk2's memory instead (or `--ram-model unlimited` by default).
+- [ ] More presets from the wish list (`docs/fidelity-findings.md` §5), then mk2-specific
+      ones: SysEx-heavy editors, many devices, every control type.
+- [ ] Multi-touch (the FT5x16 stand-in reports one point).
+- [ ] Tests for button long-hold and double-click.
+- [ ] The zeroing allocator now looks unnecessary (sanitizers are clean without it). Turn it
+      off by default?
+
+## Later (`PLAN.md` §3.11)
+
+- [ ] A frame and event socket for another front end (QML, PySide6, a tablet). Qt is
+      available on the targets.

@@ -7,6 +7,15 @@ yet. The repository holds `firmware-mk1` as a submodule (github.com/electraone/f
 Marks: **verified** = read in the code or measured; **assumed** = an estimate or a guess still
 to be checked. The paths below are relative to this repository unless they start with `~`.
 
+> **Direction change (2026-11-21, the owner):** phases 1–9 are done. The target is now **mk2
+> behaviour, on Linux only**: the community presets are all mk2.
+> - **mk1 fidelity is a non-goal.** Where this plan says "faithful", "as on the unit" or
+>   "gate behind `--model mk2`", mk2 behaviour wins, without a flag.
+> - **The Teensy/ARM build is not needed.**
+> - **Upstream patches stay nice to have.**
+>
+> Open items are tracked in `TODO.md`.
+
 ## 1. Goal and scope
 
 **The goal:** the real Electra One mk1 firmware, i.e. the MIDI Controller app
