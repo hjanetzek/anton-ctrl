@@ -1,7 +1,9 @@
 # options: --model mk2
+# card: stress-mixed
 # The mk2 Lua API on the mk1 firmware (docs/mk2-lua-gaps.md), one block per
 # step, run over the SysEx "execute Lua" command (08 0D) on CTRL; print()
-# comes back on CTRL as a log message (7F 00).
+# comes back on CTRL as a log message (7F 00). On stress-mixed: compat.lua
+# replaces the midi module with a table of its own.
 expect log App initialisation completed
 wait 500
 # --- step 1 ---
@@ -9,12 +11,12 @@ wait 500
 send ctrl F0 00 21 45 08 0D 'timer.setPeriod(12.6) print("period=" .. timer.getPeriod())' F7
 expect ctrl F0 00 21 45 7F 00 ~ period=13
 # ControlValue:updateValue: set, clamped, repainted, nothing sent
-send port1 B0 07 10
+send port1 B0 05 10
 wait 200
 send ctrl F0 00 21 45 08 0D 'local v = controls.get(1):getValue() v:updateValue(64) print("uv=" .. v:getValue()) v:updateValue(500) print("uvmax=" .. v:getValue())' F7
 expect ctrl F0 00 21 45 7F 00 ~ uv=64
 expect ctrl F0 00 21 45 7F 00 ~ uvmax=127
-expect no port1 B0 07
+expect no port1 B0 05
 # ControlValue:getOverlay: nil where the value has none
 send ctrl F0 00 21 45 08 0D 'print("overlay=" .. tostring(controls.get(1):getValue():getOverlay()))' F7
 expect ctrl F0 00 21 45 7F 00 ~ overlay=nil
@@ -29,3 +31,21 @@ send ctrl F0 00 21 45 08 0D 'local o = overlays.get(7) local i = o:addItem({valu
 expect ctrl F0 00 21 45 7F 00 ~ o2=2,2,THIRTY,3,20,FF0000
 send ctrl F0 00 21 45 08 0D 'local v = controls.get(1):getValue() v:setOverlayId(7) print("vo=" .. v:getOverlay():getId())' F7
 expect ctrl F0 00 21 45 7F 00 ~ vo=7
+# --- step 3: midi.at ---
+send ctrl F0 00 21 45 08 0D 'midi.at(schedule.now() + 400) midi.sendNoteOn(PORT_1, 1, 60, 100) midi.at() midi.sendNoteOn(PORT_1, 1, 61, 100) print("pending=" .. midi.getPending())' F7
+expect ctrl F0 00 21 45 7F 00 ~ pending=1
+expect port1 90 3D 64
+expect no port1 90 3C
+wait 500
+expect port1 90 3C 64
+# --- step 3: the internal clock, to Port 1 at 150 BPM (16.7 ms a pulse) ---
+send ctrl F0 00 21 45 08 0D 'clocks, starts = 0, 0 function transport.onClock(m) if m.internal then clocks = clocks + 1 end end function transport.onStart(m) if m.internal then starts = starts + 1 end end transport.enable() transport.setClockOutputs({ { interface = USB_DEV, port = PORT_1 } }) transport.enableClock() transport.setTempo(150) transport.startClock() print("bpm=" .. transport.getBpm())' F7
+expect ctrl F0 00 21 45 7F 00 ~ bpm=150
+expect port1 FA
+expect port1 F8
+wait 1000
+send ctrl F0 00 21 45 08 0D 'transport.stopClock() print("clock=" .. starts .. "," .. tostring(clocks >= 50 and clocks <= 70))' F7
+expect ctrl F0 00 21 45 7F 00 ~ clock=1,true
+expect port1 FC
+send ctrl F0 00 21 45 08 0D 'transport.disableClock() print("off=" .. tostring(transport.getBpm()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ off=nil

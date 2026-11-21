@@ -21,7 +21,7 @@ unless noted. Errors are the run-time Lua errors after boot with `--model mk2`
 | 1 | `timer.setPeriod` rounds fractions | done (unconditional: only calls that used to fail change) | `392ea19` |
 | 1 | `ControlValue:updateValue`, `getOverlay`, `getOverride`; `Control:setOverride`, `getOverride`, `cancelOverride` | done | `392ea19` |
 | 2 | Overlay object methods: getId, getNumItems, isEmpty, getItems, getItem, getItemByValue, getIndexByValue, getValueByIndex, getLabel, addItem, toTable (not yet: setItem, removeItem, clear) | done | `16396b8` |
-| 3 | `transport` clock master, `midi.at` | open | |
+| 3 | `transport` clock master (setTempo, getTempo, getBpm, enable/disableClock, isClockEnabled, start/stop/continueClock, set/clearClockSource, setClockOutputs); `midi.at`, `midi.getPending` | done (assumptions below) | `24f0967` |
 | 4 | `snapshots` module | open | |
 | 5 | persist/recall; `pipe`, `dmx`, `osc`, `midici` stubs | open | |
 | host | control port: 64 KB datagrams, an error when longer | done | outer repo |
@@ -32,6 +32,41 @@ Lua errors after each step:
 | --- | --- | --- | --- |
 | step 1 | `snapshots` nil (onReady, :288); `transport.stopClock`, `clearClockSource` | `snapshots` nil (main chunk, :5171); `Overlay:getValueByIndex` ×6; `transport.setTempo` | `recallJson` nil (onReady) |
 | step 2 | the same | `snapshots` nil (main chunk); `pipe` nil ×2 (:2577; the static check missed it); `transport.setTempo` | the same |
+| step 3 | `snapshots` nil (onReady) | `snapshots` nil (main chunk); `pipe` nil ×2 | the same |
+
+### Assumptions made for the internal clock and `midi.at`
+
+The transport page of the mk2 reference does not load, so the internal clock follows what
+Euclidean 1.2 and Cartesian 1.0 expect of it (their comments say a lot):
+
+1. `enableClock()` arms the generator; `disableClock()` disarms and stops it. `startClock()`,
+   `stopClock()`, `continueClock()` do nothing while it is disarmed (Cartesian calls
+   `stopClock()` when it disables; Euclidean always enables first).
+2. Pulses (24 a quarter note) run only between `startClock()`/`continueClock()` and
+   `stopClock()`, not whenever the clock is armed. Euclidean counts internal pulses toward
+   its auto-reset, which should not advance while stopped.
+3. `startClock()` sends Start, `stopClock()` Stop, `continueClock()` Continue to the outputs,
+   and each pulse a Clock. Each runs the matching `transport.on…` callback with
+   `{ internal = true }` (documented for the mk2's internal clock).
+4. The internal callbacks run from the scheduler task (every millisecond), after the call that
+   caused them, not inside it. Euclidean says the Stop "can cascade straight back … not
+   necessarily synchronously", and guards for both.
+5. The internal callbacks, like the incoming ones, run only while `transport.enable()` is in
+   force. Both presets call it.
+6. `setClockOutputs({ { interface, port }, … })` replaces the list; there are no outputs by
+   default. Interface 3 (Cartesian's `IFACE_ALL`, the mk1's `MidiAll`) means all
+   interfaces. Ports are `PORT_1` 0 and `PORT_2` 1.
+7. `setClockSource(interface, port)` passes on only the incoming clock, start, stop and
+   continue from there (interface 3: any interface); `clearClockSource()` passes all.
+8. `getBpm()` measures the incoming clock over its last 24 pulses. It answers nil until that
+   many have come, or when none has come for half a second (Cartesian: "answers nil until a
+   beat has completed"). While the internal clock is armed and nothing arrives, it answers the
+   internal tempo. `setTempo()` takes 1 to 1000 and fractions.
+9. A late scheduler task catches up pulse by pulse, up to a quarter note, then restarts from
+   now. Followers count pulses, so dropping them would slow them down.
+10. `midi.at` is as documented, but held sends are released by the 1 ms scheduler task, so
+    they can come up to a main-loop pass late. The documented quantisation past 4.6 hours of
+    uptime is not modelled.
 
 ## Sources
 
