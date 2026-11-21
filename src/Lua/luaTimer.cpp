@@ -54,7 +54,10 @@ int timer_setPeriod(lua_State *L)
 {
     lua_settop(L, 1);
 
-    int period = luaL_checkinteger(L, 1);
+    /* A fraction is rounded to the millisecond, as the mk2 does (its
+     * presets compute periods from a tempo); an integer is taken as it is. */
+    lua_Number requested = luaL_checknumber(L, 1);
+    int period = (int)(requested + ((requested < 0) ? -0.5f : 0.5f));
 
     if (period < 10) {
         return (luaL_error(L, "Minimum timer period is 10 mSec"));

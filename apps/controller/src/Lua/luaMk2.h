@@ -1,0 +1,47 @@
+/*
+* Electra One MIDI Controller Firmware
+* See COPYRIGHT file at the top of the source tree.
+*
+* This product includes software developed by the
+* Electra One Project (http://electra.one/).
+*
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+*
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+*
+* You should have received a copy of the GNU General Public License
+* along with this program.
+*/
+
+/**
+ * @file luaMk2.h
+ *
+ * @brief The mk2 firmware's Lua names the mk1 did not have.
+ *
+ * Presets written for the mk2 (and the Mini) call these. Each is built on
+ * what the mk1 already does; the semantics follow the mk2 reference
+ * (docs.electra.one/developers/luaext.html, firmware 5.0) where it says
+ * anything, and how the published presets use them where it does not -
+ * docs/mk2-lua-gaps.md in the host build lists which is which. They only
+ * add names: a script that ran before runs the same.
+ */
+
+#pragma once
+
+#include "luaIntegration.h"
+
+/* ControlValue */
+int value_updateValue(lua_State *L);
+int value_getOverlay(lua_State *L);
+int value_getOverride(lua_State *L);
+
+/* Control */
+int control_setOverride(lua_State *L);
+int control_getOverride(lua_State *L);
+int control_cancelOverride(lua_State *L);

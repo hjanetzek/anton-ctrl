@@ -28,6 +28,7 @@
 #pragma once
 
 #include "luaIntegration.h"
+#include "luaMk2.h"
 
 int value_create(lua_State *L);
 int value_delete(lua_State *L);
@@ -79,5 +80,9 @@ static const luaL_Reg value_functions[] = {
     { "toMidi", value_toMidi },
     { "fromMidi", value_fromMidi },
     { "print", value_print },
+    /* the mk2's (luaMk2.cpp) */
+    { "updateValue", value_updateValue },
+    { "getOverlay", value_getOverlay },
+    { "getOverride", value_getOverride },
     { NULL, NULL }
 };

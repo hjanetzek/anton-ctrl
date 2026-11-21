@@ -28,6 +28,7 @@
 #pragma once
 
 #include "luaIntegration.h"
+#include "luaMk2.h"
 
 class Control;
 
@@ -90,6 +91,10 @@ static const luaL_Reg control_functions[] = {
     { "getValue", control_getValue },
     { "getValues", control_getValues },
     { "print", control_print },
+    /* the mk2's (luaMk2.cpp) */
+    { "setOverride", control_setOverride },
+    { "getOverride", control_getOverride },
+    { "cancelOverride", control_cancelOverride },
     { "repaint", control_repaint },
     { "setPaintCallback", control_setPaintCallback },
     { "setTouchCallback", control_setTouchCallback },
