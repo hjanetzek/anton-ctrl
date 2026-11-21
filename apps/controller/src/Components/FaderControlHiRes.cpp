@@ -74,7 +74,18 @@ bool FaderControl::paintHiRes(Graphics &g, HiResGraphics &hires)
 
     hires.fillRect(0, 0, width, height, backgroundColour);
 
-    if (variant == Control::Variant::Dial) {
+    if (variant == Control::Variant::ValueOnly) {
+        resolveValueText(text, sizeof(text), val, item, items, true);
+        hires.text(0,
+                   valueLabelYCentredOn(g, trackCentre()),
+                   text,
+                   width,
+                   TextAlign::center,
+                   Colours565::white,
+                   font.size,
+                   font.face,
+                   font.spacing);
+    } else if (variant == Control::Variant::Dial) {
         uint16_t dialHeight =
             controlMetrics.faderDialHidesName
                 ? height
@@ -128,8 +139,9 @@ bool FaderControl::paintHiRes(Graphics &g, HiResGraphics &hires)
         if (!thin && controlMetrics.faderValueFloats) {
             resolveValueText(text, sizeof(text), val, item, items, false);
 
+            const Control::Font fitted = floatingValueFont(g, barHeight);
             const uint16_t y =
-                valueLabelYCentredOn(g, trackY + (barHeight / 2));
+                labelYCentredOn(g, fitted, trackY + (barHeight / 2));
             const uint32_t track = Colours565::darker(colour, 0.3f);
             const int16_t barEnd = (int16_t)(barX + barWidth);
             const int16_t from = std::max(
@@ -151,9 +163,9 @@ bool FaderControl::paintHiRes(Graphics &g, HiResGraphics &hires)
                               textWidth,
                               TextAlign::right,
                               Colours565::textColourOn(track),
-                              font.size,
-                              font.face,
-                              font.spacing);
+                              fitted.size,
+                              fitted.face,
+                              fitted.spacing);
             hires.textClipped(from,
                               to,
                               0,
@@ -162,9 +174,9 @@ bool FaderControl::paintHiRes(Graphics &g, HiResGraphics &hires)
                               textWidth,
                               TextAlign::right,
                               Colours565::textColourOn(colour),
-                              font.size,
-                              font.face,
-                              font.spacing);
+                              fitted.size,
+                              fitted.face,
+                              fitted.spacing);
             hires.textClipped(to,
                               width,
                               0,
@@ -173,9 +185,9 @@ bool FaderControl::paintHiRes(Graphics &g, HiResGraphics &hires)
                               textWidth,
                               TextAlign::right,
                               Colours565::textColourOn(track),
-                              font.size,
-                              font.face,
-                              font.spacing);
+                              fitted.size,
+                              fitted.face,
+                              fitted.spacing);
         } else {
             resolveValueText(text, sizeof(text), val, item, items, true);
             hires.text(0,

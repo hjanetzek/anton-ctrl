@@ -27,6 +27,27 @@
 
 #include "LookAndFeel.h"
 
+#ifdef ELECTRA_HOST
+#include "HiResGraphics.h"
+
+/*
+ * The host build's hi-res display (HiResGraphics.h): the smoothed corners
+ * below are a 1x trick - two or three round rectangles of nearby radii and
+ * blended colours - which, drawn again at N x, shows as a soft double edge.
+ * At N x the shape they stand for is drawn once instead, anti-aliased, and
+ * the trick's own drawing is left out of the hi-res picture. The 1x picture
+ * is what it was.
+ */
+static HiResGraphics hiResHere(Graphics &g)
+{
+    return (HiResGraphics(g.getCanvasAddress(),
+                          g.getActiveWindowX(),
+                          g.getActiveWindowY(),
+                          g.getActiveWindowWidth(),
+                          g.getActiveWindowHeight()));
+}
+#endif
+
 uint32_t LookAndFeel::backgroundColour = Colours565::black;
 uint32_t LookAndFeel::altBackgroundColour = 0x0022;
 
@@ -52,6 +73,18 @@ void LookAndFeel::fillSmoothRoundRect(Graphics &g,
 {
     const uint16_t side = (width < height) ? width : height;
     const uint16_t blendRadius = (radius > 0) ? radius - 1 : 0;
+
+#ifdef ELECTRA_HOST
+    const bool hiRes = HiResGraphics::active();
+
+    if (hiRes) {
+        const bool square = (radius == 0) || (side < (2 * blendRadius) + 3);
+
+        hiResHere(g).fillRoundRect(
+            x, y, width, height, square ? 0.0f : (float)radius, colour);
+    }
+    HiResGraphics::Suppress quiet(hiRes);
+#endif
 
     g.setColour(colour);
 
@@ -156,6 +189,22 @@ void LookAndFeel::drawSmoothRoundRect(Graphics &g,
                                       uint16_t radius)
 {
     const uint16_t side = (width < height) ? width : height;
+
+#ifdef ELECTRA_HOST
+    const bool hiRes = HiResGraphics::active();
+
+    if (hiRes && (width > 0) && (height > 0)) {
+        /* one 1x pixel wide, through the pixel centres */
+        hiResHere(g).strokeRoundRect(x + 0.5f,
+                                     y + 0.5f,
+                                     width - 1.0f,
+                                     height - 1.0f,
+                                     (float)radius,
+                                     1.0f,
+                                     colour);
+    }
+    HiResGraphics::Suppress quiet(hiRes);
+#endif
 
     /* The outline drawn twice more, a radius either side of itself and each
      * in a colour halfway to what is on that side, which leaves the corner

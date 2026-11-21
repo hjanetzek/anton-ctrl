@@ -19,6 +19,9 @@
 * along with this program.
 */
 
+#ifdef ELECTRA_HOST
+#include "HiResGraphics.h"
+#endif
 #include "luaGraphics.h"
 #include "Colours.h"
 #include "Hardware.h"
@@ -611,6 +614,34 @@ int graphics_drawArc(lua_State *L)
             x = clamp(centreX + (std::cos(radians) * r));
             y = clamp(centreY + (std::sin(radians) * r));
         };
+
+#ifdef ELECTRA_HOST
+    /* The host's hi-res display: the arc itself, anti-aliased, rather than
+     * the 1x triangles - whose corners are rounded to whole pixels - drawn
+     * again N times larger. In the active window's coordinates, a pixel's
+     * centre half a pixel in. */
+    const bool hiRes = HiResGraphics::active();
+
+    if (hiRes) {
+        auto &screen = Hardware::screen;
+        HiResGraphics hires(screen.getCanvasAddress(),
+                            screen.getActiveWindowX(),
+                            screen.getActiveWindowY(),
+                            screen.getActiveWindowWidth(),
+                            screen.getActiveWindowHeight());
+        const lua_Number from = std::min(fromDegrees, toDegrees);
+        const lua_Number to = from + sweep;
+
+        hires.strokeArc((float)centreX + 0.5f,
+                        (float)centreY + 0.5f,
+                        (float)((inner + outer) / 2.0),
+                        (float)((from - 90.0) * (M_PI / 180.0)),
+                        (float)((to - 90.0) * (M_PI / 180.0)),
+                        (float)(outer - inner),
+                        screen.Geometry::getColour());
+    }
+    HiResGraphics::Suppress quiet(hiRes);
+#endif
 
     for (int step = 0; step < steps; step++) {
         const lua_Number a = fromDegrees + (stepDegrees * (lua_Number)step);
