@@ -46,11 +46,11 @@ int pages_get(lua_State *L)
 
     const Page &page = luaPreset->getPage(pageId);
 
-    if (page.isValid()) {
-        luaLE_pushObject(L, "Page", &page);
-        return (1);
-    }
-    return (luaL_error(L, "failed: page %d does not exist", pageId));
+    /* As the mk2: a page in range that the preset does not declare is a
+     * stand-in whose id is 0 and whose name is empty, not an error.
+     * preset.getPage() is the one that answers nil. */
+    luaLE_pushObject(L, "Page", page.isValid() ? &page : &Preset::pageNotFound);
+    return (1);
 }
 
 /**

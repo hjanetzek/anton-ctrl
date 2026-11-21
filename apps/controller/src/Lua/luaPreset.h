@@ -40,4 +40,17 @@ bool preset_isEntered(void);
 void preset_onLeave(void);
 void preset_onExit(void);
 
-static const luaL_Reg preset_functions[] = { { NULL, NULL } };
+int preset_getControl(lua_State *L);
+int preset_getGroup(lua_State *L);
+int preset_getPage(lua_State *L);
+int preset_getDevice(lua_State *L);
+int preset_getOverlay(lua_State *L);
+
+/* The mk2's lookups that answer nil for what the preset does not have
+ * (luaMk2.cpp); controls.get() and the rest raise. */
+static const luaL_Reg preset_functions[] = { { "getControl", preset_getControl },
+                                             { "getGroup", preset_getGroup },
+                                             { "getPage", preset_getPage },
+                                             { "getDevice", preset_getDevice },
+                                             { "getOverlay", preset_getOverlay },
+                                             { NULL, NULL } };

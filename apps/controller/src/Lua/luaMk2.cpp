@@ -27,6 +27,7 @@
 
 #include "luaMk2.h"
 #include "Preset.h"
+#include "luaControl.h"
 #include "MainDelegate.h"
 #include "ParameterMap.h"
 #include "Colours.h"
@@ -1066,5 +1067,76 @@ int luaopen_midici(lua_State *L)
     static const char *const raising[] = { "discover", "send", nullptr };
     static const char *const asking[] = { "isAvailable", "isConnected", nullptr };
     stubModule(L, "midici", raising, asking);
+    return (1);
+}
+
+/* --- preset.get*(): nil for what the preset does not have (mk2) --- */
+
+int preset_getControl(lua_State *L)
+{
+    lua_Integer id = luaL_checkinteger(L, 1);
+    if ((id >= 1) && (id <= 0xFFFF)) {
+        const Control &control = luaPreset->getControl((uint16_t)id);
+        if (control.isValid()) {
+            luaLE_pushControlInstance(L, control);
+            return (1);
+        }
+    }
+    lua_pushnil(L);
+    return (1);
+}
+
+int preset_getGroup(lua_State *L)
+{
+    lua_Integer id = luaL_checkinteger(L, 1);
+    if ((id >= 1) && (id <= 0xFFFF)) {
+        const Group &group = luaPreset->getGroup((uint16_t)id);
+        if (group.isValid()) {
+            luaLE_pushObject(L, "Group", &group);
+            return (1);
+        }
+    }
+    lua_pushnil(L);
+    return (1);
+}
+
+int preset_getPage(lua_State *L)
+{
+    lua_Integer id = luaL_checkinteger(L, 1);
+    if ((id >= 1) && (id <= 12)) {
+        const Page &page = luaPreset->getPage((uint8_t)id);
+        if (page.isValid()) {
+            luaLE_pushObject(L, "Page", &page);
+            return (1);
+        }
+    }
+    lua_pushnil(L);
+    return (1);
+}
+
+int preset_getDevice(lua_State *L)
+{
+    lua_Integer id = luaL_checkinteger(L, 1);
+    if ((id >= 1) && (id <= 32)) {
+        const Device &device = luaPreset->getDevice((uint8_t)id);
+        if (device.isValid()) {
+            luaLE_pushObject(L, "Device", &device);
+            return (1);
+        }
+    }
+    lua_pushnil(L);
+    return (1);
+}
+
+int preset_getOverlay(lua_State *L)
+{
+    lua_Integer id = luaL_checkinteger(L, 1);
+    if ((id >= 1) && (id <= 255)) {
+        if (Overlay *overlay = luaPreset->getOverlay((uint8_t)id)) {
+            luaLE_pushObject(L, "Overlay", overlay);
+            return (1);
+        }
+    }
+    lua_pushnil(L);
     return (1);
 }
