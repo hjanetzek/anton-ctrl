@@ -1,0 +1,260 @@
+{
+ "version": 3,
+ "name": "EVENTS",
+ "projectId": "events-test",
+ "pages": [
+  {
+   "id": 1,
+   "name": "ONE"
+  },
+  {
+   "id": 2,
+   "name": "TWO"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "GENERIC",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "TOUCHED",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 42,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "events": [
+    {
+     "source": "touch",
+     "event": "begin",
+     "actions": [
+      {
+       "type": "lua",
+       "function": "onEvent"
+      },
+      {
+       "type": "message",
+       "message": {
+        "type": "cc7",
+        "deviceId": 1,
+        "parameterNumber": 20,
+        "value": 99
+       }
+      }
+     ]
+    },
+    {
+     "source": "touch",
+     "event": "end",
+     "actions": [
+      {
+       "type": "lua",
+       "function": "onEvent"
+      },
+      {
+       "type": "message",
+       "message": {
+        "type": "cc7",
+        "deviceId": 1,
+        "parameterNumber": 21,
+        "value": "eventValue"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "pad",
+   "name": "SWITCHED",
+   "color": "F45C51",
+   "mode": "toggle",
+   "bounds": [
+    187,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 2,
+      "offValue": 0,
+      "onValue": 127
+     }
+    }
+   ],
+   "events": [
+    {
+     "source": "switch",
+     "event": "press",
+     "actions": [
+      {
+       "type": "lua",
+       "function": "onEvent"
+      }
+     ]
+    },
+    {
+     "source": "switch",
+     "event": "release",
+     "actions": [
+      {
+       "type": "lua",
+       "function": "onEvent"
+      },
+      {
+       "type": "command",
+       "command": "switchPage",
+       "value": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "pad",
+   "name": "TOGGLED",
+   "color": "03A598",
+   "mode": "momentary",
+   "bounds": [
+    354,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 3,
+      "offValue": 0,
+      "onValue": 127
+     }
+    }
+   ],
+   "events": [
+    {
+     "source": "switch",
+     "event": "press",
+     "mode": "toggle",
+     "actions": [
+      {
+       "type": "lua",
+       "function": "onEvent"
+      }
+     ]
+    },
+    {
+     "source": "switch",
+     "event": "release",
+     "mode": "toggle",
+     "actions": [
+      {
+       "type": "lua",
+       "function": "onEvent"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "fader",
+   "name": "PAGE 2",
+   "color": "FFFFFF",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

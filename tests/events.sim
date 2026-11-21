@@ -1,0 +1,40 @@
+# card: tests/fixtures/events/events.epr
+# A control's "events" (ControlEvents.h, the mk2 preset format): touch
+# begin/end from the knob, switch press/release from the screen (taking
+# the touch over), the toggle mode, and lua, message and command actions.
+# EVENT_SOURCE_SWITCH 1, EVENT_SOURCE_TOUCH 2; EVENT_TYPE_PRESS 1,
+# RELEASE 2, BEGIN 3, END 4.
+expect log App initialisation completed
+wait 500
+send ctrl F0 00 21 45 08 0D 'print("consts=" .. EVENT_SOURCE_SWITCH .. EVENT_SOURCE_TOUCH .. EVENT_TYPE_PRESS .. EVENT_TYPE_RELEASE .. EVENT_TYPE_BEGIN .. EVENT_TYPE_END)' F7
+expect ctrl F0 00 21 45 7F 00 ~ consts=1.02.01.02.03.04.0
+# knob 1 touched and let go: touch begin and end on control 1, with its
+# message actions (CC 20 = 99, CC 21 = what eventValue() answers)
+potTouch 1 1
+wait 200
+expect log event control=1 source=2 event=3 pot=1 valueId=value value=42
+expect port1 B0 14 63
+potTouch 1 0
+wait 200
+expect log event control=1 source=2 event=4 pot=1 valueId=value value=42
+expect port1 B0 15 4D
+# touch is additive: the knob still moves the fader (CC 1)
+pot 1 5
+wait 300
+expect port1 B0 01
+# control 3's switch events are in toggle mode: the first press runs the
+# press actions, its release nothing, the second press the release actions
+touch 427 78 150
+wait 300
+expect log event control=3 source=1 event=1 pot=3
+touch 427 78 150
+wait 300
+expect log event control=3 source=1 event=2 pot=3
+# the screen touch of control 2 is its switch: press and release, and the
+# pad does not toggle (no CC 2); the release switches to page 2
+touch 260 78 150
+wait 300
+expect log event control=2 source=1 event=1 pot=2 valueId=value value=0
+expect log event control=2 source=1 event=2 pot=2 valueId=value value=0
+expect no port1 B0 02
+expect log switchPage: Page switched: page=2

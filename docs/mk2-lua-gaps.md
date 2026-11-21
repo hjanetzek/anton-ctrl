@@ -143,8 +143,9 @@ capitals that a script uses but neither defines nor finds registered:
 | `pipe.release (stub)` | 1 |
 | `pipe.send (stub)` | 1 |
 
-- `EVENT_SOURCE_TOUCH`, `EVENT_TYPE_BEGIN`, `EVENT_TYPE_END`: the arguments of a control's
-  "events" actions (preset format: `"events": [{ "source": "touch", "event": "begin",
+- (Done in batch 2: control events and their constants, `b89dbec`; after it the check finds
+  nothing for Cartesian or Euclidean.) `EVENT_SOURCE_TOUCH`, `EVENT_TYPE_BEGIN`,
+  `EVENT_TYPE_END`: the arguments of a control's "events" actions (preset format: `"events": [{ "source": "touch", "event": "begin",
   "actions": [{ "type": "lua", "function": ... }] }]`). The mk1 firmware does not read
   `events` at all, so Euclidean's tap tempo and Cartesian's touch actions never run. A
   feature to add, not just constants (TODO.md).

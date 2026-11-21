@@ -26,10 +26,12 @@ presets are all mk2 by now.
       globals) and checks constants in capitals; result in `docs/mk2-lua-gaps.md`. It found
       `ALL_INTERFACES`, `CLICK`, `DOUBLECLICK` (added) and the `EVENT_*` constants of control
       events (next item).
-- [ ] Control "events" in the preset format (`"events": [{ "source": "touch", "event":
-      "begin", "actions": [{ "type": "lua", "function": … }] }]`), with the `EVENT_SOURCE_*` and
-      `EVENT_TYPE_*` constants: the mk1 firmware ignores them, so Euclidean's tap tempo and
-      Cartesian's touch actions never run.
+- [x] Control "events" in the preset format: touch begin/end (knob touch, additive), switch
+      press/release (screen touch, taking it over), toggle mode, lua/message/command actions,
+      the `EVENT_*` constants (`tests/events.sim`). Euclidean's and Cartesian's tap tempo work
+      (`tests/realworld.sh`); `lua_api_check.py` finds nothing missing in either.
+- [ ] Control events: the `EVENT_*` numbers are this firmware's guesses (the reference names
+      them without values); commands other than switchPage, openDetail, loadSnapshot.
 - [ ] The remaining mk2 API from the online reference (`docs.electra.one/developers/luaext.html`)
       that no preset has needed yet: `controls.create/remove`, `Control:update/toTable`,
       the device definitions API, `patch.match/apply/extract/render`, `parameterMap.map/

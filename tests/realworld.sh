@@ -24,16 +24,18 @@ WORK="$HERE/build/realworld"
 # (and Send LFO) have to load without a single Lua error (the mk2 shims,
 # docs/mk2-lua-gaps.md), and their sequencers have to play on the internal
 # clock: those notes on MIDI 1 (din1) after the run control is touched.
+# TAP: the tempo control with a "touch" event for tap tempo (page 1, control
+# set 3, knob 7): four taps 400 ms apart must set it to about 150 BPM.
 table=(
-	"Euclidean 1.2|Euclidean 1.2 mk2.epr|leftBottom 761 527 9A"
-	"CARTESIAN 1.0|CARTESIAN 1.0 mk2.epr|leftBottom 427 527 92"
-	"Send LFO||"
+	"Euclidean 1.2|Euclidean 1.2 mk2.epr|leftBottom 761 527 9A|3"
+	"CARTESIAN 1.0|CARTESIAN 1.0 mk2.epr|leftBottom 427 527 92|43"
+	"Send LFO|||"
 )
 rm -rf "$WORK"; mkdir -p "$WORK"
 found=0
 failed=0
 for row in "${table[@]}"; do
-	IFS='|' read -r p epr run <<< "$row"
+	IFS='|' read -r p epr run tap <<< "$row"
 	[ -f "$DATA/$p.eproj" ] || continue
 	if [ -z "$epr" ]; then
 		mkdir -p "$WORK"
@@ -71,6 +73,26 @@ for row in "${table[@]}"; do
 				playing=", playing"
 			else
 				result="FAIL (no notes on MIDI 1 after the run control)"
+			fi
+		fi
+		if [ -n "$tap" ] && [ "$result" = PASS ]; then
+			{
+				echo "send ctrl F0 00 21 45 09 0A 00 F7"
+				echo "wait 500"
+				echo "button leftBottom"
+				echo "wait 500"
+				for _ in 1 2 3 4; do
+					echo "potTouch 7 1"; echo "wait 50"; echo "potTouch 7 0"; echo "wait 350"
+				done
+				echo "wait 300"
+				echo "send ctrl F0 00 21 45 08 0D 'local v = controls.get($tap):getValue():getValue() print(\"tap=\" .. tostring(v >= 140 and v <= 160) .. \" \" .. v)' F7"
+				echo "expect ctrl F0 00 21 45 7F 00 ~ tap=true"
+			} > "$WORK/$name-tap.sim"
+			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-tap.sim" \
+				> "$WORK/$name-$model-tap.out" 2>&1; then
+				playing="$playing, tap tempo"
+			else
+				result="FAIL (tap tempo: $(grep -o 'tap=[a-z]* [0-9]*' "$WORK/$name-$model-tap.out" | head -1))"
 			fi
 		fi
 		"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
