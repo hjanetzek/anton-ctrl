@@ -9,10 +9,10 @@ SVG is the editor's preview of a page (1024 x 565 for the mk1/mk2 layout:
 the screen under the device's own bar of port labels); FRAME.png the hi-res
 screenshot of that page ("screenshot FILE hires", 1024 N x 600 N). The SVG is
 rendered at N x with QtSvg; the frame is cropped to the 1024 x 565 area
-under the bar (`--top` 1x pixels from the top, 25 by default: measured, the groups'
-  outlines and the faders' tracks of Euclidean's page 3 sit 25 px lower on our
-  screen than in the SVG, at the same x) and the two are
-compared pixel by pixel:
+under the bar (`--top` 1x pixels from the top, 25 by default: measured, the
+groups' outlines and the faders' tracks of Euclidean's page 3 sit 25 px lower
+on our screen than in the SVG, at the same x) and the two are compared pixel
+by pixel:
 
 - the share of pixels whose largest channel difference is within the
   tolerance, and the mean difference;
@@ -119,7 +119,11 @@ def main():
     app = QGuiApplication(["hires_compare", "-platform", "offscreen"])  # noqa: F841
     n = args.scale
     svg, width, height = render_svg(args.svg, n)
-    frame = to_array(QImage(args.frame))
+    image = QImage(args.frame)
+    if image.isNull():
+        print("%s: cannot read it" % args.frame, file=sys.stderr)
+        return 2
+    frame = to_array(image)
     if frame.shape[1] != 1024 * n:
         print("%s: %d pixels wide, not 1024 x %d" % (args.frame, frame.shape[1], n),
               file=sys.stderr)

@@ -791,7 +791,7 @@ For step 2 this means: implement `paintHiRes` per control type to match the edit
 
 **Open:**
 
-- Qt (`QPainter`) or a rasteriser of our own: Qt would add a dependency to an SDL build.
+- Qt (`QPainter`) or a rasteriser of our own: decided, Qt 6 (phase 9), optional at build time.
 - Whether the text hook reproduces the firmware's own text metrics (truncation, `printTextSplit`
   line breaks). The layout decisions stay in the firmware at 1×; the host only draws the
   glyphs larger, so the line breaks stay the firmware's.
@@ -815,7 +815,9 @@ electra-one/
 │   ├── bsp/                    Arduino.h, compat.h, core_pins.h, mk66fx1m0.h, IntervalTimer, SPI, Uart, Random, EEPROM,
 │   │                           usb/usb_host.c (usb_midi transport), hostcore.cpp (time, timers, irq, pins),
 │   │                           hostmemory.cpp + HostRamMonitor.h, hosttasks.cpp, hostapi.h (for linux/)
-│   ├── ra8876/                 RA8876.h (interface from lib/RA8876), RA8876.cpp
+│   ├── ra8876/                 RA8876.h (interface from lib/RA8876), RA8876.cpp; hostshadow.cpp (the
+│   │                           hi-res display's firmware side: draw hook, glyph hook, HiResGraphics)
+│   ├── hires/                  hires.cpp: the hi-res display's renderer (Qt 6, QPainter; §3.12)
 │   ├── storage/                SdFat.h subset (SdFs, FsFile) on POSIX
 │   ├── input/                  FT5x16.h, BU21072.h, ADC.h, pot/button injection
 │   ├── usbhost/                USBHost_t36.h (MIDIDevice), from the MDT port
@@ -828,6 +830,7 @@ electra-one/
 │   ├── electra_png.py          PNG read/write/compare and contact sheets (stdlib only)
 │   ├── compat_replay.py        the firmware's compat scenarios against build-trace/electra
 │   ├── eproj_extract.py        the Lua of an editor project (.eproj), into a card with its .epr
+│   ├── hires_compare.py        the hi-res frame against the web editor's SVG preview (PySide6)
 │   └── survey.sh               the host syntax survey (§6 phase 1), kept for pin bumps
 └── tests/
     ├── run.sh                  headless binary per script, PASS/FAIL (like the MDT tests/host/run.sh)
@@ -838,7 +841,8 @@ electra-one/
 Build output goes to `build/` (ignored). The binary is `build/electra`.
 
 Dependencies: CMake, Ninja, a C++17 compiler, SDL2, ALSA (libasound), zlib, and Python 3 for
-the tools (stdlib only).
+the tools (stdlib only); optional Qt 6 Gui for the hi-res display, and PySide6 with numpy for
+`tools/hires_compare.py`.
 
 ## 5. Tooling
 
@@ -1113,6 +1117,34 @@ it. All PASS also under ASan. The USB host window with an ALSA client:
 - **Real-world presets:** the web editor sends a project's mk2 preset unchanged and its Lua
   folded to ASCII; `tools/eproj_extract.py`; Euclidean 1.2 and Send LFO load, their mk2-only
   Lua fails cleanly (`docs/fidelity-findings.md` §5, with a wish list). `tests/realworld.sh`.
+
+**Phase 9 result** (2026-11-21): the hi-res display, `--hires N` (§3.12).
+
+- **Step 1, the shadow canvases:** FRAME_BUFFER_1/2 and FRAME_MASK at N× as QImages, drawn with
+  QPainter from `RA8876::hostDrawHook` (`host/ra8876/hostshadow.cpp` with the firmware's flags,
+  `host/hires/hires.cpp` with Qt's; they share only `host/bsp/hosthires.h`, plain ints). The
+  shapes are anti-aliased, scaled, offset and clipped by the active window. FRAME_MASK is drawn
+  without anti-aliasing, because it is a keyed source. BTE copies run at N×, with ROP, chroma
+  key and opacity per pixel; a sourceless or unshadowed copy, a pixel, a memory write or an
+  expansion is scaled from 1× by nearest neighbour.
+- **Text:** a per-glyph hook in `TextAtlas` (electra-host, host only) draws each glyph with the
+  face it was cut from, at the firmware's pen and baseline. The glyphs' own blits are skipped.
+- **Step 2:** `Component::paintHiRes(Graphics &, HiResGraphics &)` (electra-host, host only).
+  RepaintManager asks for it first; if it answers true, the hi-res copy of `paint()` is left
+  out. `FaderControl` answers for the fader variants and the dial (rounded tracks and bars,
+  the dial's ring as arcs). The other widgets keep the step 1 path, which already looks like
+  the editor (below).
+- **Window and screenshots:** the window shows the hi-res canvas in the screen's place
+  (touch goes through the logical size, so it is divided by N) and opens at N× its size, kept
+  on the desktop. `screenshot FILE hires` writes the hi-res canvas.
+- **The 1× picture is unchanged:** all sims pass with `EXTRA_OPTIONS="--hires 2|3"`, and
+  `tests/hires.sim` passes. The walker's 1× screenshots are pixel-identical with and without
+  `--hires` (97/97).
+- **Against the editor's SVG** (`tools/hires_compare.py`): the canvas sits 25 px below our
+  screen's top (measured), not 27. 93.5% of the pixels of Euclidean's page 3 are within
+  tolerance; the remainder is the firmware's own metrics and its dimming
+  (`docs/fidelity-findings.md` §6).
+- **Without Qt 6:** without Qt 6, or with `-DHIRES=OFF`, the build is as before.
 
 ## 7. Risks
 

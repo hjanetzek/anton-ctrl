@@ -195,7 +195,65 @@ gaps of the mk1 firmware (PLAN.md §1), not bugs.
    settle the RAM model's factor).
 7. Snapshots: a project with saved snapshots and banks.
 
-## 6. Firmware bugs found on the way
+## 6. The hi-res display (phase 9)
+
+`--hires N` (PLAN.md §3.12): shadow canvases at N× fed from `RA8876::hostDrawHook` and a
+per-glyph text hook, drawn with QPainter, plus `paintHiRes()` for the fader and the dial.
+
+**The 1× picture does not change.** All eleven sims pass with `EXTRA_OPTIONS="--hires 2"` and
+`"--hires 3"` (window mode included), `tests/hires.sim` matches the reference screenshots of
+`screens.sim` with no tolerance while the hi-res display runs, and every walker screenshot of
+the four compat presets is pixel-identical with and without `--hires` (97 of 97, at 2× after step 1 and at 3× after
+step 2). One side effect: the heap figure of the RAM model
+(`uptime`) is a few hundred bytes higher with `--hires` (130016 instead of 129760 on
+stress-max at 3×). The model counts `malloc_usable_size`, and Qt's own allocations (not
+counted) change glibc's layout, so the same firmware requests get slightly larger usable
+sizes. The requests themselves are identical (compared with a trace of every counted
+allocation).
+
+**Cost.** The longest main-loop pass during page switches on stress-max (216 ADSRs, two of
+three control sets dimmed): 25 ms without; 58 ms at 2× and 78 ms at 3× at first, 51 ms and 61 ms
+with the fast path for the dim (a translucent fill when the tint is flat). The time goes to
+drawing every operation twice; the timers keep their order, so nothing breaks, but MIDI waits
+longer during a page switch with the hi-res display on.
+
+**Against the web editor's SVG previews** (`tools/hires_compare.py`; `data/euclidean3.svg`,
+Euclidean's page 3, at 2×):
+
+- **The offset is 25 px, not 27.** The editor's 1024 × 565 canvas starts 25 px down our
+  1024 × 600 screen, at the same x. Measured on features that don't depend on the fonts: the
+  group outlines are at SVG y 13 and 177 and ours at 38 and 201; the fader track's bottom edge
+  is at SVG 56 and ours at 81; the group outline's x is 14 in both. The track's top edge does
+  not line up (ours is 9 px tall, the editor's 7), and that is where an estimate of 27 comes
+  from. A search over the whole page (`--search`) agrees: 25 px, with a shift of -1 that comes
+  from text. `--top` defaults to 25.
+- **93.5% of the pixels are within 48** (the largest channel difference), with a mean
+  difference of 10.8. Step 1 alone gives the same figure: the firmware's drawing rendered at N×
+  is already the editor's look, and the `paintHiRes()` fader changes only the corners. What
+  remains is the firmware's own metrics and state, which the hi-res display keeps on purpose:
+  - the track is 9 px tall where the editor's is 7;
+  - the firmware's medium face is Open Sans SemiCondensed at 550, laid out with its own
+    advances, where the editor uses Open Sans 600 at the mk2's positions (LENGTH is about
+    4 px narrower);
+  - the two inactive control sets are dimmed (the editor dims none);
+  - a pad and the mk2-only MESSAGE/LOGIC buttons are not drawn by the mk1.
+
+  Per control, the active set's faders and lists are within 12.8–20 (mean). The worst is the
+  dimmed pad at 688,298, which the editor shows undimmed.
+
+**What still comes from 1× pixels** (nearest neighbour, blocky at N×): the toolkit's icons and
+bitmaps (the lock, list bitmaps), raw pixel writes, and colour expansions outside the text. The
+smoothed corners of `fillSmoothRoundRect` show their 1× pixels on widgets without a
+`paintHiRes()` (the fader has one).
+
+**Text.** Each glyph goes to the face it was cut from (makefont.py): Open Sans at the
+firmware's pen positions and baseline, Liberation Sans for Arial and Helvetica, DejaVu Sans
+Mono for Menlo. Only static Open Sans files are installed here (no SemiCondensed and no 550), so
+it is SemiBold narrowed to 87.5% when drawn. Dimmed text is also slightly lighter at hi-res
+than at 1×: the 1× opacity blend truncates in RGB565 (#4A1818 dims to #100400; at hi-res it
+dims to #140606).
+
+## 7. Firmware bugs found on the way
 
 All in `docs/upstream-candidates.md`, with the series for upstream: B1-B9 and P1-P5, all fixed
 but P2.

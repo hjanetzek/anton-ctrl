@@ -303,13 +303,40 @@ static void bte(Shadow &shadow, const HostHiResOp &o)
         }
         return;
     }
-    QImage a = source(o.source0, o.sx, o.sy, width, height);
     int operation = 0x2, code = 0xC;
-    if (o.kind == hostHiResBteCopyChroma) {
-        operation = 0x5;
-    } else if (o.kind == hostHiResBteCopyRop) {
+    if (o.kind == hostHiResBteCopyRop) {
         operation = o.segment & 0x0F;
         code = (o.segment >> 4) & 0x0F;
+    }
+    /* the dim (BitmapTools::dim): opacity with S0 one flat colour (checked
+     * at 1x) onto S1 = the destination, in place - a translucent fill,
+     * which QPainter does fast */
+    if (operation == 0xA && o.source1 == o.canvas && o.s1x == o.x1 && o.s1y == o.y1) {
+        uint32_t first = 0;
+        bool flat = true;
+        for (int y = 0; y < height && flat; y++) {
+            for (int x = 0; x < width; x++) {
+                uint16_t v = memory16(o.source0 + ((uint32_t)(o.sy + y) * bteWidth + (o.sx + x)) * 2);
+                if (x == 0 && y == 0) {
+                    first = v;
+                } else if (v != first) {
+                    flat = false;
+                    break;
+                }
+            }
+        }
+        if (flat) {
+            int alpha = o.x3 >= 32 ? 32 : o.x3;
+            QColor tint(rgbOf(first));
+            tint.setAlpha((32 - alpha) * 255 / 32);
+            QPainter p(&image);
+            p.fillRect(target, tint);
+            return;
+        }
+    }
+    QImage a = source(o.source0, o.sx, o.sy, width, height);
+    if (o.kind == hostHiResBteCopyChroma) {
+        operation = 0x5;
     }
     if (operation == 0x2 && code == 0xC) {
         QPainter p(&image);

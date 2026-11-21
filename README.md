@@ -18,8 +18,8 @@ exported for upstream with `git -C firmware-mk1 format-patch 93ad374..electra-ho
 ## Build
 
 Needs CMake, Ninja, a C++17 compiler (GCC 14+ or Clang), GNU make (CMake asks the firmware's
-Makefile for its source lists), zlib, SDL2 (optional: without it the build is headless only)
-and Python 3.
+Makefile for its source lists), zlib, SDL2 (optional: without it the build is headless only),
+Qt 6 Gui (optional: the hi-res display, `--hires`; `-DHIRES=OFF` leaves it out) and Python 3.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -37,6 +37,7 @@ tools/mkcard.sh /tmp/card                # a card with the compat preset in slot
 build/electra --card /tmp/card           # the window
 build/electra --card /tmp/card --scale 0.75
 build/electra --headless --card /tmp/card
+build/electra --card /tmp/card --hires 2 # the window with the hi-res display
 ```
 
 The window (SDL2): the screen with 12 knobs in two rows under it and the 6 buttons at its
@@ -59,7 +60,12 @@ sides.
 - `--card DIR`: the SD card (a directory; created and laid out by the firmware on its first
   boot). Default `./card`.
 - `--headless`: no window (no display needed; the screen is rendered in software either way).
-- `--scale F`: the window's size, times 1304 × 870.
+- `--scale F`: the window's size, times 1304 × 870 (default 1; with `--hires N`, N, kept on
+  the desktop).
+- `--hires N` (2-4; a Qt 6 build): a second picture of the screen at N times the resolution,
+  drawn with vector shapes and fonts beside the exact 1× one (PLAN.md §3.12). The window
+  shows it in the screen's place (touch maps back to 1×); `screenshot FILE hires` writes it.
+  The 1× picture, its screenshots and every test stay as they are.
 - `--port N`: the UDP control port on 127.0.0.1 (default 5000, 0 = none).
 - `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
@@ -76,6 +82,7 @@ tools/electra_ctl.py uptime         # seconds, main loop passes, timer calls, lo
 tools/electra_ctl.py tasks          # each firmware task: runs, last run, longest run
 tools/electra_ctl.py log 20         # the last lines of the firmware log
 tools/electra_ctl.py screenshot /tmp/screen.png   # a PNG of the panel
+tools/electra_ctl.py screenshot /tmp/hi.png hires # the hi-res display (--hires N)
 tools/electra_ctl.py pixel 40 60    # one pixel of the panel, RRGGBB
 tools/electra_ctl.py pot 1 10       # turn knob 1 by 10 steps of 1/64 turn
 tools/electra_ctl.py potTouch 1 1   # touch knob 1 (0: release)
@@ -150,6 +157,7 @@ tests/run.sh                        # every tests/*.sim on a fresh card: PASS/FA
 ELECTRA=build-asan/electra tests/run.sh
 tests/alsa.sh                       # over the real ALSA sequencer, with electraone-cli
 tests/realworld.sh                  # community presets in data/ (skipped without them)
+EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running
 ```
 
 A `.sim` script holds control-port commands, `wait MS` and expectations
@@ -160,6 +168,9 @@ A `.sim` script holds control-port commands, `wait MS` and expectations
 ```sh
 tools/electra_walk.py /tmp/walk     # every page, control set and a few detail views of the
                                     # compat presets: screenshots, contact sheets, index.md
+tools/electra_walk.py /tmp/walk --hires 3   # also a hi-res screenshot of each, and its sheet
+tools/hires_compare.py data/euclidean3.svg /tmp/hi.png --scale 2 --out /tmp/cmp
+                                    # the hi-res frame against the web editor's SVG preview
 ```
 
 ## Presets from the web editor
