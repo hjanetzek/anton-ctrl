@@ -36,6 +36,9 @@
 #include <vector>
 
 class Window;
+#ifdef ELECTRA_HOST
+class HiResGraphics;
+#endif
 
 /**
  * @brief represents an essential User-interface object.
@@ -255,6 +258,19 @@ public:
      * Paints graphic object.
      */
     virtual void paint(Graphics &g) = 0;
+
+#ifdef ELECTRA_HOST
+    /**
+     * The host build's hi-res display (host/bsp/HiResGraphics.h): the
+     * component drawn again by its own hand at N x, before paint(). True
+     * when it did, and the hi-res copy of what paint() draws is then left
+     * out. g is for measuring only.
+     */
+    virtual bool paintHiRes(Graphics &g, HiResGraphics &hires)
+    {
+        return false;
+    }
+#endif
 
     /**
      * Callback to handle graphic object being moved

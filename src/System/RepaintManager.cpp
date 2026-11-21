@@ -22,6 +22,9 @@
 #include "RepaintManager.h"
 #include "Component.h"
 #include "Window.h"
+#ifdef ELECTRA_HOST
+#include "HiResGraphics.h"
+#endif
 
 RepaintManager::RepaintManager(Graphics &newG, WindowManager &newWm)
     : g(newG), wm(newWm)
@@ -153,7 +156,22 @@ void RepaintManager::paintComponent(Component *component)
 {
     g.setActiveWindowPosition(component->getScreenX(), component->getScreenY());
     g.setActiveWindowSize(component->getWidth(), component->getHeight());
+#ifdef ELECTRA_HOST
+    bool hiRes = false;
+    if (HiResGraphics::enabled()) {
+        HiResGraphics hires(g.getCanvasAddress(),
+                            component->getScreenX(),
+                            component->getScreenY(),
+                            component->getWidth(),
+                            component->getHeight());
+        hiRes = component->paintHiRes(g, hires);
+    }
+    HiResGraphics::suppress(hiRes);
+#endif
     component->paint(g);
+#ifdef ELECTRA_HOST
+    HiResGraphics::suppress(false);
+#endif
 
     if (component->isDimmed()) {
         g.dim(0,

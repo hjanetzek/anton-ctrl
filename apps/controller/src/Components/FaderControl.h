@@ -49,10 +49,31 @@ public:
                                    int16_t midiValue,
                                    uint8_t handle = 0) override;
     void paint(Graphics &g) override;
+#ifdef ELECTRA_HOST
+    /* FaderControlHiRes.cpp */
+    bool paintHiRes(Graphics &g, HiResGraphics &hires) override;
+#endif
 
     AssignableList list;
 
 private:
+#ifdef ELECTRA_HOST
+    void paintTrackHiRes(HiResGraphics &hires,
+                         uint16_t width,
+                         uint32_t colour,
+                         uint16_t trackY,
+                         uint16_t trackHeight,
+                         int16_t barX,
+                         int16_t barWidth);
+    void paintKnobHiRes(HiResGraphics &hires,
+                        uint16_t x,
+                        uint16_t size,
+                        uint32_t colour,
+                        int16_t min,
+                        int16_t max,
+                        int16_t val,
+                        bool unipolar);
+#endif
     void paintDial(Graphics &g,
                    const Rectangle &bounds,
                    uint32_t colour,
