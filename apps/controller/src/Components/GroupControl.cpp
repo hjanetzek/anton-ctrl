@@ -57,6 +57,52 @@ bool GroupControl::getUseAltBackground(void) const
 }
 
 /*
+ * The label cut to the room it has, with a marker, as a control's value is
+ * (ControlComponent::fitValueText): the text renderer does not clip, so a
+ * label longer than its group ran past the group's edge - over the next one,
+ * and outside the area a dimmed group is darkened in.
+ */
+static void fitLabel(Graphics &g,
+                     char *out,
+                     size_t size,
+                     const char *text,
+                     const TextFont &font,
+                     uint16_t maxWidth)
+{
+    copyString(out, text, (uint16_t)(size - 1));
+
+    auto width = [&](const char *candidate) {
+        return (g.user().getTextWidth(
+            candidate, font.size, font.face, font.spacing));
+    };
+
+    if (width(out) <= maxWidth) {
+        return;
+    }
+
+    size_t length = strlen(out);
+
+    while (length > 0) {
+        length--;
+        out[length] = '\0';
+
+        if ((length > 0) && (out[length - 1] == ' ')) {
+            continue;
+        }
+
+        char candidate[64];
+
+        snprintf(candidate, sizeof(candidate), "%s.", out);
+
+        if (width(candidate) <= maxWidth) {
+            copyString(out, candidate, (uint16_t)(size - 1));
+            return;
+        }
+    }
+    out[0] = '\0';
+}
+
+/*
  * Black is what an unlit button is, and a group asking for it is how a
  * buttonlike group says so - the button is drawn as an outline for that colour
  * and solid for every other. The outline is drawn in the group's own colour
@@ -70,9 +116,17 @@ void GroupControl::paint(Graphics &g)
                                 ? LookAndFeel::altBackgroundColour
                                 : LookAndFeel::backgroundColour;
 
+    /* A buttonlike group's label stands on its button, half the width. */
+    char fitted[MaxSetLabelLength + 2];
+    const uint16_t room = (group.getVariant() == Group::Variant::Buttonlike)
+                              ? (uint16_t)(bounds.getWidth() / 2)
+                              : bounds.getWidth();
+
+    fitLabel(g, fitted, sizeof(fitted), label, font, room);
+
     if (group.getVariant() == Group::Variant::Highlighted) {
         LookAndFeel::paintHighlightedGroup(
-            g, bounds, colour, label, font, ground);
+            g, bounds, colour, fitted, font, ground);
     } else if (group.getVariant() == Group::Variant::Buttonlike) {
         const bool filled = (colour != Colours565::black);
 
@@ -80,11 +134,12 @@ void GroupControl::paint(Graphics &g)
                                           bounds,
                                           filled ? colour
                                                  : group.getColour565(),
-                                          label,
+                                          fitted,
                                           filled,
                                           font,
                                           ground);
     } else {
-        LookAndFeel::paintStandardGroup(g, bounds, colour, label, font, ground);
+        LookAndFeel::paintStandardGroup(
+            g, bounds, colour, fitted, font, ground);
     }
 }
