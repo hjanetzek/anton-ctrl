@@ -28,6 +28,7 @@
 #pragma once
 
 #include "luaIntegration.h"
+#include "luaMk2.h"
 
 int overlay_create(lua_State *L);
 int overlay_createNew(lua_State *L);
@@ -40,5 +41,19 @@ static const luaL_Reg overlays_functions[] = { { "get", overlay_create },
                                                { "create", overlay_createNew },
                                                { NULL, NULL } };
 
-static const luaL_Reg overlay_functions[] = { { "print", overlay_print },
-                                              { NULL, NULL } };
+static const luaL_Reg overlay_functions[] = {
+    { "print", overlay_print },
+    /* the mk2's (luaMk2.cpp) */
+    { "getId", overlay_getId },
+    { "getNumItems", overlay_getNumItems },
+    { "isEmpty", overlay_isEmpty },
+    { "getItems", overlay_getItems },
+    { "getItem", overlay_getItem },
+    { "getItemByValue", overlay_getItemByValue },
+    { "getIndexByValue", overlay_getIndexByValue },
+    { "getValueByIndex", overlay_getValueByIndex },
+    { "getLabel", overlay_getLabel },
+    { "addItem", overlay_addItem },
+    { "toTable", overlay_toTable },
+    { NULL, NULL }
+};

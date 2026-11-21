@@ -45,3 +45,16 @@ int value_getOverride(lua_State *L);
 int control_setOverride(lua_State *L);
 int control_getOverride(lua_State *L);
 int control_cancelOverride(lua_State *L);
+
+/* Overlay */
+int overlay_getId(lua_State *L);
+int overlay_getNumItems(lua_State *L);
+int overlay_isEmpty(lua_State *L);
+int overlay_getItems(lua_State *L);
+int overlay_getItem(lua_State *L);
+int overlay_getItemByValue(lua_State *L);
+int overlay_getIndexByValue(lua_State *L);
+int overlay_getValueByIndex(lua_State *L);
+int overlay_getLabel(lua_State *L);
+int overlay_addItem(lua_State *L);
+int overlay_toTable(lua_State *L);

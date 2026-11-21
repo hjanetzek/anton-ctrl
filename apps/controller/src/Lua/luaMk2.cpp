@@ -29,6 +29,7 @@
 #include "Preset.h"
 #include "MainDelegate.h"
 #include "ParameterMap.h"
+#include "Colours.h"
 
 extern Preset *luaPreset;
 extern MainDelegate *luaDelegate;
@@ -45,6 +46,44 @@ namespace
     {
         return (*reinterpret_cast<Control **>(
             luaL_checkudata(L, index, "Control")));
+    }
+
+    Overlay *checkOverlay(lua_State *L, int index)
+    {
+        Overlay *overlay = *reinterpret_cast<Overlay **>(
+            luaL_checkudata(L, index, "Overlay"));
+        if (overlay == nullptr) {
+            luaL_error(L, "failed: not a valid overlay");
+        }
+        return (overlay);
+    }
+
+    /* An item as the mk2 hands it out: { index (zero based), value, label,
+     * color (only if it has one), hasBitmap (only if it has one) }. */
+    void pushItem(lua_State *L, const ListDataItem &item, int index)
+    {
+        lua_newtable(L);
+        lua_pushinteger(L, index);
+        lua_setfield(L, -2, "index");
+        lua_pushinteger(L, item.getValue());
+        lua_setfield(L, -2, "value");
+        lua_pushstring(L, item.isLabelEmpty() ? "" : item.getLabel());
+        lua_setfield(L, -2, "label");
+        if (item.hasColour()) {
+            lua_pushinteger(L, Colours565::toRGB888(item.getColour565()));
+            lua_setfield(L, -2, "color");
+        }
+        if (!item.isBitmapEmpty()) {
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, "hasBitmap");
+        }
+    }
+
+    /* A zero-based index argument, or -1 outside the overlay. */
+    int checkIndex(lua_State *L, int argument, const Overlay &overlay)
+    {
+        lua_Integer index = luaL_checkinteger(L, argument);
+        return ((index >= 0) && (index < overlay.getNumItems())) ? (int)index : -1;
     }
 
     /* The longest override text the mk2 shows. */
@@ -185,4 +224,163 @@ int control_cancelOverride(lua_State *L)
     const ControlValue &value = control->getValueByValueId(valueId);
     luaDelegate->setControlValueLabel(control->getId(), value.getHandle(), "");
     return (0);
+}
+
+/* --- Overlay: the mk2's object methods (indexes are zero based) --- */
+
+int overlay_getId(lua_State *L)
+{
+    lua_settop(L, 1);
+    lua_pushinteger(L, checkOverlay(L, 1)->getId());
+    return (1);
+}
+
+int overlay_getNumItems(lua_State *L)
+{
+    lua_settop(L, 1);
+    lua_pushinteger(L, checkOverlay(L, 1)->getNumItems());
+    return (1);
+}
+
+int overlay_isEmpty(lua_State *L)
+{
+    lua_settop(L, 1);
+    lua_pushboolean(L, checkOverlay(L, 1)->isEmpty());
+    return (1);
+}
+
+/** Every item, in index order, as a Lua array (1-based; each item's own
+ *  index is zero based). */
+int overlay_getItems(lua_State *L)
+{
+    lua_settop(L, 1);
+    Overlay *overlay = checkOverlay(L, 1);
+
+    lua_newtable(L);
+    for (uint16_t i = 0; i < overlay->getNumItems(); i++) {
+        pushItem(L, overlay->getByIndex(i), i);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return (1);
+}
+
+int overlay_getItem(lua_State *L)
+{
+    lua_settop(L, 2);
+    Overlay *overlay = checkOverlay(L, 1);
+    int index = checkIndex(L, 2, *overlay);
+
+    if (index < 0) {
+        lua_pushnil(L);
+    } else {
+        pushItem(L, overlay->getByIndex(index), index);
+    }
+    return (1);
+}
+
+int overlay_getItemByValue(lua_State *L)
+{
+    lua_settop(L, 2);
+    Overlay *overlay = checkOverlay(L, 1);
+    int index = overlay->getIndexByValue((int16_t)luaL_checkinteger(L, 2));
+
+    if (index < 0) {
+        lua_pushnil(L);
+    } else {
+        pushItem(L, overlay->getByIndex(index), index);
+    }
+    return (1);
+}
+
+int overlay_getIndexByValue(lua_State *L)
+{
+    lua_settop(L, 2);
+    Overlay *overlay = checkOverlay(L, 1);
+    int index = overlay->getIndexByValue((int16_t)luaL_checkinteger(L, 2));
+
+    if (index < 0) {
+        lua_pushnil(L);
+    } else {
+        lua_pushinteger(L, index);
+    }
+    return (1);
+}
+
+int overlay_getValueByIndex(lua_State *L)
+{
+    lua_settop(L, 2);
+    Overlay *overlay = checkOverlay(L, 1);
+    int index = checkIndex(L, 2, *overlay);
+
+    if (index < 0) {
+        lua_pushnil(L);
+    } else {
+        lua_pushinteger(L, overlay->getValueByIndex(index));
+    }
+    return (1);
+}
+
+int overlay_getLabel(lua_State *L)
+{
+    lua_settop(L, 2);
+    Overlay *overlay = checkOverlay(L, 1);
+    int index = checkIndex(L, 2, *overlay);
+
+    if (index < 0) {
+        lua_pushnil(L);
+    } else {
+        ListDataItem item = overlay->getByIndex(index);
+        lua_pushstring(L, item.isLabelEmpty() ? "" : item.getLabel());
+    }
+    return (1);
+}
+
+/** addItem({ value, label, color, bitmap }): the new item's index. */
+int overlay_addItem(lua_State *L)
+{
+    lua_settop(L, 2);
+    Overlay *overlay = checkOverlay(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    lua_getfield(L, 2, "value");
+    int value = lua_isnil(L, -1) ? 0 : (int)luaL_checkinteger(L, -1);
+    lua_getfield(L, 2, "label");
+    const char *label = lua_isnil(L, -1) ? "" : luaL_checkstring(L, -1);
+    lua_getfield(L, 2, "bitmap");
+    const char *bitmap = lua_isnil(L, -1) ? nullptr : luaL_checkstring(L, -1);
+    lua_getfield(L, 2, "color");
+    bool colourIsSet = !lua_isnil(L, -1);
+    uint16_t colour =
+        colourIsSet ? Colours888::toRGB565((uint32_t)luaL_checkinteger(L, -1)) : 0;
+
+    overlay->addItem((int16_t)value, label, bitmap, colour, colourIsSet);
+    lua_settop(L, 0);
+    lua_pushinteger(L, overlay->getNumItems() - 1);
+    return (1);
+}
+
+/** toTable(): { id, items = { ... } }, a colour as an "RRGGBB" string. */
+int overlay_toTable(lua_State *L)
+{
+    lua_settop(L, 1);
+    Overlay *overlay = checkOverlay(L, 1);
+
+    lua_newtable(L);
+    lua_pushinteger(L, overlay->getId());
+    lua_setfield(L, -2, "id");
+    lua_newtable(L);
+    for (uint16_t i = 0; i < overlay->getNumItems(); i++) {
+        ListDataItem item = overlay->getByIndex(i);
+        pushItem(L, item, i);
+        if (item.hasColour()) {
+            char text[8];
+            snprintf(text, sizeof(text), "%06lX",
+                     (unsigned long)Colours565::toRGB888(item.getColour565()));
+            lua_pushstring(L, text);
+            lua_setfield(L, -2, "color");
+        }
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setfield(L, -2, "items");
+    return (1);
 }
