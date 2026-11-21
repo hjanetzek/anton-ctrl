@@ -973,6 +973,8 @@ void RA8876::bteCopyRop(uint32_t src0Address,
     op.source0 = src0Address, op.sx = src0X, op.sy = src0Y;
     op.source1 = src1Address, op.s1x = s1x, op.s1y = s1y;
     op.segment = rop;
+    op.colour = bteChromaColor;
+    op.x3 = bteAlpha;
     hook(op);
     uint8_t operation = rop & 0x0F;
     if (operation != 0x2 && operation != 0x5 && operation != 0xA) {
@@ -1160,6 +1162,7 @@ void RA8876::writeData(const uint8_t *p_src, size_t length)
             op.y1 = memoryAddress >> 16;
             op.x2 = (int)length;
             op.segment = m_memoryMode;
+            op.data = p_src;
             hook(op);
         }
         portTransfer(nullptr, p_src, length);

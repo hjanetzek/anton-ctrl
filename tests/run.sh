@@ -7,6 +7,8 @@
 #
 #   tests/run.sh [SCRIPT.sim ...]           default: all tests/*.sim
 #   ELECTRA=build-asan/electra tests/run.sh another binary
+#   EXTRA_OPTIONS="--hires 2" tests/run.sh  more options for every run (the
+#                                           1x output must not change)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
@@ -25,7 +27,7 @@ for test in "$@"; do
 	first=$(sed -n 's/^# card: *//p' "$test" | head -1)
 	"$REPO/tools/mkcard.sh" "$card" $first > /dev/null
 	# "# options: ..." in the script: more options for build/electra
-	options=$(sed -n 's/^# options: *//p' "$test" | head -1)
+	options="$(sed -n 's/^# options: *//p' "$test" | head -1) ${EXTRA_OPTIONS:-}"
 	# "# window" in the script: the window mode, on SDL's dummy video
 	# driver (no display needed)
 	if grep -q '^# window' "$test"; then

@@ -2,7 +2,7 @@
 # (see PLAN.md and README.md)
 #
 #   cmake -S . -B build -G Ninja && cmake --build build      -> build/electra
-#   options: -DSANITIZE=ON (ASan + UBSan), -DZERO_MALLOC=OFF
+#   options: -DSANITIZE=ON (ASan + UBSan), -DZERO_MALLOC=OFF, -DHIRES=OFF
 #
 # The firmware's source lists and include paths are its Makefile's, as make
 # evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
@@ -169,6 +169,20 @@ if(HOST_LINUX_SOURCES)
 		message(WARNING "SDL2 not found: building without the window")
 		list(REMOVE_ITEM HOST_LINUX_SOURCES "${HOST}/linux/window.cpp")
 		set_property(TARGET electra PROPERTY SOURCES ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>)
+	endif()
+	# the hi-res display (host/hires, --hires N), when Qt 6 is there: built
+	# with the host's flags, not the firmware's (Qt's ABI and -fshort-enums
+	# do not mix); it meets the firmware side only in host/bsp/hosthires.h
+	option(HIRES "the hi-res display with Qt 6 (--hires N), when Qt 6 is found" ON)
+	if(HIRES)
+		find_package(Qt6 QUIET COMPONENTS Gui)
+	endif()
+	if(HIRES AND Qt6Gui_FOUND)
+		target_sources(electra PRIVATE "${HOST}/hires/hires.cpp")
+		target_compile_definitions(electra PRIVATE HOST_WITH_HIRES=1)
+		target_link_libraries(electra PRIVATE Qt6::Gui)
+	elseif(HIRES)
+		message(WARNING "Qt 6 not found: building without the hi-res display")
 	endif()
 	set_target_properties(electra PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()

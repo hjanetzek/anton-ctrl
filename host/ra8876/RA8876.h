@@ -609,6 +609,7 @@ public:
         int s1x, s1y;
         uint16_t colour;     /* foreground, or the chroma key */
         int clipX, clipY, clipW, clipH;
+        const uint8_t *data; /* MemoryWrite: the bytes (x2 of them) */
     };
     static void (*hostDrawHook)(RA8876 *display, const HostDrawOp &op);
 

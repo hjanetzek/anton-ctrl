@@ -7,7 +7,8 @@
  *   log [N]        -> the last N (20) lines of the firmware log
  *   logsearch REGEX -> the last of the kept lines (5000) that matches, or
  *                     "none"
- *   screenshot [FILE] -> a PNG of what the panel shows; without FILE to
+ *   screenshot [FILE [hires]] -> a PNG of what the panel shows (hires: of
+ *                     the hi-res display, --hires N); without FILE to
  *                     screenshot-N.png in the working directory; the reply
  *                     is "ok FILE"
  *   pixel X Y      -> the panel's pixel as RRGGBB
@@ -39,6 +40,7 @@
  */
 #include "control.h"
 #include "hostapi.h"
+#include "hosthires.h"
 #include "midi.h"
 #ifdef HOST_WITH_WINDOW
 #include "window.h"
@@ -259,8 +261,24 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     if (strcmp(word, "screenshot") == 0) {
         static int count = 0;
         char file[1024] = "";
-        if (sscanf(command, "%*s %1023s", file) != 1) {
+        char mode[16] = "";
+        if (sscanf(command, "%*s %1023s %15s", file, mode) < 1) {
             snprintf(file, sizeof file, "screenshot-%d.png", ++count);
+        }
+        if (strcmp(mode, "hires") == 0) {
+#ifdef HOST_WITH_HIRES
+            if (hiresScale() == 0) {
+                return "error: no hi-res display (--hires N)";
+            }
+            if (!hiresScreenshot(file)) {
+                return std::string("error: cannot write ") + file;
+            }
+            return std::string("ok ") + file;
+#else
+            return "error: built without the hi-res display";
+#endif
+        } else if (mode[0]) {
+            return "error: screenshot [FILE [hires]]";
         }
         if (!hostScreenshot(file)) {
             return std::string("error: cannot write ") + file;

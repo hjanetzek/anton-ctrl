@@ -24,6 +24,7 @@
 #include "window.h"
 #include "control.h"
 #include "hostapi.h"
+#include "hosthires.h"
 
 #include <SDL.h>
 #include <atomic>
@@ -179,6 +180,11 @@ static void compose(const HostPanelState &state, int selectedKnob)
 static SDL_Window *window = nullptr;
 static SDL_Renderer *renderer = nullptr;
 static SDL_Texture *texture = nullptr;
+/* the hi-res display (--hires N): drawn over the screen's place */
+static SDL_Texture *hiresTexture = nullptr;
+static std::vector<uint32_t> hiresFrame;
+static uint64_t hiresGeneration = 0;
+static int hiresN = 0;
 static std::atomic<bool> open{ false };
 static int selectedKnob = 0;
 static int screenshots = 0;
@@ -237,6 +243,19 @@ bool windowOpen(double scale)
         fprintf(stderr, "window: SDL_Init: %s\n", SDL_GetError());
         return false;
     }
+    /* not larger than the desktop (a hi-res window asks for N times) */
+    SDL_Rect usable;
+    bool hiresWanted = false;
+#ifdef HOST_WITH_HIRES
+    hiresWanted = hiresScale() > 0;
+#endif
+    if (hiresWanted && SDL_GetDisplayUsableBounds(0, &usable) == 0 && usable.w > 0
+        && usable.h > 0) {
+        double fit = fmin((double)usable.w / logicalW, (double)usable.h / logicalH);
+        if (scale > fit) {
+            scale = fit;
+        }
+    }
     window = SDL_CreateWindow("Electra One mk1", SDL_WINDOWPOS_UNDEFINED,
                               SDL_WINDOWPOS_UNDEFINED, (int)(logicalW * scale),
                               (int)(logicalH * scale), SDL_WINDOW_RESIZABLE);
@@ -260,6 +279,19 @@ bool windowOpen(double scale)
         fprintf(stderr, "window: SDL_CreateTexture: %s\n", SDL_GetError());
         return false;
     }
+#ifdef HOST_WITH_HIRES
+    hiresN = hiresScale();
+    if (hiresN > 0) {
+        hiresFrame.assign((size_t)screenW * hiresN * screenH * hiresN, 0xFF000000u);
+        hiresTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                         SDL_TEXTUREACCESS_STREAMING, screenW * hiresN,
+                                         screenH * hiresN);
+        if (!hiresTexture) {
+            fprintf(stderr, "window: SDL_CreateTexture (hi-res): %s\n", SDL_GetError());
+            return false;
+        }
+    }
+#endif
     open = true;
     fprintf(stderr, "host: window %dx%d (scale %.2f, video driver %s)\n%s",
             (int)(logicalW * scale), (int)(logicalH * scale), scale,
@@ -272,6 +304,9 @@ void windowClose(void)
     open = false;
     if (texture) {
         SDL_DestroyTexture(texture);
+    }
+    if (hiresTexture) {
+        SDL_DestroyTexture(hiresTexture);
     }
     if (renderer) {
         SDL_DestroyRenderer(renderer);
@@ -530,6 +565,26 @@ void windowRun(void)
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
             SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+#ifdef HOST_WITH_HIRES
+            if (hiresTexture) {
+                /* the screen's place in logical pixels; the renderer scales
+                 * it to the window, so a window of N times the logical
+                 * size shows every hi-res pixel (touch maps back through
+                 * the logical size, toLogical: divided by N) */
+                if (hiresFetch(hiresFrame.data(), &hiresGeneration)) {
+                    SDL_UpdateTexture(hiresTexture, nullptr, hiresFrame.data(),
+                                      screenW * hiresN * 4);
+                }
+                SDL_Rect place = { screenX, screenY, screenW, screenH };
+                SDL_RenderCopy(renderer, hiresTexture, nullptr, &place);
+                HostPanelState state = hostPanelState();
+                if (state.touching) {
+                    SDL_SetRenderDrawColor(renderer, 0xFF, 0xD0, 0x00, 255);
+                    SDL_Rect mark = { screenX + state.touchX - 8, screenY + state.touchY - 8, 16, 16 };
+                    SDL_RenderDrawRect(renderer, &mark);
+                }
+            }
+#endif
             SDL_RenderPresent(renderer);
         }
         if (screenshot) {

@@ -8,6 +8,7 @@
  */
 #include "control.h"
 #include "hostapi.h"
+#include "hosthires.h"
 #include "midi.h"
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
@@ -42,7 +43,9 @@ static void usage(const char *program)
             "                             devices in the USB host sockets\n"
             "  --through                  connect Electra CTRL both ways with Midi Through:0\n"
             "  --model mk1|mk2            the model the info reply and Lua report (default mk1)\n"
-            "  --trace FILE               the firmware's behavioural trace (a -DTRACE=ON build)\n",
+            "  --trace FILE               the firmware's behavioural trace (a -DTRACE=ON build)\n"
+            "  --hires N                  a hi-res display at N x (2-4) beside the exact one:\n"
+            "                             in the window and \"screenshot FILE hires\" (Qt 6 build)\n",
             program);
 }
 
@@ -68,6 +71,9 @@ static void firmwareIdle(void)
     if (windowAttached && nowMicros() - lastPublish > 16000) {
         lastPublish = nowMicros();
         hostPanelPublish();
+#ifdef HOST_WITH_HIRES
+        hiresPublish();
+#endif
     }
 }
 
@@ -119,7 +125,8 @@ int main(int argc, char **argv)
     bool noAlsa = false;
     const char *usbHost = nullptr;
     bool through = false;
-    double scale = 1.0;
+    double scale = 0;
+    int hires = 0;
 
     for (int i = 1; i < argc; i++) {
         std::string option = argv[i];
@@ -162,6 +169,12 @@ int main(int argc, char **argv)
                 usage(argv[0]);
                 return 2;
             }
+        } else if (option == "--hires") {
+            hires = atoi(value());
+            if (hires < 1 || hires > 4) {
+                usage(argv[0]);
+                return 2;
+            }
         } else if (option == "--port") {
             port = (unsigned)atoi(value());
         } else if (option == "--ram-model") {
@@ -201,6 +214,17 @@ int main(int argc, char **argv)
     signal(SIGTERM, onSignal);
     signal(SIGPIPE, SIG_IGN);
 
+    if (hires) {
+#ifdef HOST_WITH_HIRES
+        if (!hiresStart(hires, argc, argv)) {
+            return 1;
+        }
+#else
+        fprintf(stderr, "host: built without Qt 6: no --hires\n");
+        return 2;
+#endif
+    }
+
     if (port != 0 && !controlOpen(port)) {
         return 1;
     }
@@ -226,6 +250,11 @@ int main(int argc, char **argv)
         /* SDL on the main thread, the firmware on its own (the MDT port's
          * model); they meet in the input queue and the published frame */
         hostSetNoFirmwareThreadYet();
+        if (scale == 0) {
+            /* a hi-res window as large as it shows (windowOpen keeps it on
+             * the desktop) */
+            scale = hires > 1 ? hires : 1.0;
+        }
         if (!windowOpen(scale)) {
             fprintf(stderr, "host: no window, use --headless\n");
             return 1;

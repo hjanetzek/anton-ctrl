@@ -5,6 +5,7 @@
  */
 #include "Hardware.h"
 #include "hostapi.h"
+#include "hosthires.h"
 
 #include <mutex>
 #include <stdio.h>
@@ -31,6 +32,11 @@ uint32_t hostPanelPixel(int x, int y)
     uint8_t c[3];
     rgb888(Hardware::screen.hostPanelPixel(x, y), c);
     return ((uint32_t)c[0] << 16) | (c[1] << 8) | c[2];
+}
+
+uint32_t hostPanelAddress(void)
+{
+    return Hardware::screen.hostMainWindowAddress();
 }
 
 void hostPanelSize(int *width, int *height)

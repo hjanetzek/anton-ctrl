@@ -72,7 +72,7 @@ class Control:
         return None
 
 
-def walk(name, out, electra, port, details, epr=None, lua=None, extra=()):
+def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=0):
     work = out / name
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
@@ -89,7 +89,8 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=()):
             shutil.copy(lua, card / "ctrlv2" / "p000.lua")
     log = open(out / (name + ".log"), "w")
     process = subprocess.Popen([str(electra), "--headless", "--no-alsa", "--port", str(port),
-                                "--card", str(card)] + list(extra),
+                                "--card", str(card)] + list(extra)
+                               + (["--hires", str(hires)] if hires else []),
                                stdout=log, stderr=subprocess.STDOUT)
     c = Control(port)
     for _ in range(100):
@@ -107,6 +108,8 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=()):
         n = len(shots) + 1
         path = work / ("%02d-%s.png" % (n, label))
         c.send("screenshot %s" % path)
+        if hires:
+            c.send("screenshot %s hires" % path.with_name(path.stem + "-hires.png"))
         shots.append((path, label))
 
     page = 0
@@ -150,6 +153,10 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=()):
     images = [electra_png.read(p) for p, _ in shots]
     sheet = out / (name + "-contact.png")
     electra_png.write(sheet, electra_png.contact_sheet(images, columns=3, factor=4))
+    if hires:
+        images = [electra_png.read(p.with_name(p.stem + "-hires.png")) for p, _ in shots]
+        electra_png.write(out / (name + "-contact-hires.png"),
+                          electra_png.contact_sheet(images, columns=3, factor=4 * hires))
     return pages_found(shots), shots, sheet
 
 
@@ -170,6 +177,9 @@ def main():
                         help="an option for build/electra, e.g. --option=--model --option=mk2")
     parser.add_argument("--details", type=int, default=3,
                         help="detail views of the first N controls of page 1 (default 3)")
+    parser.add_argument("--hires", type=int, default=0,
+                        help="also a hi-res screenshot of each (NN-what-hires.png) at N x, "
+                        "and its contact sheet (PRESET-contact-hires.png)")
     parser.add_argument("--electra", default=str(REPO / "build" / "electra"))
     parser.add_argument("--port", type=int, default=5103)
     args = parser.parse_args()
@@ -184,7 +194,7 @@ def main():
     index = ["# Walk", "", "build/electra, %s." % time.strftime("%Y-%m-%d"), ""]
     for name, epr, lua in jobs:
         pages, shots, sheet = walk(name, out, Path(args.electra), args.port, args.details,
-                                   epr, lua, args.option)
+                                   epr, lua, args.option, args.hires)
         print("%s: %d pages, %d screenshots, %s" % (name, pages, len(shots), sheet))
         index += ["## %s" % name, "", "%d pages. Contact sheet: [%s](%s), left to right:" %
                   (pages, sheet.name, sheet.name), ""]
