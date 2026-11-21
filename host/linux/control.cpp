@@ -390,13 +390,21 @@ void controlPoll(void)
         return;
     }
     for (;;) {
-        char buffer[1500];
+        /* a UDP datagram is at most 65507 bytes; MSG_TRUNC tells the real
+         * length, so a longer one is refused rather than run cut short */
+        static char buffer[65536];
         sockaddr_in sender;
         socklen_t senderLength = sizeof sender;
-        ssize_t length = recvfrom(
-            controlSocket, buffer, sizeof buffer - 1, 0, (sockaddr *)&sender, &senderLength);
+        ssize_t length = recvfrom(controlSocket, buffer, sizeof buffer - 1, MSG_TRUNC,
+                                  (sockaddr *)&sender, &senderLength);
         if (length <= 0) {
             return;
+        }
+        if ((size_t)length > sizeof buffer - 1) {
+            std::string reply = "error: command too long (" + std::to_string(length) + " bytes)";
+            sendto(controlSocket, reply.data(), reply.size(), 0, (sockaddr *)&sender,
+                   senderLength);
+            continue;
         }
         buffer[length] = '\0';
         while (length > 0 && (buffer[length - 1] == '\n' || buffer[length - 1] == '\r')) {

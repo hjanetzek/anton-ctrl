@@ -9,6 +9,29 @@ Status: started 2026-11-21. **verified** = read in the firmware source or seen f
 run time; **documented** = in the mk2 reference; **assumed** = inferred from how scripts use
 it, not documented anywhere we could read.
 
+## Status of the shims
+
+Firmware commits are on `electra-host` (the "mk2 compatibility" group). They only add names
+unless noted. Errors are the run-time Lua errors after boot with `--model mk2`
+(`tests/realworld.sh`).
+
+| Step | Item | Status | Commit |
+| --- | --- | --- | --- |
+| 0 | `MAXVARS` 249 | done | `ed84486` |
+| 1 | `timer.setPeriod` rounds fractions | done (unconditional: only calls that used to fail change) | `392ea19` |
+| 1 | `ControlValue:updateValue`, `getOverlay`, `getOverride`; `Control:setOverride`, `getOverride`, `cancelOverride` | done | `392ea19` |
+| 2 | Overlay object methods | open | |
+| 3 | `transport` clock master, `midi.at` | open | |
+| 4 | `snapshots` module | open | |
+| 5 | persist/recall; `pipe`, `dmx`, `osc`, `midici` stubs | open | |
+| host | control port: 64 KB datagrams, an error when longer | done | outer repo |
+
+Lua errors after each step:
+
+| After | Cartesian 1.0 | Euclidean 1.2 | Send LFO |
+| --- | --- | --- | --- |
+| step 1 | `snapshots` nil (onReady, :288); `transport.stopClock`, `clearClockSource` | `snapshots` nil (main chunk, :5171); `Overlay:getValueByIndex` ×6; `transport.setTempo` | `recallJson` nil (onReady) |
+
 ## Sources
 
 - **mk1, what exists:** `firmware-mk1/LUA-API.md` (module by module, with a "Not
@@ -113,7 +136,7 @@ i.e. it only adds names), and gets a line in a test sim.
 
 ## Host issue found on the way
 
-The UDP control port reads at most 1500 bytes per datagram (`host/linux/control.cpp`,
-`controlPoll`). A longer command is cut, and still answered "ok". So a long
-`vmidi send ctrl F0 … 08 0D <lua> F7` runs nothing. Use `electraone lua exec --file` over
-ALSA instead, or fix the control port (a larger buffer, and an error on truncation).
+The UDP control port read at most 1500 bytes per datagram (`host/linux/control.cpp`,
+`controlPoll`). A longer command was cut, and still answered "ok". So a long
+`vmidi send ctrl F0 … 08 0D <lua> F7` ran nothing. Fixed: it takes a whole datagram (up to
+64 KB) and answers "error: command too long" when one is longer (`MSG_TRUNC`).

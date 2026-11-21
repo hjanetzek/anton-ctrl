@@ -1,0 +1,24 @@
+# options: --model mk2
+# The mk2 Lua API on the mk1 firmware (docs/mk2-lua-gaps.md), one block per
+# step, run over the SysEx "execute Lua" command (08 0D) on CTRL; print()
+# comes back on CTRL as a log message (7F 00).
+expect log App initialisation completed
+wait 500
+# --- step 1 ---
+# timer.setPeriod rounds a fraction to the millisecond
+send ctrl F0 00 21 45 08 0D 'timer.setPeriod(12.6) print("period=" .. timer.getPeriod())' F7
+expect ctrl F0 00 21 45 7F 00 ~ period=13
+# ControlValue:updateValue: set, clamped, repainted, nothing sent
+send port1 B0 07 10
+wait 200
+send ctrl F0 00 21 45 08 0D 'local v = controls.get(1):getValue() v:updateValue(64) print("uv=" .. v:getValue()) v:updateValue(500) print("uvmax=" .. v:getValue())' F7
+expect ctrl F0 00 21 45 7F 00 ~ uv=64
+expect ctrl F0 00 21 45 7F 00 ~ uvmax=127
+expect no port1 B0 07
+# ControlValue:getOverlay: nil where the value has none
+send ctrl F0 00 21 45 08 0D 'print("overlay=" .. tostring(controls.get(1):getValue():getOverlay()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ overlay=nil
+# Control:setOverride / getOverride / cancelOverride, and Value:getOverride
+send ctrl F0 00 21 45 08 0D 'local c = controls.get(1) c:setOverride("HELLO") print("ov=" .. c:getOverride() .. "/" .. c:getValue():getOverride()) c:setOverride("") print("ov2=[" .. c:getOverride() .. "]")' F7
+expect ctrl F0 00 21 45 7F 00 ~ ov=HELLO/HELLO
+expect ctrl F0 00 21 45 7F 00 ~ ov2=[]
