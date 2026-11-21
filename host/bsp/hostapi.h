@@ -145,3 +145,8 @@ void hostUsbHostIn(int slot, int cable, const uint8_t *bytes, size_t length);
 /* --- the trace build (cmake -DTRACE=ON; host/bsp/hosttrace.cpp) --- */
 /* where the firmware's behavioural trace goes (nullptr: nowhere) */
 void hostTraceSetFile(const char *path);
+
+/* --- the model (PLAN.md 3.10): 1 mk1 (default), 2 mk2; only the info reply
+ * and Lua's controller.getModel()/getNumModel() change --- */
+void hostSetControllerModel(int model);
+int hostControllerModel(void);

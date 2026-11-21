@@ -427,3 +427,17 @@ void hostRaisePinInterrupt(int pin)
         pinInterrupts[pin]();
     }
 }
+
+/* --- the model the firmware says it is (--model; PLAN.md 3.10) --- */
+
+static int controllerModel = 1;
+
+void hostSetControllerModel(int model)
+{
+    controllerModel = model;
+}
+
+int hostControllerModel(void)
+{
+    return controllerModel;
+}

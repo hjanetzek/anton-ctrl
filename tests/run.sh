@@ -24,13 +24,15 @@ for test in "$@"; do
 	# "# card: NAME" in the script puts that preset in slot 1
 	first=$(sed -n 's/^# card: *//p' "$test" | head -1)
 	"$REPO/tools/mkcard.sh" "$card" $first > /dev/null
+	# "# options: ..." in the script: more options for build/electra
+	options=$(sed -n 's/^# options: *//p' "$test" | head -1)
 	# "# window" in the script: the window mode, on SDL's dummy video
 	# driver (no display needed)
 	if grep -q '^# window' "$test"; then
-		SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} "$ELECTRA" --no-alsa --port "$PORT" --card "$card" \
+		SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} "$ELECTRA" --no-alsa --port "$PORT" --card "$card" $options \
 			> "$WORK/$name.log" 2>&1 &
 	else
-		"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" > "$WORK/$name.log" 2>&1 &
+		"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" $options > "$WORK/$name.log" 2>&1 &
 	fi
 	pid=$!
 	# up when the control port answers

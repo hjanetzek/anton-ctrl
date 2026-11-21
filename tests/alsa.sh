@@ -136,5 +136,18 @@ kill $dump 2> /dev/null
 "$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
 
+# --- --model mk2 (phase 8): electraone info reports it ---
+"$REPO/tools/mkcard.sh" "$WORK/card3" > /dev/null
+"$ELECTRA" --headless --port "$PORT" --card "$WORK/card3" --model mk2 > "$WORK/model.log" 2>&1 &
+pid=$!
+for _ in $(seq 50); do
+	"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+	sleep 0.1
+done
+client=$(aconnect -l | sed -n "s/^client \([0-9]*\): 'Electra Controller' .*pid=$pid\].*/\1/p")
+check model-mk2 bash -c "$(declare -f cli); CLI='$CLI' client=$client; cli info | grep -q '\"model\":\"mk2\",\"modelNum\":2'"
+"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+wait $pid
+
 if [ $failed -eq 0 ]; then echo "PASS alsa (log: $WORK/electra.log)"; else echo "FAIL alsa (log: $WORK/electra.log)"; fi
 exit $failed

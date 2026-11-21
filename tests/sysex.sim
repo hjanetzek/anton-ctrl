@@ -6,6 +6,11 @@ expect ctrl F0 00 21 45 7E 7F
 # Electra info
 send ctrl F0 00 21 45 02 7F F7
 expect ctrl F0 00 21 45 01 7F ~ "versionText":"v5.0.6"
+# the default model, mk1: the reply as the firmware has it, without "model"
+send ctrl F0 00 21 45 02 7F F7
+expect ctrl F0 00 21 45 01 7F ~ "hwRevision":"2.00"}
+send ctrl F0 00 21 45 08 0D 'print("model=" .. controller.getModel() .. " num=" .. controller.getNumModel())' F7
+expect ctrl F0 00 21 45 7F 00 ~ model=mk1 num=1
 # the preset list: the four presets of tools/mkcard.sh
 send ctrl F0 00 21 45 02 04 F7
 expect ctrl F0 00 21 45 01 04 ~ "name":"COMPAT TEST"

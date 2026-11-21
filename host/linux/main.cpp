@@ -41,6 +41,7 @@ static void usage(const char *program)
             "  --usb-host NAME[,NAME]     ALSA clients whose names contain NAME are the\n"
             "                             devices in the USB host sockets\n"
             "  --through                  connect Electra CTRL both ways with Midi Through:0\n"
+            "  --model mk1|mk2            the model the info reply and Lua report (default mk1)\n"
             "  --trace FILE               the firmware's behavioural trace (a -DTRACE=ON build)\n",
             program);
 }
@@ -137,6 +138,16 @@ int main(int argc, char **argv)
             noAlsa = true;
         } else if (option == "--usb-host") {
             usbHost = value();
+        } else if (option == "--model") {
+            std::string model = value();
+            if (model == "mk1") {
+                hostSetControllerModel(1);
+            } else if (model == "mk2") {
+                hostSetControllerModel(2);
+            } else {
+                usage(argv[0]);
+                return 2;
+            }
         } else if (option == "--trace") {
             hostTraceSetFile(value());
         } else if (option == "--through") {
