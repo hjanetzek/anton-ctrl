@@ -33,6 +33,7 @@
 #include "Base64.h"
 #include "MidiOutput.h"
 #include "LinkInbox.h"
+#include "JsonTools.h"
 
 enum class FileType { preset, config, luaScript, uiToolkit, unknown };
 
@@ -237,7 +238,14 @@ public:
                            || (commandByte(sysExData, 1)
                                == (uint8_t)
                                    ElectraCommand::Object::FilePresetLegacy)) {
-                    filename = System::context.getCurrentPresetFile();
+                    /* Received beside the preset, and put in its place
+                     * only when it is whole JSON (complete, below): a
+                     * broken upload is refused, not stored. */
+                    snprintf(partFilename,
+                             sizeof(partFilename),
+                             "%s.part",
+                             System::context.getCurrentPresetFile());
+                    filename = partFilename;
                     fileType = ElectraCommand::Object::FilePreset;
                     System::logger.write(
                         LOG_ERROR,
@@ -330,10 +338,37 @@ public:
 
             System::tasks.disableMidi();
 
+            bool refused = false;
+
             if (writeToFile) {
                 file.close();
-                sysexQueue.push(SysexTransport(
-                    LocalFile(filename), fileType, portUsed, transactionId));
+
+                if (fileType == ElectraCommand::Object::FilePreset) {
+                    const char *presetFile =
+                        System::context.getCurrentPresetFile();
+                    const char *reason = "";
+
+                    if (jsonFileIsValid(partFilename, &reason)) {
+                        Hardware::sdcard.deleteFile(presetFile);
+                        Hardware::sdcard.renameFile(partFilename, presetFile);
+                        filename = presetFile;
+                    } else {
+                        System::logger.write(
+                            LOG_ERROR,
+                            "*** handleSysEx: the uploaded preset is not valid "
+                            "JSON (%s): refused, %s kept as it was ***",
+                            reason,
+                            presetFile);
+                        Hardware::sdcard.deleteFile(partFilename);
+                        MidiOutput::sendNack(MidiInterface::Type::MidiUsbDev,
+                                             portUsed);
+                        refused = true;
+                    }
+                }
+                if (!refused) {
+                    sysexQueue.push(SysexTransport(
+                        LocalFile(filename), fileType, portUsed, transactionId));
+                }
             } else {
                 sysexQueue.push(
                     SysexTransport(sysexBlock, portUsed, transactionId));
@@ -342,7 +377,7 @@ public:
             App::get()->enableMidi = true;
             System::tasks.enableMidi();
 
-            if (fileType == ElectraCommand::Object::FilePreset) {
+            if ((fileType == ElectraCommand::Object::FilePreset) && !refused) {
                 // Loading the preset always (temporary fix) removes the Lua script
                 // ie. the Lua script needs to be transferred afterwards
                 Hardware::sdcard.deleteFile(
@@ -412,6 +447,8 @@ private:
     bool writeToFile;
     uint8_t decodedData[USB_MIDI_SYSEX_MAX];
     const char *filename;
+    /** A preset upload, received here before it replaces the preset. */
+    char partFilename[MAX_FILENAME_LENGTH + 8];
     bool hasTransactionId;
     uint16_t transactionId;
 

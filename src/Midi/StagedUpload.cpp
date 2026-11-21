@@ -26,6 +26,7 @@
  */
 
 #include "StagedUpload.h"
+#include "JsonTools.h"
 
 #include "App.h"
 #include "ArduinoJson.h"
@@ -382,6 +383,23 @@ void StagedUpload::commit(uint8_t port, MemoryBlock &sysexPayload)
                                  id,
                                  digest,
                                  wanted);
+            nack(port);
+            return;
+        }
+
+        /* A preset has to be JSON: refused here, before anything moves,
+         * rather than stored and then not loaded. */
+        const size_t destinationLength = strlen(destination);
+        const char *reason = "";
+        if ((destinationLength > 4)
+            && (strcmp(destination + destinationLength - 4, ".epr") == 0)
+            && !jsonFileIsValid(cachePath, &reason)) {
+            System::logger.write(LOG_ERROR,
+                                 "*** StagedUpload::commit: id=%d for %s is not "
+                                 "valid JSON (%s): refused ***",
+                                 id,
+                                 destination,
+                                 reason);
             nack(port);
             return;
         }

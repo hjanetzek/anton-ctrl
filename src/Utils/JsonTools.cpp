@@ -29,6 +29,8 @@
 
 #include "JsonTools.h"
 #include "System.h"
+#include "Hardware.h"
+#include "ArduinoJson.h"
 
 bool findElement(File &file,
                  const char *elementName,
@@ -114,4 +116,38 @@ bool isElementEmpty(File &file)
     }
 
     return (rc);
+}
+
+bool jsonFileIsValid(const char *path, const char **reason)
+{
+    File file = Hardware::sdcard.createInputStream(path);
+
+    if (!file) {
+        if (reason) {
+            *reason = "cannot open the file";
+        }
+        return (false);
+    }
+
+    StaticJsonDocument<64> filter;
+    filter.set(false);
+    StaticJsonDocument<64> doc;
+    DeserializationError error =
+        deserializeJson(doc, file, DeserializationOption::Filter(filter));
+
+    /* trailing bytes other than white space are not one document either */
+    bool trailing = false;
+    while (!error && file.available()) {
+        int c = file.read();
+        if ((c != ' ') && (c != '\n') && (c != '\r') && (c != '\t') && (c != 0)) {
+            trailing = true;
+            break;
+        }
+    }
+    file.close();
+
+    if (reason) {
+        *reason = error ? error.c_str() : (trailing ? "bytes after the document" : "");
+    }
+    return (!error && !trailing);
 }

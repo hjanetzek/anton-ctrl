@@ -1,4 +1,5 @@
 #include "Presets.h"
+#include "luaMk2.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
 #include "Profile.h"
@@ -382,6 +383,9 @@ void Presets::runPresetLuaScript(void)
     if (isLuaValid(System::context.getCurrentLuaFile())) {
         L = initLua();
         loadLuaLibs();
+        /* persist()'s file is this script's slot, even when it is called
+         * from onExit while the next preset is already being loaded */
+        mk2_bindDataFile(L, System::context.getCurrentLuaFile());
 
         executeElectraLua(System::context.getCurrentLuaFile());
 

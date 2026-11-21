@@ -78,3 +78,7 @@ int luaopen_pipe(lua_State *L);
 int luaopen_dmx(lua_State *L);
 int luaopen_osc(lua_State *L);
 int luaopen_midici(lua_State *L);
+
+/** The slot file persist() and recall() use for this state: the Lua
+ *  file's name with .json, kept in the state's registry. */
+void mk2_bindDataFile(lua_State *L, const char *luaFile);

@@ -26,6 +26,7 @@
  */
 
 #include "TaskProcessSysex.h"
+#include "JsonTools.h"
 #include "helpers.h"
 #include "MidiOutput.h"
 #include "luaExtensionBase.h"
@@ -189,7 +190,35 @@ void processSysexMemory(uint8_t port, const SysexBlock &sysexBlock)
                 file.setFilepath(System::context.getCurrentTempFile());
             }
 
-            file.writeAll(sysexPayload);
+            if (object == ElectraCommand::Object::FilePreset) {
+                /* Checked before it replaces the preset: a broken upload is
+                 * refused, not stored. */
+                char partPath[MAX_FILENAME_LENGTH + 8];
+                const char *reason = "";
+                snprintf(partPath,
+                         sizeof(partPath),
+                         "%s.part",
+                         System::context.getCurrentPresetFile());
+                LocalFile part;
+                part.setFilepath(partPath);
+                part.writeAll(sysexPayload);
+                if (!jsonFileIsValid(partPath, &reason)) {
+                    System::logger.write(
+                        LOG_ERROR,
+                        "*** processElectraSysex: the uploaded preset is not "
+                        "valid JSON (%s): refused, %s kept as it was ***",
+                        reason,
+                        System::context.getCurrentPresetFile());
+                    Hardware::sdcard.deleteFile(partPath);
+                    MidiOutput::sendNack(MidiInterface::Type::MidiUsbDev, port);
+                    return;
+                }
+                Hardware::sdcard.deleteFile(System::context.getCurrentPresetFile());
+                Hardware::sdcard.renameFile(partPath,
+                                            System::context.getCurrentPresetFile());
+            } else {
+                file.writeAll(sysexPayload);
+            }
 
             if (object == ElectraCommand::Object::FilePreset) {
                 MidiOutput::sendPresetSlotChanged(

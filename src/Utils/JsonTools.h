@@ -33,3 +33,12 @@ bool findElement(File &file,
                  ElementType elementType,
                  size_t endPosition = 0);
 bool isElementEmpty(File &file);
+
+/**
+ * @brief Whether a file on the card is one well-formed JSON document.
+ *
+ * Parsed with a filter that keeps nothing, so the size of the file does not
+ * matter. On failure @p reason says why (ArduinoJson's error).
+ */
+bool jsonFileIsValid(const char *path, const char **reason);
+

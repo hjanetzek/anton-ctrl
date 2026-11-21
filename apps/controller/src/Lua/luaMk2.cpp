@@ -781,21 +781,20 @@ namespace
         return (true);
     }
 
-    /* the slot's data file: the Lua file's name with .json */
+    /* the slot's data file, bound to the state when it was made */
     bool dataFilename(char *filename, size_t size)
     {
-        const char *lua = System::context.getCurrentLuaFile();
-
-        if (!lua || !lua[0]) {
+        if (!L) {
             return (false);
         }
-        copyString(filename, lua, size - 6);
-        char *dot = strrchr(filename, '.');
-        if (dot) {
-            *dot = '\0';
+        lua_getfield(L, LUA_REGISTRYINDEX, "electra.dataFile");
+        const char *bound = lua_tostring(L, -1);
+        bool found = bound && bound[0];
+        if (found) {
+            copyString(filename, bound, size - 1);
         }
-        strcat(filename, ".json");
-        return (true);
+        lua_pop(L, 1);
+        return (found);
     }
 
     bool writeData(const char *text, size_t length)
@@ -1139,4 +1138,20 @@ int preset_getOverlay(lua_State *L)
     }
     lua_pushnil(L);
     return (1);
+}
+
+void mk2_bindDataFile(lua_State *L, const char *luaFile)
+{
+    if (!L || !luaFile || !luaFile[0]) {
+        return;
+    }
+    char filename[MAX_FILENAME_LENGTH + 1];
+    copyString(filename, luaFile, sizeof(filename) - 6);
+    char *dot = strrchr(filename, '.');
+    if (dot) {
+        *dot = '\0';
+    }
+    strcat(filename, ".json");
+    lua_pushstring(L, filename);
+    lua_setfield(L, LUA_REGISTRYINDEX, "electra.dataFile");
 }
