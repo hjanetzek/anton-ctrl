@@ -87,8 +87,9 @@ presets are all mk2 by now.
 - [ ] A preset that is JSON but not a preset the firmware can read is still stored and then
       fails to load ("preset could not be loaded"): check more than the syntax (version,
       the arrays) before storing?
-- [ ] After a control-port `load`: check that the preset selection window shows the new
-      name (the switch does not call `assignPresetNames()`, an upload does).
+- [ ] After a control-port `load` the preset selection window keeps the slot's old name
+      (confirmed by `tests/gallery.sim`, `gallery-window-presets`: slots 2–5 still show the
+      compat presets): the switch does not call `assignPresetNames()`, an upload does.
 
 ## Hi-res display (phase 9, `PLAN.md` §3.12)
 
@@ -103,6 +104,36 @@ presets are all mk2 by now.
 - [ ] The real Open Sans SemiCondensed face (only static faces are installed).
 - [ ] The window is not resizable (input scaling was broken; fixed in `b22e9f4`). Allow
       resizing again once tested by hand.
+
+## Widget gallery (`tools/make_gallery.py`, `tests/gallery.sim`)
+
+Found while checking the gallery's screenshots (1×, 2×, 3×); for the hi-res widget batch.
+Fixed already: a pad's `"defaultValue": "on"` came up off, a list without an overlay
+crashed the preset, a touch below a short list detail read past its items, a button press
+that closed a window could reach the window beneath (`docs/upstream-candidates.md` B11–B14).
+
+- [ ] Fader `valueOnly` (unipolar and bipolar) draws as the default fader: FaderControl
+      knows only `thin` and `dial`. The mk2 draws the value alone.
+- [ ] List `thin` and `baseline` variants draw as the default list (no list painter reads
+      them); list `valueOnly` is the button, as intended.
+- [ ] A fader with `"font": {"size": "huge"}` draws its value taller than the bar: it runs
+      about 7 px above and below it, over the name band.
+- [ ] A group label longer than its box runs past the box's right edge, and the part that
+      overlaps the next group is drawn undimmed while the rest is dimmed
+      (`gallery-pads-p2`, "A GROUP LABEL FAR TOO LONG…").
+- [ ] A `textBox` with `variant: "valueOnly"` shows its "-" as a speck at the left edge;
+      check what the mk2 draws for a textBox with no text.
+- [ ] Not drawable or not covered: value focus (`getActiveValueId`/`setActiveValueId` are
+      not implemented: the knob-touch highlight and an envelope's active handle stand in),
+      the mk2's MESSAGE/LOGIC buttons (unknown types), list icons from the mk2's icon set
+      (only base64 48×18 bitmaps exist on the mk1), the snapshot bank window.
+- [ ] Hi-res: `graphics.drawArc` (with or without thickness) is the 1× arc scaled up,
+      blocky at 3×, while the other `graphics.*` shapes are drawn smooth
+      (`gallery-custom`, ARCS).
+- [ ] Hi-res: text in the SMALL size comes out in a different face (a sans like Arial)
+      from MEDIUM and LARGE (Open Sans) (`gallery-custom`, TEXT SIZES).
+- [ ] A DX7 envelope with all rates at 127 is a single 1/5-wide block (rates count down:
+      zero-length segments); correct, but it reads as broken.
 
 ## Decoupling rendering from processing (`docs/qt-frontend-plan.md` §6a)
 
@@ -164,6 +195,11 @@ presets are all mk2 by now.
 - [ ] Multi-touch (the FT5x16 stand-in reports one point): planned together with a Qt 6
       Quick front end replacing SDL, `docs/qt-frontend-plan.md` (steps Q0–Q6).
 - [ ] Tests for button long-hold and double-click.
+- [ ] Under TSan (`build-tsan`, the whole suite) two sims fail without a race report:
+      `mk2api.sim` (TSan cannot follow Lua's `longjmp` on a raised error: "can't find
+      longjmp buf", then a CHECK failure) and `window.sim` (slower: the knob is still
+      touched when the button click comes, so it is read as a handle switch). The hi-res
+      sims, `gallery.sim` and `screens-stress.sim` pass under TSan with `--hires 2`/`3`.
 - [ ] The zeroing allocator now looks unnecessary (sanitizers are clean without it). Turn it
       off by default?
 

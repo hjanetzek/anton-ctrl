@@ -1,0 +1,133 @@
+# card: tests/fixtures/gallery/gallery-faders.epr
+# The widget gallery (tools/make_gallery.py, tests/fixtures/gallery): each
+# gallery preset's pages, the states a control can be in (knob turns, a
+# knob touch, a touch, the dimmed control sets, a script hiding, renaming
+# and recolouring), the detail view of each kind, and the windows, against
+# reference screenshots (tests/fixtures/screens/gallery-*.png). The bounds
+# are the mk2 grid's: a cell at x 20 + 167 c, y 28 + 90 r, 146 x 56; a
+# touch is 25 lower, below the status line.
+expect log App initialisation completed
+wait 1000
+# --- faders: page 1, control set 1 active (sets 2 and 3 dimmed) ---
+expect screenshot gallery-faders-p1
+# knob 1 turns DEF MIN up, knob 7 DEF MID down; a finger on knob 11
+# (DIAL MID) highlights it; a script hides BIP MIN, renames BIP MID and
+# recolours THIN MIN
+pot 1 20
+pot 7 -10
+potTouch 11 1
+send ctrl F0 00 21 45 08 0D 'controls.get(4):setVisible(false) controls.get(5):setName("RENAMED") controls.get(7):setColor(0xFFFF00) print("lua done")' F7
+expect ctrl F0 00 21 45 7F 00 ~ lua done
+wait 400
+expect screenshot gallery-faders-p1-states
+potTouch 11 0
+wait 300
+# control set 3: the formatter, the override, the overlay, the textBoxes
+button leftBottom
+wait 400
+expect screenshot gallery-faders-p1-set3
+button leftTop
+wait 300
+# the detail view of a fader (DEF MID)
+touch 93 171 800
+wait 1300
+expect screenshot gallery-faders-detail
+touch 512 10
+wait 600
+# page 2: vertical faders, and the detail of one
+send ctrl F0 00 21 45 09 0A 01 F7
+wait 600
+expect screenshot gallery-faders-p2
+touch 176 126 800
+wait 1300
+expect screenshot gallery-faders-p2-detail
+touch 512 10
+wait 600
+# page 3: the colours, faders and pads
+send ctrl F0 00 21 45 09 0A 02 F7
+wait 600
+expect screenshot gallery-faders-p3
+# --- lists ---
+expect reply load tests/fixtures/gallery/gallery-lists.epr 2 = ^ok slot 2
+expect log preset loaded: name='GALLERY LISTS'
+wait 1000
+expect screenshot gallery-lists-p1
+# the detail of a list with bitmap items, and of a long list
+touch 427 81 800
+wait 1300
+expect screenshot gallery-lists-detail-icons
+touch 512 10
+wait 600
+touch 928 81 800
+wait 1300
+expect screenshot gallery-lists-detail-long
+touch 512 10
+wait 600
+# --- pads: TOGGLE OFF touched on, TOGGLE ON touched off ---
+expect reply load tests/fixtures/gallery/gallery-pads.epr 3 = ^ok slot 3
+expect log preset loaded: name='GALLERY PADS'
+wait 1000
+touch 260 81 100
+wait 200
+touch 260 171 100
+wait 400
+expect screenshot gallery-pads-p1
+# page 2: the groups
+send ctrl F0 00 21 45 09 0A 01 F7
+wait 600
+expect screenshot gallery-pads-p2
+# --- envelopes: control set 2, a finger on knob 9 (ADSR TYPICAL) and the
+# next handle (left middle while touched) ---
+expect reply load tests/fixtures/gallery/gallery-envelopes.epr 4 = ^ok slot 4
+expect log preset loaded: name='GALLERY ENVELOPES'
+wait 1000
+expect screenshot gallery-envelopes-p1
+button leftMiddle
+wait 300
+potTouch 9 1
+wait 300
+button leftMiddle
+wait 400
+expect screenshot gallery-envelopes-p1-handle
+potTouch 9 0
+wait 300
+touch 427 351 800
+wait 1300
+expect screenshot gallery-envelopes-detail
+touch 512 10
+wait 600
+# page 2: XY pads (control set 1 again), and the detail of one
+button leftTop
+wait 300
+send ctrl F0 00 21 45 09 0A 01 F7
+wait 600
+expect screenshot gallery-envelopes-p2
+touch 510 126 800
+wait 1300
+expect screenshot gallery-envelopes-p2-detail
+touch 512 10
+wait 600
+# --- custom: painted by Lua ---
+expect reply load tests/fixtures/gallery/gallery-custom.epr 5 = ^ok slot 5
+expect log preset loaded: name='GALLERY CUSTOM'
+wait 1000
+expect screenshot gallery-custom-p1
+# --- the windows: page selection, USB host, preset selection, snapshots ---
+button rightBottom
+wait 600
+expect screenshot gallery-window-pages
+button rightTop
+wait 600
+expect screenshot gallery-window-usbhost
+# the USB host window's right middle: the preset selection; its right
+# middle closes it; the main window's right middle: the snapshots
+button rightMiddle
+wait 800
+expect screenshot gallery-window-presets
+button rightMiddle
+wait 1500
+button rightMiddle
+wait 1500
+expect screenshot gallery-window-snapshots
+button rightMiddle
+wait 400

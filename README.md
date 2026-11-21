@@ -204,6 +204,10 @@ A `.sim` script holds control-port commands, `wait MS` and expectations
 tools/electra_walk.py /tmp/walk     # every page, control set and a few detail views of the
                                     # compat presets: screenshots, contact sheets, index.md
 tools/electra_walk.py /tmp/walk --hires 3   # also a hi-res screenshot of each, and its sheet
+tools/make_gallery.py               # the widget gallery: tests/fixtures/gallery/*.epr (every
+                                    # control type, variant and state; tests/gallery.sim)
+tools/electra_walk.py /tmp/gallery --gallery --epr tests/fixtures/gallery/gallery-pads.epr
+                                    # a gallery preset at 1x, 2x and 3x: three contact sheets
 tools/hires_compare.py data/euclidean3.svg /tmp/hi.png --scale 2 --out /tmp/cmp
                                     # the hi-res frame against the web editor's SVG preview
 ```

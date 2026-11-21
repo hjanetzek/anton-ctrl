@@ -4,6 +4,7 @@ view of a few controls, as screenshots, a contact sheet and an index
 (PLAN.md 5, phase 7).
 
     tools/electra_walk.py OUTDIR [--preset NAME ...] [--details N]
+    tools/electra_walk.py OUTDIR --gallery --epr tests/fixtures/gallery/gallery-pads.epr ...
 
 For each preset (default: the four compat presets, firmware-mk1/tools/compat/
 presets) it starts build/electra headless on a fresh card with that preset in
@@ -72,10 +73,12 @@ class Control:
         return None
 
 
-def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=0):
+def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=0,
+         gallery=False):
     work = out / name
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
+    if not (gallery and hires > 2):  # a gallery's second run adds its 3x shots
+        shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
     card = out / (".card-" + name)
     if epr is None:
         subprocess.run([str(REPO / "tools" / "mkcard.sh"), str(card), name],
@@ -109,7 +112,8 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=
         path = work / ("%02d-%s.png" % (n, label))
         c.send("screenshot %s" % path)
         if hires:
-            c.send("screenshot %s hires" % path.with_name(path.stem + "-hires.png"))
+            c.send("screenshot %s hires" % path.with_name(
+                path.stem + ("-hires%d.png" % hires if gallery else "-hires.png")))
         shots.append((path, label))
 
     page = 0
@@ -126,23 +130,52 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=
         if page >= 12:
             break
 
-    # the detail view of the first controls of page 1, control set 1
-    c.send("vmidi send ctrl F0 00 21 45 09 0A 00 F7")
-    c.send("button leftTop")
-    time.sleep(0.5)
-    controls = [k for k in preset.get("controls", [])
-                if k.get("pageId", 1) == 1 and k.get("controlSetId", 1) == 1
-                and k.get("bounds")][:details]
+    if gallery:
+        # the detail view of one control of each type, variant and mode, on
+        # whichever page and control set it is
+        seen = set()
+        controls = []
+        for k in preset.get("controls", []):
+            what = (k.get("type"), k.get("variant"), k.get("mode"))
+            # (a control a script hides says so in its name)
+            if what not in seen and k.get("bounds") and k.get("visible", True) \
+                    and "HIDDEN" not in k.get("name", ""):
+                seen.add(what)
+                controls.append(k)
+    else:
+        # the detail view of the first controls of page 1, control set 1
+        controls = [k for k in preset.get("controls", [])
+                    if k.get("pageId", 1) == 1 and k.get("controlSetId", 1) == 1
+                    and k.get("bounds")][:details]
     for k in controls:
+        c.send("vmidi send ctrl F0 00 21 45 09 0A %02X F7" % (k.get("pageId", 1) - 1))
+        c.send("button %s" % ("leftTop", "leftMiddle", "leftBottom")[k.get("controlSetId", 1) - 1])
+        time.sleep(0.5)
         x, y, w, h = k["bounds"]
         c.send("touch %d %d 800" % (x + w // 2, y + SCREEN_TOP + h // 2))
         shot("detail-control%d" % k["id"], settle=1.3)
-        c.send("touch 1000 570")  # outside the detail: closes it
+        c.send("touch 512 10")  # the status line, outside any detail: closes it
         time.sleep(0.6)
 
+    c.send("vmidi send ctrl F0 00 21 45 09 0A 00 F7")
+    c.send("button leftTop")
     c.send("button rightBottom")
     shot("page-selection")
-    c.send("button rightBottom")
+    if gallery:
+        # from the page selection: the USB host ports (right top), from there
+        # the preset selection (right middle), which right middle closes;
+        # then the snapshots (right middle of the main window)
+        c.send("button rightTop")
+        shot("usb-host")
+        c.send("button rightMiddle")
+        shot("preset-selection", settle=0.8)
+        c.send("button rightMiddle")
+        time.sleep(1.0)
+        c.send("button rightMiddle")
+        shot("snapshots", settle=1.2)
+        c.send("button rightMiddle")
+    else:
+        c.send("button rightBottom")
 
     c.send("quit")
     process.wait(timeout=10)
@@ -150,13 +183,17 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=
     shutil.rmtree(card, ignore_errors=True)
     (out / (".card-" + name + ".eeprom")).unlink(missing_ok=True)
 
+    # a gallery's sheets are at half size, to be read
+    factor = 2 if gallery else 4
     images = [electra_png.read(p) for p, _ in shots]
     sheet = out / (name + "-contact.png")
-    electra_png.write(sheet, electra_png.contact_sheet(images, columns=3, factor=4))
+    electra_png.write(sheet, electra_png.contact_sheet(images, columns=3, factor=factor))
     if hires:
-        images = [electra_png.read(p.with_name(p.stem + "-hires.png")) for p, _ in shots]
-        electra_png.write(out / (name + "-contact-hires.png"),
-                          electra_png.contact_sheet(images, columns=3, factor=4 * hires))
+        images = [electra_png.read(p.with_name(p.stem + ("-hires%d.png" % hires if gallery
+                                                         else "-hires.png")))
+                  for p, _ in shots]
+        electra_png.write(out / (name + "-contact-hires%s.png" % (hires if gallery else "")),
+                          electra_png.contact_sheet(images, columns=3, factor=factor * hires))
     return pages_found(shots), shots, sheet
 
 
@@ -180,6 +217,11 @@ def main():
     parser.add_argument("--hires", type=int, default=0,
                         help="also a hi-res screenshot of each (NN-what-hires.png) at N x, "
                         "and its contact sheet (PRESET-contact-hires.png)")
+    parser.add_argument("--gallery", action="store_true",
+                        help="a widget gallery (tests/fixtures/gallery): the detail view of one "
+                        "control of each type, variant and mode on any page, the USB host, preset "
+                        "selection and snapshots windows too, and the walk at 2x and at 3x: "
+                        "PRESET-contact.png, -contact-hires2.png, -contact-hires3.png, at half size")
     parser.add_argument("--electra", default=str(REPO / "build" / "electra"))
     parser.add_argument("--port", type=int, default=5103)
     args = parser.parse_args()
@@ -190,11 +232,14 @@ def main():
             ["compat", "stress-mixed", "stress-max", "stress-sysex"]))]
     for i, epr in enumerate(args.epr):
         lua = args.lua[i] if i < len(args.lua) and args.lua[i] else None
+        if lua is None and args.gallery and Path(epr).with_suffix(".lua").is_file():
+            lua = str(Path(epr).with_suffix(".lua"))  # a gallery's own Lua
         jobs.append((Path(epr).stem.replace(" ", "-"), epr, lua))
     index = ["# Walk", "", "build/electra, %s." % time.strftime("%Y-%m-%d"), ""]
     for name, epr, lua in jobs:
-        pages, shots, sheet = walk(name, out, Path(args.electra), args.port, args.details,
-                                   epr, lua, args.option, args.hires)
+        for hires in ((2, 3) if args.gallery else (args.hires,)):
+            pages, shots, sheet = walk(name, out, Path(args.electra), args.port, args.details,
+                                       epr, lua, args.option, hires, args.gallery)
         print("%s: %d pages, %d screenshots, %s" % (name, pages, len(shots), sheet))
         index += ["## %s" % name, "", "%d pages. Contact sheet: [%s](%s), left to right:" %
                   (pages, sheet.name, sheet.name), ""]

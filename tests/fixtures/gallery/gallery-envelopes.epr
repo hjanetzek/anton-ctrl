@@ -1,0 +1,2182 @@
+{
+ "version": 2,
+ "name": "GALLERY ENVELOPES",
+ "projectId": "gallery-envelopes",
+ "pages": [
+  {
+   "id": 1,
+   "name": "ENVELOPES"
+  },
+  {
+   "id": 2,
+   "name": "XY"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "GALLERY",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "adr",
+   "name": "ADR FLAT",
+   "color": "F49500",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "adr",
+   "name": "ADR RAMP",
+   "color": "F49500",
+   "bounds": [
+    20,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 42,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 84,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "adr",
+   "name": "ADR MAX",
+   "color": "F49500",
+   "bounds": [
+    20,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 7,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 8,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 9,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "adr",
+   "name": "ADR TYPICAL",
+   "color": "F49500",
+   "bounds": [
+    20,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 30,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 10,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 60,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 90,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 12,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "ar",
+   "name": "AR FLAT",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 13,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 14,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "ar",
+   "name": "AR RAMP",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 8,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 63,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 15,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 16,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "ar",
+   "name": "AR MAX",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 17,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 18,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "ar",
+   "name": "AR TYPICAL",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 8,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 20,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 19,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 20,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "adsr",
+   "name": "ADSR FLAT",
+   "color": "03A598",
+   "bounds": [
+    354,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 23,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 24,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "adsr",
+   "name": "ADSR RAMP",
+   "color": "03A598",
+   "bounds": [
+    354,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 9,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 31,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 25,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 63,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 26,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 95,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 27,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 28,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "adsr",
+   "name": "ADSR MAX",
+   "color": "03A598",
+   "bounds": [
+    354,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 29,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 30,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 31,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 32,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "adsr",
+   "name": "ADSR TYPICAL",
+   "color": "03A598",
+   "bounds": [
+    354,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 9,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 20,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 33,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 50,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 34,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 80,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 35,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 60,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 36,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "adssr",
+   "name": "ADSSR FLAT",
+   "color": "C44795",
+   "bounds": [
+    521,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 37,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 38,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "break",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 39,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "slope",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 40,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 41,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 42,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "type": "adssr",
+   "name": "ADSSR RAMP",
+   "color": "C44795",
+   "bounds": [
+    521,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 10,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 21,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 43,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 42,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 44,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "break",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 63,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 45,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "slope",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 84,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 46,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 105,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 47,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 48,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "type": "adssr",
+   "name": "ADSSR MAX",
+   "color": "C44795",
+   "bounds": [
+    521,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 49,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 50,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "break",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 51,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "slope",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 52,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 53,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 54,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "type": "adssr",
+   "name": "ADSSR TYPICAL",
+   "color": "C44795",
+   "bounds": [
+    521,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 10,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 20,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 55,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 40,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 56,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "break",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 90,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 57,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "slope",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 60,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 58,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 50,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 59,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 70,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 60,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "type": "ahdsr",
+   "name": "AHDSR FLAT",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 61,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "hold",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 62,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 63,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 64,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 65,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "type": "ahdsr",
+   "name": "AHDSR RAMP",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 11,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 25,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 66,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "hold",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 50,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 67,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 76,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 68,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 101,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 69,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 70,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "type": "ahdsr",
+   "name": "AHDSR MAX",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 71,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "hold",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 72,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 73,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 74,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 75,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "type": "ahdsr",
+   "name": "AHDSR TYPICAL",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 11,
+     "valueId": "attack"
+    }
+   ],
+   "values": [
+    {
+     "id": "attack",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 20,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 76,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "hold",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 30,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 77,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "decay",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 40,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 78,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "sustain",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 70,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 79,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "release",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 60,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 80,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "type": "dx7envelope",
+   "name": "DX7 FLAT",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "l1"
+    }
+   ],
+   "values": [
+    {
+     "id": "l1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 81,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 82,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 83,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 84,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 85,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 86,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 87,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 88,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "type": "dx7envelope",
+   "name": "DX7 RAMP",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 12,
+     "valueId": "l1"
+    }
+   ],
+   "values": [
+    {
+     "id": "l1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 15,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 89,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 31,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 90,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 47,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 91,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 63,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 92,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 79,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 93,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 95,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 94,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 111,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 95,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 96,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "type": "dx7envelope",
+   "name": "DX7 MAX",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "l1"
+    }
+   ],
+   "values": [
+    {
+     "id": "l1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 97,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 98,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 99,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 100,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 101,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 102,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 103,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 104,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "type": "dx7envelope",
+   "name": "DX7 TYPICAL",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 12,
+     "valueId": "l1"
+    }
+   ],
+   "values": [
+    {
+     "id": "l1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 105,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r1",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 106,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 90,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 107,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r2",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 70,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 108,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 70,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 109,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r3",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 60,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 110,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "l4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 111,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "r4",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 80,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 112,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 125,
+   "type": "xypad",
+   "name": "XY 0 0",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    313,
+    146
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "x"
+    }
+   ],
+   "values": [
+    {
+     "id": "x",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 113,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "y",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 114,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 126,
+   "type": "xypad",
+   "name": "XY 64 64",
+   "color": "C44795",
+   "bounds": [
+    354,
+    28,
+    313,
+    146
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "x"
+    }
+   ],
+   "values": [
+    {
+     "id": "x",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 64,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 115,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "y",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 64,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 116,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 127,
+   "type": "xypad",
+   "name": "XY 127 127",
+   "color": "F45C51",
+   "bounds": [
+    688,
+    28,
+    313,
+    146
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "x"
+    }
+   ],
+   "values": [
+    {
+     "id": "x",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 117,
+      "min": 0,
+      "max": 127
+     }
+    },
+    {
+     "id": "y",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 118,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}
