@@ -258,7 +258,7 @@ bool windowOpen(double scale)
     }
     window = SDL_CreateWindow("Electra One mk1", SDL_WINDOWPOS_UNDEFINED,
                               SDL_WINDOWPOS_UNDEFINED, (int)(logicalW * scale),
-                              (int)(logicalH * scale), SDL_WINDOW_RESIZABLE);
+                              (int)(logicalH * scale), 0);	/* not resizable (for now) */
     if (!window) {
         fprintf(stderr, "window: SDL_CreateWindow: %s\n", SDL_GetError());
         return false;
@@ -271,8 +271,11 @@ bool windowOpen(double scale)
         fprintf(stderr, "window: SDL_CreateRenderer: %s\n", SDL_GetError());
         return false;
     }
+    /* no SDL_RenderSetLogicalSize: SDL (sdl2-compat on SDL3 in particular)
+     * would then convert mouse coordinates itself, and toLogical() would
+     * scale them a second time. viewport() is the one mapping, used for
+     * drawing and for input alike. */
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-    SDL_RenderSetLogicalSize(renderer, logicalW, logicalH);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING,
                                 logicalW, logicalH);
     if (!texture) {
@@ -465,30 +468,55 @@ static void key(const SDL_KeyboardEvent &e)
     }
 }
 
-/* window pixels to logical ones (the renderer's logical size keeps the
- * aspect and centres) */
-static void toLogical(int wx, int wy, int &x, int &y)
+/* where the logical picture lies in the renderer's output (pixels): scaled
+ * with its aspect kept, centred */
+static void viewport(double &scale, double &ox, double &oy)
 {
     int w, h;
     SDL_GetRendererOutputSize(renderer, &w, &h);
-    int ww, wh;
-    SDL_GetWindowSize(window, &ww, &wh);
-    /* mouse events are in window points; the output may be in pixels */
-    double px = (double)wx * w / (ww ? ww : 1), py = (double)wy * h / (wh ? wh : 1);
-    double scale = fmin((double)w / logicalW, (double)h / logicalH);
-    double ox = (w - logicalW * scale) / 2, oy = (h - logicalH * scale) / 2;
-    x = (int)floor((px - ox) / scale);
-    y = (int)floor((py - oy) / scale);
+    scale = fmin((double)w / logicalW, (double)h / logicalH);
+    ox = (w - logicalW * scale) / 2;
+    oy = (h - logicalH * scale) / 2;
 }
 
+/* output pixels per window point (HiDPI: the output may be in pixels, mouse
+ * events are in points) */
+static void pointsToPixels(double &fx, double &fy)
+{
+    int w, h, ww, wh;
+    SDL_GetRendererOutputSize(renderer, &w, &h);
+    SDL_GetWindowSize(window, &ww, &wh);
+    fx = (double)w / (ww ? ww : 1);
+    fy = (double)h / (wh ? wh : 1);
+}
+
+/* window points to logical pixels */
+static void toLogical(int wx, int wy, int &x, int &y)
+{
+    double scale, ox, oy, fx, fy;
+    viewport(scale, ox, oy);
+    pointsToPixels(fx, fy);
+    x = (int)floor((wx * fx - ox) / scale);
+    y = (int)floor((wy * fy - oy) / scale);
+}
+
+/* logical pixels to window points (the centre of the logical pixel) */
 static void fromLogical(int x, int y, int &wx, int &wy)
 {
-    int ww, wh;
-    SDL_GetWindowSize(window, &ww, &wh);
-    double scale = fmin((double)ww / logicalW, (double)wh / logicalH);
-    double ox = (ww - logicalW * scale) / 2, oy = (wh - logicalH * scale) / 2;
-    wx = (int)floor(ox + (x + 0.5) * scale);
-    wy = (int)floor(oy + (y + 0.5) * scale);
+    double scale, ox, oy, fx, fy;
+    viewport(scale, ox, oy);
+    pointsToPixels(fx, fy);
+    wx = (int)floor((ox + (x + 0.5) * scale) / fx);
+    wy = (int)floor((oy + (y + 0.5) * scale) / fy);
+}
+
+/* a logical rectangle in output pixels */
+static SDL_FRect toOutput(double x, double y, double w, double h)
+{
+    double scale, ox, oy;
+    viewport(scale, ox, oy);
+    return SDL_FRect{ (float)(ox + x * scale), (float)(oy + y * scale), (float)(w * scale),
+                      (float)(h * scale) };
 }
 
 static void handle(const SDL_Event &e)
@@ -564,24 +592,25 @@ void windowRun(void)
             SDL_UpdateTexture(texture, nullptr, picture.data(), logicalW * 3);
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
             SDL_RenderClear(renderer);
-            SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+            SDL_FRect whole = toOutput(0, 0, logicalW, logicalH);
+            SDL_RenderCopyF(renderer, texture, nullptr, &whole);
 #ifdef HOST_WITH_HIRES
             if (hiresTexture) {
-                /* the screen's place in logical pixels; the renderer scales
-                 * it to the window, so a window of N times the logical
-                 * size shows every hi-res pixel (touch maps back through
-                 * the logical size, toLogical: divided by N) */
+                /* the screen's place, scaled like the panel: a window of N
+                 * times the logical size shows every hi-res pixel (touch
+                 * maps back through toLogical: divided by N) */
                 if (hiresFetch(hiresFrame.data(), &hiresGeneration)) {
                     SDL_UpdateTexture(hiresTexture, nullptr, hiresFrame.data(),
                                       screenW * hiresN * 4);
                 }
-                SDL_Rect place = { screenX, screenY, screenW, screenH };
-                SDL_RenderCopy(renderer, hiresTexture, nullptr, &place);
+                SDL_FRect place = toOutput(screenX, screenY, screenW, screenH);
+                SDL_RenderCopyF(renderer, hiresTexture, nullptr, &place);
                 HostPanelState state = hostPanelState();
                 if (state.touching) {
                     SDL_SetRenderDrawColor(renderer, 0xFF, 0xD0, 0x00, 255);
-                    SDL_Rect mark = { screenX + state.touchX - 8, screenY + state.touchY - 8, 16, 16 };
-                    SDL_RenderDrawRect(renderer, &mark);
+                    SDL_FRect mark = toOutput(screenX + state.touchX - 8,
+                                              screenY + state.touchY - 8, 16, 16);
+                    SDL_RenderDrawRectF(renderer, &mark);
                 }
             }
 #endif
