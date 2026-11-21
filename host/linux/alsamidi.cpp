@@ -47,33 +47,51 @@ static void inputThread(void)
     std::vector<pollfd> fds(count);
     snd_seq_poll_descriptors(seq, fds.data(), count, POLLIN);
     std::vector<uint8_t> bytes(65536);
+    struct Chunk {
+        int port;
+        std::vector<uint8_t> data;
+    };
+    std::vector<Chunk> chunks;
 
     for (;;) {
         poll(fds.data(), count, 100);
-        std::lock_guard<std::mutex> guard(seqLock);
-        while (snd_seq_event_input_pending(seq, 1) > 0) {
-            snd_seq_event_t *event;
-            if (snd_seq_event_input(seq, &event) < 0) {
-                break;
-            }
-            int port = portIndex(event->dest.port);
-            if (port < 0) {
-                continue;
-            }
-            long n;
-            if (event->type == SND_SEQ_EVENT_SYSEX) {
-                /* the raw bytes, a fragment of the message */
-                n = event->data.ext.len;
-                if (n > (long)bytes.size()) {
-                    bytes.resize(n);
+        /* taken out under the lock as fast as possible: there is no flow
+         * control between sequencer clients, and what does not fit into
+         * this client's input pool (about 46 KB of 256-byte SysEx
+         * fragments) is dropped by the kernel */
+        chunks.clear();
+        {
+            std::lock_guard<std::mutex> guard(seqLock);
+            for (;;) {
+                snd_seq_event_t *event;
+                int result = snd_seq_event_input(seq, &event);
+                if (result == -ENOSPC) {
+                    fprintf(stderr, "host: ALSA input overrun: MIDI was lost\n");
+                    continue;
                 }
-                memcpy(bytes.data(), event->data.ext.ptr, n);
-            } else {
-                n = snd_midi_event_decode(decoder, bytes.data(), bytes.size(), event);
+                if (result < 0) {
+                    break;
+                }
+                int port = portIndex(event->dest.port);
+                if (port < 0) {
+                    continue;
+                }
+                long n;
+                if (event->type == SND_SEQ_EVENT_SYSEX) {
+                    /* the raw bytes, a fragment of the message */
+                    n = event->data.ext.len;
+                    chunks.push_back({ port, std::vector<uint8_t>((uint8_t *)event->data.ext.ptr,
+                                                                  (uint8_t *)event->data.ext.ptr + n) });
+                } else {
+                    n = snd_midi_event_decode(decoder, bytes.data(), bytes.size(), event);
+                    if (n > 0) {
+                        chunks.push_back({ port, std::vector<uint8_t>(bytes.begin(), bytes.begin() + n) });
+                    }
+                }
             }
-            if (n > 0) {
-                midiFromOutside(port, bytes.data(), (size_t)n, "alsa");
-            }
+        }
+        for (const Chunk &c : chunks) {
+            midiFromOutside(c.port, c.data.data(), c.data.size(), "alsa");
         }
     }
 }
@@ -86,6 +104,11 @@ bool alsaMidiStart(void)
         return false;
     }
     snd_seq_set_client_name(seq, "Electra Controller");
+    /* a SysEx sent to a user client is one event, copied into the
+     * receiver's input pool in cells of 28 bytes: the pool is the largest
+     * the kernel allows (2000 cells, about 56 KB of SysEx in one event) */
+    snd_seq_set_client_pool_input(seq, 2000);
+    snd_seq_set_input_buffer_size(seq, 1 << 20);
     for (int i = 0; i < hostMidiPorts; i++) {
         ports[i] = snd_seq_create_simple_port(
             seq, portNames[i],

@@ -404,14 +404,48 @@ One ALSA client **`Electra Controller`**, duplex ports:
 | (USB host) | `MIDIDevice midiDevice1/2` | the MDT port's model: other ALSA clients, matched by `--usb-host NAME[,NAME]`, appear as the two USB host devices; plus virtual devices over the control port |
 
 With those names, ALSA shows the ports as `Electra Controller Electra Port 1` etc., the names
-the compat harness and `electraone-cli` look for (`tools/compat/electra_midi.py`). Check what
-`electraone-cli --port "Electra CTRL"` matches on Linux.
+the compat harness and `electraone-cli` look for (`tools/compat/electra_midi.py`);
+electraone-cli matches "CTRL" (**verified**, below).
 
 **Virtual cables** for tests without ALSA (`--no-alsa`): `vmidi send CABLE HEX` over the
 control port, and replies come back as `vmidi CABLE HEX` lines. This is the MDT port's `vmidi`
 idea, applied to the device cables.
 
 `--midi-trace` logs every message in and out per port.
+
+**As built (phase 5, verified 2026-11-21):**
+
+- **The board side** (`host/bsp/hostmidi.cpp`): bytes into a USB cable are made into USB MIDI
+  event packets (cable number, code index; SysEx in CIN 4/5/6/7, running status, real time
+  anywhere) and queued for the firmware's own `usb_midi.c`; the packets it sends are taken
+  apart into complete messages. The Teensy's USB interrupt sends a partly filled MIDI packet
+  every millisecond (start of frame, `usb_midi_flush_output`); the host does that from the
+  poll, otherwise replies sat in the packet until 16 messages filled it. DIN through the `Uart`
+  rings, without line timing.
+- **ALSA** (`host/linux/alsamidi.cpp`): one user client "Electra Controller", duplex ports
+  "Electra Port 1", "Electra Port 2", "Electra CTRL", "MIDI 1", "MIDI 2" (RtMidi lists them as
+  `Electra Controller:Electra CTRL 132:2`). electraone-cli's default `--port CTRL` matches it;
+  with two instances running it matches both and refuses: then `--port CLIENT:2`.
+- **SysEx over the sequencer, the limits (verified):**
+  - A sender's single event is limited by alsa-lib's output buffer (16 KB): RtMidi (and so
+    electraone-cli's `preset upload`/`lua upload`, one message each) fails above about 16 KB
+    with "MidiOutAlsa::sendMessage: error sending MIDI message to port". That is the sender,
+    and would be the same with the unit on USB. Large files go through the cli's
+    `files upload` (the File Transfer API, 256-byte chunks, each acknowledged): a 150 KB preset
+    arrives intact.
+  - A user client's input pool is at most 2000 cells of 28 bytes (about 46 KB of 256-byte SysEx
+    fragments); the client sets the maximum. There is no flow control between user clients:
+    what does not fit is refused, the sender gets an error and the receiver an overrun
+    ("ALSA input overrun" in the log). The input thread takes events out under the lock and
+    processes them after it, which keeps up with an unpaced 150 KB burst in the normal build;
+    under ASan it does not always, and the test sender (`tests/tools/seqsysex.c`) sends a
+    refused fragment again. A legacy one-message upload (`01 01`, 150 KB) in 256-byte events
+    reaches the CTRL upload path as ordered USB packets and arrives byte for byte.
+- **Virtual cables:** `vmidi send CABLE HEX`, `vmidi log on|off` (datagrams `vmidi CABLE HEX`,
+  cut at about 21,000 bytes); cables `port1 port2 ctrl din1 din2`. `--no-alsa` leaves the
+  sequencer out; `--midi-trace` logs every message in and out (`midi in  ctrl alsa: F0 ...`).
+- **The logger:** its SysEx (`7F 00`, enabled with `7F 7D 01`) goes out on CTRL like any reply;
+  every log line is on stderr anyway (§3.9, `host_log`).
 
 ### 3.6 Storage: SdFat on a host directory (`host/storage`, replaces `lib/SdFat`)
 
@@ -951,6 +985,20 @@ composed window). Findings:
 - A blocking wait in a control command (`delay()` on the firmware thread) stalls the
   firmware's tasks: a press and release inside one command are never seen. Timed input is
   scheduled instead (the input layer, the window's delayed events).
+
+**Phase 5 result** (2026-11-21, **verified**): `tests/sysex.sim` (`--no-alsa`) PASS: info with
+`versionText` v5.0.6, the preset list, a page switch with the subscribed page event and the ACK,
+NACKs (a missing page, an unknown request, the transaction id echoed), a knob turn as `B0 07 17`
+on Port 1 and MIDI 1, an incoming CC 7 moving the fader, a Lua `print` as a logger line.
+`tests/alsa.sh` (real sequencer, skipped without one) PASS: the ports in `aconnect -l`,
+`electraone info`, a knob turn seen by `aseqdump`, compat and its Lua uploaded with
+electraone-cli into slot 7 and loaded, stress-mixed (150 KB) and its Lua with `files upload`
+into slot 9 and loaded, the same preset as one fragmented legacy upload into slot 10, all files
+byte-identical. All of it also with the ASan + UBSan build, after two firmware fixes found
+there (`docs/upstream-candidates.md` B5, B6): a stack overflow by one in the SysEx Lua execute,
+and the parameter map cleared after the preset values it chains were freed (use after free on
+every preset load). Note: `09 0A n` takes a 0-based page; `09 0A 01` is page 2 (NACKed on the
+one-page compat preset), and the page event (`7E 06`) is only sent when subscribed (`14 79 01`).
 
 ## 7. Risks
 

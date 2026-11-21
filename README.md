@@ -82,6 +82,41 @@ tools/electra_ctl.py button rightBottom # leftTop ... rightBottom, [down|up]
 tools/electra_ctl.py quit
 ```
 
+## MIDI
+
+`build/electra` is an ALSA sequencer client, "Electra Controller", with the unit's ports:
+
+| ALSA port | On the unit |
+| --- | --- |
+| `Electra Port 1`, `Electra Port 2` | USB device cables 1 and 2 (the controls' MIDI) |
+| `Electra CTRL` | USB device cable 3: the SysEx API (editor, electraone-cli), the logger |
+| `MIDI 1`, `MIDI 2` | the DIN ports |
+
+```sh
+aconnect -l                                    # client "Electra Controller" and its ports
+aseqdump -p "Electra Controller:0"             # what the knobs send on Port 1
+aconnect "Electra Controller:0" "Your Synth"   # or connect the port in your DAW
+```
+
+electraone-cli (the `cli/` submodule):
+
+```sh
+cmake -S cli -B build/cli -G Ninja -DELECTRAONE_BUILD_EXAMPLES=OFF && cmake --build build/cli
+build/cli/electraone info                      # matches the port by "CTRL"
+build/cli/electraone preset set-slot -b 0 -s 6
+build/cli/electraone preset upload my.epr      # up to about 16 KB (RtMidi's ALSA backend)
+build/cli/electraone lua upload my.lua
+build/cli/electraone files upload --location slots --type preset --bank 0 --slot 8 big.epr
+build/cli/electraone preset switch -b 0 -s 6
+```
+
+With two instances running, "CTRL" matches both: pick one with `--port CLIENT:2` (the client
+number from `aconnect -l`).
+
+Options: `--no-alsa` (no sequencer client; the control port's virtual cables only),
+`--midi-trace` (every message in and out on stderr). The control port has `vmidi send CABLE
+HEX` (`port1 port2 ctrl din1 din2`) and `vmidi log on|off`.
+
 ## Cards and tests
 
 ```sh
@@ -89,6 +124,7 @@ tools/mkcard.sh /tmp/card           # a card with the compat presets in slots 1-
 build/electra --headless --card /tmp/card
 tests/run.sh                        # every tests/*.sim on a fresh card: PASS/FAIL
 ELECTRA=build-asan/electra tests/run.sh
+tests/alsa.sh                       # over the real ALSA sequencer, with electraone-cli
 ```
 
 A `.sim` script holds control-port commands, `wait MS` and expectations
