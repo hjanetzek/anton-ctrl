@@ -273,7 +273,8 @@ void processSysexMemory(uint8_t port, const SysexBlock &sysexBlock)
                 System::logger.write(LOG_ERROR,
                                      "processElectraSysex::handleElectraSysex: "
                                      "execute function");
-                uint8_t buffer[sysexPayload.getLength()];
+                /* one more for the terminating zero */
+                uint8_t buffer[sysexPayload.getLength() + 1];
                 sysexPayload.readBytes(buffer, sysexPayload.getLength());
 
                 buffer[sysexPayload.getLength()] = '\0';
