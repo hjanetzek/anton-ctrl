@@ -54,6 +54,7 @@ struct HostHiResOp {
 static const int hostHiResFontSans = 0;     /* Arial, Helvetica on the unit */
 static const int hostHiResFontOpenSans = 1; /* Open Sans SemiCondensed */
 static const int hostHiResFontMono = 2;     /* Menlo */
+static const int hostHiResFontOpenSansWide = 3; /* Open Sans at its normal width */
 struct HostHiResGlyph {
     uint32_t canvas;
     int character;

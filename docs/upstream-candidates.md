@@ -33,6 +33,8 @@ nice to have, not a requirement (PLAN.md §3.9).
 | B12 | `src/Components/List.cpp`, `List::setIndex` | reads `getList()->getMaxIndex()` with no null check; a list value without an `overlayId` has no list | A preset with such a list control crashes while its page is built (null pointer read) | the widget gallery, ASan | fixed `f01c0cb` |
 | B13 | `apps/controller/src/Components/ListDetailControl.cpp`, `onTouchClick` (unpaged) | chooses `touchY / itemHeight` without checking it against the number of items | A touch in the empty part of a short list's detail window chooses an item past the end: reads past the overlay's items and sends whatever value it finds | the widget gallery, ASan | fixed `7079ec5` |
 | B14 | `src/Events/ButtonBroadcaster.cpp`, `triggerCallbacks` | each listener in the address-ordered map is checked for being active when it is reached, so a window activated by an earlier listener's callback gets the same press | Closing the preset selection with the right middle button also opens the snapshots when the main window sorts after the preset selection window: depends on heap addresses (seen with `--hires 2`, not without) | the widget gallery (`tests/gallery.sim` with `--hires 2`) | fixed `3e46df6` |
+| B15 | `apps/controller/src/Components/GroupControl.cpp`, `paint` (and the `LookAndFeel::paint…Group` it calls) | the label is printed at the group's width, but the text renderer does not clip, so a longer label runs past the group's right edge | A long group label is drawn over the next group, and the part outside the group stays bright when the group is dimmed | the widget gallery (`gallery-pads`, page 2) | fixed `24280ce` |
+| B16 | `apps/controller/src/Model/Presets.cpp`, `loadPreset` | the preset list's slot names are read from the files only at start-up and after an upload | A slot whose file changed any other way keeps its old name in the preset selection until the next restart (on the host: after a control-port `load`) | `tests/gallery.sim` (`gallery-window-presets`) | fixed `c8a98c6` |
 
 ## Portability
 
@@ -49,6 +51,7 @@ nice to have, not a requirement (PLAN.md §3.9).
 | # | Where | Problem | Status |
 | --- | --- | --- | --- |
 | C1 | `Snapshots.cpp:485–490` | "snaphot" typo in a log message; "directory created" is logged at `LOG_ERROR` | open |
+| C2 | `FaderControl.cpp`, `ListControl.cpp`, `TextBoxControl.cpp` | the mk2's `valueOnly` fader and `thin`/`baseline` lists drew as the default; a huge value face overran the fader's bar; an empty valueOnly text box was a lone dash | fixed `ed21584` (mk2 look; the exact mk2 drawing is not documented) |
 
 ## The series
 
@@ -91,7 +94,7 @@ run mk2 presets; they come after the fixes and before the host-only commits.
 asserts skipped on 64-bit (`ELECTRA_HOST`), Print::printf without newlib's vdprintf, the
 Logger's host hook, Reset and RamMonitor for the host, the ArduinoJson capacity scale, the
 `--model` hook, and the hi-res display's text hook and `paintHiRes()` (phase 9).
-B11–B14 (2026-11-21, the widget gallery) are on top of the branch for now, after the mk2
+B11–B16 and C2 (2026-11-21/22, the widget gallery) are on top of the branch for now, after the mk2
 commits; they belong in the portable part at the next reordering. B10 was
 added to the portable part later the same day; the branch before that is tagged
 `electra-host-before-b10`. P2 (`"String.h"` in bsp/compat.h) stays open: the host replaces that header.

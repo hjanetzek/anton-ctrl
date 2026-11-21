@@ -87,20 +87,35 @@ presets are all mk2 by now.
 - [ ] A preset that is JSON but not a preset the firmware can read is still stored and then
       fails to load ("preset could not be loaded"): check more than the syntax (version,
       the arrays) before storing?
-- [ ] After a control-port `load` the preset selection window keeps the slot's old name
-      (confirmed by `tests/gallery.sim`, `gallery-window-presets`: slots 2–5 still show the
-      compat presets): the switch does not call `assignPresetNames()`, an upload does.
+- [x] After a control-port `load` the preset selection window showed the slot's old name:
+      a loaded preset now sets its slot's name (B16; `gallery-window-presets`).
 
 ## Hi-res display (phase 9, `PLAN.md` §3.12)
 
-- [ ] More `paintHiRes` widgets: pads, lists, envelopes, the bottom bar, buttons.
-- [ ] Icons and bitmaps are still nearest-neighbour.
-- [ ] Lua `graphics.*` custom controls at hi-res (Euclidean's and Cartesian's grids now
-      draw: check them at 2×/3×).
+- [x] Hi-res widgets: the smoothed corners and outlines of `LookAndFeel`
+      (`fillSmoothRoundRect`, `drawSmoothRoundRect`: pads in every variant, the checkbox
+      and its handle, value boxes, text boxes, list buttons, list bars and the tracks drawn
+      with `FaderRun`) are drawn once, anti-aliased, at N× instead of their 1× trick of
+      two or three blended round rectangles; the rest (bar buttons, the windows' tiles,
+      bottom and status bar, groups, list items and details) was already drawn natively
+      from the chip's shapes. Layout, state and touch
+      stay the firmware's: nothing is laid out twice.
+- [ ] Per-widget `paintHiRes()` beyond the fader where the editor's look differs in
+      metrics, not only in drawing (pad box y 3/h 49 in the editor, group label weight
+      700); the SVG comparison is unchanged (Euclidean 2: 87.6%, 3: 92.7–93.0%), its
+      remainder being the dimmed control sets and the faces' advances.
+- [x] Icons and bitmaps: colour expansions (list bitmaps, icons) and plain copies from
+      memory without a shadow are scaled with Scale2x and then smoothly, edges
+      anti-aliased; chroma-keyed and ROP copies stay pixel-exact.
+- [x] Lua `graphics.*` custom controls at hi-res: Euclidean's and Cartesian's grids and
+      buttons checked at 2× and 3× (fine); `drawArc` is now drawn as an arc.
+- [ ] The huge face (Helvetica on the unit) is still Liberation Sans at N×, beside Open
+      Sans names; the small face's labels are a little loose (Helvetica's advances).
 - [x] Page switches with `--hires 3` took about 61 ms: now 4.0–4.2 ms (R1 render thread,
       R2 emulation fixes; 1× is 3.4–3.7 ms).
 - [ ] `wscreenshot` captures the 1× window.
-- [ ] `tests/hires.sim` should skip, not fail, on a build without Qt.
+- [x] `tests/hires.sim` skips on a build without Qt (`tests/run.sh`: SKIP, and exit 77
+      when every script was skipped).
 - [ ] The real Open Sans SemiCondensed face (only static faces are installed).
 - [ ] The window is not resizable (input scaling was broken; fixed in `b22e9f4`). Allow
       resizing again once tested by hand.
@@ -112,26 +127,22 @@ Fixed already: a pad's `"defaultValue": "on"` came up off, a list without an ove
 crashed the preset, a touch below a short list detail read past its items, a button press
 that closed a window could reach the window beneath (`docs/upstream-candidates.md` B11–B14).
 
-- [ ] Fader `valueOnly` (unipolar and bipolar) draws as the default fader: FaderControl
-      knows only `thin` and `dial`. The mk2 draws the value alone.
-- [ ] List `thin` and `baseline` variants draw as the default list (no list painter reads
-      them); list `valueOnly` is the button, as intended.
-- [ ] A fader with `"font": {"size": "huge"}` draws its value taller than the bar: it runs
-      about 7 px above and below it, over the name band.
-- [ ] A group label longer than its box runs past the box's right edge, and the part that
-      overlaps the next group is drawn undimmed while the rest is dimmed
-      (`gallery-pads-p2`, "A GROUP LABEL FAR TOO LONG…").
-- [ ] A `textBox` with `variant: "valueOnly"` shows its "-" as a speck at the left edge;
-      check what the mk2 draws for a textBox with no text.
+- [x] Fader `valueOnly` (unipolar and bipolar): the value alone, centred on the track's
+      row (C2).
+- [x] List `thin`: a thin track with the active item's share; `baseline`: a rule under the
+      value (C2).
+- [x] A fader's value inside the bar takes the largest face up to the control's whose
+      digits fit the bar (huge → large) (C2).
+- [x] A group label is cut to its box with a marker (B15).
+- [x] A valueOnly `textBox` with no text shows its name where the lone dash was (C2). What
+      the mk2 itself draws there is unknown.
 - [ ] Not drawable or not covered: value focus (`getActiveValueId`/`setActiveValueId` are
       not implemented: the knob-touch highlight and an envelope's active handle stand in),
       the mk2's MESSAGE/LOGIC buttons (unknown types), list icons from the mk2's icon set
       (only base64 48×18 bitmaps exist on the mk1), the snapshot bank window.
-- [ ] Hi-res: `graphics.drawArc` (with or without thickness) is the 1× arc scaled up,
-      blocky at 3×, while the other `graphics.*` shapes are drawn smooth
-      (`gallery-custom`, ARCS).
-- [ ] Hi-res: text in the SMALL size comes out in a different face (a sans like Arial)
-      from MEDIUM and LARGE (Open Sans) (`gallery-custom`, TEXT SIZES).
+- [x] Hi-res: `graphics.drawArc` is drawn as an arc (`HiResGraphics::strokeArc`).
+- [x] Hi-res: the SMALL user face is Open Sans too (at its normal width, to fill the
+      firmware's advances); the system faces (status bar, menus) stay Arial Bold.
 - [ ] A DX7 envelope with all rates at 127 is a single 1/5-wide block (rates count down:
       zero-length segments); correct, but it reads as broken.
 

@@ -100,6 +100,16 @@ static bool describe(const FontFace &face, int &family, int &weight, int &pixels
                 } else if (size == 1 || size == 2) {
                     family = hostHiResFontOpenSans;
                     weight = bold ? 700 : 550;
+                } else if (size == 0) {
+                    /* Small too, though the unit's small face is cut from
+                     * Helvetica and Arial Bold: at N x a label in it stood
+                     * out in another typeface beside the names and values,
+                     * and the editor draws small labels (a group's) in Open
+                     * Sans as well. At its normal width, which fills the
+                     * firmware's advances (cut for the wider Helvetica)
+                     * where the semi-condensed cut left gaps. */
+                    family = hostHiResFontOpenSansWide;
+                    weight = bold ? 700 : 600;
                 } else {
                     family = hostHiResFontSans;
                     weight = bold ? 700 : 400;
@@ -161,6 +171,23 @@ bool HiResGraphics::enabled(void)
 void HiResGraphics::suppress(bool on)
 {
     suppressed = on;
+}
+
+bool HiResGraphics::active(void)
+{
+    return sink != nullptr && !suppressed;
+}
+
+HiResGraphics::Suppress::Suppress(bool on) : previous(suppressed)
+{
+    if (on) {
+        suppressed = true;
+    }
+}
+
+HiResGraphics::Suppress::~Suppress()
+{
+    suppressed = previous;
 }
 
 static void emit(HostHiResShape &shape, uint32_t canvas, int x, int y, int w, int h)

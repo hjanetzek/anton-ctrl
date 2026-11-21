@@ -29,6 +29,24 @@ public:
     static bool enabled(void);
     /* while on, the 1x drawing is not drawn again at N x */
     static void suppress(bool on);
+    /* a hi-res display is running and what is drawn now goes to it: no
+     * component's paintHiRes() or helper has taken over this drawing */
+    static bool active(void);
+
+    /* while it lives, the 1x drawing is not drawn again at N x (when on);
+     * then as before. For a helper that has drawn its shape at N x itself
+     * (LookAndFeel's smoothed corners, Lua's arcs). */
+    class Suppress
+    {
+    public:
+        explicit Suppress(bool on);
+        ~Suppress();
+        Suppress(const Suppress &) = delete;
+        Suppress &operator=(const Suppress &) = delete;
+
+    private:
+        bool previous;
+    };
 
     void fillRect(float x, float y, float width, float height, uint32_t colour);
     void fillRoundRect(float x, float y, float width, float height, float radius,

@@ -199,6 +199,8 @@ A `.sim` script holds control-port commands, `wait MS` and expectations
 (`expect pixel X Y RRGGBB [TOL]`, `expect screenshot NAME [TOL]`, `expect log REGEX`,
 `expect reply CMD = REGEX`, `expect CABLE HEX`); see `tools/electra_sim.py`.
 `SIM_UPDATE=1 tests/run.sh tests/screens.sim` writes the reference screenshots again.
+On a build without Qt 6 a script that needs `--hires` (`tests/hires.sim`) is reported as
+SKIP; when every script was skipped, `tests/run.sh` exits with 77.
 
 ```sh
 tools/electra_walk.py /tmp/walk     # every page, control set and a few detail views of the

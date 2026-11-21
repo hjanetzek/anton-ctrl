@@ -241,10 +241,14 @@ Euclidean's page 3, at 2×):
   Per control, the active set's faders and lists are within 12.8–20 (mean). The worst is the
   dimmed pad at 688,298, which the editor shows undimmed.
 
-**What still comes from 1× pixels** (nearest neighbour, blocky at N×): the toolkit's icons and
-bitmaps (the lock, list bitmaps), raw pixel writes, and colour expansions outside the text. The
-smoothed corners of `fillSmoothRoundRect` show their 1× pixels on widgets without a
-`paintHiRes()` (the fader has one).
+**What still comes from 1× pixels:** raw pixel writes and chroma-keyed or ROP copies from memory
+without a shadow, block by block. Since 2026-11-22 the toolkit's icons and the list bitmaps
+(colour expansions, plain copies) are scaled with Scale2x and then smoothly, their edges
+anti-aliased; the smoothed corners of `fillSmoothRoundRect`/`drawSmoothRoundRect` are drawn
+as one anti-aliased shape; Lua's `graphics.drawArc` as an arc; the small user face in Open
+Sans like the medium and large ones. The SVG comparison is unchanged by it (Euclidean's page
+1: 87.6% within 48, page 3: 92.7% at 2×, 93.0% at 3×): what differs there is state (the
+dimmed control sets) and the faces' advances, not the drawing.
 
 **Text.** Each glyph goes to the face it was cut from (makefont.py): Open Sans at the
 firmware's pen positions and baseline, Liberation Sans for Arial and Helvetica, DejaVu Sans

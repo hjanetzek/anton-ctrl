@@ -258,12 +258,64 @@ static QImage snapshot(uint32_t address, int x, int y, int width, int height)
     return small;
 }
 
+/* Scale2x (EPX) once: each pixel as four, a corner taking a neighbour's
+ * colour where two neighbours agree and the other two do not - a staircase
+ * becomes a finer one and a diagonal stays a diagonal, with no colour that
+ * was not there */
+static QImage scale2x(const QImage &in)
+{
+    const int w = in.width(), h = in.height();
+    QImage out(w * 2, h * 2, in.format());
+    for (int y = 0; y < h; y++) {
+        const QRgb *row = (const QRgb *)in.constScanLine(y);
+        const QRgb *up = (const QRgb *)in.constScanLine(y > 0 ? y - 1 : y);
+        const QRgb *down = (const QRgb *)in.constScanLine(y < h - 1 ? y + 1 : y);
+        QRgb *o0 = (QRgb *)out.scanLine(2 * y);
+        QRgb *o1 = (QRgb *)out.scanLine(2 * y + 1);
+        for (int x = 0; x < w; x++) {
+            QRgb p = row[x], a = up[x], d = down[x];
+            QRgb c = row[x > 0 ? x - 1 : x], b = row[x < w - 1 ? x + 1 : x];
+            o0[2 * x] = (c == a && c != d && a != b) ? a : p;
+            o0[2 * x + 1] = (a == b && a != c && b != d) ? b : p;
+            o1[2 * x] = (d == c && d != b && c != a) ? c : p;
+            o1[2 * x + 1] = (b == d && b != a && d != c) ? d : p;
+        }
+    }
+    return out;
+}
+
+/* a 1x picture without a shadow (an icon, a bitmap) at N x: Scale2x until
+ * it is at least that large, then smoothly down to N x - neither the
+ * blocks of a nearest-neighbour scale nor the blur of a bilinear one */
+static QImage smoothUp(const QImage &small)
+{
+    if (s <= 1 || small.isNull()) {
+        return small;
+    }
+    QImage big = small;
+    int factor = 1;
+    while (factor < s) {
+        big = scale2x(big);
+        factor *= 2;
+    }
+    if (factor == s) {
+        return big;
+    }
+    return big.scaled(small.width() * s, small.height() * s, Qt::IgnoreAspectRatio,
+                      Qt::SmoothTransformation);
+}
+
 /* the N x picture of a source rectangle: the shadow's, or the snapshot of
- * the 1x memory scaled */
-static QImage source(uint32_t address, int x, int y, int width, int height, const QImage &small)
+ * the 1x memory scaled - smoothly for a plain copy, block by block where
+ * every pixel's exact colour counts (a chroma key, a ROP) */
+static QImage source(uint32_t address, int x, int y, int width, int height, const QImage &small,
+                     bool smooth = false)
 {
     if (Shadow *shadow = shadowAt(address)) {
         return shadow->image.copy(x * s, y * s, width * s, height * s);
+    }
+    if (smooth) {
+        return smoothUp(small).convertToFormat(QImage::Format_RGB32);
     }
     return small.scaled(width * s, height * s, Qt::IgnoreAspectRatio, Qt::FastTransformation);
 }
@@ -402,6 +454,32 @@ static void bte(Shadow &shadow, const HostHiResOp &o, const Taken &taken)
             return;
         }
         QRgb colour = rgbOf(o.colour);
+        if (!shadow.keyed) {
+            /* a bitmap or an icon: its shape at N x (smoothUp), drawn as a
+             * coverage mask in the colour, so its edges are anti-aliased
+             * onto what is under it as the shapes' are */
+            QImage mask(width, height, QImage::Format_ARGB32);
+            for (int y = 0; y < height; y++) {
+                const uint8_t *row = &taken.bytes[(size_t)y * stride];
+                QRgb *m = (QRgb *)mask.scanLine(y);
+                for (int x = 0; x < width; x++) {
+                    m[x] = (row[x / 8] & (0x80 >> (x % 8))) ? 0xFFFFFFFFu : 0x00000000u;
+                }
+            }
+            QImage big = smoothUp(mask);
+            QImage tinted(big.size(), QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < big.height(); y++) {
+                const QRgb *m = (const QRgb *)big.constScanLine(y);
+                QRgb *t = (QRgb *)tinted.scanLine(y);
+                for (int x = 0; x < big.width(); x++) {
+                    int alpha = qAlpha(m[x]);
+                    t[x] = qPremultiply(qRgba(qRed(colour), qGreen(colour), qBlue(colour), alpha));
+                }
+            }
+            QPainter p(&image);
+            p.drawImage(target.topLeft(), tinted);
+            return;
+        }
         for (int y = 0; y < height; y++) {
             const uint8_t *row = &taken.bytes[(size_t)y * stride];
             for (int x = 0; x < width; x++) {
@@ -425,10 +503,11 @@ static void bte(Shadow &shadow, const HostHiResOp &o, const Taken &taken)
         p.fillRect(target, tint);
         return;
     }
-    QImage a = source(o.source0, o.sx, o.sy, width, height, taken.source0);
     if (o.kind == hostHiResBteCopyChroma) {
         operation = 0x5;
     }
+    QImage a = source(o.source0, o.sx, o.sy, width, height, taken.source0,
+                      operation == 0x2 && code == 0xC && !shadow.keyed);
     if (operation == 0x2 && code == 0xC) {
         QPainter p(&image);
         p.setCompositionMode(QPainter::CompositionMode_Source);
@@ -536,8 +615,9 @@ static QFont fontFor(int family, int weight, int pixelSize)
     if (found != fonts.end()) {
         return found->second;
     }
-    static const char *const families[] = { "Liberation Sans", "Open Sans", "DejaVu Sans Mono" };
-    QFont font(families[family < 0 || family > 2 ? 0 : family]);
+    static const char *const families[] = { "Liberation Sans", "Open Sans", "DejaVu Sans Mono",
+                                            "Open Sans" };
+    QFont font(families[family < 0 || family > 3 ? 0 : family]);
     font.setPixelSize(pixelSize * s);
     font.setWeight((QFont::Weight)weight);
     /* Open Sans SemiCondensed (87.5) at 550 on the unit: the static faces

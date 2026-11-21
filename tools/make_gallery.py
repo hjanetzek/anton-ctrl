@@ -33,6 +33,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from typing import Any
 
 PALETTE = ["F45C51", "F49500", "529DEC", "03A598", "C44795", "FFFFFF"]
 ODD = ["000000", "808080", "00FFFF", "FFFF00", "7F0000", "123456"]
@@ -62,7 +63,8 @@ class Preset:
         v.update(extra)
         return v
 
-    def control(self, page, slot, kind, name, values, colour=None, span=1, rows=1, **extra):
+    def control(self, page: int, slot: int, kind: str, name: str, values: list,
+                colour: str | None = None, span: int = 1, rows: int = 1, **extra: Any):
         cid = len(self.preset["controls"]) + 1 + 100 * (page - 1)
         row = slot // 6
         control = {"id": cid, "type": kind, "name": name,
@@ -133,7 +135,7 @@ def faders():
             minimum = -64 if mode == "bipolar" else 0
             maximum = 63 if mode == "bipolar" else 127
             d = {"MIN": minimum, "MID": (minimum + maximum + 1) // 2, "MAX": maximum}[level]
-            extra = {"mode": mode}
+            extra: dict[str, Any] = {"mode": mode}
             if variant:
                 extra["variant"] = variant
             p.control(1, row * 6 + column, "fader", "%s %s" % (label, level),
@@ -221,7 +223,7 @@ def lists():
             (icons_only, "ICON", 4), (coloured, "COLOURED", 1), (many, "40 ITEMS", 39)]
     for row, (variant, vlabel) in enumerate(rows):
         for column, (overlay, olabel, default) in enumerate(sets):
-            extra = {"variant": variant} if variant else {}
+            extra: dict[str, Any] = {"variant": variant} if variant else {}
             items = len(p.preset["overlays"][overlay - 1]["items"])
             p.control(1, row * 6 + column, "list", "%s %s" % (vlabel, olabel),
                       [p.value(default=default, maximum=items - 1, overlayId=overlay)], **extra)
@@ -241,7 +243,7 @@ def pads():
                                                      ("toggle", "checkbox", "CHECKBOX"),
                                                      ("toggle", "valueOnly", "VALONLY")]):
         for row, state in enumerate(["off", "on"]):
-            extra = {"mode": mode}
+            extra: dict[str, Any] = {"mode": mode}
             if variant:
                 extra["variant"] = variant
             p.control(1, row * 6 + column, "pad", "%s %s" % (label, state.upper()),

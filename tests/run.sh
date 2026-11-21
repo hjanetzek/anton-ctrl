@@ -9,6 +9,8 @@
 #   ELECTRA=build-asan/electra tests/run.sh another binary
 #   EXTRA_OPTIONS="--hires 2" tests/run.sh  more options for every run (the
 #                                           1x output must not change)
+# A script that needs --hires (tests/hires.sim) on a build without Qt 6 is
+# SKIPped; when every script is skipped the exit status is 77.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
@@ -22,6 +24,8 @@ cd "$REPO"
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:abort_on_error=1}
 
 failed=0
+ran=0
+skipped=0
 for test in "$@"; do
 	name=$(basename "$test" .sim)
 	card="$WORK/$name.card"
@@ -42,8 +46,17 @@ for test in "$@"; do
 	# up when the control port answers
 	for _ in $(seq 50); do
 		"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+		kill -0 $pid 2> /dev/null || break
 		sleep 0.1
 	done
+	# a build without Qt 6 refuses --hires: the script is skipped, not failed
+	if ! kill -0 $pid 2> /dev/null && grep -q 'built without Qt 6: no --hires' "$WORK/$name.log"; then
+		wait $pid
+		echo "SKIP $name (built without Qt 6: no --hires)"
+		skipped=$((skipped + 1))
+		continue
+	fi
+	ran=$((ran + 1))
 	if "$REPO/tools/electra_sim.py" --port "$PORT" "$test" > "$WORK/$name.out"; then
 		result=PASS
 	else
@@ -60,4 +73,8 @@ for test in "$@"; do
 	echo "$result $name (log: $WORK/$name.log)"
 	[ "$result" = PASS ] || sed 's/^/    /' "$WORK/$name.out"
 done
+# every script skipped: 77, the automake convention for a skipped test
+if [ $ran -eq 0 ] && [ $skipped -gt 0 ]; then
+	exit 77
+fi
 exit $failed
