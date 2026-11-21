@@ -49,3 +49,14 @@ expect ctrl F0 00 21 45 7F 00 ~ clock=1,true
 expect port1 FC
 send ctrl F0 00 21 45 08 0D 'transport.disableClock() print("off=" .. tostring(transport.getBpm()))' F7
 expect ctrl F0 00 21 45 7F 00 ~ off=nil
+# --- step 4: snapshots (1-based, the current project's) ---
+send ctrl F0 00 21 45 08 0D 'function snapshots.onLoad(b, s) print("onload=" .. b .. "," .. s) end snapshots.save(1, 1, "ONE") print("snap=" .. tostring(snapshots.isUsed(1, 1)) .. tostring(snapshots.isUsed(1, 2)) .. snapshots.getBankCount() .. "x" .. snapshots.getSlotCount())' F7
+expect ctrl F0 00 21 45 7F 00 ~ snap=truefalse12x36
+send ctrl F0 00 21 45 08 0D 'snapshots.move(1, 1, 2, 3) print("moved=" .. tostring(snapshots.isUsed(1, 1)) .. tostring(snapshots.isUsed(2, 3)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ moved=falsetrue
+# a load sends every control's MIDI (a burst): onLoad's print is looked for
+# in the log rather than among the replies
+send ctrl F0 00 21 45 08 0D 'snapshots.load(2, 3)' F7
+expect log lua: onload=2,3
+send ctrl F0 00 21 45 08 0D 'snapshots.remove(2, 3) print("removed=" .. tostring(snapshots.isUsed(2, 3)) .. tostring(pcall(snapshots.save, 13, 1)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ removed=falsefalse

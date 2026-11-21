@@ -22,7 +22,7 @@ unless noted. Errors are the run-time Lua errors after boot with `--model mk2`
 | 1 | `ControlValue:updateValue`, `getOverlay`, `getOverride`; `Control:setOverride`, `getOverride`, `cancelOverride` | done | `392ea19` |
 | 2 | Overlay object methods: getId, getNumItems, isEmpty, getItems, getItem, getItemByValue, getIndexByValue, getValueByIndex, getLabel, addItem, toTable (not yet: setItem, removeItem, clear) | done | `16396b8` |
 | 3 | `transport` clock master (setTempo, getTempo, getBpm, enable/disableClock, isClockEnabled, start/stop/continueClock, set/clearClockSource, setClockOutputs); `midi.at`, `midi.getPending` | done (assumptions below) | `24f0967` |
-| 4 | `snapshots` module | open | |
+| 4 | `snapshots` module: save, load, remove, move, isUsed, getBankCount, getSlotCount, the `snapshots.onLoad(bank, slot)` callback | done (assumed: 1-based, 12 × 36, the current project, move replaces the destination, synchronous) | `0cd060d` |
 | 5 | persist/recall; `pipe`, `dmx`, `osc`, `midici` stubs | open | |
 | host | control port: 64 KB datagrams, an error when longer | done | outer repo |
 
@@ -33,6 +33,7 @@ Lua errors after each step:
 | step 1 | `snapshots` nil (onReady, :288); `transport.stopClock`, `clearClockSource` | `snapshots` nil (main chunk, :5171); `Overlay:getValueByIndex` ×6; `transport.setTempo` | `recallJson` nil (onReady) |
 | step 2 | the same | `snapshots` nil (main chunk); `pipe` nil ×2 (:2577; the static check missed it); `transport.setTempo` | the same |
 | step 3 | `snapshots` nil (onReady) | `snapshots` nil (main chunk); `pipe` nil ×2 | the same |
+| step 4 | `recall` nil (onReady, :3556) | `recall` nil (onReady, :5373); `pipe` nil ×2 | the same |
 
 ### Assumptions made for the internal clock and `midi.at`
 
