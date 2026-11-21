@@ -127,6 +127,14 @@ bool Presets::loadPreset(LocalFile file)
                 uint8_t presetId =
                     (currentBankNumber * NumPresetsInBank) + currentSlot;
 
+                /* The slot's name in the preset list is the file's, read at
+                 * start-up and after an upload. A file written behind the
+                 * firmware's back (a card edited elsewhere, the host's
+                 * load) would keep the old name there: the preset just
+                 * read says what the slot holds now. */
+                presetSlot[presetId].setPresetName(preset.getName());
+                presetSlot[presetId].setProjectId(preset.getProjectId());
+
                 if (!loadPresetStateOnStartup
                     && !presetSlot[presetId].hasBeenAlreadyLoaded()) {
                     parameterMap.forget();
