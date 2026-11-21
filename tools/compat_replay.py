@@ -27,6 +27,8 @@ import shutil
 import socket
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True  # no __pycache__ in the repository or the submodule
 import time
 from datetime import datetime, timezone
 from pathlib import Path
