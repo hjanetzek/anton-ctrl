@@ -121,8 +121,20 @@ presets are all mk2 by now.
       skipped: if that matters, coalesce whole frames (a frame that starts by filling the
       whole canvas makes everything queued before it moot) rather than the resync from 1×,
       which only triggers at 400,000 queued commands.
-- [ ] **R2: profile a 1× page switch** (25 ms on stress-max): firmware logic vs. the 1×
-      RA8876 emulation vs. the paint traversal. That decides R3/R4.
+- [x] **R2: profile a 1× page switch** (perf, `-DPROFILE=ON`, README "Profiling"). The
+      firmware's own logic was a few per cent; the time was our RA8876 emulation: 34% the
+      envelopes' fills and 22% full-screen BTE copies done pixel by pixel. The fills were our
+      bug: the library adds the active window's position in `uint16_t`, so the firmware's
+      -1 is the pixel left of the window; we added in `int` and got x = 66390, a triangle
+      corner far to the right that `fillTriangle` walked to and that filled flat envelopes
+      (all values 0, the stress presets) with their colour. Fixed: every coordinate as the
+      chip gets it (`uint16_t` sum, 13-bit registers), Bresenham walked a row at a time
+      (`bresenhamRuns`, the same pixels), BTE copies and fills row by row on the memory.
+      Longest main-loop pass on a stress-max page switch: 25–29 ms → about 3 ms. R3 and R4
+      are not needed for speed now.
+- [ ] What is left in the profile is idle polling: `clock_gettime` from `millis()`/`micros()`
+      in the idle loop and in `Stream::findUntil` (a call per character while a preset is
+      parsed). CPU, not latency.
 - [ ] **R3 (if R2 says so): a chip thread** for the 1× RA8876 emulation, with read
       barriers on `readRAM*`, `readRamBulk` and any BTE that reads memory the queue
       hasn't finished; status polling (`waitForStatus`) as the natural sync point, as on

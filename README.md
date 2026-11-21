@@ -34,6 +34,17 @@ zeroed allocations). Run the ASan build with `ASAN_OPTIONS=detect_leaks=0`.
 their own locking shows up as false reports), and expect the timing-sensitive sims to run
 too slowly to pass.
 
+**Profiling:** `-DPROFILE=ON` builds with frame pointers everywhere, for perf's call graphs
+(`kernel.perf_event_paranoid` 1 or lower):
+
+```sh
+cmake -S . -B build-prof -G Ninja -DPROFILE=ON -DHIRES=OFF && cmake --build build-prof
+tools/mkcard.sh /tmp/prof stress-max
+perf record -g --call-graph fp -o /tmp/perf.data build-prof/electra --headless --no-alsa --card /tmp/prof &
+# ... switch pages: tools/electra_ctl.py vmidi send ctrl F0 00 21 45 09 0A 01 F7, then quit
+perf report -i /tmp/perf.data --children --sort symbol
+```
+
 ## Run
 
 ```sh

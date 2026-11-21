@@ -209,6 +209,15 @@ void RA8876::hook(HostDrawOp &op)
     }
 }
 
+/* A coordinate as the chip gets it: the library adds the active window's
+ * position in uint16_t (RA8876.cpp: x1 += activeWindowX), so a -1 from the
+ * firmware becomes the pixel left of the window, and the chip's coordinate
+ * registers hold 13 bits. */
+static inline int chip(int coordinate)
+{
+    return (uint16_t)coordinate & 0x1FFF;
+}
+
 /* a pixel of the canvas in the foreground colour, clipped to the active
  * window */
 void RA8876::plot(int x, int y)
@@ -320,35 +329,47 @@ void RA8876::drawPixel(uint16_t x, uint16_t y)
     HostDrawOp op = {};
     op.kind = HostDrawOp::Pixel;
     op.canvas = canvasAddress;
-    op.x1 = x + activeWindowX;
-    op.y1 = y + activeWindowY;
+    op.x1 = chip(x + activeWindowX);
+    op.y1 = chip(y + activeWindowY);
     op.colour = foregroundColor;
     hook(op);
     /* as the library: through the memory port */
-    setAddress(x + activeWindowX, y + activeWindowY);
+    setAddress(chip(x + activeWindowX), chip(y + activeWindowY));
     writeRAM16(foregroundColor);
 }
 
-void RA8876::drawLine(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
+/*
+ * Bresenham's line (the all-octant form below), handed out as runs: for each
+ * row the line passes, the first and last x it plots there. The same pixels
+ * as a pixel by pixel walk, but the steps along a run are taken in one go,
+ * so a line far longer than the screen costs its rows, not its length: the
+ * firmware hands the chip coordinates such as -1 wrapped to 65535, and the
+ * envelopes' fills drew triangles 65,000 pixels wide (TODO.md R2).
+ */
+template <typename Run>
+static void bresenhamRuns(int ax, int ay, int bx, int by, Run run)
 {
-    int ax = x1 + activeWindowX, ay = y1 + activeWindowY;
-    int bx = x2 + activeWindowX, by = y2 + activeWindowY;
-    HostDrawOp op = {};
-    op.kind = HostDrawOp::Line;
-    op.canvas = canvasAddress;
-    op.x1 = ax, op.y1 = ay, op.x2 = bx, op.y2 = by;
-    op.colour = foregroundColor;
-    hook(op);
-
-    int dx = abs(bx - ax), sx = ax < bx ? 1 : -1;
-    int dy = -abs(by - ay), sy = ay < by ? 1 : -1;
-    int err = dx + dy;
+    const int64_t dx = abs(bx - ax), dy = -(int64_t)abs(by - ay);
+    const int sx = ax < bx ? 1 : -1, sy = ay < by ? 1 : -1;
+    int64_t err = dx + dy;
     for (;;) {
-        plot(ax, ay);
-        if (ax == bx && ay == by) {
-            break;
+        if (ay == by) {
+            /* the last row: through to the end */
+            run(ay, ax, bx);
+            return;
         }
-        int e2 = 2 * err;
+        /* the iterations that step x only (2 err > dx), then the one that
+         * also steps y */
+        int64_t k = 0;
+        if (2 * err - dx > 0) {
+            k = (dy == 0) ? 0 : (2 * err - dx + (-2 * dy) - 1) / (-2 * dy);
+        }
+        int x0 = ax;
+        ax += (int)(sx * k);
+        err += k * dy;
+        run(ay, x0, ax);
+        /* the iteration that leaves the row */
+        int64_t e2 = 2 * err;
         if (e2 >= dy) {
             err += dy;
             ax += sx;
@@ -358,6 +379,22 @@ void RA8876::drawLine(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
             ay += sy;
         }
     }
+}
+
+void RA8876::drawLine(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
+{
+    int ax = chip(x1 + activeWindowX), ay = chip(y1 + activeWindowY);
+    int bx = chip(x2 + activeWindowX), by = chip(y2 + activeWindowY);
+    HostDrawOp op = {};
+    op.kind = HostDrawOp::Line;
+    op.canvas = canvasAddress;
+    op.x1 = ax, op.y1 = ay, op.x2 = bx, op.y2 = by;
+    op.colour = foregroundColor;
+    hook(op);
+
+    bresenhamRuns(ax, ay, bx, by, [this](int y, int from, int to) {
+        spanFill(y, from < to ? from : to, from < to ? to : from);
+    });
 }
 
 /* a rectangle, rounded with radii a, b at the corners when they are not 0 */
@@ -406,9 +443,9 @@ void RA8876::drawRoundRect(uint16_t x1,
                            uint16_t height,
                            uint16_t radius)
 {
-    int ax = x1 + activeWindowX, ay = y1 + activeWindowY;
+    int ax = chip(x1 + activeWindowX), ay = chip(y1 + activeWindowY);
     /* uint16_t arithmetic, as the library's x1 + width - 1 */
-    int bx = (uint16_t)(ax + width - 1), by = (uint16_t)(ay + height - 1);
+    int bx = chip(ax + width - 1), by = chip(ay + height - 1);
     HostDrawOp op = {};
     op.kind = radius ? HostDrawOp::RoundRect : HostDrawOp::Rect;
     op.canvas = canvasAddress;
@@ -429,8 +466,8 @@ void RA8876::fillRoundRect(uint16_t x1,
                            uint16_t height,
                            uint16_t radius)
 {
-    int ax = x1 + activeWindowX, ay = y1 + activeWindowY;
-    int bx = (uint16_t)(ax + width - 1), by = (uint16_t)(ay + height - 1);
+    int ax = chip(x1 + activeWindowX), ay = chip(y1 + activeWindowY);
+    int bx = chip(ax + width - 1), by = chip(ay + height - 1);
     HostDrawOp op = {};
     op.kind = radius ? HostDrawOp::RoundRect : HostDrawOp::Rect;
     op.fill = true;
@@ -464,33 +501,23 @@ void RA8876::drawTriangle(uint16_t x1,
     drawLine(x3, y3, x1, y1);
 }
 
-/* the rows a line passes, into per row extents */
-static void edgeExtents(int ax, int ay, int bx, int by, int top, std::vector<int> &l, std::vector<int> &r)
+/* the rows a line passes, into per row extents; the x clamped to just
+ * outside left..right, which the fill clips to anyway */
+static void edgeExtents(int ax, int ay, int bx, int by, int top, int left, int right,
+                        std::vector<int> &l, std::vector<int> &r)
 {
-    int dx = abs(bx - ax), sx = ax < bx ? 1 : -1;
-    int dy = -abs(by - ay), sy = ay < by ? 1 : -1;
-    int err = dx + dy;
-    for (;;) {
-        int i = ay - top;
-        if (ax < l[i]) {
-            l[i] = ax;
+    bresenhamRuns(ax, ay, bx, by, [&](int y, int from, int to) {
+        int lo = from < to ? from : to, hi = from < to ? to : from;
+        lo = lo < left - 1 ? left - 1 : (lo > right + 1 ? right + 1 : lo);
+        hi = hi < left - 1 ? left - 1 : (hi > right + 1 ? right + 1 : hi);
+        int i = y - top;
+        if (lo < l[i]) {
+            l[i] = lo;
         }
-        if (ax > r[i]) {
-            r[i] = ax;
+        if (hi > r[i]) {
+            r[i] = hi;
         }
-        if (ax == bx && ay == by) {
-            break;
-        }
-        int e2 = 2 * err;
-        if (e2 >= dy) {
-            err += dy;
-            ax += sx;
-        }
-        if (e2 <= dx) {
-            err += dx;
-            ay += sy;
-        }
-    }
+    });
 }
 
 void RA8876::fillTriangle(uint16_t x1,
@@ -500,8 +527,8 @@ void RA8876::fillTriangle(uint16_t x1,
                           uint16_t x3,
                           uint16_t y3)
 {
-    int px[3] = { x1 + activeWindowX, x2 + activeWindowX, x3 + activeWindowX };
-    int py[3] = { y1 + activeWindowY, y2 + activeWindowY, y3 + activeWindowY };
+    int px[3] = { chip(x1 + activeWindowX), chip(x2 + activeWindowX), chip(x3 + activeWindowX) };
+    int py[3] = { chip(y1 + activeWindowY), chip(y2 + activeWindowY), chip(y3 + activeWindowY) };
     HostDrawOp op = {};
     op.kind = HostDrawOp::Triangle;
     op.fill = true;
@@ -517,9 +544,10 @@ void RA8876::fillTriangle(uint16_t x1,
     }
     int rows = bottom - top + 1;
     std::vector<int> l(rows, 1 << 30), r(rows, -(1 << 30));
-    edgeExtents(px[0], py[0], px[1], py[1], top, l, r);
-    edgeExtents(px[1], py[1], px[2], py[2], top, l, r);
-    edgeExtents(px[2], py[2], px[0], py[0], top, l, r);
+    int left = activeWindowX, right = activeWindowX + activeWindowWidth - 1;
+    edgeExtents(px[0], py[0], px[1], py[1], top, left, right, l, r);
+    edgeExtents(px[1], py[1], px[2], py[2], top, left, right, l, r);
+    edgeExtents(px[2], py[2], px[0], py[0], top, left, right, l, r);
     for (int i = 0; i < rows; i++) {
         if (l[i] <= r[i]) {
             spanFill(top + i, l[i], r[i]);
@@ -566,7 +594,7 @@ void RA8876::fillCircle(uint16_t x, uint16_t y, uint16_t radius)
 
 void RA8876::drawElipse(uint16_t x, uint16_t y, uint16_t radius1, uint16_t radius2)
 {
-    int cx = x + activeWindowX, cy = y + activeWindowY;
+    int cx = chip(x + activeWindowX), cy = chip(y + activeWindowY);
     HostDrawOp op = {};
     op.kind = HostDrawOp::Ellipse;
     op.canvas = canvasAddress;
@@ -580,7 +608,7 @@ void RA8876::drawElipse(uint16_t x, uint16_t y, uint16_t radius1, uint16_t radiu
 
 void RA8876::fillElipse(uint16_t x, uint16_t y, uint16_t radius1, uint16_t radius2)
 {
-    int cx = x + activeWindowX, cy = y + activeWindowY;
+    int cx = chip(x + activeWindowX), cy = chip(y + activeWindowY);
     HostDrawOp op = {};
     op.kind = HostDrawOp::Ellipse;
     op.fill = true;
@@ -596,7 +624,7 @@ void RA8876::fillElipse(uint16_t x, uint16_t y, uint16_t radius1, uint16_t radiu
 /* the library has only the filled curve (DCR1 0xD0 + segment) */
 void RA8876::fillCurve(uint16_t x, uint16_t y, uint16_t radius, uint8_t segment)
 {
-    int cx = x + activeWindowX, cy = y + activeWindowY;
+    int cx = chip(x + activeWindowX), cy = chip(y + activeWindowY);
     HostDrawOp op = {};
     op.kind = HostDrawOp::Curve;
     op.fill = true;
@@ -820,14 +848,24 @@ void RA8876::bteFill(uint32_t destAddress,
                      uint16_t destWidth,
                      uint16_t destHeight)
 {
-    int dx = destX + activeWindowX, dy = destY + activeWindowY;
+    int dx = chip(destX + activeWindowX), dy = chip(destY + activeWindowY);
     HostDrawOp op = {};
     op.kind = HostDrawOp::BteFill;
     op.canvas = destAddress;
     op.x1 = dx, op.y1 = dy, op.x2 = dx + destWidth - 1, op.y2 = dy + destHeight - 1;
     op.colour = foregroundColor;
     hook(op);
+    uint8_t *memory = hostMemory();
     for (int y = 0; y < destHeight; y++) {
+        uint32_t row = bteAddress(destAddress, bteWindowWidth, dx, dy + y);
+        if (dx >= 0 && (uint64_t)row + (uint64_t)destWidth * 2 <= memorySize) {
+            uint8_t *p = memory + row;
+            for (int x = 0; x < destWidth; x++) {
+                *p++ = (uint8_t)foregroundColor;
+                *p++ = (uint8_t)(foregroundColor >> 8);
+            }
+            continue;
+        }
         for (int x = 0; x < destWidth; x++) {
             put16(bteAddress(destAddress, bteWindowWidth, dx + x, dy + y), foregroundColor);
         }
@@ -855,19 +893,88 @@ static void bteMemoryCopy(uint8_t operation,
     if (width <= 0 || height <= 0) {
         return;
     }
+    uint8_t *memory = RA8876::hostMemory();
+    const uint32_t stride = (uint32_t)windowWidth * 2;
+    const uint32_t rowBytes = (uint32_t)width * 2;
+    /* a rectangle of the window whose every row lies inside the memory */
+    auto inside = [&](uint32_t base, int x, int y) {
+        if (x < 0 || y < 0) {
+            return false;
+        }
+        uint64_t first = (uint64_t)base + ((uint64_t)y * windowWidth + x) * 2;
+        uint64_t last = first + (uint64_t)(height - 1) * stride + rowBytes;
+        return last <= memorySize;
+    };
+    const bool plainCopy = (operation == 0x2) && (rop == 0xC);
+    const bool needS1 = (operation == 0xA)
+                        || ((operation == 0x2)
+                            && !((rop == 0x0) || (rop == 0x3) || (rop == 0xC) || (rop == 0xF)));
+    if (inside(s0, s0x, s0y) && inside(d, dx, dy) && (!needS1 || inside(s1, s1x, s1y))) {
+        uint8_t *src0 = memory + s0 + ((uint32_t)s0y * windowWidth + s0x) * 2;
+        uint8_t *src1 = needS1 ? memory + s1 + ((uint32_t)s1y * windowWidth + s1x) * 2 : nullptr;
+        uint8_t *dst = memory + d + ((uint32_t)dy * windowWidth + dx) * 2;
+        /* the sources as they were before the copy: rows in the order that
+         * reads each before it is overwritten (memmove within a row) */
+        const bool upwards = dst > src0 || (src1 && dst > src1);
+        if (plainCopy) {
+            for (int i = 0; i < height; i++) {
+                int y = upwards ? height - 1 - i : i;
+                memmove(dst + (size_t)y * stride, src0 + (size_t)y * stride, rowBytes);
+            }
+            return;
+        }
+        /* overlapping the destination: through a copy of the sources */
+        auto overlaps = [&](const uint8_t *source) {
+            return source && source < dst + (size_t)(height - 1) * stride + rowBytes
+                   && dst < source + (size_t)(height - 1) * stride + rowBytes;
+        };
+        std::vector<uint8_t> copy0, copy1;
+        if (overlaps(src0) || overlaps(src1)) {
+            copy0.resize((size_t)height * rowBytes);
+            for (int y = 0; y < height; y++) {
+                memcpy(&copy0[(size_t)y * rowBytes], src0 + (size_t)y * stride, rowBytes);
+            }
+            if (src1) {
+                copy1.resize((size_t)height * rowBytes);
+                for (int y = 0; y < height; y++) {
+                    memcpy(&copy1[(size_t)y * rowBytes], src1 + (size_t)y * stride, rowBytes);
+                }
+            }
+        }
+        for (int y = 0; y < height; y++) {
+            const uint8_t *a = copy0.empty() ? src0 + (size_t)y * stride : &copy0[(size_t)y * rowBytes];
+            const uint8_t *b = !src1 ? nullptr
+                               : copy1.empty() ? src1 + (size_t)y * stride
+                                               : &copy1[(size_t)y * rowBytes];
+            uint8_t *o = dst + (size_t)y * stride;
+            for (int x = 0; x < width; x++) {
+                uint16_t v = a[2 * x] | (a[2 * x + 1] << 8);
+                if (operation == 0x5) {
+                    if (v == key) {
+                        continue;
+                    }
+                } else if (operation == 0xA) {
+                    v = blendOpacity(v, b[2 * x] | (b[2 * x + 1] << 8), alpha);
+                } else {
+                    v = applyRop(rop, v, b ? (uint16_t)(b[2 * x] | (b[2 * x + 1] << 8)) : 0);
+                }
+                o[2 * x] = (uint8_t)v;
+                o[2 * x + 1] = (uint8_t)(v >> 8);
+            }
+        }
+        return;
+    }
     /* the sources are read before the destination is written: a copy onto
      * an overlapping area gives the source as it was */
+    /* the general case, for a rectangle that runs past the memory: the
+     * sources read before the destination is written */
     std::vector<uint16_t> a((size_t)width * height), b;
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
             a[(size_t)y * width + x] = get16(bteAddress(s0, windowWidth, s0x + x, s0y + y));
         }
     }
-    bool needS1 = operation == 0xA;
-    if (operation == 0x2) {
-        /* S1 matters unless the ROP is a function of S0 alone */
-        needS1 = !((rop == 0x0) || (rop == 0x3) || (rop == 0xC) || (rop == 0xF));
-    }
+    /* (needS1: S1 matters unless the ROP is a function of S0 alone) */
     if (needS1) {
         b.resize((size_t)width * height);
         for (int y = 0; y < height; y++) {
@@ -903,7 +1010,7 @@ void RA8876::bteCopy(uint32_t srcAddress,
                      uint16_t width,
                      uint16_t height)
 {
-    int dx = destX + activeWindowX, dy = destY + activeWindowY;
+    int dx = chip(destX + activeWindowX), dy = chip(destY + activeWindowY);
     HostDrawOp op = {};
     op.kind = HostDrawOp::BteCopy;
     op.canvas = destAddress;
@@ -936,7 +1043,7 @@ void RA8876::bteCopyChroma(uint32_t srcAddress,
                            uint16_t width,
                            uint16_t height)
 {
-    int dx = destX + activeWindowX, dy = destY + activeWindowY;
+    int dx = chip(destX + activeWindowX), dy = chip(destY + activeWindowY);
     HostDrawOp op = {};
     op.kind = HostDrawOp::BteCopyChroma;
     op.canvas = destAddress;
@@ -962,8 +1069,8 @@ void RA8876::bteCopyRop(uint32_t src0Address,
                         uint16_t height,
                         uint8_t rop)
 {
-    int s1x = src1X + activeWindowX, s1y = src1Y + activeWindowY;
-    int dx = destX + activeWindowX, dy = destY + activeWindowY;
+    int s1x = chip(src1X + activeWindowX), s1y = chip(src1Y + activeWindowY);
+    int dx = chip(destX + activeWindowX), dy = chip(destY + activeWindowY);
     /* the library sets the alpha level to 9 here (REG[B5h]) */
     bteAlpha = 0x09;
     HostDrawOp op = {};
@@ -1000,7 +1107,7 @@ void RA8876::bteExpansion(uint32_t srcAddress,
                           uint32_t color)
 {
     setForegroundColor(color);
-    int dx = destX + activeWindowX, dy = destY + activeWindowY;
+    int dx = chip(destX + activeWindowX), dy = chip(destY + activeWindowY);
     HostDrawOp op = {};
     op.kind = HostDrawOp::BteExpansion;
     op.canvas = destAddress;
@@ -1010,12 +1117,22 @@ void RA8876::bteExpansion(uint32_t srcAddress,
     op.colour = foregroundColor;
     hook(op);
     /* S0 at 8 bpp: a row is bteWindowWidth bytes, x is a byte */
+    uint8_t *memory = hostMemory();
     for (int y = 0; y < height; y++) {
         uint32_t row = srcAddress + (uint32_t)(srcY + y) * bteWindowWidth + srcX;
+        uint32_t out = bteAddress(destAddress, bteWindowWidth, dx, dy + y);
+        const bool direct = dx >= 0 && (uint64_t)row + (width + 7) / 8 <= memorySize
+                            && (uint64_t)out + (uint64_t)width * 2 <= memorySize;
         for (int x = 0; x < width; x++) {
-            uint8_t bits = get8(row + x / 8);
+            uint8_t bits = direct ? memory[row + x / 8] : get8(row + x / 8);
             if (bits & (0x80 >> (x % 8))) {
-                put16(bteAddress(destAddress, bteWindowWidth, dx + x, dy + y), foregroundColor);
+                if (direct) {
+                    memory[out + 2 * x] = (uint8_t)foregroundColor;
+                    memory[out + 2 * x + 1] = (uint8_t)(foregroundColor >> 8);
+                } else {
+                    put16(bteAddress(destAddress, bteWindowWidth, dx + x, dy + y),
+                          foregroundColor);
+                }
             }
         }
     }
