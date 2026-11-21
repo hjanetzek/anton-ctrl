@@ -102,6 +102,11 @@ void host_log(uint8_t level, const char *message)
     }
 }
 
+void hostLogHost(const char *message)
+{
+    host_log(0, message);
+}
+
 std::string hostLogTail(size_t lines)
 {
     HostHeapUncounted host;

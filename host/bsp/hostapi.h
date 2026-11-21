@@ -61,6 +61,9 @@ struct HostHeapUncounted {
 std::string hostTaskReport(void);
 /* the last lines of the firmware log */
 std::string hostLogTail(size_t lines);
+/* a line of the host's own into the firmware log (an error, on stderr too;
+ * logsearch finds it); any thread */
+void hostLogHost(const char *message);
 
 /* --- the panel (host/ra8876/hostscreen.cpp) --- */
 /* the pixel the panel shows, 0xRRGGBB */

@@ -1146,6 +1146,22 @@ it. All PASS also under ASan. The USB host window with an ALSA client:
   (`docs/fidelity-findings.md` §6).
 - **Without Qt 6:** without Qt 6, or with `-DHIRES=OFF`, the build is as before.
 
+**After phase 9: the web editor's upload through Midi Through** (2026-11-21). The user's
+110 KB "Cartesian 1.0" preset arrived corrupt: a chunk was missing in the middle.
+
+- **Cause:** the ALSA input pool did not overflow. Midi Through, bridged both ways with
+  Electra CTRL, sends the firmware's own output straight back into CTRL, so a reply to an
+  earlier request landed inside the upload. Reproduced: an info request followed by 110 KB
+  sent unpaced the way Chrome does is corrupt with the loop and intact without it.
+- **Fixes:**
+  - The host recognises its echoes from a Midi Through loop and drops them.
+  - The input thread only drains; a second thread delivers. An unpaced burst straight into
+    CTRL survived about 150 KB before, and 1.5 MB after.
+  - An overrun goes into the firmware log once per burst, with the count of refused events.
+  - B10: no snapshot database without a project id, and none created by opening one.
+- **Test:** `tests/alsa.sh` has the unpaced cases. The Midi Through case is skipped while
+  another client uses Midi Through.
+
 ## 7. Risks
 
 - **The RA8876 emulation.** It is the largest piece, and the text needs an exact BTE: the

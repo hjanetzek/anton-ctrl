@@ -13,6 +13,13 @@
  *     event and, at the receiver's next read, empties the whole pool
  *     (snd_seq_read: snd_seq_fifo_clear): everything queued is lost. A
  *     long message to a user client has to be paced.
+ *     FRAGMENT negative: as Chrome's ALSA Web MIDI backend sends
+ *     (media/midi/midi_manager_alsa.cc): the bytes through a MIDI event
+ *     encoder of -FRAGMENT bytes, each event with
+ *     snd_seq_event_output_direct and its result ignored - no pacing, no
+ *     retry. (A retry is wrong when another subscriber of the destination
+ *     is full: the kernel delivers to the others and still reports the
+ *     error, so the retry duplicates the event for them.)
  *   seqsysex CLIENT:PORT -HEX...           (e.g. -F0002145027FF7)
  *   seqsysex - ... [DELAY_MS]  no destination: to whoever subscribes to
  *     this client's port (a device plugged into build/electra --usb-host
@@ -104,7 +111,26 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    for (size_t offset = 0; offset < length; offset += fragment) {
+    if (fragment < 0) {
+        snd_midi_event_t *encoder;
+        snd_midi_event_new(-fragment, &encoder);
+        int failures = 0;
+        for (size_t i = 0; i < length; i++) {
+            snd_seq_event_t ev;
+            if (snd_midi_event_encode_byte(encoder, data[i], &ev) == 1) {
+                snd_seq_ev_set_source(&ev, port);
+                snd_seq_ev_set_subs(&ev);
+                snd_seq_ev_set_direct(&ev);
+                if (snd_seq_event_output_direct(seq, &ev) < 0) {
+                    failures++;
+                }
+            }
+        }
+        fprintf(stderr, "sent %zu bytes as Chrome does (encoder of %d; %d events reported "
+                        "an error)\n", length, -fragment, failures);
+        fragment = 0;
+    }
+    for (size_t offset = 0; fragment > 0 && offset < length; offset += fragment) {
         size_t n = length - offset < (size_t)fragment ? length - offset : (size_t)fragment;
         snd_seq_event_t ev;
         snd_seq_ev_clear(&ev);
@@ -131,7 +157,10 @@ int main(int argc, char **argv)
             usleep(pause);
         }
     }
-    fprintf(stderr, "sent %zu bytes in fragments of %d (%d retries)\n", length, fragment, retries);
+    if (fragment > 0) {
+        fprintf(stderr, "sent %zu bytes in fragments of %d (%d retries)\n", length, fragment,
+                retries);
+    }
 
     /* the replies: SysEx, printed as hex, one message a line */
     int fds = snd_seq_poll_descriptors_count(seq, POLLIN);

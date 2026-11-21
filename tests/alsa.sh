@@ -100,6 +100,25 @@ open('$WORK/upload.syx', 'wb').write(bytes([0xF0, 0, 0x21, 0x45, 1, 1]) + d + by
 check upload-fragmented bash -c "'$REPO/build/seqsysex' $client:2 '$WORK/upload.syx' 256 8000 200 | grep -q 'F0 00 21 45 7E 01'"
 check same-fragmented cmp "$WORK/card/ctrlv2/p009.epr" "$PRESETS/stress-mixed.epr"
 
+# unpaced, as Chrome's ALSA Web MIDI backend sends (an encoder of 256 bytes,
+# snd_seq_event_output_direct, results ignored): 400 KB in one burst straight
+# into CTRL. Before the input thread only drained (no work between reads),
+# about 150 KB got through; the rest overran the 2000-cell input pool.
+python3 -c "
+import json
+d = json.load(open('$PRESETS/stress-mixed.epr'))
+s = json.dumps(d, separators=(',', ':'))
+while len(s) < 400 * 1024:
+    d['controls'].append(dict(d['controls'][len(d['controls']) % 96], id=len(d['controls']) + 1,
+                              pageId=12, visible=False))
+    s = json.dumps(d, separators=(',', ':'))
+open('$WORK/big.epr', 'w').write(s)
+open('$WORK/big.syx', 'wb').write(bytes([0xF0, 0, 0x21, 0x45, 1, 1]) + s.encode() + bytes([0xF7]))"
+"$REPO/build/seqsysex" "$client:2" -F00021451408000AF7 16 500 > /dev/null 2>&1   # select slot 11
+check upload-unpaced bash -c "'$REPO/build/seqsysex' $client:2 '$WORK/big.syx' -256 15000 | grep -q 'F0 00 21 45 7E 01'"
+check same-unpaced cmp "$WORK/card/ctrlv2/p010.epr" "$WORK/big.epr"
+check no-overrun bash -c "! grep -q 'ALSA input overrun' '$WORK/electra.log'"
+
 "$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
 
@@ -148,6 +167,47 @@ client=$(aconnect -l | sed -n "s/^client \([0-9]*\): 'Electra Controller' .*pid=
 check model-mk2 bash -c "$(declare -f cli); CLI='$CLI' client=$client; cli info | grep -q '\"model\":\"mk2\",\"modelNum\":2'"
 "$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
+
+# --- Midi Through, connected both ways (--through): the browser's case ---
+# The firmware's own output comes back through Midi Through into CTRL: the
+# reply to a request lands inside the preset upload that follows it, unless
+# the host drops its echoes. An info request, then 110 KB unpaced, as Chrome
+# sends. Midi Through is shared: skipped when another client is connected to
+# it (a browser would receive all this), unless ALSA_THROUGH=1.
+through=$(aconnect -l | sed -n "s/^client \([0-9]*\): 'Midi Through' .*/\1/p")
+others=0
+[ -n "$through" ] && others=$(aconnect -l | sed -n "/^client $through:/,/^client [0-9]*: '[^M]/p" | grep -c 'Connect')
+if [ -z "$through" ]; then
+	echo "skip through (no Midi Through)"
+elif [ "$others" -gt 0 ] && [ "${ALSA_THROUGH:-0}" != 1 ]; then
+	echo "skip through (Midi Through is in use by another client; ALSA_THROUGH=1 runs it anyway)"
+else
+	"$REPO/tools/mkcard.sh" "$WORK/card4" > /dev/null
+	"$ELECTRA" --headless --port "$PORT" --card "$WORK/card4" --through > "$WORK/through.log" 2>&1 &
+	pid=$!
+	for _ in $(seq 50); do
+		"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+		sleep 0.1
+	done
+	sleep 1
+	python3 -c "
+import json
+p = json.load(open('$PRESETS/stress-mixed.epr'))
+while len(json.dumps(p, separators=(',', ':'))) > 110 * 1024:
+    p['controls'].pop()
+s = json.dumps(p, separators=(',', ':')).encode()
+open('$WORK/through.epr', 'wb').write(s)
+open('$WORK/through.syx', 'wb').write(bytes.fromhex('F0002145027FF7') + bytes([0xF0, 0, 0x21, 0x45, 1, 1]) + s + bytes([0xF7]))"
+	check through-echo grep -q 'connected both ways with Midi Through' "$WORK/through.log"
+	"$REPO/build/seqsysex" "$through:0" "$WORK/through.syx" -256 3000 > /dev/null 2>&1
+	for _ in $(seq 60); do
+		sed -n '/transfer initiated/,$p' "$WORK/through.log" | grep -q 'preset loaded\|parsing failed' && break
+		sleep 0.25
+	done
+	check through-unpaced cmp "$WORK/card4/ctrlv2/p000.epr" "$WORK/through.epr"
+	"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+	wait $pid
+fi
 
 if [ $failed -eq 0 ]; then echo "PASS alsa (log: $WORK/electra.log)"; else echo "FAIL alsa (log: $WORK/electra.log)"; fi
 exit $failed

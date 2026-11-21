@@ -124,8 +124,24 @@ number from `aconnect -l`).
 
 Options: `--no-alsa` (no sequencer client; the control port's virtual cables only),
 `--midi-trace` (every message in and out on stderr), `--through` (connect Electra CTRL both
-ways with `Midi Through:0` at the start: for app.electra.one in a browser, which only sees Midi
-Through; don't use it while another program bridges Midi Through). The control port has
+ways with `Midi Through:0` at the start: for app.electra.one in a browser that only sees Midi
+Through; don't use it while another program bridges Midi Through).
+
+**Installing presets from the web editor (Chromium).**
+- **Best:** pick "Electra Controller / Electra CTRL" in the editor directly, if the browser
+  lists it. Chrome's ALSA backend lists user clients like this one. It lists only Midi Through
+  when its udev view of the sound cards doesn't match the sequencer's card clients (e.g. a
+  sandboxed browser), which freezes its port list. Start build/electra first, then restart the
+  browser.
+- **Midi Through bridge:** works too (`--through`, or `aconnect` both ways). Midi Through sends
+  everything back to everyone, so the Electra's own replies come back into CTRL, possibly in
+  the middle of an upload. The host recognises and drops those echoes; it logs "connected both
+  ways with Midi Through" when it sees the loop.
+- **No pacing from Chrome:** Chrome sends a preset in 256-byte events as fast as it can, with
+  no flow control and no check of the result. The input thread only drains into its own queue;
+  1.5 MB bursts came through intact in tests. If the kernel still has to refuse events, the
+  firmware log says so: `logsearch overrun` finds "ALSA input overrun: the kernel refused N
+  events". The control port has
 `vmidi send CABLE HEX` (`port1 port2 ctrl din1 din2 host1 host2`) and `vmidi log on|off`.
 
 ### The USB host sockets

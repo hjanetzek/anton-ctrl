@@ -28,6 +28,7 @@ nice to have, not a requirement (PLAN.md §3.9).
 | B7 | `src/Hardware/USBDevice.h/.cpp` | the USB vendor and product ids are kept as `uint8_t` | The USB host device list (`02 10`) reports a device's `vid`/`pid` cut to their low byte (1234:5678 as 52, 120) | virtual USB host device, `tests/usbhost.sim` | fixed `946294d` |
 | B8 | `src/Midi/MidiOutput.cpp`, `sendUsbHostDevices` | an unplugged socket is skipped only when its driver name is empty, but `USBDevice::reset()` leaves "NONE" | After a device is unplugged, `02 10` lists a nameless device with ids 0:0 until the next device is plugged in | virtual USB host device, `tests/usbhost.sim` | fixed `91e0bbf` |
 | B9 | `src/Midi/MidiUsbHost.h`, every `send…` | output for Electra port `p` goes to `USBDevices[p]`, i.e. to USB host socket `p`, and on cable `p`; but `USBDevices` is indexed by socket, and each socket's device has its own port assignment (`midiBus`, default port 1) | A device in socket 2 gets nothing of what the Electra sends on port 1 (its default), and a device in socket 1 assigned to port 2 gets nothing; output for port 2 reaches socket 2's device on cable 2, which a one-cable device ignores. Input is right (`readMidi` maps each socket by its `midiBus`). Expected: send to every socket whose `midiBus` is `p`, on cable 1. | virtual USB host devices (one in socket 2 only) | fixed `f04c52b` |
+| B10 | `apps/controller/src/Model/Database.h` `open()`, `Snapshots::initialise`, `SnapshotsView::updateSnapsButtons` | `open()` opens with `FILE_WRITE`, which on SdFat includes `O_CREAT`: opening a database that does not exist creates an empty file, which every later `open()` reports as "File is broken", and which `createSnapshotDatabase()` never replaces (it creates only where no file exists). The snapshots window does this with no preset loaded or after a preset that failed to parse: the project id is empty and the path is `ctrlv2/snaps//snapshot.db` | Seen on the host (a 0-byte `snaps//snapshot.db`, "Database::open: File is broken" repeating); the same on a unit by reading the code (SdFat's `FILE_WRITE` is `O_RDWR \| O_CREAT \| O_AT_END`). Expected: a missing database is not opened, no snapshots without a project id, and an empty file is made again. | open the snapshots window with no preset loaded | fixed `4d0fe21` |
 ## Portability
 
 | # | Where | Problem | Found by | Status |
@@ -51,7 +52,7 @@ could take, one per commit, then the host build's own changes, which upstream wo
 as they are. The branch before this ordering is kept as the tag `electra-host-before-series`;
 the tree is the same apart from P5's removal.
 
-**Portable (13 commits, `93ad374..f04c52b`):**
+**Portable (14 commits, `93ad374..4d0fe21`):**
 
 | # | Commit | Entry | Subject |
 | --- | --- | --- | --- |
@@ -68,15 +69,18 @@ the tree is the same apart from P5's removal.
 | 11 | `946294d` | B7 | USBDevice: keep the USB vendor and product ids in 16 bits |
 | 12 | `91e0bbf` | B8 | 02 10: leave out a USB host socket whose device was unplugged |
 | 13 | `f04c52b` | B9 | USB host: send to the devices assigned to the port, on their first cable |
+| 14 | `4d0fe21` | B10 | Snapshots: no database without a project id, and none made by opening one |
 
-Exported with `git -C firmware-mk1 format-patch -o build/upstream-patches 93ad374..f04c52b`;
-the 13 patches apply with `git am` onto `93ad374`, which is also upstream's current `main`
+Exported with `git -C firmware-mk1 format-patch -o build/upstream-patches 93ad374..4d0fe21`;
+the 14 patches apply with `git am` onto `93ad374`, which is also upstream's current `main`
 (fetched 2026-11-21: no newer commits), and give exactly the series' tree. They have been
 compiled and tested on the host build only: this machine has `arm-none-eabi-gcc` but not newlib,
 so the firmware Makefile's own build could not be run (open: build them with the vendor's
 toolchain and try them on a unit, B9 in particular).
 
-**Host only (6 commits, `f04c52b..electra-host`), not for upstream as they are:** the size
+**Host only (8 commits, `4d0fe21..electra-host`), not for upstream as they are:** the size
 asserts skipped on 64-bit (`ELECTRA_HOST`), Print::printf without newlib's vdprintf, the
 Logger's host hook, Reset and RamMonitor for the host, the ArduinoJson capacity scale, the
-`--model` hook. P2 (`"String.h"` in bsp/compat.h) stays open: the host replaces that header.
+`--model` hook, and the hi-res display's text hook and `paintHiRes()` (phase 9). B10 was
+added to the portable part later the same day; the branch before that is tagged
+`electra-host-before-b10`. P2 (`"String.h"` in bsp/compat.h) stays open: the host replaces that header.

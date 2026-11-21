@@ -4,10 +4,25 @@
  * host/linux/alsamidi.cpp, at 11dc641: one sequencer handle, non-blocking,
  * under a mutex; a thread polls it for input.
  *
- * Input: each event is decoded to bytes (snd_midi_event_decode) and handed
- * to the board's port as it comes. A long SysEx arrives in several events;
- * the board makes ordered USB packets of the bytes, whatever the
- * fragmentation.
+ * Input: there is no flow control between sequencer clients. What does not
+ * fit into this client's input pool (2000 cells, the kernel's limit: about
+ * 46 KB of 256-byte SysEx events) is refused, and at the next read the
+ * kernel empties the whole queue (snd_seq_read: snd_seq_fifo_clear). So
+ * the input thread only drains: it reads every pending event, copies its
+ * bytes into an unbounded queue and goes back to poll(); a second thread
+ * hands the bytes to the board's ports (the packetizing, the USB packets).
+ * It asks for a real-time priority and goes on without one. An overrun is
+ * logged into the firmware's log (logsearch finds it), once per burst,
+ * with the number of events the kernel refused.
+ *
+ * Midi Through, connected both ways to a port (--through, or the user's
+ * own aconnect, so that a browser that sees only Midi Through can talk to
+ * the Electra): Midi Through sends everything back to all who read from
+ * it, so what the firmware sends on that port comes straight back into
+ * it, in the middle of what the browser is sending - a reply to an
+ * earlier request lands inside a preset upload and corrupts it. Those
+ * echoes are recognised (the same bytes, in the order they were sent,
+ * from the Midi Through port) and dropped.
  * Output: a SysEx goes out in events of at most 256 bytes, the way the
  * kernel's rawmidi clients deliver it; other messages as one event each.
  *
@@ -26,10 +41,15 @@
 
 #include <algorithm>
 #include <alsa/asoundlib.h>
-#include <string>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <poll.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -41,6 +61,114 @@ static snd_midi_event_t *decoder = nullptr;
 
 static const char *const portNames[hostMidiPorts] = { "Electra Port 1", "Electra Port 2",
                                                       "Electra CTRL", "MIDI 1", "MIDI 2" };
+
+/* --- Midi Through loops: a port connected both ways with Midi Through
+ * gets its own output back (seqLock held for all of this) --- */
+
+struct Loop {
+    int client = -1;
+    int port = -1;
+};
+static Loop loops[hostMidiPorts];
+static bool rescanLoops = true;
+struct Echo {
+    std::vector<uint8_t> bytes;
+    std::chrono::steady_clock::time_point sent;
+};
+static std::deque<Echo> echoes[hostMidiPorts];
+static unsigned long echoesDropped = 0;
+
+static bool isMidiThrough(int client)
+{
+    snd_seq_client_info_t *info;
+    snd_seq_client_info_alloca(&info);
+    if (snd_seq_get_any_client_info(seq, client, info) < 0) {
+        return false;
+    }
+    return snd_seq_client_info_get_type(info) == SND_SEQ_KERNEL_CLIENT
+           && strncmp(snd_seq_client_info_get_name(info), "Midi Through", 12) == 0;
+}
+
+/* the addresses subscribed to our port in one direction */
+static std::vector<snd_seq_addr_t> subscribers(int port, snd_seq_query_subs_type_t type)
+{
+    std::vector<snd_seq_addr_t> found;
+    snd_seq_query_subscribe_t *query;
+    snd_seq_query_subscribe_alloca(&query);
+    snd_seq_addr_t root = { (unsigned char)snd_seq_client_id(seq), (unsigned char)port };
+    snd_seq_query_subscribe_set_root(query, &root);
+    snd_seq_query_subscribe_set_type(query, type);
+    snd_seq_query_subscribe_set_index(query, 0);
+    while (snd_seq_query_port_subscribers(seq, query) >= 0) {
+        found.push_back(*snd_seq_query_subscribe_get_addr(query));
+        snd_seq_query_subscribe_set_index(query, snd_seq_query_subscribe_get_index(query) + 1);
+    }
+    return found;
+}
+
+static void scanLoops(void)
+{
+    for (int i = 0; i < hostMidiPorts; i++) {
+        Loop loop;
+        std::vector<snd_seq_addr_t> readers = subscribers(ports[i], SND_SEQ_QUERY_SUBS_READ);
+        std::vector<snd_seq_addr_t> writers = subscribers(ports[i], SND_SEQ_QUERY_SUBS_WRITE);
+        for (const snd_seq_addr_t &r : readers) {
+            for (const snd_seq_addr_t &w : writers) {
+                if (r.client == w.client && r.port == w.port && isMidiThrough(r.client)) {
+                    loop.client = r.client;
+                    loop.port = r.port;
+                }
+            }
+        }
+        if (loop.client != loops[i].client || loop.port != loops[i].port) {
+            if (loop.client >= 0) {
+                fprintf(stderr,
+                        "host: %s is connected both ways with Midi Through %d:%d: its own "
+                        "output comes back, and is dropped\n",
+                        portNames[i], loop.client, loop.port);
+            }
+            echoes[i].clear();
+        }
+        loops[i] = loop;
+    }
+}
+
+/* an event about to be sent on our port: its echo will come back */
+static void expectEcho(int port, const uint8_t *bytes, size_t length)
+{
+    if (loops[port].client < 0) {
+        return;
+    }
+    echoes[port].push_back({ std::vector<uint8_t>(bytes, bytes + length),
+                             std::chrono::steady_clock::now() });
+}
+
+/* an event that came in on our port from its Midi Through loop: is it the
+ * echo of one we sent? */
+static bool isEcho(int port, const snd_seq_addr_t &source, const uint8_t *bytes, size_t length)
+{
+    if (loops[port].client < 0 || source.client != loops[port].client
+        || source.port != loops[port].port) {
+        return false;
+    }
+    std::deque<Echo> &queue = echoes[port];
+    /* an echo the kernel could not deliver is not waited for long */
+    auto now = std::chrono::steady_clock::now();
+    while (!queue.empty() && now - queue.front().sent > std::chrono::seconds(2)) {
+        queue.pop_front();
+    }
+    size_t limit = std::min<size_t>(queue.size(), 16);
+    for (size_t i = 0; i < limit; i++) {
+        const std::vector<uint8_t> &e = queue[i].bytes;
+        if (e.size() == length && memcmp(e.data(), bytes, length) == 0) {
+            queue.erase(queue.begin(), queue.begin() + i + 1);
+            echoesDropped++;
+            return true;
+        }
+    }
+    return false;
+}
+
 
 /* --- the USB host sockets --- */
 
@@ -195,25 +323,87 @@ static int portIndex(int alsaPort)
     return -1;
 }
 
+/* --- input: drained by one thread, delivered by another --- */
+
+struct Chunk {
+    int port;
+    int cable;
+    std::vector<uint8_t> data;
+};
+static std::mutex queueLock;
+static std::condition_variable queueReady;
+static std::deque<Chunk> queue;
+
+/* this client's input pool's refusals so far (/proc/asound/seq/clients:
+ * "Alloc failures" of its input pool), or -1 */
+static long inputPoolFailures(void)
+{
+    FILE *f = fopen("/proc/asound/seq/clients", "r");
+    if (!f) {
+        return -1;
+    }
+    char line[256];
+    char header[32];
+    snprintf(header, sizeof header, "Client %3d :", snd_seq_client_id(seq));
+    bool ours = false, input = false;
+    long failures = -1;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "Client ", 7) == 0) {
+            ours = strncmp(line, header, strlen(header)) == 0;
+            input = false;
+        } else if (ours && strstr(line, "Input pool")) {
+            input = true;
+        } else if (ours && input && strstr(line, "Alloc failures")) {
+            const char *colon = strchr(line, ':');
+            failures = colon ? atol(colon + 1) : -1;
+            break;
+        }
+    }
+    fclose(f);
+    return failures;
+}
+
+static void deliverThread(void)
+{
+    std::deque<Chunk> batch;
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> guard(queueLock);
+            queueReady.wait(guard, [] { return !queue.empty(); });
+            batch.swap(queue);
+        }
+        for (const Chunk &c : batch) {
+            if (c.port >= hostMidiHostPort1) {
+                midiFromUsbHostDevice(c.port - hostMidiHostPort1, c.cable, c.data.data(),
+                                      c.data.size(), "alsa");
+            } else {
+                midiFromOutside(c.port, c.data.data(), c.data.size(), "alsa");
+            }
+        }
+        batch.clear();
+    }
+}
+
 static void inputThread(void)
 {
+    /* first in line for the CPU when it can be had (RLIMIT_RTPRIO); the
+     * default otherwise */
+    sched_param priority = {};
+    priority.sched_priority = 10;
+    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &priority) != 0) {
+        priority.sched_priority = 0;
+    }
     int count = snd_seq_poll_descriptors_count(seq, POLLIN);
     std::vector<pollfd> fds(count);
     snd_seq_poll_descriptors(seq, fds.data(), count, POLLIN);
     std::vector<uint8_t> bytes(65536);
-    struct Chunk {
-        int port;
-        int cable;
-        std::vector<uint8_t> data;
-    };
     std::vector<Chunk> chunks;
+    long failuresSeen = inputPoolFailures();
+    bool overrun = false;
+    auto lastOverrun = std::chrono::steady_clock::now();
 
     for (;;) {
         poll(fds.data(), count, 100);
-        /* taken out under the lock as fast as possible: there is no flow
-         * control between sequencer clients, and what does not fit into
-         * this client's input pool (about 46 KB of 256-byte SysEx
-         * fragments) is dropped by the kernel */
         chunks.clear();
         {
             std::lock_guard<std::mutex> guard(seqLock);
@@ -221,11 +411,16 @@ static void inputThread(void)
                 rescan = false;
                 scanUsbHost();
             }
+            if (rescanLoops) {
+                rescanLoops = false;
+                scanLoops();
+            }
             for (;;) {
                 snd_seq_event_t *event;
                 int result = snd_seq_event_input(seq, &event);
                 if (result == -ENOSPC) {
-                    fprintf(stderr, "host: ALSA input overrun: MIDI was lost\n");
+                    overrun = true;
+                    lastOverrun = std::chrono::steady_clock::now();
                     continue;
                 }
                 if (result < 0) {
@@ -237,9 +432,12 @@ static void inputThread(void)
                     case SND_SEQ_EVENT_PORT_START:
                     case SND_SEQ_EVENT_PORT_EXIT:
                         rescan = true;
+                        rescanLoops = true;
                         continue;
                     case SND_SEQ_EVENT_PORT_SUBSCRIBED:
                     case SND_SEQ_EVENT_PORT_UNSUBSCRIBED:
+                        rescanLoops = true;
+                        continue;
                     case SND_SEQ_EVENT_CLIENT_CHANGE:
                     case SND_SEQ_EVENT_PORT_CHANGE:
                         continue;
@@ -267,29 +465,51 @@ static void inputThread(void)
                 if (port < 0) {
                     continue;
                 }
+                const uint8_t *data;
                 long n;
                 if (event->type == SND_SEQ_EVENT_SYSEX) {
                     /* the raw bytes, a fragment of the message */
+                    data = (const uint8_t *)event->data.ext.ptr;
                     n = event->data.ext.len;
-                    chunks.push_back({ port, cable,
-                                       std::vector<uint8_t>((uint8_t *)event->data.ext.ptr,
-                                                            (uint8_t *)event->data.ext.ptr + n) });
                 } else {
+                    data = bytes.data();
                     n = snd_midi_event_decode(decoder, bytes.data(), bytes.size(), event);
-                    if (n > 0) {
-                        chunks.push_back(
-                            { port, cable, std::vector<uint8_t>(bytes.begin(), bytes.begin() + n) });
-                    }
                 }
+                if (n <= 0) {
+                    continue;
+                }
+                if (port < hostMidiPorts && isEcho(port, event->source, data, n)) {
+                    continue;
+                }
+                chunks.push_back({ port, cable, std::vector<uint8_t>(data, data + n) });
             }
         }
-        for (const Chunk &c : chunks) {
-            if (c.port >= hostMidiHostPort1) {
-                midiFromUsbHostDevice(c.port - hostMidiHostPort1, c.cable, c.data.data(),
-                                      c.data.size(), "alsa");
-            } else {
-                midiFromOutside(c.port, c.data.data(), c.data.size(), "alsa");
+        if (!chunks.empty()) {
+            std::lock_guard<std::mutex> guard(queueLock);
+            for (Chunk &c : chunks) {
+                queue.push_back(std::move(c));
             }
+            queueReady.notify_one();
+        }
+        /* one report per burst: when the input has been quiet for a
+         * moment after an overrun */
+        if (overrun && std::chrono::steady_clock::now() - lastOverrun
+                           > std::chrono::milliseconds(200)) {
+            overrun = false;
+            long failures = inputPoolFailures();
+            char message[200];
+            if (failures >= 0 && failuresSeen >= 0) {
+                snprintf(message, sizeof message,
+                         "host: ALSA input overrun: the kernel refused %ld events and emptied "
+                         "the input queue - MIDI was lost (the sender does not pace)",
+                         failures - failuresSeen);
+            } else {
+                snprintf(message, sizeof message,
+                         "host: ALSA input overrun: the kernel emptied the input queue - MIDI "
+                         "was lost (the sender does not pace)");
+            }
+            failuresSeen = failures;
+            hostLogHost(message);
         }
     }
 }
@@ -302,9 +522,9 @@ bool alsaMidiStart(const char *usbHost, bool through)
         return false;
     }
     snd_seq_set_client_name(seq, "Electra Controller");
-    /* a SysEx sent to a user client is one event, copied into the
-     * receiver's input pool in cells of 28 bytes: the pool is the largest
-     * the kernel allows (2000 cells, about 56 KB of SysEx in one event) */
+    /* events are copied into the receiver's input pool in cells of 28
+     * bytes: the pool is the largest the kernel allows (2000 cells; 46 KB
+     * of 256-byte SysEx events), the read buffer takes all of it */
     snd_seq_set_client_pool_input(seq, 2000);
     snd_seq_set_input_buffer_size(seq, 1 << 20);
     for (int i = 0; i < hostMidiPorts; i++) {
@@ -357,6 +577,7 @@ bool alsaMidiStart(const char *usbHost, bool through)
         std::lock_guard<std::mutex> guard(seqLock);
         scanUsbHost();
     }
+    std::thread(deliverThread).detach();
     std::thread(inputThread).detach();
     return true;
 }
@@ -386,15 +607,19 @@ void alsaMidiSend(int port, const uint8_t *message, size_t length)
             snd_seq_event_t event;
             snd_seq_ev_clear(&event);
             snd_seq_ev_set_sysex(&event, n, (void *)(message + offset));
+            expectEcho(port, message + offset, n);
             output(event, port);
         }
         return;
     }
     snd_midi_event_reset_encode(encoder);
+    size_t from = 0;
     for (size_t i = 0; i < length; i++) {
         snd_seq_event_t event;
         snd_seq_ev_clear(&event);
         if (snd_midi_event_encode_byte(encoder, message[i], &event) == 1) {
+            expectEcho(port, message + from, i + 1 - from);
+            from = i + 1;
             output(event, port);
         }
     }
