@@ -63,6 +63,8 @@ sides.
 - `--port N`: the UDP control port on 127.0.0.1 (default 5000, 0 = none).
 - `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
+- `--model mk1|mk2`: what the info reply (`01 7F`) and Lua's `controller.getModel()` report
+  (default mk1). Nothing else changes: the mk1 firmware saying it is an mk2.
 
 The firmware's log goes to stderr.
 
@@ -147,6 +149,7 @@ build/electra --headless --card /tmp/card
 tests/run.sh                        # every tests/*.sim on a fresh card: PASS/FAIL
 ELECTRA=build-asan/electra tests/run.sh
 tests/alsa.sh                       # over the real ALSA sequencer, with electraone-cli
+tests/realworld.sh                  # community presets in data/ (skipped without them)
 ```
 
 A `.sim` script holds control-port commands, `wait MS` and expectations
@@ -157,6 +160,15 @@ A `.sim` script holds control-port commands, `wait MS` and expectations
 ```sh
 tools/electra_walk.py /tmp/walk     # every page, control set and a few detail views of the
                                     # compat presets: screenshots, contact sheets, index.md
+```
+
+## Presets from the web editor
+
+The firmware reads a preset (`.epr`) and a separate Lua file, not an editor project (`.eproj`).
+The editor's mk2 preset download is what it sends; the Lua comes out of the project:
+
+```sh
+tools/eproj_extract.py "My Project.eproj" --epr "My Project mk2.epr" --card /tmp/card --slot 1
 ```
 
 ## Fidelity against the firmware's compatibility baselines

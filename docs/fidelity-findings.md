@@ -121,8 +121,81 @@ page selection. Nothing garbled or missing. There is no screenshot of a unit
 to compare them with; a unit's own screenshot (`7F 76`, fetched with `02 35`)
 would settle the pixel details of the RA8876's rasteriser (PLAN.md §3.3).
 
-## 4. Firmware bugs found on the way
+## 4. Sanitizers (phase 8)
 
-All in `docs/upstream-candidates.md`: B1-B9 (B4, the snapshot directory on a
-fresh card, fixed in this phase as `809f5ec`; B9, the USB host output, as
-`ae1ca37`).
+All regression scripts (`tests/run.sh`, ten) and `tests/alsa.sh`, three ways, 2026-11-21:
+
+- ASan + UBSan without the zeroing allocator (`-DSANITIZE=ON -DZERO_MALLOC=OFF`), ASan filling
+  every new allocation with 0xBE up to 4 MB (`max_malloc_fill_size=4194304`), so code that
+  relies on fresh heap memory being zero would read garbage: all PASS, no report.
+- ASan + UBSan with the zeroing allocator: all PASS, no report.
+- `-ftrivial-auto-var-init=pattern` without the zeroing allocator, for code relying on
+  uninitialised locals: all PASS.
+- The real-world presets (below) walked under ASan: no report.
+
+Valgrind's memcheck cannot run on this machine (glibc's `ld.so` is stripped and no debuginfo is
+installed: "a function redirection which is mandatory ... cannot be set up"), and MSan needs
+an instrumented C++ library, so uninitialised reads are covered by the fills only. No new
+firmware bug was found in this round; the zeroing allocator now looks unneeded (it stays the
+default, as a crutch that costs nothing).
+
+## 5. Real-world presets
+
+Community projects the owner put into `data/` (not in the repository; `tests/realworld.sh`
+skips when they are absent):
+
+| File | What it is |
+| --- | --- |
+| `Euclidean 1.2.eproj`, `Send LFO.eproj` | the web editor's projects: `schemaVersion` 3, `targetDevice` "mini", the controls as `tiles`, one placement per device (`layouts`: mini, mk2, keyboard), the Lua as the string `lua`, an empty `routerLua` |
+| `Euclidean 1.2 mk2.epr` | an mk2 preset, version 3: 6 pages, 147 controls (faders, lists, pads, custom controls) |
+| `Send LFO mk2.epr` | an mk2 preset, version 3, with no pages and no controls (the 21 tiles of the project are not in it) |
+
+**What the mk1 firmware takes, and what the editor sends.** The firmware reads a preset JSON
+(an .epr, version 2 or 3) and a separate Lua file; it does not read an .eproj. The owner
+loaded "Euclidean 1.2" into the host build from app.electra.one (over Midi Through), and the
+card shows what the editor sent (`/tmp/card/ctrlv2/`, slot 1):
+
+- `p000.epr` is **byte for byte** `Euclidean 1.2 mk2.epr`: the editor sends the project's mk2
+  layout as an mk2 preset, unchanged, to the mk1.
+- `p000.lua` is the project's `lua` string with each character outside 7-bit ASCII replaced
+  by "!" (five "§" in comments): the SysEx upload carries 7-bit bytes. Otherwise identical.
+
+So no conversion of the controls is needed: with the mk2 preset at hand (the editor's download),
+only the Lua has to come out of the project. `tools/eproj_extract.py` does that (`--ascii`
+folds as the editor did; written to a card directly, UTF-8 is fine), and with `--epr` and
+`--card` puts both into a slot. Converting the tiles themselves would be possible (for the
+mk2 layout, slot = 6 + 72 * (page - 1) + 12 * row + column, bounds 20 + 167 * column,
+28 + 90 * row, 146 x 56, control set row / 2 + 1, knob 6 * (row % 2) + column + 1), but it is
+the editor's job and was not needed.
+
+**Results** (`tests/realworld.sh`, with `--model mk1` and `--model mk2`; walked with
+`tools/electra_walk.py --epr ... --lua ...`, also under ASan):
+
+| Preset | Loads | Lua | Why |
+| --- | --- | --- | --- |
+| Euclidean 1.2 | yes, 6 pages, all controls drawn (lists, faders, pads, groups) | the main chunk stops at line 5171, then 8 errors from functions called later | `snapshots` (the Lua snapshots module, mk2) is nil; `transport.setTempo`, `ControlValue:getOverlay()` and `ControlValue:updateValue()` do not exist on the mk1. The large custom control of page 1 (painted by Lua) stays empty. |
+| Send LFO | yes, no controls (the mk2 .epr has none) | `onReady` fails | `recallJson` (persisted Lua data, mk2) is nil; it never gets to `pipe.*` (data pipes, not in the mk1 firmware, LUA-API.md "Not implemented"). |
+
+Both fail cleanly: Lua errors in the log, the firmware keeps running, no sanitizer report.
+`--model mk2` changes nothing here: neither script asks for the model. These are mk2 parity
+gaps of the mk1 firmware (PLAN.md §1), not bugs.
+
+**Wanted next** (to cover what these two do not):
+
+1. mk1-native presets from the editor (version 2), with Lua that uses only the mk1 API: the
+   common case, which should run without errors.
+2. Heavy SysEx: a synth editor with SysEx templates, checksums and patch requests
+   (`"request"`, `"response"` rules with parsing), e.g. a Roland, Korg or Access preset.
+3. Many devices on several ports and channels, with USB host and DIN routing.
+4. Lua-heavy mk1 presets: `parameterMap.onChange`, `timer`, `transport` callbacks,
+   `window`/`graphics`, formatters and functions on many controls.
+5. Every control type: envelopes (ADSR, ADR, DX), XY pads, lists with overlays, 14-bit and
+   NRPN, relative modes, 4-value vertical faders.
+6. Presets near the RAM ceiling that are known to load, or known to be refused, on a unit (to
+   settle the RAM model's factor).
+7. Snapshots: a project with saved snapshots and banks.
+
+## 6. Firmware bugs found on the way
+
+All in `docs/upstream-candidates.md`, with the series for upstream: B1-B9 and P1-P5, all fixed
+but P2.

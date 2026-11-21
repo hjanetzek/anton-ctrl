@@ -19,27 +19,64 @@ nice to have, not a requirement (PLAN.md §3.9).
 
 | # | Where | Problem | Effect on the unit | Found by | Status |
 | --- | --- | --- | --- | --- | --- |
-| B1 | `bsp/Stream.cpp`, `Stream::findUntil` | `find()` passes no terminator, and `findUntil()` takes `strlen(NULL)` | It works by accident: address 0 is the vector table, whose first byte is 0, so the length comes out as 0. Any other memory layout faults. | host boot, preset name scan (segfault) | fixed `d9c57c8` |
-| B2 | `bsp/usb/usb_midi.c` | `data[2] << 24` shifts a promoted `int`, which overflows for bytes ≥ 0x80 | Undefined behaviour on every 4th-byte value ≥ 0x80 (e.g. `F7` ending a SysEx). GCC on ARM happens to give the intended result. | UBSan | fixed `d50224f` |
-| B3 | `src/Utils/helpers.cpp`, `copyString` | `strncpy` onto itself: `MainWindow::switchPage()` sets the info text to the info text, and `strncpy`'s buffers must not overlap | Undefined behaviour on each page switch; harmless with newlib's `strncpy` as long as source and destination are the same pointer | ASan | fixed `48d3e17` |
-| B4 | `apps/controller/src/Model/Snapshots.cpp:469–477`, `Snapshots::createSnapshotDir` | `return (false)` sits outside the inner `if`, so the function also returns false after it created `snaps` successfully | On a fresh card the first boot logs "Snapshots::initialise: cannot create snapshot directories" and skips the rest of the snapshot setup. The next boot finds `snaps` and completes, creating the project directory and `snapshot.db`. | host boot log on an empty card | fixed `809f5ec` |
-| B5 | `src/System/TaskProcessSysex.cpp:276–279`, `processSysexMemory` (execute Lua, `08 0D`) | the payload is copied into a VLA of its length, then the terminating zero is written one past its end | A stack write one byte past the buffer on every Lua line sent over SysEx; what it overwrites depends on the frame layout | ASan (`tests/sysex.sim`) | fixed `1cfeff6` |
-| B6 | `apps/controller/src/Model/Presets.cpp:264–268`, `Presets::reset` | `preset.reset()` frees the control values, then `parameterMap.clear()` walks their `nextDestination` chains (`LookupEntry::removeAllDestinations`), reading and writing freed memory | On every preset load after the first: reads and nullptr writes into freed heap blocks, which `preset.reset()`'s own later allocations (e.g. `luaFunctions`) may already reuse: heap corruption | ASan (preset switch after an upload, `tests/alsa.sh`) | fixed `2e288ad` |
-| B7 | `src/Hardware/USBDevice.h/.cpp` | the USB vendor and product ids are kept as `uint8_t` | The USB host device list (`02 10`) reports a device's `vid`/`pid` cut to their low byte (1234:5678 as 52, 120) | virtual USB host device, `tests/usbhost.sim` | fixed `0c2e6dc` |
-| B8 | `src/Midi/MidiOutput.cpp`, `sendUsbHostDevices` | an unplugged socket is skipped only when its driver name is empty, but `USBDevice::reset()` leaves "NONE" | After a device is unplugged, `02 10` lists a nameless device with ids 0:0 until the next device is plugged in | virtual USB host device, `tests/usbhost.sim` | fixed `e0ad0c9` |
-| B9 | `src/Midi/MidiUsbHost.h`, every `send…` | output for Electra port `p` goes to `USBDevices[p]`, i.e. to USB host socket `p`, and on cable `p`; but `USBDevices` is indexed by socket, and each socket's device has its own port assignment (`midiBus`, default port 1) | A device in socket 2 gets nothing of what the Electra sends on port 1 (its default), and a device in socket 1 assigned to port 2 gets nothing; output for port 2 reaches socket 2's device on cable 2, which a one-cable device ignores. Input is right (`readMidi` maps each socket by its `midiBus`). Expected: send to every socket whose `midiBus` is `p`, on cable 1. | virtual USB host devices (one in socket 2 only) | fixed `ae1ca37` |
+| B1 | `bsp/Stream.cpp`, `Stream::findUntil` | `find()` passes no terminator, and `findUntil()` takes `strlen(NULL)` | It works by accident: address 0 is the vector table, whose first byte is 0, so the length comes out as 0. Any other memory layout faults. | host boot, preset name scan (segfault) | fixed `74e8a47` |
+| B2 | `bsp/usb/usb_midi.c` | `data[2] << 24` shifts a promoted `int`, which overflows for bytes ≥ 0x80 | Undefined behaviour on every 4th-byte value ≥ 0x80 (e.g. `F7` ending a SysEx). GCC on ARM happens to give the intended result. | UBSan | fixed `d3d9598` |
+| B3 | `src/Utils/helpers.cpp`, `copyString` | `strncpy` onto itself: `MainWindow::switchPage()` sets the info text to the info text, and `strncpy`'s buffers must not overlap | Undefined behaviour on each page switch; harmless with newlib's `strncpy` as long as source and destination are the same pointer | ASan | fixed `7014bfb` |
+| B4 | `apps/controller/src/Model/Snapshots.cpp:469–477`, `Snapshots::createSnapshotDir` | `return (false)` sits outside the inner `if`, so the function also returns false after it created `snaps` successfully | On a fresh card the first boot logs "Snapshots::initialise: cannot create snapshot directories" and skips the rest of the snapshot setup. The next boot finds `snaps` and completes, creating the project directory and `snapshot.db`. | host boot log on an empty card | fixed `9f1bcc9` |
+| B5 | `src/System/TaskProcessSysex.cpp:276–279`, `processSysexMemory` (execute Lua, `08 0D`) | the payload is copied into a VLA of its length, then the terminating zero is written one past its end | A stack write one byte past the buffer on every Lua line sent over SysEx; what it overwrites depends on the frame layout | ASan (`tests/sysex.sim`) | fixed `3271009` |
+| B6 | `apps/controller/src/Model/Presets.cpp:264–268`, `Presets::reset` | `preset.reset()` frees the control values, then `parameterMap.clear()` walks their `nextDestination` chains (`LookupEntry::removeAllDestinations`), reading and writing freed memory | On every preset load after the first: reads and nullptr writes into freed heap blocks, which `preset.reset()`'s own later allocations (e.g. `luaFunctions`) may already reuse: heap corruption | ASan (preset switch after an upload, `tests/alsa.sh`) | fixed `7efcfec` |
+| B7 | `src/Hardware/USBDevice.h/.cpp` | the USB vendor and product ids are kept as `uint8_t` | The USB host device list (`02 10`) reports a device's `vid`/`pid` cut to their low byte (1234:5678 as 52, 120) | virtual USB host device, `tests/usbhost.sim` | fixed `946294d` |
+| B8 | `src/Midi/MidiOutput.cpp`, `sendUsbHostDevices` | an unplugged socket is skipped only when its driver name is empty, but `USBDevice::reset()` leaves "NONE" | After a device is unplugged, `02 10` lists a nameless device with ids 0:0 until the next device is plugged in | virtual USB host device, `tests/usbhost.sim` | fixed `91e0bbf` |
+| B9 | `src/Midi/MidiUsbHost.h`, every `send…` | output for Electra port `p` goes to `USBDevices[p]`, i.e. to USB host socket `p`, and on cable `p`; but `USBDevices` is indexed by socket, and each socket's device has its own port assignment (`midiBus`, default port 1) | A device in socket 2 gets nothing of what the Electra sends on port 1 (its default), and a device in socket 1 assigned to port 2 gets nothing; output for port 2 reaches socket 2's device on cable 2, which a one-cable device ignores. Input is right (`readMidi` maps each socket by its `midiBus`). Expected: send to every socket whose `midiBus` is `p`, on cable 1. | virtual USB host devices (one in socket 2 only) | fixed `f04c52b` |
 ## Portability
 
 | # | Where | Problem | Found by | Status |
 | --- | --- | --- | --- | --- |
-| P1 | `apps/controller/src/Midi/Midi.h:4` | `#include <String>` resolves only on a case-insensitive file system (macOS), where it is `<string>` | host survey | fixed `893c7b8` |
+| P1 | `apps/controller/src/Midi/Midi.h:4` | `#include <String>` resolves only on a case-insensitive file system (macOS), where it is `<string>` | host survey | fixed `c596f38` |
 | P2 | `bsp/compat.h:167` | `#include "String.h"`, the same case problem (167 files fail on Linux) | host survey | open (the host BSP replaces `compat.h`; upstream would rename the include) |
-| P3 | `src/Components/Component.cpp` | `std::find` without `#include <algorithm>`; it came in transitively with the ARM toolchain's headers | host survey | fixed `351026b` |
-| P4 | `lib/lua/loadlib.c` | `lua_compat_exists()` used without a declaration; an implicit function declaration is an error from GCC 14 on | host survey | fixed `0e1769a` |
-| P5 | `src/Lua/luabridge.cpp` / `luaBridge.cpp` (and `.h`) | the same content tracked twice under names that differ only in case (since `9ea5f82`). A case-insensitive checkout keeps one; a case-sensitive one gets both, and the Makefile's wildcard compiles both (duplicate symbols). The host CMake drops `luaBridge.cpp` | phase 1 | open |
+| P3 | `src/Components/Component.cpp` | `std::find` without `#include <algorithm>`; it came in transitively with the ARM toolchain's headers | host survey | fixed `6122d1d` |
+| P4 | `lib/lua/loadlib.c` | `lua_compat_exists()` used without a declaration; an implicit function declaration is an error from GCC 14 on | host survey | fixed `1eeda78` |
+| P5 | `src/Lua/luabridge.cpp` / `luaBridge.cpp` (and `.h`) | the same content tracked twice under names that differ only in case (since `9ea5f82`). A case-insensitive checkout keeps one; a case-sensitive one gets both, and the Makefile's wildcard compiles both (duplicate symbols). The host CMake drops `luaBridge.cpp` | phase 1 | fixed `4d2fafa` (the copies removed) |
 
 ## Cosmetic
 
 | # | Where | Problem | Status |
 | --- | --- | --- | --- |
 | C1 | `Snapshots.cpp:485–490` | "snaphot" typo in a log message; "directory created" is logged at `LOG_ERROR` | open |
+
+## The series
+
+`electra-host` (in `firmware-mk1/`) is ordered for upstream (2026-11-21): first the fixes upstream
+could take, one per commit, then the host build's own changes, which upstream would not want
+as they are. The branch before this ordering is kept as the tag `electra-host-before-series`;
+the tree is the same apart from P5's removal.
+
+**Portable (13 commits, `93ad374..f04c52b`):**
+
+| # | Commit | Entry | Subject |
+| --- | --- | --- | --- |
+| 1 | `c596f38` | P1 | Include `<string>` in Midi.h, not `<String>` |
+| 2 | `6122d1d` | P3 | Include `<algorithm>` for std::find in Component.cpp |
+| 3 | `1eeda78` | P4 | Declare lua_compat_exists() in loadlib.c |
+| 4 | `4d2fafa` | P5 | Remove luaBridge.cpp and luaBridge.h, copies of luabridge.cpp and .h |
+| 5 | `74e8a47` | B1 | Stream::findUntil: no strlen() of a null terminator |
+| 6 | `d3d9598` | B2 | usb_midi: shift the fourth packet byte as uint32_t |
+| 7 | `7014bfb` | B3 | copyString: do not strncpy a string onto itself |
+| 8 | `9f1bcc9` | B4 | Snapshots: go on after creating the snaps directory |
+| 9 | `3271009` | B5 | Execute Lua over SysEx: room for the terminating zero |
+| 10 | `7efcfec` | B6 | Clear the parameter map before the preset it points into |
+| 11 | `946294d` | B7 | USBDevice: keep the USB vendor and product ids in 16 bits |
+| 12 | `91e0bbf` | B8 | 02 10: leave out a USB host socket whose device was unplugged |
+| 13 | `f04c52b` | B9 | USB host: send to the devices assigned to the port, on their first cable |
+
+Exported with `git -C firmware-mk1 format-patch -o build/upstream-patches 93ad374..f04c52b`;
+the 13 patches apply with `git am` onto `93ad374`, which is also upstream's current `main`
+(fetched 2026-11-21: no newer commits), and give exactly the series' tree. They have been
+compiled and tested on the host build only: this machine has `arm-none-eabi-gcc` but not newlib,
+so the firmware Makefile's own build could not be run (open: build them with the vendor's
+toolchain and try them on a unit, B9 in particular).
+
+**Host only (6 commits, `f04c52b..electra-host`), not for upstream as they are:** the size
+asserts skipped on 64-bit (`ELECTRA_HOST`), Print::printf without newlib's vdprintf, the
+Logger's host hook, Reset and RamMonitor for the host, the ArduinoJson capacity scale, the
+`--model` hook. P2 (`"String.h"` in bsp/compat.h) stays open: the host replaces that header.

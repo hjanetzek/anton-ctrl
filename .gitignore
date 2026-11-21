@@ -3,3 +3,4 @@ build-*/
 tests/build/
 compile_commands.json
 __pycache__/
+data/

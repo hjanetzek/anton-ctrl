@@ -792,6 +792,7 @@ electra-one/
 │   ├── electra_sim.py          plays a *.sim script against the control port
 │   ├── electra_png.py          PNG read/write/compare and contact sheets (stdlib only)
 │   ├── compat_replay.py        the firmware's compat scenarios against build-trace/electra
+│   ├── eproj_extract.py        the Lua of an editor project (.eproj), into a card with its .epr
 │   └── survey.sh               the host syntax survey (§6 phase 1), kept for pin bumps
 └── tests/
     ├── run.sh                  headless binary per script, PASS/FAIL (like the MDT tests/host/run.sh)
@@ -1060,6 +1061,23 @@ it. All PASS also under ASan. The USB host window with an ALSA client:
   of the four compat presets; contact sheets and references in `tests/fixtures/walk/`;
   `expect screenshot` with `tests/screens.sim`, `tests/screens-stress.sim`.
 - **Fixed:** B9 (USB host output) and B4 (the snapshot directory on a fresh card).
+
+**Phase 8 result** (2026-11-21, **verified**):
+
+- **`--model mk1|mk2`:** the info reply gets `"model":"mk2","modelNum":2` and Lua's
+  `controller.getModel()`, `getNumModel()`, `require()`, `isRequired()` answer as an mk2;
+  the default mk1 gives the firmware's own reply. `tests/model.sim`, `tests/sysex.sim`
+  (the mk1 default), `tests/alsa.sh` (`electraone info`).
+- **Sanitizers:** all scripts and `alsa.sh` under ASan + UBSan with and without the zeroing
+  allocator (with ASan's fill of new allocations), and with `-ftrivial-auto-var-init=pattern`:
+  clean, no new finding (`docs/fidelity-findings.md` §4; memcheck cannot run here).
+- **Upstream:** `electra-host` reordered into 13 portable commits (P1, P3-P5, B1-B9) followed
+  by 6 host-only ones; the portable series exported with `git format-patch`, applying onto
+  `93ad374` (= upstream `main`); summary in `docs/upstream-candidates.md`. Built and tested on
+  the host only (no newlib for the ARM build here).
+- **Real-world presets:** the web editor sends a project's mk2 preset unchanged and its Lua
+  folded to ASCII; `tools/eproj_extract.py`; Euclidean 1.2 and Send LFO load, their mk2-only
+  Lua fails cleanly (`docs/fidelity-findings.md` §5, with a wish list). `tests/realworld.sh`.
 
 ## 7. Risks
 

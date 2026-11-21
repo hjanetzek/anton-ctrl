@@ -72,16 +72,25 @@ class Control:
         return None
 
 
-def walk(name, out, electra, port, details):
+def walk(name, out, electra, port, details, epr=None, lua=None, extra=()):
     work = out / name
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     card = out / (".card-" + name)
-    subprocess.run([str(REPO / "tools" / "mkcard.sh"), str(card), name],
-                   check=True, stdout=subprocess.DEVNULL)
+    if epr is None:
+        subprocess.run([str(REPO / "tools" / "mkcard.sh"), str(card), name],
+                       check=True, stdout=subprocess.DEVNULL)
+        epr = PRESETS / (name + ".epr")
+    else:
+        shutil.rmtree(card, ignore_errors=True)
+        (card / "ctrlv2").mkdir(parents=True)
+        shutil.copy(epr, card / "ctrlv2" / "p000.epr")
+        if lua:
+            shutil.copy(lua, card / "ctrlv2" / "p000.lua")
     log = open(out / (name + ".log"), "w")
     process = subprocess.Popen([str(electra), "--headless", "--no-alsa", "--port", str(port),
-                                "--card", str(card)], stdout=log, stderr=subprocess.STDOUT)
+                                "--card", str(card)] + list(extra),
+                               stdout=log, stderr=subprocess.STDOUT)
     c = Control(port)
     for _ in range(100):
         if c.send("ping", timeout=0.1) == "pong":
@@ -90,7 +99,7 @@ def walk(name, out, electra, port, details):
     c.send("vmidi log on")
     time.sleep(2.5)  # the boot and the preset
 
-    preset = json.loads((PRESETS / (name + ".epr")).read_text())
+    preset = json.loads(Path(epr).read_text(encoding="utf-8"))
     shots = []
 
     def shot(label, settle=0.6):
@@ -153,6 +162,12 @@ def main():
     parser.add_argument("outdir")
     parser.add_argument("--preset", action="append",
                         help="a preset of firmware-mk1/tools/compat/presets (repeatable)")
+    parser.add_argument("--epr", action="append", default=[],
+                        help="a preset file to walk (repeatable), with its Lua as --lua")
+    parser.add_argument("--lua", action="append", default=[],
+                        help="the Lua of the --epr at the same position ('' for none)")
+    parser.add_argument("--option", action="append", default=[],
+                        help="an option for build/electra, e.g. --option=--model --option=mk2")
     parser.add_argument("--details", type=int, default=3,
                         help="detail views of the first N controls of page 1 (default 3)")
     parser.add_argument("--electra", default=str(REPO / "build" / "electra"))
@@ -161,10 +176,15 @@ def main():
 
     out = Path(args.outdir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    names = args.preset or ["compat", "stress-mixed", "stress-max", "stress-sysex"]
+    jobs = [(n, None, None) for n in (args.preset or ([] if args.epr else
+            ["compat", "stress-mixed", "stress-max", "stress-sysex"]))]
+    for i, epr in enumerate(args.epr):
+        lua = args.lua[i] if i < len(args.lua) and args.lua[i] else None
+        jobs.append((Path(epr).stem.replace(" ", "-"), epr, lua))
     index = ["# Walk", "", "build/electra, %s." % time.strftime("%Y-%m-%d"), ""]
-    for name in names:
-        pages, shots, sheet = walk(name, out, Path(args.electra), args.port, args.details)
+    for name, epr, lua in jobs:
+        pages, shots, sheet = walk(name, out, Path(args.electra), args.port, args.details,
+                                   epr, lua, args.option)
         print("%s: %d pages, %d screenshots, %s" % (name, pages, len(shots), sheet))
         index += ["## %s" % name, "", "%d pages. Contact sheet: [%s](%s), left to right:" %
                   (pages, sheet.name, sheet.name), ""]
