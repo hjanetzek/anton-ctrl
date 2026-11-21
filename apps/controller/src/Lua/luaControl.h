@@ -95,6 +95,7 @@ static const luaL_Reg control_functions[] = {
     { "setOverride", control_setOverride },
     { "getOverride", control_getOverride },
     { "cancelOverride", control_cancelOverride },
+    { "getType", control_getType },
     { "repaint", control_repaint },
     { "setPaintCallback", control_setPaintCallback },
     { "setTouchCallback", control_setTouchCallback },

@@ -113,10 +113,27 @@ int timer_getBpm(lua_State *L)
 
 void timer_runCallback(lua_State *L)
 {
+    /* The periods since the last tick, at least one, as the mk2 passes
+     * them (onTick(ticks)): a task that ran late says how late. A script
+     * that takes no argument is not bothered by it. */
+    static uint32_t lastTick = 0;
+    const uint32_t now = micros();
+    const unsigned long interval = System::tasks.timerGetInterval();
+    lua_Integer ticks = 1;
+
+    if ((lastTick != 0) && (interval > 0)) {
+        ticks = (lua_Integer)((now - lastTick + interval / 2) / interval);
+        if (ticks < 1) {
+            ticks = 1;
+        }
+    }
+    lastTick = now;
+
     luaLE_getModuleFunction(L, "timer", "onTick");
 
     if (lua_isfunction(L, -1)) {
-        if (lua_pcall(L, 0, 0, 0) != 0) {
+        lua_pushinteger(L, ticks);
+        if (lua_pcall(L, 1, 0, 0) != 0) {
             System::logger.write(LOG_LUA,
                                  "error running function 'timer.callback': %s",
                                  lua_tostring(L, -1));

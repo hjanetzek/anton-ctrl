@@ -31,6 +31,10 @@
 #include "ParameterMap.h"
 #include "Colours.h"
 #include "Hardware.h"
+#include "System.h"
+#include "ArduinoJson.h"
+
+#include <string.h>
 
 extern Preset *luaPreset;
 extern MainDelegate *luaDelegate;
@@ -225,6 +229,40 @@ int control_cancelOverride(lua_State *L)
     const ControlValue &value = control->getValueByValueId(valueId);
     luaDelegate->setControlValueLabel(control->getId(), value.getHandle(), "");
     return (0);
+}
+
+/** getType(): the control's type as the preset names it ("fader", "list",
+ *  "pad", "adsr", ..., "custom"). */
+int control_getType(lua_State *L)
+{
+    lua_settop(L, 1);
+    Control *control = checkControl(L, 1);
+
+    if (control == nullptr) {
+        return (luaL_error(L, "failed: not a valid control"));
+    }
+
+    const char *name = "none";
+    switch (control->getType()) {
+        case Control::Type::Fader: name = "fader"; break;
+        case Control::Type::Vfader: name = "vfader"; break;
+        case Control::Type::List: name = "list"; break;
+        case Control::Type::Pad: name = "pad"; break;
+        case Control::Type::Adsr: name = "adsr"; break;
+        case Control::Type::Adr: name = "adr"; break;
+        case Control::Type::Dx7envelope: name = "dx7envelope"; break;
+        case Control::Type::Knob: name = "knob"; break;
+        case Control::Type::Relative: name = "relative"; break;
+        case Control::Type::Custom: name = "custom"; break;
+        case Control::Type::Ar: name = "ar"; break;
+        case Control::Type::Adssr: name = "adssr"; break;
+        case Control::Type::Ahdsr: name = "ahdsr"; break;
+        case Control::Type::XyPad: name = "xypad"; break;
+        case Control::Type::TextBox: name = "textBox"; break;
+        default: break;
+    }
+    lua_pushstring(L, name);
+    return (1);
 }
 
 /* --- Overlay: the mk2's object methods (indexes are zero based) --- */
@@ -569,4 +607,464 @@ void snapshots_onLoad(uint8_t bankNumber, uint8_t slot)
                              "error running function 'snapshots.onLoad': %s",
                              lua_tostring(L, -1));
     }
+}
+
+/* --- JSON: Lua values to and from ArduinoJson ---
+ *
+ * A table whose keys are exactly 1..n is an array; any other is an object,
+ * and an object keeps only its string keys (others are skipped and
+ * logged, as the mk2's writer does: "Key is not a string"). Numbers stay
+ * integers where they are; functions and userdata are left out. Nested at
+ * most 16 deep.
+ */
+namespace
+{
+    constexpr int maxJsonDepth = 16;
+
+    bool isArray(lua_State *L, int index, size_t &length)
+    {
+        length = lua_rawlen(L, index);
+        size_t keys = 0;
+
+        lua_pushnil(L);
+        while (lua_next(L, index) != 0) {
+            lua_pop(L, 1);
+            keys++;
+            if (!lua_isinteger(L, -1)) {
+                lua_pop(L, 1);
+                return (false);
+            }
+        }
+        return ((keys == length) && (length > 0));
+    }
+
+    /* the slots a value needs in a JsonDocument */
+    size_t jsonSize(lua_State *L, int index, int depth)
+    {
+        index = lua_absindex(L, index);
+        if (!lua_istable(L, index) || (depth > maxJsonDepth)) {
+            return (0);
+        }
+        size_t count = 0, nested = 0;
+        lua_pushnil(L);
+        while (lua_next(L, index) != 0) {
+            count++;
+            nested += jsonSize(L, -1, depth + 1);
+            lua_pop(L, 1);
+        }
+        return (JSON_OBJECT_SIZE(count) + nested);
+    }
+
+    void toJson(lua_State *L, int index, JsonVariant out, int depth);
+
+    void tableToJson(lua_State *L, int index, JsonVariant out, int depth)
+    {
+        size_t length;
+
+        if (isArray(L, index, length)) {
+            JsonArray array = out.to<JsonArray>();
+            for (size_t i = 1; i <= length; i++) {
+                lua_rawgeti(L, index, i);
+                toJson(L, -1, array.addElement(), depth + 1);
+                lua_pop(L, 1);
+            }
+            return;
+        }
+
+        JsonObject object = out.to<JsonObject>();
+        lua_pushnil(L);
+        while (lua_next(L, index) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
+                toJson(L, -1, object.getOrAddMember(lua_tostring(L, -2)), depth + 1);
+            } else {
+                System::logger.write(
+                    LOG_LUA, "json: a key is not a string, skipping entry");
+            }
+            lua_pop(L, 1);
+        }
+    }
+
+    void toJson(lua_State *L, int index, JsonVariant out, int depth)
+    {
+        index = lua_absindex(L, index);
+
+        switch (lua_type(L, index)) {
+            case LUA_TBOOLEAN:
+                out.set((bool)lua_toboolean(L, index));
+                break;
+            case LUA_TNUMBER:
+                if (lua_isinteger(L, index)) {
+                    out.set((long)lua_tointeger(L, index));
+                } else {
+                    out.set((double)lua_tonumber(L, index));
+                }
+                break;
+            case LUA_TSTRING:
+                /* not copied: the string lives in the table as long as the
+                 * document is in use */
+                out.set(lua_tostring(L, index));
+                break;
+            case LUA_TTABLE:
+                if (depth <= maxJsonDepth) {
+                    tableToJson(L, index, out, depth);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    void pushJson(lua_State *L, JsonVariantConst value)
+    {
+        if (value.is<JsonObject>()) {
+            JsonObjectConst object = value.as<JsonObjectConst>();
+            lua_createtable(L, 0, object.size());
+            for (JsonPairConst pair : object) {
+                pushJson(L, pair.value());
+                lua_setfield(L, -2, pair.key().c_str());
+            }
+        } else if (value.is<JsonArray>()) {
+            JsonArrayConst array = value.as<JsonArrayConst>();
+            lua_createtable(L, array.size(), 0);
+            int i = 1;
+            for (JsonVariantConst element : array) {
+                pushJson(L, element);
+                lua_rawseti(L, -2, i++);
+            }
+        } else if (value.is<bool>()) {
+            lua_pushboolean(L, value.as<bool>());
+        } else if (value.is<long>()) {
+            lua_pushinteger(L, (lua_Integer)value.as<long>());
+        } else if (value.is<double>()) {
+            lua_pushnumber(L, (lua_Number)value.as<double>());
+        } else if (value.is<const char *>()) {
+            lua_pushstring(L, value.as<const char *>());
+        } else {
+            lua_pushnil(L);
+        }
+    }
+
+    /* The value at index as JSON text, on the Lua stack; false when it
+     * does not fit in memory. */
+    bool encode(lua_State *L, int index)
+    {
+        index = lua_absindex(L, index);
+        DynamicJsonDocument document(jsonSize(L, index, 0) + JSON_OBJECT_SIZE(1));
+
+        if (document.capacity() == 0) {
+            return (false);
+        }
+        toJson(L, index, document.to<JsonVariant>(), 0);
+        if (document.overflowed()) {
+            return (false);
+        }
+        size_t length = measureJson(document);
+        luaL_Buffer buffer;
+        char *text = luaL_buffinitsize(L, &buffer, length + 1);
+        serializeJson(document, text, length + 1);
+        luaL_pushresultsize(&buffer, length);
+        return (true);
+    }
+
+    /* JSON text decoded onto the Lua stack; false (and nothing pushed) when
+     * it is not JSON or does not fit. */
+    bool decode(lua_State *L, const char *text, size_t length)
+    {
+        DynamicJsonDocument document(JSON_ARRAY_SIZE(length / 2 + 16));
+
+        if ((document.capacity() == 0)
+            || deserializeJson(document, text, length)) {
+            return (false);
+        }
+        pushJson(L, document.as<JsonVariantConst>());
+        return (true);
+    }
+
+    /* the slot's data file: the Lua file's name with .json */
+    bool dataFilename(char *filename, size_t size)
+    {
+        const char *lua = System::context.getCurrentLuaFile();
+
+        if (!lua || !lua[0]) {
+            return (false);
+        }
+        copyString(filename, lua, size - 6);
+        char *dot = strrchr(filename, '.');
+        if (dot) {
+            *dot = '\0';
+        }
+        strcat(filename, ".json");
+        return (true);
+    }
+
+    bool writeData(const char *text, size_t length)
+    {
+        char filename[MAX_FILENAME_LENGTH + 1];
+
+        if (!dataFilename(filename, sizeof(filename))) {
+            return (false);
+        }
+        File file = Hardware::sdcard.createOutputStream(
+            filename, FILE_WRITE | O_CREAT | O_TRUNC);
+        if (!file) {
+            System::logger.write(LOG_LUA, "persist: cannot write %s", filename);
+            return (false);
+        }
+        bool written = (file.write(text, length) == length);
+        file.close();
+        return (written);
+    }
+
+    /* the slot's data file's text on the Lua stack, or false */
+    bool readData(lua_State *L)
+    {
+        char filename[MAX_FILENAME_LENGTH + 1];
+
+        if (!dataFilename(filename, sizeof(filename))
+            || !Hardware::sdcard.exists(filename)) {
+            return (false);
+        }
+        File file = Hardware::sdcard.createInputStream(filename);
+        if (!file) {
+            return (false);
+        }
+        size_t length = file.size();
+        luaL_Buffer buffer;
+        char *text = luaL_buffinitsize(L, &buffer, length + 1);
+        size_t got = file.read(text, length);
+        file.close();
+        luaL_pushresultsize(&buffer, got);
+        return (got == length);
+    }
+
+    int persistTable(lua_State *L)
+    {
+        lua_settop(L, 1);
+        luaL_checktype(L, 1, LUA_TTABLE);
+
+        if (!encode(L, 1)) {
+            System::logger.write(LOG_LUA, "persist: the table does not fit in memory");
+            lua_pushboolean(L, 0);
+            return (1);
+        }
+        size_t length;
+        const char *text = lua_tolstring(L, -1, &length);
+        lua_pushboolean(L, writeData(text, length));
+        return (1);
+    }
+
+    /** recall(table): the table emptied and filled from the slot's file;
+     *  true when there was one. */
+    int recallTable(lua_State *L)
+    {
+        lua_settop(L, 1);
+        luaL_checktype(L, 1, LUA_TTABLE);
+
+        lua_pushnil(L);
+        while (lua_next(L, 1) != 0) {
+            lua_pop(L, 1);
+            lua_pushvalue(L, -1);
+            lua_pushnil(L);
+            lua_rawset(L, 1);
+        }
+
+        if (!readData(L)) {
+            lua_settop(L, 1);
+            lua_pushboolean(L, 0);
+            return (1);
+        }
+        size_t length;
+        const char *text = lua_tolstring(L, 2, &length);
+        if (!decode(L, text, length) || !lua_istable(L, -1)) {
+            lua_settop(L, 1);
+            lua_pushboolean(L, 0);
+            return (1);
+        }
+        lua_pushnil(L);
+        while (lua_next(L, 3) != 0) {
+            lua_pushvalue(L, -2);
+            lua_insert(L, -2);
+            lua_rawset(L, 1);
+        }
+        lua_settop(L, 1);
+        lua_pushboolean(L, 1);
+        return (1);
+    }
+
+    int persistText(lua_State *L)
+    {
+        size_t length;
+        const char *text = luaL_checklstring(L, 1, &length);
+        lua_pushboolean(L, writeData(text, length));
+        return (1);
+    }
+
+    int recallText(lua_State *L)
+    {
+        lua_settop(L, 0);
+        if (!readData(L)) {
+            lua_pushnil(L);
+        }
+        return (1);
+    }
+
+    int json_encode(lua_State *L)
+    {
+        lua_settop(L, 1);
+        if (!lua_istable(L, 1)) {
+            /* a single value is JSON too */
+            lua_newtable(L);
+            lua_pushvalue(L, 1);
+            lua_rawseti(L, -2, 1);
+            if (!encode(L, 2)) {
+                return (luaL_error(L, "json.encode: out of memory"));
+            }
+            size_t length;
+            const char *text = lua_tolstring(L, -1, &length);
+            lua_pushlstring(L, text + 1, (length >= 2) ? length - 2 : 0);
+            return (1);
+        }
+        if (!encode(L, 1)) {
+            return (luaL_error(L, "json.encode: out of memory"));
+        }
+        return (1);
+    }
+
+    int json_decode(lua_State *L)
+    {
+        size_t length;
+        const char *text = luaL_checklstring(L, 1, &length);
+
+        if (!decode(L, text, length)) {
+            return (luaL_error(L, "json.decode: not valid JSON"));
+        }
+        return (1);
+    }
+
+    const luaL_Reg json_functions[] = { { "encode", json_encode },
+                                        { "decode", json_decode },
+                                        { NULL, NULL } };
+
+    /* --- stubs --- */
+
+    int unavailable(lua_State *L)
+    {
+        return (luaL_error(L, "%s is not available on this controller",
+                           lua_tostring(L, lua_upvalueindex(1))));
+    }
+
+    int answerNo(lua_State *L)
+    {
+        lua_pushboolean(L, 0);
+        return (1);
+    }
+
+    int answerZero(lua_State *L)
+    {
+        lua_pushinteger(L, 0);
+        return (1);
+    }
+
+    int doNothing(lua_State *L)
+    {
+        lua_pushnil(L);
+        return (1);
+    }
+
+    /* A module where the calls that would start something raise an error
+     * (scripts pcall them and take their fallback), the questions answer
+     * no, and anything else does nothing. */
+    void stubModule(lua_State *L,
+                    const char *module,
+                    const char *const *raising,
+                    const char *const *asking)
+    {
+        lua_newtable(L);
+        for (; raising && *raising; raising++) {
+            lua_pushfstring(L, "%s.%s", module, *raising);
+            lua_pushcclosure(L, unavailable, 1);
+            lua_setfield(L, -2, *raising);
+        }
+        for (; asking && *asking; asking++) {
+            lua_pushcfunction(L, answerNo);
+            lua_setfield(L, -2, *asking);
+        }
+        lua_pushcfunction(L, answerZero);
+        lua_setfield(L, -2, "getDeviceCount");
+
+        /* everything else: a function that does nothing */
+        lua_newtable(L);
+        lua_pushcfunction(L, doNothing);
+        lua_pushcclosure(
+            L,
+            [](lua_State *L) -> int {
+                lua_pushvalue(L, lua_upvalueindex(1));
+                return (1);
+            },
+            1);
+        lua_setfield(L, -2, "__index");
+        lua_setmetatable(L, -2);
+    }
+} // namespace
+
+int luaopen_persist(lua_State *L)
+{
+    lua_pushcfunction(L, persistTable);
+    return (1);
+}
+
+int luaopen_recall(lua_State *L)
+{
+    lua_pushcfunction(L, recallTable);
+    return (1);
+}
+
+int luaopen_persistJson(lua_State *L)
+{
+    lua_pushcfunction(L, persistText);
+    return (1);
+}
+
+int luaopen_recallJson(lua_State *L)
+{
+    lua_pushcfunction(L, recallText);
+    return (1);
+}
+
+int luaopen_json(lua_State *L)
+{
+    luaL_newlib(L, json_functions);
+    return (1);
+}
+
+int luaopen_pipe(lua_State *L)
+{
+    static const char *const raising[] = { "acquire", "subscribe", nullptr };
+    static const char *const asking[] = { "isAvailable", nullptr };
+    stubModule(L, "pipe", raising, asking);
+    return (1);
+}
+
+int luaopen_dmx(lua_State *L)
+{
+    static const char *const raising[] = { "send", "sendFrame", nullptr };
+    static const char *const asking[] = { "isAvailable", "isConnected", nullptr };
+    stubModule(L, "dmx", raising, asking);
+    return (1);
+}
+
+int luaopen_osc(lua_State *L)
+{
+    static const char *const raising[] = { "send", "sendMessage", nullptr };
+    static const char *const asking[] = { "isAvailable", "isConnected", nullptr };
+    stubModule(L, "osc", raising, asking);
+    return (1);
+}
+
+int luaopen_midici(lua_State *L)
+{
+    static const char *const raising[] = { "discover", "send", nullptr };
+    static const char *const asking[] = { "isAvailable", "isConnected", nullptr };
+    stubModule(L, "midici", raising, asking);
+    return (1);
 }
