@@ -155,9 +155,9 @@ kill $dump 2> /dev/null
 "$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
 
-# --- --model mk2 (phase 8): electraone info reports it ---
+# --- the default model, mk2: electraone info reports it ---
 "$REPO/tools/mkcard.sh" "$WORK/card3" > /dev/null
-"$ELECTRA" --headless --port "$PORT" --card "$WORK/card3" --model mk2 > "$WORK/model.log" 2>&1 &
+"$ELECTRA" --headless --port "$PORT" --card "$WORK/card3" > "$WORK/model.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do
 	"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break

@@ -20,8 +20,8 @@ presets are all mk2 by now.
 - [ ] Data pipes (`pipe.acquire/send/release`, subscriptions), real, not the stub: Send LFO
       feeding Euclidean's modulation.
 - [ ] Overlay `setItem`, `removeItem`, `clear`.
-- [ ] Drop the leftover mk1-only gates and differences now that mk2 is the target. Review
-      what `--model` should still mean (only the info reply and the model the Lua reports?).
+- [x] Drop the leftover mk1-only gates: the shims never had any; `--model` now defaults to
+      mk2 and `--model mk1` only changes what is reported (info reply, `controller.getModel`).
 - [ ] `tools/lua_api_check.py`: learn the new registrations (the snapshots table in the
       .cpp, `pipe` via `__index`), so it stops listing them as missing.
 - [ ] The remaining mk2 API from the online reference (`docs.electra.one/developers/luaext.html`)
@@ -37,8 +37,10 @@ presets are all mk2 by now.
 
 ## mk2 as the device (not only Lua)
 
-- [ ] `--model mk2` by default? Decide what else the info reply and the UI should say
-      (model, version, `modelNum`, hardware revision, serial).
+- [x] `--model mk2` by default: the info reply carries `"model":"mk2","modelNum":2`.
+- [ ] What else an mk2 reports (version, hardware revision, serial format): unknown without a
+      unit or its documentation; the reply keeps the mk1 firmware's `versionText` v5.0.6,
+      `hwRevision` 2.00 and serial, which the web editor accepts.
 - [ ] mk2-only control types and buttons that the mk1 firmware doesn't draw (Euclidean's
       MESSAGE and LOGIC buttons in the editor's SVG). List them from the preset format and
       the SVGs, then implement them.

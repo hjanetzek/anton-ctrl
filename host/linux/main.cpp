@@ -42,7 +42,8 @@ static void usage(const char *program)
             "  --usb-host NAME[,NAME]     ALSA clients whose names contain NAME are the\n"
             "                             devices in the USB host sockets\n"
             "  --through                  connect Electra CTRL both ways with Midi Through:0\n"
-            "  --model mk1|mk2            the model the info reply and Lua report (default mk1)\n"
+            "  --model mk1|mk2            the model the info reply and Lua report (default mk2;\n"
+            "                             mk1 changes only that)\n"
             "  --trace FILE               the firmware's behavioural trace (a -DTRACE=ON build)\n"
             "  --hires N                  a hi-res display at N x (2-4) beside the exact one:\n"
             "                             in the window and \"screenshot FILE hires\" (Qt 6 build)\n",

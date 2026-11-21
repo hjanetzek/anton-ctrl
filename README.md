@@ -70,7 +70,8 @@ sides.
 - `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
 - `--model mk1|mk2`: what the info reply (`01 7F`) and Lua's `controller.getModel()` report
-  (default mk1). Nothing else changes: the mk1 firmware saying it is an mk2.
+  (default mk2, the target since 2026-11-21). `mk1` changes only that: the mk2 Lua API and
+  everything else stay.
 
 The firmware's log goes to stderr.
 

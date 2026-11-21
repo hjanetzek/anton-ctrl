@@ -1,9 +1,8 @@
-# options: --model mk2
-# --model mk2 (PLAN.md 3.10): the info reply and Lua report an mk2;
-# nothing else changes.
+# options: --model mk1
+# --model mk1 (PLAN.md 3.10): only what is reported changes - the info
+# reply as the mk1 firmware has it (no "model"), and Lua's controller.*
 expect log App initialisation completed
 send ctrl F0 00 21 45 02 7F F7
-expect ctrl F0 00 21 45 01 7F ~ "versionText":"v5.0.6","versionSeq":500000600,"serial":"EO-00000","hwRevision":"2.00","model":"mk2","modelNum":2
-# Lua: print goes to the logger, whose Lua lines are always on CTRL
+expect ctrl F0 00 21 45 01 7F ~ "hwRevision":"2.00"}
 send ctrl F0 00 21 45 08 0D 'print("model=" .. controller.getModel() .. " num=" .. controller.getNumModel() .. " req=" .. tostring(controller.isRequired("mk2")) .. tostring(controller.isRequired(MODEL_MK1)))' F7
-expect ctrl F0 00 21 45 7F 00 ~ model=mk2 num=2 req=truefalse
+expect ctrl F0 00 21 45 7F 00 ~ model=mk1 num=1 req=falsetrue

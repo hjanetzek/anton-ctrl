@@ -600,9 +600,10 @@ commit, then `tools/survey.sh`.
 
 ### 3.10 The model flag
 
-`--model mk1` (default) or `--model mk2` sets only the info reply (`02 7F` → `01 7F`: `model`,
-`modelNum`) and `controller.getModel()`/`getNumModel()` in Lua (`luaController.cpp`). There is
-no other behaviour change. §1 says what mk2 parity does and doesn't mean.
+`--model mk2` (the default since 2026-11-21) or `--model mk1` sets only the info reply
+(`02 7F` → `01 7F`: `model`, `modelNum` for mk2; the mk1 firmware's reply without them for
+mk1) and `controller.getModel()`/`getNumModel()` in Lua (`luaController.cpp`). The mk2 Lua API
+and everything else are the same either way.
 
 ### 3.11 Later: a frame and event socket (optional)
 

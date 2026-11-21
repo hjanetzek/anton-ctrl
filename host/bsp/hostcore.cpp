@@ -428,9 +428,10 @@ void hostRaisePinInterrupt(int pin)
     }
 }
 
-/* --- the model the firmware says it is (--model; PLAN.md 3.10) --- */
+/* --- the model the firmware says it is (--model; PLAN.md 3.10): an mk2
+ * unless told mk1, which only changes what is reported --- */
 
-static int controllerModel = 1;
+static int controllerModel = 2;
 
 void hostSetControllerModel(int model)
 {
