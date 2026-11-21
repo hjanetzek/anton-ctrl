@@ -18,6 +18,12 @@ Lines ("#" starts a comment):
                                   byte), and its bytes as text contain TEXT;
                                   each message matches once
     expect no CABLE HEX           no such message arrived (checked at once)
+    expect screenshot NAME [TOL]  the panel matches tests/fixtures/screens/NAME.png,
+                                  each channel within TOL (default 0), leaving
+                                  out the status line's MIDI activity labels and
+                                  the memory gauge, which vary between runs; the
+                                  screenshot is kept as tests/build/NAME.png.
+                                  SIM_UPDATE=1 writes the fixture instead
 The script starts with "vmidi log on": what the firmware sends comes back
 as "vmidi CABLE HEX" datagrams, collected between the replies.
 Expectations are retried for up to --timeout seconds (default 3), as the
@@ -26,11 +32,23 @@ firmware paints and logs in its own time.
     tools/electra_sim.py [--port N] [--timeout S] SCRIPT.sim
 """
 import argparse
+import os
 import re
+import shutil
 import socket
 import sys
 import time
+from pathlib import Path
 
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "tools"))
+import electra_png  # noqa: E402
+
+# what varies between two runs on the same screen: the status line's MIDI
+# activity labels (lit for a moment by any traffic) and the memory gauge at
+# the left of the status bar (it follows the RAM model)
+SCREENSHOT_IGNORE = ((0, 0, 1024, 25), (20, 568, 100, 590))
 
 CABLES = ("port1", "port2", "ctrl", "din1", "din2", "host1", "host2") + tuple(
     "host%d:%d" % (h, c) for h in (1, 2) for c in range(2, 17))
@@ -105,6 +123,22 @@ def check(control, words, line):
             if abs(int(got[i:i + 2], 16) - int(want[i:i + 2], 16)) > tol:
                 return got
         return None
+    if kind == "screenshot":
+        name = words[2]
+        tolerance = int(words[3]) if len(words) > 3 else 0
+        shot = REPO / "tests" / "build" / (name + ".png")
+        fixture = REPO / "tests" / "fixtures" / "screens" / (name + ".png")
+        if not control.send("screenshot %s" % shot).startswith("ok"):
+            return "no screenshot"
+        if os.environ.get("SIM_UPDATE"):
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(shot, fixture)
+            return None
+        if not fixture.exists():
+            return "no fixture %s (SIM_UPDATE=1 writes it)" % fixture
+        count, box = electra_png.compare(electra_png.read(shot), electra_png.read(fixture),
+                                         tolerance, SCREENSHOT_IGNORE)
+        return None if count == 0 else "%d pixels differ in %s" % (count, box)
     if kind == "log":
         pattern = line.split(None, 2)[2]
         found = control.send("logsearch " + pattern)

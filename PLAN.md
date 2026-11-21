@@ -790,6 +790,8 @@ electra-one/
 │   ├── electra_walk.py         every page of the loaded preset: screenshots, contact sheet
 │   ├── mkcard.sh               a card directory with the compat presets in slots
 │   ├── electra_sim.py          plays a *.sim script against the control port
+│   ├── electra_png.py          PNG read/write/compare and contact sheets (stdlib only)
+│   ├── compat_replay.py        the firmware's compat scenarios against build-trace/electra
 │   └── survey.sh               the host syntax survey (§6 phase 1), kept for pin bumps
 └── tests/
     ├── run.sh                  headless binary per script, PASS/FAIL (like the MDT tests/host/run.sh)
@@ -1042,6 +1044,22 @@ MIDI 1 goes to Port 1 and the device; after a configuration upload with `midiIoT
 and receiving the knob's `B0 07 17`, seqsysex's CC 7 moving the control, its exit unplugging
 it. All PASS also under ASan. The USB host window with an ALSA client:
 `tests/build/usbhost-alsa.png`.
+
+**Phase 7 result** (2026-11-21, **verified**): `docs/fidelity-findings.md` has the details.
+
+- **The compat scenarios** (`tools/compat_replay.py`, the trace build `cmake -DTRACE=ON`
+  writing the firmware's own behavioural trace to `--trace FILE`, judged by the harness's own
+  `electra_compat.py compare`): in all six scenarios the MIDI on the wire is identical to the
+  v3.5.4 baselines and the trace differs in two records, both explained (onEnter, an intended
+  change since v3.5.4; a SysEx the baselines' recording host sent unasked). `--probes`
+  replays the macOS device inquiries the baselines show.
+- **The stress presets** all load, as on the unit, after a host artefact was found (the host's
+  log tail counted as the firmware's heap). The heap factor is 3/4, **assumed**, with the
+  reasoning written down; a unit measurement after a fresh boot would settle it.
+- **The walker** (`tools/electra_walk.py`): every page and control set and a few detail views
+  of the four compat presets; contact sheets and references in `tests/fixtures/walk/`;
+  `expect screenshot` with `tests/screens.sim`, `tests/screens-stress.sim`.
+- **Fixed:** B9 (USB host output) and B4 (the snapshot directory on a fresh card).
 
 ## 7. Risks
 

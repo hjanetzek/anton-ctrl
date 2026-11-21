@@ -1,0 +1,14 @@
+# card: stress-max
+# Reference screenshots of the stress-max preset: envelopes, groups and the
+# dimmed control sets, and an envelope's detail view.
+expect log preset loaded: name='STRESS MAX'
+wait 1000
+expect screenshot stressmax-page1 2
+button leftMiddle
+wait 600
+expect screenshot stressmax-page1-set2 2
+button leftTop
+wait 600
+touch 92 67 800
+wait 1300
+expect screenshot stressmax-detail1 2

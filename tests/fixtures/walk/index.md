@@ -1,0 +1,120 @@
+# Walk
+
+build/electra, 2026-11-21.
+
+## compat
+
+1 pages. Contact sheet: [compat-contact.png](compat-contact.png), left to right:
+
+1. [page01-set1](../../build/walk/compat/01-page01-set1.png)
+2. [page01-set2](../../build/walk/compat/02-page01-set2.png)
+3. [page01-set3](../../build/walk/compat/03-page01-set3.png)
+4. [detail-control1](../../build/walk/compat/04-detail-control1.png)
+5. [detail-control2](../../build/walk/compat/05-detail-control2.png)
+6. [detail-control3](../../build/walk/compat/06-detail-control3.png)
+7. [page-selection](../../build/walk/compat/07-page-selection.png)
+
+## stress-mixed
+
+8 pages. Contact sheet: [stress-mixed-contact.png](stress-mixed-contact.png), left to right:
+
+1. [page01-set1](../../build/walk/stress-mixed/01-page01-set1.png)
+2. [page01-set2](../../build/walk/stress-mixed/02-page01-set2.png)
+3. [page01-set3](../../build/walk/stress-mixed/03-page01-set3.png)
+4. [page02-set1](../../build/walk/stress-mixed/04-page02-set1.png)
+5. [page02-set2](../../build/walk/stress-mixed/05-page02-set2.png)
+6. [page02-set3](../../build/walk/stress-mixed/06-page02-set3.png)
+7. [page03-set1](../../build/walk/stress-mixed/07-page03-set1.png)
+8. [page03-set2](../../build/walk/stress-mixed/08-page03-set2.png)
+9. [page03-set3](../../build/walk/stress-mixed/09-page03-set3.png)
+10. [page04-set1](../../build/walk/stress-mixed/10-page04-set1.png)
+11. [page04-set2](../../build/walk/stress-mixed/11-page04-set2.png)
+12. [page04-set3](../../build/walk/stress-mixed/12-page04-set3.png)
+13. [page05-set1](../../build/walk/stress-mixed/13-page05-set1.png)
+14. [page05-set2](../../build/walk/stress-mixed/14-page05-set2.png)
+15. [page05-set3](../../build/walk/stress-mixed/15-page05-set3.png)
+16. [page06-set1](../../build/walk/stress-mixed/16-page06-set1.png)
+17. [page06-set2](../../build/walk/stress-mixed/17-page06-set2.png)
+18. [page06-set3](../../build/walk/stress-mixed/18-page06-set3.png)
+19. [page07-set1](../../build/walk/stress-mixed/19-page07-set1.png)
+20. [page07-set2](../../build/walk/stress-mixed/20-page07-set2.png)
+21. [page07-set3](../../build/walk/stress-mixed/21-page07-set3.png)
+22. [page08-set1](../../build/walk/stress-mixed/22-page08-set1.png)
+23. [page08-set2](../../build/walk/stress-mixed/23-page08-set2.png)
+24. [page08-set3](../../build/walk/stress-mixed/24-page08-set3.png)
+25. [detail-control1](../../build/walk/stress-mixed/25-detail-control1.png)
+26. [detail-control2](../../build/walk/stress-mixed/26-detail-control2.png)
+27. [detail-control3](../../build/walk/stress-mixed/27-detail-control3.png)
+28. [page-selection](../../build/walk/stress-mixed/28-page-selection.png)
+
+## stress-max
+
+6 pages. Contact sheet: [stress-max-contact.png](stress-max-contact.png), left to right:
+
+1. [page01-set1](../../build/walk/stress-max/01-page01-set1.png)
+2. [page01-set2](../../build/walk/stress-max/02-page01-set2.png)
+3. [page01-set3](../../build/walk/stress-max/03-page01-set3.png)
+4. [page02-set1](../../build/walk/stress-max/04-page02-set1.png)
+5. [page02-set2](../../build/walk/stress-max/05-page02-set2.png)
+6. [page02-set3](../../build/walk/stress-max/06-page02-set3.png)
+7. [page03-set1](../../build/walk/stress-max/07-page03-set1.png)
+8. [page03-set2](../../build/walk/stress-max/08-page03-set2.png)
+9. [page03-set3](../../build/walk/stress-max/09-page03-set3.png)
+10. [page04-set1](../../build/walk/stress-max/10-page04-set1.png)
+11. [page04-set2](../../build/walk/stress-max/11-page04-set2.png)
+12. [page04-set3](../../build/walk/stress-max/12-page04-set3.png)
+13. [page05-set1](../../build/walk/stress-max/13-page05-set1.png)
+14. [page05-set2](../../build/walk/stress-max/14-page05-set2.png)
+15. [page05-set3](../../build/walk/stress-max/15-page05-set3.png)
+16. [page06-set1](../../build/walk/stress-max/16-page06-set1.png)
+17. [page06-set2](../../build/walk/stress-max/17-page06-set2.png)
+18. [page06-set3](../../build/walk/stress-max/18-page06-set3.png)
+19. [detail-control1](../../build/walk/stress-max/19-detail-control1.png)
+20. [detail-control2](../../build/walk/stress-max/20-detail-control2.png)
+21. [detail-control3](../../build/walk/stress-max/21-detail-control3.png)
+22. [page-selection](../../build/walk/stress-max/22-page-selection.png)
+
+## stress-sysex
+
+12 pages. Contact sheet: [stress-sysex-contact.png](stress-sysex-contact.png), left to right:
+
+1. [page01-set1](../../build/walk/stress-sysex/01-page01-set1.png)
+2. [page01-set2](../../build/walk/stress-sysex/02-page01-set2.png)
+3. [page01-set3](../../build/walk/stress-sysex/03-page01-set3.png)
+4. [page02-set1](../../build/walk/stress-sysex/04-page02-set1.png)
+5. [page02-set2](../../build/walk/stress-sysex/05-page02-set2.png)
+6. [page02-set3](../../build/walk/stress-sysex/06-page02-set3.png)
+7. [page03-set1](../../build/walk/stress-sysex/07-page03-set1.png)
+8. [page03-set2](../../build/walk/stress-sysex/08-page03-set2.png)
+9. [page03-set3](../../build/walk/stress-sysex/09-page03-set3.png)
+10. [page04-set1](../../build/walk/stress-sysex/10-page04-set1.png)
+11. [page04-set2](../../build/walk/stress-sysex/11-page04-set2.png)
+12. [page04-set3](../../build/walk/stress-sysex/12-page04-set3.png)
+13. [page05-set1](../../build/walk/stress-sysex/13-page05-set1.png)
+14. [page05-set2](../../build/walk/stress-sysex/14-page05-set2.png)
+15. [page05-set3](../../build/walk/stress-sysex/15-page05-set3.png)
+16. [page06-set1](../../build/walk/stress-sysex/16-page06-set1.png)
+17. [page06-set2](../../build/walk/stress-sysex/17-page06-set2.png)
+18. [page06-set3](../../build/walk/stress-sysex/18-page06-set3.png)
+19. [page07-set1](../../build/walk/stress-sysex/19-page07-set1.png)
+20. [page07-set2](../../build/walk/stress-sysex/20-page07-set2.png)
+21. [page07-set3](../../build/walk/stress-sysex/21-page07-set3.png)
+22. [page08-set1](../../build/walk/stress-sysex/22-page08-set1.png)
+23. [page08-set2](../../build/walk/stress-sysex/23-page08-set2.png)
+24. [page08-set3](../../build/walk/stress-sysex/24-page08-set3.png)
+25. [page09-set1](../../build/walk/stress-sysex/25-page09-set1.png)
+26. [page09-set2](../../build/walk/stress-sysex/26-page09-set2.png)
+27. [page09-set3](../../build/walk/stress-sysex/27-page09-set3.png)
+28. [page10-set1](../../build/walk/stress-sysex/28-page10-set1.png)
+29. [page10-set2](../../build/walk/stress-sysex/29-page10-set2.png)
+30. [page10-set3](../../build/walk/stress-sysex/30-page10-set3.png)
+31. [page11-set1](../../build/walk/stress-sysex/31-page11-set1.png)
+32. [page11-set2](../../build/walk/stress-sysex/32-page11-set2.png)
+33. [page11-set3](../../build/walk/stress-sysex/33-page11-set3.png)
+34. [page12-set1](../../build/walk/stress-sysex/34-page12-set1.png)
+35. [page12-set2](../../build/walk/stress-sysex/35-page12-set2.png)
+36. [page12-set3](../../build/walk/stress-sysex/36-page12-set3.png)
+37. [detail-control1](../../build/walk/stress-sysex/37-detail-control1.png)
+38. [detail-control2](../../build/walk/stress-sysex/38-detail-control2.png)
+39. [detail-control3](../../build/walk/stress-sysex/39-detail-control3.png)
+40. [page-selection](../../build/walk/stress-sysex/40-page-selection.png)

@@ -103,11 +103,23 @@ stress-sysex all load. `adj_free` after the load: compat 163,174, stress-mixed
 
 ## 3. Rendering
 
-The walker (`tools/electra_walk.py`) photographs every page and control set of
-each compat preset and the detail view of a few controls; contact sheets and
-reference PNGs are in `tests/fixtures/walk/`. There is no screenshot of a unit
-to compare them with (a unit's own screenshot, `7F 76` fetched with `02 35`,
-would settle the pixel details of the RA8876's rasteriser, PLAN.md §3.3).
+`tools/electra_walk.py OUTDIR` walks each compat preset on a fresh card: every
+page (switched with `09 0A n` until a NACK), control sets 1-3 on each (the
+left buttons), the detail view of the first three controls of page 1, the
+page selection window. It found 1 page in compat, 8 in stress-mixed, 6 in
+stress-max and 12 in stress-sysex (98 screenshots, 1 m 45 s). The contact
+sheets and a curated set of full-size references are in `tests/fixtures/walk/`
+(e.g. `stress-max-contact.png`); `tests/screens.sim` and
+`tests/screens-stress.sim` compare the panel with `tests/fixtures/screens/`
+(`expect screenshot NAME [TOL]` in `tools/electra_sim.py`), leaving out the
+status line's MIDI activity labels and the memory gauge, which vary between
+runs.
+
+Looked at by eye: names, values (Lua formatters), faders, envelopes with their
+four-knob detail view, groups, lists, the dimmed inactive control sets, the
+page selection. Nothing garbled or missing. There is no screenshot of a unit
+to compare them with; a unit's own screenshot (`7F 76`, fetched with `02 35`)
+would settle the pixel details of the RA8876's rasteriser (PLAN.md §3.3).
 
 ## 4. Firmware bugs found on the way
 

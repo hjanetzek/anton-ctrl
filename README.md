@@ -150,8 +150,14 @@ tests/alsa.sh                       # over the real ALSA sequencer, with electra
 ```
 
 A `.sim` script holds control-port commands, `wait MS` and expectations
-(`expect pixel X Y RRGGBB [TOL]`, `expect log REGEX`, `expect reply CMD = REGEX`); see
-`tools/electra_sim.py`.
+(`expect pixel X Y RRGGBB [TOL]`, `expect screenshot NAME [TOL]`, `expect log REGEX`,
+`expect reply CMD = REGEX`, `expect CABLE HEX`); see `tools/electra_sim.py`.
+`SIM_UPDATE=1 tests/run.sh tests/screens.sim` writes the reference screenshots again.
+
+```sh
+tools/electra_walk.py /tmp/walk     # every page, control set and a few detail views of the
+                                    # compat presets: screenshots, contact sheets, index.md
+```
 
 ## Fidelity against the firmware's compatibility baselines
 
