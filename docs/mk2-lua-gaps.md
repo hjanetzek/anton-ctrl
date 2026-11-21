@@ -111,6 +111,48 @@ Euclidean 1.2 and Cartesian 1.0 expect of it (their comments say a lot):
 - **Presets checked so far** (`data/`, not committed): Euclidean 1.2, Cartesian 1.0, Send
   LFO, DrivenByMoss (`DrivenByMoss` uses nothing missing).
 
+## What the static check still finds (2026-11-21, after batch 1)
+
+`python3 -I tools/lua_api_check.py data/*.eproj`, which now knows the shims (the modules in
+`luaMk2.cpp` by table name, the stub modules, the lazy globals) and also lists constants in
+capitals that a script uses but neither defines nor finds registered:
+
+### CARTESIAN 1.0.eproj
+
+| Call | Uses |
+| --- | --- |
+| `EVENT_SOURCE_TOUCH (constant)` | 3 |
+| `EVENT_TYPE_BEGIN (constant)` | 2 |
+| `EVENT_TYPE_END (constant)` | 2 |
+
+### DrivenByMoss.eproj
+
+| Call | Uses |
+| --- | --- |
+
+### Euclidean 1.2.eproj
+
+| Call | Uses |
+| --- | --- |
+| `EVENT_TYPE_END (constant)` | 2 |
+
+### Send LFO.eproj
+
+| Call | Uses |
+| --- | --- |
+| `pipe.release (stub)` | 1 |
+| `pipe.send (stub)` | 1 |
+
+- `EVENT_SOURCE_TOUCH`, `EVENT_TYPE_BEGIN`, `EVENT_TYPE_END`: the arguments of a control's
+  "events" actions (preset format: `"events": [{ "source": "touch", "event": "begin",
+  "actions": [{ "type": "lua", "function": ... }] }]`). The mk1 firmware does not read
+  `events` at all, so Euclidean's tap tempo and Cartesian's touch actions never run. A
+  feature to add, not just constants (TODO.md).
+- `pipe.*`: the stub (TODO.md: real data pipes).
+- Found by the constant check and added (`ALL_INTERFACES` 3, `CLICK` 5, `DOUBLECLICK` 6, the
+  firmware's own touch event numbers): Send LFO's interface table and Euclidean's custom
+  buttons, which compared `event.type` with nil before.
+
 ## Not a missing function: limits and semantics
 
 | Item | mk1 | mk2 | Seen in | Status |

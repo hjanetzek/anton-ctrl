@@ -22,8 +22,14 @@ presets are all mk2 by now.
 - [ ] Overlay `setItem`, `removeItem`, `clear`.
 - [x] Drop the leftover mk1-only gates: the shims never had any; `--model` now defaults to
       mk2 and `--model mk1` only changes what is reported (info reply, `controller.getModel`).
-- [ ] `tools/lua_api_check.py`: learn the new registrations (the snapshots table in the
-      .cpp, `pipe` via `__index`), so it stops listing them as missing.
+- [x] `tools/lua_api_check.py` knows the shims (luaMk2.cpp's modules, the stubs, the lazy
+      globals) and checks constants in capitals; result in `docs/mk2-lua-gaps.md`. It found
+      `ALL_INTERFACES`, `CLICK`, `DOUBLECLICK` (added) and the `EVENT_*` constants of control
+      events (next item).
+- [ ] Control "events" in the preset format (`"events": [{ "source": "touch", "event":
+      "begin", "actions": [{ "type": "lua", "function": … }] }]`), with the `EVENT_SOURCE_*` and
+      `EVENT_TYPE_*` constants: the mk1 firmware ignores them, so Euclidean's tap tempo and
+      Cartesian's touch actions never run.
 - [ ] The remaining mk2 API from the online reference (`docs.electra.one/developers/luaext.html`)
       that no preset has needed yet: `controls.create/remove`, `Control:update/toTable`,
       the device definitions API, `patch.match/apply/extract/render`, `parameterMap.map/

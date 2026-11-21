@@ -67,7 +67,7 @@ send ctrl F0 00 21 45 08 0D 'persistJson(json.encode({ k = 5 })) local d = json.
 expect ctrl F0 00 21 45 7F 00 ~ json=5,false
 send ctrl F0 00 21 45 08 0D 'local ok = pcall(pipe.acquire, "x") pipe.send(nil, 1) print("stubs=" .. tostring(ok) .. tostring(dmx.isAvailable()) .. osc.getDeviceCount() .. tostring(midici.isConnected()) .. tostring(pipe.anything()))' F7
 expect ctrl F0 00 21 45 7F 00 ~ stubs=falsefalse0falsenil
-send ctrl F0 00 21 45 08 0D 'print("type=" .. controls.get(1):getType() .. tostring(DOWN == 1 and MOVE == 2 and UP == 3))' F7
+send ctrl F0 00 21 45 08 0D 'print("type=" .. controls.get(1):getType() .. tostring(DOWN == 1 and MOVE == 2 and UP == 3 and CLICK == 5 and DOUBLECLICK == 6 and ALL_INTERFACES == 3))' F7
 expect ctrl F0 00 21 45 7F 00 ~ type=fadertrue
 # --- lookups (mk2 reference): controls/groups/devices/overlays.get raise for
 # what the preset lacks, pages.get gives a stand-in page (id 0), and the

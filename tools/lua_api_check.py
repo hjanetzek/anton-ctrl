@@ -6,7 +6,10 @@ apps/controller/src/Lua), maps each binding file to its module or object
 (luaTimer -> timer, luaValue -> ControlValue, ...), then scans the given Lua
 scripts (or .eproj projects, whose "lua" key holds the script) for
 `module.function(` and `:method(` calls and lists those the firmware does not
-register.
+register. Also: the mk2 shims (luaMk2.cpp: modules registered by table name,
+stub modules marked "(stub)"), the lazy globals (constants, modules, global
+functions such as persist), and constants in capitals that a script uses but
+neither defines nor finds registered.
 
 Static and heuristic: a method is "known" if any object binding registers that
 name; calls on the script's own tables (`M.foo(`) are ignored unless M is a
@@ -52,8 +55,18 @@ FILES = {
     "luaMessage": (None, "Message"),
 }
 
-# modules the mk2 has that the mk1 firmware does not register at all
-MK2_MODULES = ["snapshots", "pipe", "dmx", "osc", "midici", "capture"]
+# modules the mk2 has; those the firmware does not register at all are missing
+MK2_MODULES = ["snapshots", "pipe", "dmx", "osc", "midici", "capture", "json"]
+# the mk2's global functions (persist/recall: one file per preset slot)
+MK2_GLOBAL_FUNCTIONS = ["persist", "recall", "persistJson", "recallJson"]
+# Lua's own globals, and names a script may use in capitals without defining
+LUA_GLOBALS = {"_G", "_ENV", "_VERSION"}
+
+LAZY = re.compile(r'LuaLazyGlobal::(constant|module|type)\(\s*"([A-Za-z_][A-Za-z0-9_]*)"')
+REG_TABLE = re.compile(r'luaL_Reg\s+([A-Za-z_][A-Za-z0-9_]*)_functions\s*\[\s*\]\s*=\s*\{(.*?)\};', re.S)
+STUB = re.compile(r'int\s+luaopen_([A-Za-z_][A-Za-z0-9_]*)\s*\(lua_State \*L\)\s*\{(?:(?!\n\}).)*?stubModule', re.S)
+CAPS = re.compile(r'(?<![.:\w])([A-Z][A-Z0-9_]{1,})\b')
+GLOBAL_CALL = re.compile(r'(?<![.:\w])([A-Za-z_][A-Za-z0-9_]*)\s*\(')
 
 REG = re.compile(r'\{\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*,\s*[A-Za-z_][A-Za-z0-9_:]*\s*\}')
 CALL = re.compile(r'(?<!function )\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
@@ -64,6 +77,32 @@ STRING = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|\[(=*)\[.*?\]\1
 
 
 def registered(firmware):
+    """The modules' and objects' function names, the lazy globals (constants,
+    modules, types, global functions), and the stub modules (any call
+    answers, nothing happens)."""
+    modules, objects, lazy, stubs = {}, {}, set(), set()
+    for root in ("src/Lua", "apps/controller/src/Lua"):
+        d = os.path.join(firmware, root)
+        for name in sorted(os.listdir(d)):
+            if not name.endswith((".cpp", ".h")):
+                continue
+            with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            lazy.update(n for _, n in LAZY.findall(text))
+            if os.path.splitext(name)[0] == "luaMk2":
+                # the mk2 shims: whole modules in one file, by table name
+                for table, body in REG_TABLE.findall(text):
+                    if table in MK2_MODULES:
+                        modules.setdefault(table, set()).update(REG.findall(body))
+                stubs.update(STUB.findall(text))
+    m, o = registered_tables(firmware)
+    for k, v in m.items():
+        modules.setdefault(k, set()).update(v)
+    objects.update(o)
+    return modules, objects, lazy, stubs
+
+
+def registered_tables(firmware):
     modules, objects = {}, {}
     for root in ("src/Lua", "apps/controller/src/Lua"):
         d = os.path.join(firmware, root)
@@ -81,6 +120,16 @@ def registered(firmware):
     return modules, objects
 
 
+TOKEN = re.compile(STRING.pattern.replace("(=*)", "(?P<s>=*)").replace("\\1", "(?P=s)") + "|" +
+                   COMMENT.pattern.replace("(=*)", "(?P<c>=*)").replace("\\1", "(?P=c)"), re.S)
+
+
+def strip(text):
+    """Strings to "" and comments away, in one pass (a "--" inside a string
+    is not a comment, a quote inside a comment is not a string)."""
+    return TOKEN.sub(lambda m: "" if m.group(0).startswith("--") else '""', text)
+
+
 def script_text(path):
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
@@ -89,20 +138,40 @@ def script_text(path):
     return text
 
 
-def check(path, modules, objects):
-    code = STRING.sub('""', COMMENT.sub("", script_text(path)))
+def check(path, modules, objects, lazy=(), stubs=()):
+    code = strip(script_text(path))
     own = set(DEF.findall(code))
     methods_known = set().union(*objects.values())
     missing = {}
+
+    def count(key):
+        missing[key] = missing.get(key, 0) + 1
+
     for mod, fn in CALL.findall(code):
         if re.match(r"on[A-Z]", fn):
             continue        # a callback the script defines (and may call itself)
-        if mod in modules and fn not in modules[mod]:
-            missing.setdefault(("%s.%s" % (mod, fn)), 0)
-            missing["%s.%s" % (mod, fn)] += 1
-        elif mod in MK2_MODULES:
-            missing.setdefault("%s.%s" % (mod, fn), 0)
-            missing["%s.%s" % (mod, fn)] += 1
+        if mod in stubs:
+            count("%s.%s (stub)" % (mod, fn))
+        elif mod in modules and fn not in modules[mod]:
+            count("%s.%s" % (mod, fn))
+        elif mod in MK2_MODULES and mod not in modules:
+            count("%s.%s" % (mod, fn))
+    # the mk2's global functions, called bare
+    defined = set(re.findall(r'function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(', code))
+    defined |= set(re.findall(r'local\s+function\s+([A-Za-z_][A-Za-z0-9_]*)', code))
+    for fn in GLOBAL_CALL.findall(code):
+        if fn in MK2_GLOBAL_FUNCTIONS and fn not in lazy and fn not in defined:
+            count(fn + "()")
+    # constants in capitals that the script neither defines nor the firmware has
+    assigned = set()
+    for names in re.findall(r'(?<![.:\w])([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*=[^=]', code):
+        assigned.update(n.strip() for n in names.split(","))
+    assigned |= set(re.findall(r'local\s+([A-Za-z_][A-Za-z0-9_, ]*)', code) and
+                    [n.strip() for l in re.findall(r'local\s+([A-Za-z_][A-Za-z0-9_, ]*)', code)
+                     for n in l.split(",")])
+    for name in CAPS.findall(code):
+        if name not in lazy and name not in assigned and name not in LUA_GLOBALS:
+            count(name + " (constant)")
     for fn in METHOD.findall(code):
         if fn not in methods_known and fn not in own and not hasattr(str, fn) \
                 and fn not in ("format", "gsub", "match", "gmatch", "find", "sub", "byte",
@@ -118,9 +187,9 @@ def main():
     ap.add_argument("--firmware", default=os.path.join(HERE, "..", "firmware-mk1"))
     ap.add_argument("--markdown", action="store_true")
     a = ap.parse_args()
-    modules, objects = registered(a.firmware)
+    modules, objects, lazy, stubs = registered(a.firmware)
     for path in a.scripts:
-        missing = check(path, modules, objects)
+        missing = check(path, modules, objects, lazy, stubs)
         name = os.path.basename(path)
         if a.markdown:
             print("\n### %s\n\n| Call | Uses |\n| --- | --- |" % name)
