@@ -168,6 +168,22 @@ is the target, so that's allowed).
 | Q5 | **Multi-touch, front end:** touchscreen points → slots; mouse pinned fingers and pinch mode; rings for every finger; `winput touch` | `multitouch.sim`'s window part passes; by hand on a touchscreen: two fingers on the screen, and finger plus knob |
 | Q6 | **Optional:** the frame/event socket (§3.11) on the same backend interfaces, and a small PySide6 client as a proof | a PySide6 window shows the screen and sends touches |
 
+### 6a. Decoupling rendering from processing (alongside Q0–Q2)
+
+The front end is already off the firmware thread. The rest of the rendering isn't:
+
+| Layer | Today | Decoupling |
+| --- | --- | --- |
+| Hi-res (QPainter in `hostDrawHook`) | synchronous in the firmware thread; a stress-max page switch takes 51–61 ms instead of 25 ms | **R1:** record the operations per frame, replay them on a render thread. The firmware never reads the hi-res canvases, so no barriers are needed. The render thread hands its finished canvas to `ScreenItem` (generation counter), which is Q0's frame source |
+| 1× RA8876 (16 MB display memory) | synchronous in the firmware thread | **R3, optional:** a chip thread with a command queue. Reads (`readRAM*`, `readRamBulk`, BTE from memory) wait until the queue is drained; `waitForStatus` is the natural sync point, as on the real chip, which draws in parallel with the MCU. Small gain on a PC |
+| The firmware's painting (`repaintGraphics` → `Component::paint` → `LookAndFeel`, Lua paint callbacks) | a cooperative task: nothing else runs meanwhile, and `readMidi` skips its reads during a repaint | **R4, optional:** an mk2-style display thread under a model and Lua lock with frame skipping (the mk2 docs: a paint callback runs on a display thread and skips the frame if the lock isn't free within 20 ms). A firmware change to the core's threading |
+
+Order: R1 with or right after Q0 (it shapes the frame source). **R2:** profile a 1× page
+switch, then do R3 and R4 only if the numbers show repaints hurt MIDI or Lua timing. Done
+when: with `--hires 3`, the longest main-loop pass on a stress-max page switch equals the
+1× figure, and the phase 9 pixel-identity checks still pass (1× unchanged, hi-res frames
+identical after replay).
+
 **When to drop SDL:** right after Q2. Keeping SDL beyond that means two input paths, two
 `winput` implementations and two screenshot paths to keep in step, while the multi-touch
 work (Q4–Q5) would have to be done twice or SDL would fall behind. SDL2 can do multi-touch

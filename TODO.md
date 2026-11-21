@@ -74,12 +74,30 @@ presets are all mk2 by now.
 - [ ] Icons and bitmaps are still nearest-neighbour.
 - [ ] Lua `graphics.*` custom controls at hi-res (Euclidean's and Cartesian's grids now
       draw: check them at 2×/3×).
-- [ ] Page switches with `--hires 3` take about 61 ms, against 25 ms without.
+- [ ] Page switches with `--hires 3` take about 61 ms, against 25 ms without: fixed by
+      the render thread below (R1).
 - [ ] `wscreenshot` captures the 1× window.
 - [ ] `tests/hires.sim` should skip, not fail, on a build without Qt.
 - [ ] The real Open Sans SemiCondensed face (only static faces are installed).
 - [ ] The window is not resizable (input scaling was broken; fixed in `b22e9f4`). Allow
       resizing again once tested by hand.
+
+## Decoupling rendering from processing (`docs/qt-frontend-plan.md` §6a)
+
+- [ ] **R1: hi-res replay on a render thread.** `hostDrawHook` records each operation into
+      a per-frame list, and a render thread replays it onto the QImage canvases. The
+      firmware never reads them, so no barriers are needed. Goal: page switches with
+      `--hires N` as fast as without.
+- [ ] **R2: profile a 1× page switch** (25 ms on stress-max): firmware logic vs. the 1×
+      RA8876 emulation vs. the paint traversal. That decides R3/R4.
+- [ ] **R3 (if R2 says so): a chip thread** for the 1× RA8876 emulation, with read
+      barriers on `readRAM*`, `readRamBulk` and any BTE that reads memory the queue
+      hasn't finished; status polling (`waitForStatus`) as the natural sync point, as on
+      the real chip.
+- [ ] **R4 (if R2 says so): an mk2-style display thread** for the firmware's own painting
+      (`RepaintManager` → `paint()`, Lua paint callbacks) under a model and Lua lock, with
+      frame skipping (mk2: skip if the lock isn't free within 20 ms). A firmware change to
+      the core's threading.
 
 ## MIDI and the web editor
 
