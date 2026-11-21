@@ -310,7 +310,9 @@ Message::Type Message::translateType(const char *typeText)
             return (Message::Type::pitchbend);
         } else if (strcmp(typeText, "spp") == 0) {
             return (Message::Type::spp);
-        } else if (strcmp(typeText, "relcc") == 0) {
+        } else if ((strcmp(typeText, "relcc") == 0)
+                   || (strcmp(typeText, "relative") == 0)) {
+            /* "relative" is the mk2's name for it */
             return (Message::Type::relcc);
         } else if (strcmp(typeText, "none") == 0) {
             return (Message::Type::none);
