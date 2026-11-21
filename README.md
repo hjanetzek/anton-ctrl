@@ -133,9 +133,8 @@ is a device and its ports are its cables. Devices that appear later are plugged 
 show up, and unplugged when they go. The firmware sees each within 2 seconds (its USB host
 scan); the USB host window (right bottom, then right top) and `02 10` show it, with the client
 name as the product. Its MIDI comes in on the USB host port it is assigned to (port 1 by
-default), and what the Electra sends there goes to its first port, as long as it sits in
-socket 1: the firmware sends port 1's output to socket 1 only (docs/upstream-candidates.md,
-B9), so give the device you want to play first.
+default; `usbHostAssigments` in the configuration), and what the Electra sends on that port
+goes to its first port (cable).
 
 Virtual devices over the control port: `vmidi attach host1 NAME [VID PID]`, `vmidi send
 host1[:CABLE] HEX`, `vmidi detach host1`.

@@ -470,9 +470,10 @@ idea, applied to the device cables.
   instance was using Midi Through).
 - **Findings in the firmware** (`docs/upstream-candidates.md`): the USB ids were 8-bit (B7,
   fixed), an unplugged socket stayed in `02 10` (B8, fixed), and the output to the USB host
-  goes to socket `p` on cable `p` for port `p` instead of to the sockets assigned to port `p`
-  (B9, open): a lone device in socket 2 gets none of the Electra's port-1 output. Input is
-  right.
+  went to socket `p` on cable `p` for port `p` instead of to the sockets assigned to port `p`
+  (B9, fixed in phase 7: one dispatch helper in `MidiUsbHost.h` sends to every socket whose
+  device is assigned to the port, on cable 1; `tests/usbhost.sim` checks a lone device in
+  socket 2 on port 1 and a device on port 2).
 - **ALSA overflow, corrected:** when a user client's input pool overflows, the kernel refuses
   the event *and empties the receiver's whole pool* at its next read (`snd_seq_read` →
   `snd_seq_fifo_clear`); resending the refused event does not recover the rest. A long SysEx

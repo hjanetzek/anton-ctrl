@@ -35,6 +35,40 @@ expect log Config::parseRouter: midiIoToUsbHost=0
 send din1 90 3D 64
 expect port1 90 3D 64
 expect no host1 90 3D 64
+# unplugged (an unplugged device reports no ids, as on the Teensy)
+vmidi detach host1
+expect log scanUSBHost: device MIDI1 0:0: disconnected
+send ctrl F0 00 21 45 02 10 F7
+expect ctrl F0 00 21 45 01 10 ~ "devices":[]
+# --- which socket gets the output (upstream-candidates B9) ---
+# a device alone in socket 2, on port 1 (the default): port 1's output
+# reaches it, on its first cable
+vmidi attach host2 LONER 1111 2222
+expect log Assigning new MIDI2 device to midiBus 0: LONER
+pot 1 5
+expect host2 B0 07
+# a configuration that puts devices named PORTTWO on port 2
+send ctrl F0 00 21 45 01 02 '{"version":2,"router":{"usbDevToMidiIo":true,"usbDevToUsbHost":true,"midiIoToUsbDev":true,"midiIoToUsbHost":true,"usbHostToMidiIo":true,"usbHostToUsbDev":true,"midiIo1Thru":false,"midiIo2Thru":false},"usbHostAssigments":[{"pattern":"PORTTWO","port":2}]}' F7
+expect ctrl F0 00 21 45 7E 01
+vmidi attach host1 PORTTWO 3333 4444
+expect log assigning to midi bus: device=PORTTWO, midiBus=1
+# (the compat preset's Lua replaces the midi module, so the output comes
+# from the router: what comes in on a USB device port goes out on the
+# same port of the USB host, usbDevToUsbHost)
+# port 2's output reaches the device on port 2 (socket 1) only
+send port2 B0 14 1E
+expect host1 B0 14 1E
+expect no host2 B0 14 1E
+# port 1's output the one on port 1 (socket 2) only
+send port1 B0 15 1F
+expect host2 B0 15 1F
+expect no host1 B0 15 1F
+# with no device on port 2, its output goes nowhere on the USB host
+vmidi detach host1
+expect log device MIDI1 0:0: disconnected
+send port2 B0 16 20
+expect din2 B0 16 20
+expect no host2 B0 16 20
 # the USB host window: the page selection (right bottom), then right top
 wait 400
 button rightBottom
@@ -42,8 +76,3 @@ wait 300
 button rightTop
 wait 500
 screenshot tests/build/usbhost.png
-# unplugged (an unplugged device reports no ids, as on the Teensy)
-vmidi detach host1
-expect log scanUSBHost: device MIDI1 0:0: disconnected
-send ctrl F0 00 21 45 02 10 F7
-expect ctrl F0 00 21 45 01 10 ~ "devices":[]
