@@ -436,6 +436,14 @@ void MidiOutput::sendElectraInfo(MidiInterface::Type interface,
     doc["versionSeq"] = FIRMWARE_SEQ;
     doc["serial"] = electraInfoSerial;
     doc["hwRevision"] = buf;
+#ifdef ELECTRA_HOST
+    /* --model mk2 on the host build: the model as the mk2's reply has it */
+    extern int hostControllerModel(void);
+    if (hostControllerModel() == 2) {
+        doc["model"] = "mk2";
+        doc["modelNum"] = 2;
+    }
+#endif
     serializeJson(doc, jsonStart, 120);
     size_t jsonSize = strlen(jsonStart);
     data[jsonSize + 6] = SYSEX_END;

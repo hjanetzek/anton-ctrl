@@ -25,10 +25,22 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef ELECTRA_HOST
+int hostControllerModel(void);
+#endif
+
 namespace
 {
+#ifdef ELECTRA_HOST
+    /* The host build answers as the model given with --model (the default
+     * mk1): a host saying it is an mk2, not an mk2. */
+#define CONTROLLER_MODEL (hostControllerModel())
+#define modelName (hostControllerModel() == 2 ? "mk2" : "mk1")
+#else
+#define CONTROLLER_MODEL ((int)ControllerModel::mk1)
     /** The name of this panel, as a script written for either model spells it. */
     const char *modelName = "mk1";
+#endif
 
     /**
      * @brief A version as one comparable number, the way the firmware keeps it.
@@ -92,7 +104,7 @@ namespace
                     return (false);
                 }
             } else if ((int)luaL_checkinteger(L, modelIndex)
-                       != (int)ControllerModel::mk1) {
+                       != CONTROLLER_MODEL) {
                 return (false);
             }
         }
@@ -139,7 +151,7 @@ int controller_getModel(lua_State *L)
 int controller_getNumModel(lua_State *L)
 {
     lua_settop(L, 0);
-    lua_pushinteger(L, (int)ControllerModel::mk1);
+    lua_pushinteger(L, CONTROLLER_MODEL);
     return (1);
 }
 
