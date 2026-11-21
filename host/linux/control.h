@@ -27,7 +27,7 @@ extern LoopStats loopStats;
 
 /* a message the firmware sent: to the "vmidi log on" subscriber as a
  * datagram "vmidi CABLE HEX" (firmware thread) */
-void controlVmidiOut(int port, const uint8_t *message, size_t length);
+void controlVmidiOut(int port, int cable, const uint8_t *message, size_t length);
 
 /* set by "quit" */
 extern volatile bool quitRequested;

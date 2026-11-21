@@ -9,8 +9,10 @@ Lines ("#" starts a comment):
     expect pixel X Y RRGGBB [TOL] the panel's pixel, each channel within TOL
     expect log REGEX              a line of the firmware log matches
     expect reply CMD... = REGEX   the reply to a command matches
-    send CABLE HEX                MIDI into a cable (port1 port2 ctrl din1 din2),
-                                  "vmidi send"
+    send CABLE HEX                MIDI into a cable (port1 port2 ctrl din1 din2
+                                  host1[:N] host2[:N]), "vmidi send"; text in
+                                  single quotes goes in as its ASCII bytes:
+                                  send ctrl F0 00 21 45 01 02 '{"version":2}' F7
     expect CABLE HEX [~ TEXT]     a message the firmware sent on the cable
                                   starts with HEX (spaces optional, ".." any
                                   byte), and its bytes as text contain TEXT;
@@ -30,7 +32,8 @@ import sys
 import time
 
 
-CABLES = ("port1", "port2", "ctrl", "din1", "din2")
+CABLES = ("port1", "port2", "ctrl", "din1", "din2", "host1", "host2") + tuple(
+    "host%d:%d" % (h, c) for h in (1, 2) for c in range(2, 17))
 
 
 class Control:
@@ -133,7 +136,11 @@ def main():
             if words[0] == "wait":
                 time.sleep(int(words[1]) / 1000.0)
             elif words[0] == "send":
-                reply = control.send("vmidi send " + line.split(None, 1)[1])
+                rest = raw.split("#", 1)[0].strip().split(None, 2)
+                payload = re.sub(r"'([^']*)'",
+                                 lambda m: " ".join("%02X" % ord(c) for c in m.group(1)),
+                                 rest[2] if len(rest) > 2 else "")
+                reply = control.send("vmidi send %s %s" % (rest[1], payload))
                 if reply.startswith("error"):
                     print("FAIL %s: %s (%s)" % (where, line, reply.strip()))
                     failed += 1

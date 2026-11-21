@@ -10,8 +10,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* false without a sequencer */
-bool alsaMidiStart(void);
+/* false without a sequencer. usbHost: comma separated patterns of other
+ * clients' names: the first two clients that match (in the patterns'
+ * order) are plugged into the USB host sockets; a client is a USB device,
+ * its ports are its cables. Clients that come and go later are found again
+ * (the sequencer's announcements). through: connect Electra CTRL both ways
+ * with Midi Through:0 (for a browser that only sees Midi Through) */
+bool alsaMidiStart(const char *usbHost, bool through);
+/* a complete message to a cable of the device in USB host socket slot */
+void alsaMidiSendUsbHost(int slot, int cable, const uint8_t *message, size_t length);
 /* a complete message out of a port (any thread) */
 void alsaMidiSend(int port, const uint8_t *message, size_t length);
 /* "client:port" of each port, for the log */

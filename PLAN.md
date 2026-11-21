@@ -438,14 +438,45 @@ idea, applied to the device cables.
     what does not fit is refused, the sender gets an error and the receiver an overrun
     ("ALSA input overrun" in the log). The input thread takes events out under the lock and
     processes them after it, which keeps up with an unpaced 150 KB burst in the normal build;
-    under ASan it does not always, and the test sender (`tests/tools/seqsysex.c`) sends a
-    refused fragment again. A legacy one-message upload (`01 01`, 150 KB) in 256-byte events
-    reaches the CTRL upload path as ordered USB packets and arrives byte for byte.
+    under load it does not always, and then the kernel empties the whole input pool (see the
+    USB host notes below): the test sender (`tests/tools/seqsysex.c`) paces its fragments. A
+    legacy one-message upload (`01 01`, 150 KB) in 256-byte events reaches the CTRL upload path
+    as ordered USB packets and arrives byte for byte.
 - **Virtual cables:** `vmidi send CABLE HEX`, `vmidi log on|off` (datagrams `vmidi CABLE HEX`,
   cut at about 21,000 bytes); cables `port1 port2 ctrl din1 din2`. `--no-alsa` leaves the
   sequencer out; `--midi-trace` logs every message in and out (`midi in  ctrl alsa: F0 ...`).
 - **The logger:** its SysEx (`7F 00`, enabled with `7F 7D 01`) goes out on CTRL like any reply;
   every log line is on stderr anyway (§3.9, `host_log`).
+
+**The USB host sockets (phase 6, verified 2026-11-21):**
+
+- **Board side:** `hostUsbHostAttach/Detach/In` (`host/bsp/hostmidi.cpp`) plug a device into
+  the firmware's `midiDevice1`/`midiDevice2` (the host `USBHost_t36`, whose `MIDIDevice` keeps
+  the library's parser): its product, manufacturer and serial strings, its USB ids, and its
+  cables (bytes made into USB MIDI packets per cable). Attaching is applied on the firmware
+  thread; the firmware finds the device at its next 2-second `scanUSBHost` and assigns it to
+  a port (default port 1; `usbHostAssigments` in the configuration). What it sends to a device
+  is taken apart per cable.
+- **ALSA (`--usb-host NAME[,NAME]`):** clients whose names contain a pattern are the devices,
+  in the patterns' order (the first match takes the first free socket): product = the client
+  name, manufacturer "ALSA", serial = the client number, ids 0:0 (ALSA has none). Its readable
+  ports are its cables in, its writable ports its cables out, through a hidden port "USB host"
+  of the client. Clients that come and go are found again through the sequencer's
+  announcements (`System:Announce`).
+- **Virtual devices:** `vmidi attach host1|host2 NAME [VID PID]`, `vmidi detach host1|host2`,
+  `vmidi send host1[:CABLE] HEX`; output comes back as `vmidi host1[:CABLE] HEX`.
+- **`--through`:** connects Electra CTRL both ways with `Midi Through:0` at the start, for a
+  browser (app.electra.one) that only sees Midi Through. Not tested live here (the user's own
+  instance was using Midi Through).
+- **Findings in the firmware** (`docs/upstream-candidates.md`): the USB ids were 8-bit (B7,
+  fixed), an unplugged socket stayed in `02 10` (B8, fixed), and the output to the USB host
+  goes to socket `p` on cable `p` for port `p` instead of to the sockets assigned to port `p`
+  (B9, open): a lone device in socket 2 gets none of the Electra's port-1 output. Input is
+  right.
+- **ALSA overflow, corrected:** when a user client's input pool overflows, the kernel refuses
+  the event *and empties the receiver's whole pool* at its next read (`snd_seq_read` →
+  `snd_seq_fifo_clear`); resending the refused event does not recover the rest. A long SysEx
+  to a user client must be paced (the test sends 256-byte fragments at 200 µs).
 
 ### 3.6 Storage: SdFat on a host directory (`host/storage`, replaces `lib/SdFat`)
 
@@ -999,6 +1030,17 @@ there (`docs/upstream-candidates.md` B5, B6): a stack overflow by one in the Sys
 and the parameter map cleared after the preset values it chains were freed (use after free on
 every preset load). Note: `09 0A n` takes a 0-based page; `09 0A 01` is page 2 (NACKed on the
 one-page compat preset), and the page event (`7E 06`) is only sent when subscribed (`14 79 01`).
+
+**Phase 6 result** (2026-11-21, **verified**): `tests/usbhost.sim` (virtual devices,
+`--no-alsa`) PASS: a device attached as 1234:5678 is found by the scan, listed by `02 10`
+(product, ids), shown in the USB host window (`tests/build/usbhost.png`); its CC moves the CC7
+control and is routed to MIDI 1 and Port 1 (default router); a knob turn reaches it; a note into
+MIDI 1 goes to Port 1 and the device; after a configuration upload with `midiIoToUsbHost` false
+(`01 02`) it reaches Port 1 only; unplugged, it leaves the list. `tests/alsa.sh` with
+`--usb-host aseqdump,seqsysex`: both clients plugged in by hotplug, aseqdump listed by `02 10`
+and receiving the knob's `B0 07 17`, seqsysex's CC 7 moving the control, its exit unplugging
+it. All PASS also under ASan. The USB host window with an ALSA client:
+`tests/build/usbhost-alsa.png`.
 
 ## 7. Risks
 

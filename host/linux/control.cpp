@@ -28,6 +28,13 @@
  *                     (HEX: bytes, spaces optional)
  *   vmidi log on|off -> what the firmware sends comes to this sender as
  *                     datagrams "vmidi CABLE HEX"
+ *   vmidi attach host1|host2 NAME [VID PID] -> a virtual device plugged into
+ *                     a USB host socket (NAME: its product string; VID and
+ *                     PID hexadecimal, default 0000 0000)
+ *   vmidi detach host1|host2
+ *   vmidi send host1[:CABLE] HEX -> MIDI from the device (cable 1-16);
+ *                     what the firmware sends to it comes back as
+ *                     "vmidi host1[:CABLE] HEX"
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -57,12 +64,15 @@ static int controlSocket = -1;
 static bool vmidiLog = false;
 static sockaddr_in vmidiTarget;
 
-void controlVmidiOut(int port, const uint8_t *message, size_t length)
+void controlVmidiOut(int port, int cable, const uint8_t *message, size_t length)
 {
     if (!vmidiLog || controlSocket < 0) {
         return;
     }
     std::string text = std::string("vmidi ") + hostMidiPortName(port);
+    if (port >= hostMidiHostPort1 && cable > 0) {
+        text += ":" + std::to_string(cable + 1);
+    }
     char hex[4];
     /* a datagram holds about 21,000 bytes as hex: longer ones are cut */
     size_t n = length < 21000 ? length : 21000;
@@ -90,10 +100,33 @@ static std::string vmidiCommand(const char *arguments, const sockaddr_in &sender
         }
         return "ok";
     }
+    if (strcmp(verb, "attach") == 0 || strcmp(verb, "detach") == 0) {
+        int port = midiPortByName(cable);
+        if (port < hostMidiHostPort1) {
+            return "error: vmidi attach host1|host2 NAME [VID PID] | vmidi detach host1|host2";
+        }
+        int slot = port - hostMidiHostPort1;
+        if (verb[0] == 'd') {
+            hostUsbHostDetach(slot);
+            return "ok";
+        }
+        char name[64] = "";
+        unsigned vid = 0, pid = 0;
+        if (sscanf(arguments + consumed, "%63s %x %x", name, &vid, &pid) < 1) {
+            return "error: vmidi attach host1|host2 NAME [VID PID]";
+        }
+        hostUsbHostAttach(slot, "virtual", name, "", (uint16_t)vid, (uint16_t)pid);
+        return "ok";
+    }
     if (strcmp(verb, "send") == 0) {
+        int hostCable = 0;
+        if (char *colon = strchr(cable, ':')) {
+            hostCable = atoi(colon + 1) - 1;
+            *colon = '\0';
+        }
         int port = midiPortByName(cable);
         if (port < 0 || consumed == 0) {
-            return "error: vmidi send port1|port2|ctrl|din1|din2 HEX";
+            return "error: vmidi send port1|port2|ctrl|din1|din2|host1[:CABLE]|host2[:CABLE] HEX";
         }
         std::vector<uint8_t> bytes;
         const char *p = arguments + consumed;
@@ -112,7 +145,15 @@ static std::string vmidiCommand(const char *arguments, const sockaddr_in &sender
             bytes.push_back((uint8_t)value);
             p += used;
         }
-        midiFromOutside(port, bytes.data(), bytes.size(), "vmidi");
+        if (port >= hostMidiHostPort1) {
+            if (hostCable < 0 || hostCable > 15) {
+                return "error: cable 1-16";
+            }
+            midiFromUsbHostDevice(port - hostMidiHostPort1, hostCable, bytes.data(), bytes.size(),
+                                  "vmidi");
+        } else {
+            midiFromOutside(port, bytes.data(), bytes.size(), "vmidi");
+        }
         return "ok";
     }
     return "error: vmidi send CABLE HEX | vmidi log on|off";

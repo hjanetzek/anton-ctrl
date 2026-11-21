@@ -1,0 +1,49 @@
+# The USB host sockets with virtual devices and the router (PLAN.md 6,
+# phase 6), on the compat preset (its device is on port 1, channel 1),
+# --no-alsa.
+expect log App initialisation completed
+# a device in socket 1: found by the firmware's 2-second USB host scan
+vmidi attach host1 TESTSYNTH 1234 5678
+expect log scanUSBHost: device MIDI1 1234:5678: connected
+expect log Assigning new MIDI1 device to midiBus 0: TESTSYNTH
+# the devices on the USB host (02 10)
+send ctrl F0 00 21 45 02 10 F7
+expect ctrl F0 00 21 45 01 10 ~ "product":"TESTSYNTH","serialNumber":"","vid":4660,"pid":22136
+# the default router: what comes in on the USB host goes to the DIN port
+# and the USB device port, and moves the control assigned to port 1
+send host1 B0 07 40
+expect log processMidi: Control change midi message: parameter=7, value=64
+expect din1 B0 07 40
+expect port1 B0 07 40
+expect pixel 90 60 FFFFFF
+# a knob turn goes out to the device, too (port 1 is USB device, DIN and
+# USB host): 64 + 23
+pot 1 10
+expect host1 B0 07 57
+expect din1 B0 07 57
+# MIDI 1 in: to the USB device and the USB host (midiIoToUsbDev,
+# midiIoToUsbHost), and the NOTE control
+send din1 90 3C 64
+expect host1 90 3C 64
+expect port1 90 3C 64
+expect log processMidi: note message: note=60, velocity=100
+# a configuration without MIDI 1 to the USB host (01 02, the legacy
+# upload): MIDI 1 still reaches the USB device, no longer the device
+send ctrl F0 00 21 45 01 02 '{"version":2,"router":{"usbDevToMidiIo":true,"usbDevToUsbHost":true,"midiIoToUsbDev":true,"midiIoToUsbHost":false,"usbHostToMidiIo":true,"usbHostToUsbDev":true,"midiIo1Thru":false,"midiIo2Thru":false}}' F7
+expect ctrl F0 00 21 45 7E 01
+expect log Config::parseRouter: midiIoToUsbHost=0
+send din1 90 3D 64
+expect port1 90 3D 64
+expect no host1 90 3D 64
+# the USB host window: the page selection (right bottom), then right top
+wait 400
+button rightBottom
+wait 300
+button rightTop
+wait 500
+screenshot tests/build/usbhost.png
+# unplugged (an unplugged device reports no ids, as on the Teensy)
+vmidi detach host1
+expect log scanUSBHost: device MIDI1 0:0: disconnected
+send ctrl F0 00 21 45 02 10 F7
+expect ctrl F0 00 21 45 01 10 ~ "devices":[]

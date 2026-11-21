@@ -11,6 +11,10 @@
  *            A long SysEx arriving in fragments goes in as ordered packets,
  *            as the USB stack would deliver it.
  *   3, 4     the DIN ports (Serial1, Serial2): the Uart rings.
+ *   5, 6     the USB host sockets: the firmware's midiDevice1 and
+ *            midiDevice2 (USBHost_t36 MIDIDevice, host/usbhost). A device is
+ *            attached with a name and USB ids; its cables are the ports of
+ *            the ALSA client or virtual device behind it.
  *
  * hostMidiIn() may be called from any thread; hostMidiPoll() runs on the
  * firmware thread and hands complete outgoing messages to the sink.
@@ -18,7 +22,10 @@
 #include "Arduino.h"
 #include "Uart.h"
 #include "usb/usb_host.h"
+#include "USBHost_t36.h"
 #include "hostapi.h"
+
+#include <string>
 
 #include <mutex>
 #include <vector>
@@ -120,11 +127,11 @@ struct Assembler {
     bool inSysex = false;
 };
 
-static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink)
+static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink, int cable = 0)
 {
     auto emit = [&](const std::vector<uint8_t> &m) {
         if (sink && !m.empty()) {
-            sink(port, m.data(), m.size());
+            sink(port, cable, m.data(), m.size());
         }
     };
     if (b >= 0xF8) {
@@ -179,6 +186,58 @@ static std::mutex inLock;
 static Packetizer packetizers[3];
 static Assembler assemblers[5];
 
+/* the USB host sockets */
+extern MIDIDevice midiDevice1;
+extern MIDIDevice midiDevice2;
+static MIDIDevice *const hostDevices[2] = { &midiDevice1, &midiDevice2 };
+static Packetizer hostPacketizers[2][16];
+static Assembler hostAssemblers[2][16];
+
+struct Attachment {
+    int slot;
+    bool attach;
+    std::string manufacturer, product, serial;
+    uint16_t vid, pid;
+};
+static std::vector<Attachment> attachments; /* under inLock, applied by the poll */
+
+void hostUsbHostAttach(int slot, const char *manufacturer, const char *product,
+                       const char *serial, uint16_t vid, uint16_t pid)
+{
+    if (slot < 0 || slot > 1) {
+        return;
+    }
+    std::lock_guard<std::mutex> guard(inLock);
+    attachments.push_back({ slot, true, manufacturer ? manufacturer : "",
+                            product ? product : "", serial ? serial : "", vid, pid });
+}
+
+void hostUsbHostDetach(int slot)
+{
+    if (slot < 0 || slot > 1) {
+        return;
+    }
+    std::lock_guard<std::mutex> guard(inLock);
+    attachments.push_back({ slot, false, "", "", "", 0, 0 });
+}
+
+void hostUsbHostIn(int slot, int cable, const uint8_t *bytes, size_t length)
+{
+    if (slot < 0 || slot > 1 || cable < 0 || cable > 15) {
+        return;
+    }
+    std::vector<uint32_t> packets;
+    std::lock_guard<std::mutex> guard(inLock);
+    for (size_t i = 0; i < length; i++) {
+        packetize(hostPacketizers[slot][cable], (uint8_t)cable, bytes[i], packets);
+    }
+    for (uint32_t p : packets) {
+        if (!hostDevices[slot]->hostReceive(p)) {
+            break; /* the device's queue is full: dropped */
+        }
+    }
+}
+
 void hostMidiStart(void)
 {
     /* the computer reads the USB device's MIDI from the start */
@@ -203,8 +262,60 @@ void hostMidiIn(int port, const uint8_t *bytes, size_t length)
     }
 }
 
+static int countOf(uint8_t cin)
+{
+    switch (cin) {
+        case 0x2:
+        case 0xC:
+        case 0xD:
+        case 0x6:
+            return 2;
+        case 0x5:
+        case 0xF:
+            return 1;
+        case 0x3:
+        case 0x4:
+        case 0x7:
+        case 0x8:
+        case 0x9:
+        case 0xA:
+        case 0xB:
+        case 0xE:
+            return 3;
+        default:
+            return 0;
+    }
+}
+
 void hostMidiPoll(HostMidiSink sink)
 {
+    /* devices plugged in and out: on the firmware thread, which reads
+     * their state (scanUSBHost) */
+    {
+        std::lock_guard<std::mutex> guard(inLock);
+        for (const Attachment &a : attachments) {
+            hostDevices[a.slot]->hostSetConnected(a.attach, a.manufacturer.c_str(),
+                                                  a.product.c_str(), a.serial.c_str(), a.vid,
+                                                  a.pid);
+        }
+        attachments.clear();
+    }
+    for (int slot = 0; slot < 2; slot++) {
+        uint32_t packets[256];
+        size_t n;
+        while ((n = hostDevices[slot]->hostTakeTransmitted(packets, 256)) > 0) {
+            for (size_t i = 0; i < n; i++) {
+                uint32_t p = packets[i];
+                uint8_t cable = (p >> 4) & 0x0F;
+                uint8_t b[3] = { (uint8_t)(p >> 8), (uint8_t)(p >> 16), (uint8_t)(p >> 24) };
+                int count = countOf(p & 0x0F);
+                for (int j = 0; j < count; j++) {
+                    assemble(hostAssemblers[slot][cable], b[j], 5 + slot, sink, cable);
+                }
+            }
+        }
+    }
+
     /* the USB start of frame: the Teensy's USB interrupt sends a partly
      * filled MIDI packet every millisecond (usb_dev.c) */
     static uint32_t lastFrame = 0;
@@ -221,32 +332,7 @@ void hostMidiPoll(HostMidiSink sink)
             uint8_t cable = (p >> 4) & 0x0F;
             uint8_t cin = p & 0x0F;
             uint8_t b[3] = { (uint8_t)(p >> 8), (uint8_t)(p >> 16), (uint8_t)(p >> 24) };
-            int count;
-            switch (cin) {
-                case 0x2:
-                case 0xC:
-                case 0xD:
-                case 0x6:
-                    count = 2;
-                    break;
-                case 0x5:
-                case 0xF:
-                    count = 1;
-                    break;
-                case 0x3:
-                case 0x4:
-                case 0x7:
-                case 0x8:
-                case 0x9:
-                case 0xA:
-                case 0xB:
-                case 0xE:
-                    count = 3;
-                    break;
-                default:
-                    count = 0;
-                    break;
-            }
+            int count = countOf(cin);
             if (cable < 3) {
                 for (int j = 0; j < count; j++) {
                     assemble(assemblers[cable], b[j], cable, sink);
@@ -267,6 +353,7 @@ void hostMidiPoll(HostMidiSink sink)
 
 const char *hostMidiPortName(int port)
 {
-    static const char *const names[] = { "port1", "port2", "ctrl", "din1", "din2" };
-    return port >= 0 && port < 5 ? names[port] : "?";
+    static const char *const names[] = { "port1", "port2", "ctrl", "din1", "din2", "host1",
+                                         "host2" };
+    return port >= 0 && port < 7 ? names[port] : "?";
 }

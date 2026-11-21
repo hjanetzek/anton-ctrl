@@ -37,7 +37,10 @@ static void usage(const char *program)
             "  --port N                   UDP control port on 127.0.0.1 (default 5000, 0: none)\n"
             "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n"
             "  --no-alsa                  no ALSA sequencer client (the virtual cables only)\n"
-            "  --midi-trace               every MIDI message in and out on stderr\n",
+            "  --midi-trace               every MIDI message in and out on stderr\n"
+            "  --usb-host NAME[,NAME]     ALSA clients whose names contain NAME are the\n"
+            "                             devices in the USB host sockets\n"
+            "  --through                  connect Electra CTRL both ways with Midi Through:0\n",
             program);
 }
 
@@ -112,6 +115,8 @@ int main(int argc, char **argv)
     HostRamModel ramModel = HostRamModel::Teensy;
     bool headless = false;
     bool noAlsa = false;
+    const char *usbHost = nullptr;
+    bool through = false;
     double scale = 1.0;
 
     for (int i = 1; i < argc; i++) {
@@ -129,6 +134,10 @@ int main(int argc, char **argv)
             eeprom = value();
         } else if (option == "--no-alsa") {
             noAlsa = true;
+        } else if (option == "--usb-host") {
+            usbHost = value();
+        } else if (option == "--through") {
+            through = true;
         } else if (option == "--midi-trace") {
             midiTrace = true;
         } else if (option == "--headless") {
@@ -190,10 +199,12 @@ int main(int argc, char **argv)
     hostMidiStart();
 #ifdef HOST_WITH_ALSA
     if (!noAlsa) {
-        midiAlsa = alsaMidiStart();
+        midiAlsa = alsaMidiStart(usbHost, through);
     }
 #else
     (void)noAlsa;
+    (void)usbHost;
+    (void)through;
 #endif
 
 #ifdef HOST_WITH_WINDOW

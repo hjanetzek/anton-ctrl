@@ -15,8 +15,8 @@
 bool midiTrace = false;
 bool midiAlsa = false;
 
-static void trace(const char *direction, int port, const uint8_t *bytes, size_t length,
-                  const char *source)
+static void trace(const char *direction, int port, int cable, const uint8_t *bytes,
+                  size_t length, const char *source)
 {
     std::string text;
     char hex[4];
@@ -27,29 +27,48 @@ static void trace(const char *direction, int port, const uint8_t *bytes, size_t 
     if (length > 48) {
         text += " ... (" + std::to_string(length) + " bytes)";
     }
-    fprintf(stderr, "midi %s %s%s%s:%s\n", direction, hostMidiPortName(port), source ? " " : "",
+    char where[32];
+    if (port >= hostMidiHostPort1 && cable > 0) {
+        snprintf(where, sizeof where, "%s:%d", hostMidiPortName(port), cable + 1);
+    } else {
+        snprintf(where, sizeof where, "%s", hostMidiPortName(port));
+    }
+    fprintf(stderr, "midi %s %s%s%s:%s\n", direction, where, source ? " " : "",
             source ? source : "", text.c_str());
 }
 
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source)
 {
     if (midiTrace) {
-        trace("in ", port, bytes, length, source);
+        trace("in ", port, 0, bytes, length, source);
     }
     hostMidiIn(port, bytes, length);
 }
 
-static void sink(int port, const uint8_t *message, size_t length)
+void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t length,
+                           const char *source)
 {
     if (midiTrace) {
-        trace("out", port, message, length, nullptr);
+        trace("in ", hostMidiHostPort1 + slot, cable, bytes, length, source);
+    }
+    hostUsbHostIn(slot, cable, bytes, length);
+}
+
+static void sink(int port, int cable, const uint8_t *message, size_t length)
+{
+    if (midiTrace) {
+        trace("out", port, cable, message, length, nullptr);
     }
 #ifdef HOST_WITH_ALSA
     if (midiAlsa) {
-        alsaMidiSend(port, message, length);
+        if (port >= hostMidiHostPort1) {
+            alsaMidiSendUsbHost(port - hostMidiHostPort1, cable, message, length);
+        } else {
+            alsaMidiSend(port, message, length);
+        }
     }
 #endif
-    controlVmidiOut(port, message, length);
+    controlVmidiOut(port, cable, message, length);
 }
 
 void midiPoll(void)
@@ -59,7 +78,7 @@ void midiPoll(void)
 
 int midiPortByName(const char *name)
 {
-    for (int i = 0; i < hostMidiPorts; i++) {
+    for (int i = 0; i < hostMidiPorts + 2; i++) {
         if (strcasecmp(name, hostMidiPortName(i)) == 0) {
             return i;
         }

@@ -90,15 +90,51 @@ check same-large cmp "$WORK/card/ctrlv2/p008.epr" "$PRESETS/stress-mixed.epr"
 
 # the same preset as one legacy upload message (01 01, 150 KB) in 256-byte
 # sequencer events, as a kernel MIDI client delivers it: it reaches the
-# CTRL upload path as ordered USB packets
+# CTRL upload path as ordered USB packets. Paced at 200 us a fragment
+# (1.3 MB/s, more than a USB MIDI device moves): a burst can overflow a
+# user client's input pool, and then the kernel drops all that is queued.
 python3 -c "
 d = open('$PRESETS/stress-mixed.epr', 'rb').read()
 open('$WORK/upload.syx', 'wb').write(bytes([0xF0, 0, 0x21, 0x45, 1, 1]) + d + bytes([0xF7]))"
 "$REPO/build/seqsysex" "$client:2" -F000214514080009F7 16 500 > /dev/null 2>&1   # select slot 10
-check upload-fragmented bash -c "'$REPO/build/seqsysex' $client:2 '$WORK/upload.syx' 256 8000 | grep -q 'F0 00 21 45 7E 01'"
+check upload-fragmented bash -c "'$REPO/build/seqsysex' $client:2 '$WORK/upload.syx' 256 8000 200 | grep -q 'F0 00 21 45 7E 01'"
 check same-fragmented cmp "$WORK/card/ctrlv2/p009.epr" "$PRESETS/stress-mixed.epr"
 
 "$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
+
+# --- the USB host sockets with real ALSA clients (phase 6) ---
+# aseqdump as the device in socket 1 (it takes what the firmware sends),
+# seqsysex as the one in socket 2 (it sends a CC); both plugged in after
+# the start, so found through the sequencer's announcements
+"$REPO/tools/mkcard.sh" "$WORK/card2" > /dev/null
+"$ELECTRA" --headless --port "$PORT" --card "$WORK/card2" --usb-host "aseqdump,seqsysex" \
+	> "$WORK/usbhost.log" 2>&1 &
+pid=$!
+for _ in $(seq 50); do
+	"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+	sleep 0.1
+done
+aseqdump > "$WORK/usbhost-aseqdump.out" 2>&1 &
+dump=$!
+waitusb() { for _ in $(seq 100); do grep -qE "$1" "$WORK/usbhost.log" && return 0; sleep 0.1; done; return 1; }
+check usb-attach waitusb "scanUSBHost: device MIDI1 0:0: connected"
+check usb-product waitusb "Assigning new MIDI1 device to midiBus 0: aseqdump"
+client=$(aconnect -l | sed -n "s/^client \([0-9]*\): 'Electra Controller' .*pid=$pid\].*/\1/p")
+check usb-list bash -c "'$REPO/build/seqsysex' $client:2 -F00021450210F7 16 800 | python3 -c 'import sys; print(bytes(int(x, 16) for x in sys.stdin.read().split()))' | grep -q 'product.:.aseqdump'"
+"$REPO/tools/electra_ctl.py" --port "$PORT" pot 1 10 > /dev/null
+sleep 0.5
+check usb-out grep -qE 'Control change +0, controller 7, value 23' "$WORK/usbhost-aseqdump.out"
+# seqsysex plugged in: socket 2; after 3 s (the firmware scans every 2 s) a
+# CC 7 = 64 from it moves the CC7 control
+"$REPO/build/seqsysex" - -B00740 16 500 0 3000 > /dev/null 2>&1
+check usb-in waitusb "processMidi: Control change midi message: parameter=7, value=64"
+check usb-attach2 grep -q "device MIDI2 0:0: connected" "$WORK/usbhost.log"
+# unplugged again (seqsysex has exited): the socket is free
+check usb-detach waitusb "device MIDI2 0:0: disconnected"
+kill $dump 2> /dev/null
+"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+wait $pid
+
 if [ $failed -eq 0 ]; then echo "PASS alsa (log: $WORK/electra.log)"; else echo "FAIL alsa (log: $WORK/electra.log)"; fi
 exit $failed

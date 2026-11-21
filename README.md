@@ -114,8 +114,31 @@ With two instances running, "CTRL" matches both: pick one with `--port CLIENT:2`
 number from `aconnect -l`).
 
 Options: `--no-alsa` (no sequencer client; the control port's virtual cables only),
-`--midi-trace` (every message in and out on stderr). The control port has `vmidi send CABLE
-HEX` (`port1 port2 ctrl din1 din2`) and `vmidi log on|off`.
+`--midi-trace` (every message in and out on stderr), `--through` (connect Electra CTRL both
+ways with `Midi Through:0` at the start: for app.electra.one in a browser, which only sees Midi
+Through; don't use it while another program bridges Midi Through). The control port has
+`vmidi send CABLE HEX` (`port1 port2 ctrl din1 din2 host1 host2`) and `vmidi log on|off`.
+
+### The USB host sockets
+
+The unit's two USB host sockets take class-compliant MIDI devices. Here they take other ALSA
+clients:
+
+```sh
+build/electra --card /tmp/card --usb-host "Launchpad,Midi Fighter"
+```
+
+Each pattern matches clients by name (the first match takes the first free socket); a client
+is a device and its ports are its cables. Devices that appear later are plugged in when they
+show up, and unplugged when they go. The firmware sees each within 2 seconds (its USB host
+scan); the USB host window (right bottom, then right top) and `02 10` show it, with the client
+name as the product. Its MIDI comes in on the USB host port it is assigned to (port 1 by
+default), and what the Electra sends there goes to its first port, as long as it sits in
+socket 1: the firmware sends port 1's output to socket 1 only (docs/upstream-candidates.md,
+B9), so give the device you want to play first.
+
+Virtual devices over the control port: `vmidi attach host1 NAME [VID PID]`, `vmidi send
+host1[:CABLE] HEX`, `vmidi detach host1`.
 
 ## Cards and tests
 

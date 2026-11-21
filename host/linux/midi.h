@@ -15,7 +15,10 @@ extern bool midiAlsa;
 
 /* bytes from the outside into a port (any thread); source for the trace */
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source);
+/* bytes from a cable (0-15) of the device in USB host socket slot (0, 1) */
+void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t length,
+                           const char *source);
 /* the firmware's output, on the firmware thread (the idle handler) */
 void midiPoll(void);
-/* port number of a cable name: port1 port2 ctrl din1 din2, or -1 */
+/* port number of a cable name: port1 port2 ctrl din1 din2 host1 host2, or -1 */
 int midiPortByName(const char *name);

@@ -8,9 +8,15 @@
  *
  *   seqsysex CLIENT:PORT FILE [FRAGMENT] [TIMEOUT_MS] [PAUSE_US]
  *     PAUSE_US: a pause after each fragment (default 0: as fast as the
- *     sequencer takes them; a user client's input pool holds about 46 KB of
- *     256-byte fragments, and what does not fit is dropped by the kernel)
+ *     sequencer takes them). A user client's input pool holds about 46 KB
+ *     of 256-byte fragments; when it overflows, the kernel refuses the
+ *     event and, at the receiver's next read, empties the whole pool
+ *     (snd_seq_read: snd_seq_fifo_clear): everything queued is lost. A
+ *     long message to a user client has to be paced.
  *   seqsysex CLIENT:PORT -HEX...           (e.g. -F0002145027FF7)
+ *   seqsysex - ... [DELAY_MS]  no destination: to whoever subscribes to
+ *     this client's port (a device plugged into build/electra --usb-host
+ *     seqsysex), after DELAY_MS; the message need not be a SysEx
  */
 #include <alsa/asoundlib.h>
 #include <stdio.h>
@@ -53,6 +59,7 @@ int main(int argc, char **argv)
     int fragment = argc > 3 ? atoi(argv[3]) : 256;
     int timeout = argc > 4 ? atoi(argv[4]) : 3000;
     int pause = argc > 5 ? atoi(argv[5]) : 0;
+    int delay = argc > 6 ? atoi(argv[6]) : 0;
     int retries = 0;
 
     snd_seq_t *seq;
@@ -66,13 +73,36 @@ int main(int argc, char **argv)
                                               | SND_SEQ_PORT_CAP_WRITE
                                               | SND_SEQ_PORT_CAP_SUBS_WRITE,
                                           SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
-    snd_seq_addr_t dest;
-    if (snd_seq_parse_address(seq, &dest, argv[1]) < 0) {
-        fprintf(stderr, "bad address %s\n", argv[1]);
-        return 1;
+    if (strcmp(argv[1], "-") != 0) {
+        snd_seq_addr_t dest;
+        if (snd_seq_parse_address(seq, &dest, argv[1]) < 0) {
+            fprintf(stderr, "bad address %s\n", argv[1]);
+            return 1;
+        }
+        snd_seq_connect_to(seq, port, dest.client, dest.port);
+        snd_seq_connect_from(seq, port, dest.client, dest.port);
     }
-    snd_seq_connect_to(seq, port, dest.client, dest.port);
-    snd_seq_connect_from(seq, port, dest.client, dest.port);
+    if (delay > 0) {
+        usleep(delay * 1000);
+    }
+    if (data[0] != 0xF0) {
+        /* not a SysEx: as one event, through the MIDI encoder */
+        snd_midi_event_t *encoder;
+        snd_midi_event_new(256, &encoder);
+        for (size_t i = 0; i < length; i++) {
+            snd_seq_event_t ev;
+            snd_seq_ev_clear(&ev);
+            if (snd_midi_event_encode_byte(encoder, data[i], &ev) == 1) {
+                snd_seq_ev_set_source(&ev, port);
+                snd_seq_ev_set_subs(&ev);
+                snd_seq_ev_set_direct(&ev);
+                snd_seq_event_output_direct(seq, &ev);
+            }
+        }
+        fprintf(stderr, "sent %zu bytes\n", length);
+        usleep(timeout * 1000);
+        return 0;
+    }
 
     for (size_t offset = 0; offset < length; offset += fragment) {
         size_t n = length - offset < (size_t)fragment ? length - offset : (size_t)fragment;
@@ -83,9 +113,10 @@ int main(int argc, char **argv)
         snd_seq_ev_set_direct(&ev);
         snd_seq_ev_set_sysex(&ev, n, data + offset);
         /* There is no flow control between sequencer clients: when the
-         * receiver's input pool is full, the event is refused (and the
-         * receiver sees an overrun). The sender is told, so it waits and
-         * sends the fragment again, for up to 10 s. */
+         * receiver's input pool is full, the event is refused, and the
+         * receiver loses what it had queued too (see above). Sending the
+         * refused fragment again does not bring those back; the retry only
+         * keeps the order of what follows. */
         int tries = 0;
         int result;
         while ((result = snd_seq_event_output_direct(seq, &ev)) < 0) {
