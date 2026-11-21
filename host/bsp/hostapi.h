@@ -40,6 +40,7 @@ HostStats hostStats(void);
 
 /* --- the card and the EEPROM --- */
 void hostCardSetRoot(const char *directory);
+const char *hostCardRoot(void);
 void hostEepromSetFile(const char *path);
 
 /* --- memory (hostmemory.cpp) --- */

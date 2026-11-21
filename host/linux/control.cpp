@@ -11,6 +11,8 @@
  *                     the hi-res display, --hires N); without FILE to
  *                     screenshot-N.png in the working directory; the reply
  *                     is "ok FILE"
+ *   load FILE [SLOT] -> a preset (.epr with its .lua, or .eproj) into slot
+ *                     SLOT (1-72, default 1), checked, and switched to
  *   pixel X Y      -> the panel's pixel as RRGGBB
  *   touch X Y [MS] -> a touch of MS ms (default 100) at X, Y on the screen
  *   touchdown X Y, touchmove X Y, touchup
@@ -41,6 +43,7 @@
 #include "control.h"
 #include "hostapi.h"
 #include "hosthires.h"
+#include "load.h"
 #include "midi.h"
 #ifdef HOST_WITH_WINDOW
 #include "window.h"
@@ -257,6 +260,23 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     }
     if (strcmp(word, "log") == 0) {
         return hostLogTail(argument > 0 ? argument : 20);
+    }
+    if (strcmp(word, "load") == 0) {
+        /* load FILE [SLOT]: written into the card and switched to, with no
+         * MIDI upload (the firmware loads it as a preset switch does) */
+        char file[1024] = "";
+        int slot = 1;
+        if (sscanf(command, "%*s %1023s %d", file, &slot) < 1 || slot < 1 || slot > 72) {
+            return "error: load FILE [SLOT 1-72]";
+        }
+        std::string problem = loadPreset(file, slot, "", hostCardRoot(), "");
+        if (!problem.empty()) {
+            return "error: " + problem;
+        }
+        const uint8_t sw[] = { 0xF0, 0x00, 0x21, 0x45, 0x09, 0x08,
+                               (uint8_t)((slot - 1) / 12), (uint8_t)((slot - 1) % 12), 0xF7 };
+        hostMidiIn(2, sw, sizeof sw);
+        return "ok slot " + std::to_string(slot);
     }
     if (strcmp(word, "screenshot") == 0) {
         static int count = 0;

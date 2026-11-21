@@ -64,17 +64,24 @@ presets are all mk2 by now.
 
 ## Loading presets
 
-- [ ] `--load FILE [--slot N]` at start-up (`.epr` with an optional `.lua`, or `.eproj`),
-      checked before booting.
-- [ ] Control-port `load FILE [SLOT]`: write and switch, with no MIDI upload.
+- [x] `--load FILE [--slot N] [--lua FILE]` at start-up, repeatable (`.epr` with its `.lua`,
+      or `.eproj`), checked before booting; the last one is the active slot
+      (`tools/load_preset.py`, `tests/load.sim`).
+- [x] Control-port `load FILE [SLOT]`: written, checked and switched to, with no MIDI upload.
 - [x] `.eproj` → `.epr` converter (`tools/eproj_convert.py`): the mk2 layout placed as the
       editor does (0 differences for Euclidean and Cartesian), a Mini project scaled onto the
       mk2 screen.
 - [ ] Mini projects placed natively (the Mini's 4 × 2 grid and its context buttons): the
       converter's scaled placement leaves the mk2 grid's fonts and spacing; Send LFO's MENU and
       CONTEXT buttons have no mk2 counterpart.
-- [ ] A loud warning when an uploaded preset doesn't parse. Since mk1 fidelity is a
-      non-goal: consider refusing it with a NACK so the editor shows an error.
+- [x] An upload that is not whole JSON (`01 01` or a staged commit) is refused with a NACK
+      and logged ("not valid JSON"); the slot keeps what it had (`tests/upload.sim`,
+      `tests/alsa.sh` with electraone-cli).
+- [ ] A preset that is JSON but not a preset the firmware can read is still stored and then
+      fails to load ("preset could not be loaded"): check more than the syntax (version,
+      the arrays) before storing?
+- [ ] After a control-port `load`: check that the preset selection window shows the new
+      name (the switch does not call `assignPresetNames()`, an upload does).
 
 ## Hi-res display (phase 9, `PLAN.md` §3.12)
 

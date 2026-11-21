@@ -69,6 +69,8 @@ sides.
 - `--port N`: the UDP control port on 127.0.0.1 (default 5000, 0 = none).
 - `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
+- `--load FILE [--slot N] [--lua FILE]`: a preset into a slot before the boot, repeatable
+  (see "Loading presets").
 - `--model mk1|mk2`: what the info reply (`01 7F`) and Lua's `controller.getModel()` report
   (default mk2, the target since 2026-11-21). `mk1` changes only that: the mk2 Lua API and
   everything else stay.
@@ -83,6 +85,7 @@ tools/electra_ctl.py uptime         # seconds, main loop passes, timer calls, lo
 tools/electra_ctl.py tasks          # each firmware task: runs, last run, longest run
 tools/electra_ctl.py log 20         # the last lines of the firmware log
 tools/electra_ctl.py screenshot /tmp/screen.png   # a PNG of the panel
+tools/electra_ctl.py load my.epr 5  # a preset (.epr with its .lua, or .eproj) into slot 5
 tools/electra_ctl.py screenshot /tmp/hi.png hires # the hi-res display (--hires N)
 tools/electra_ctl.py pixel 40 60    # one pixel of the panel, RRGGBB
 tools/electra_ctl.py pot 1 10       # turn knob 1 by 10 steps of 1/64 turn
@@ -189,6 +192,31 @@ tools/electra_walk.py /tmp/walk --hires 3   # also a hi-res screenshot of each, 
 tools/hires_compare.py data/euclidean3.svg /tmp/hi.png --scale 2 --out /tmp/cmp
                                     # the hi-res frame against the web editor's SVG preview
 ```
+
+## Loading presets
+
+At start-up, checked before the firmware boots (a file that is not a preset stops the start
+with the reason). Each `--load` takes an `.epr` (with the `.lua` of the same name beside it,
+or `--lua FILE`) or an editor project `.eproj`; `--slot N` (1-72, bank 1 slot 1 = 1) places
+the `--load` before it, otherwise the next slot after the previous one. The last one loaded
+is the slot the firmware boots into:
+
+```sh
+build/electra --card /tmp/card --load "data/Euclidean 1.2.eproj" \
+    --load "data/CARTESIAN 1.0.eproj" --slot 2 \
+    --load tests/fixtures/events/events.epr --slot 12
+```
+
+At run time, over the control port, with no MIDI upload: written into the card, checked, and
+switched to.
+
+```sh
+tools/electra_ctl.py load "data/Send LFO.eproj" 3
+```
+
+An upload that is not whole JSON (`01 01`, or a staged File Transfer commit) is refused with a
+NACK, so the editor or electraone-cli reports an error, and the slot keeps what it had. The log
+says why (`logsearch "not valid JSON"`).
 
 ## Presets from the web editor
 

@@ -9,6 +9,7 @@
 #include "control.h"
 #include "hostapi.h"
 #include "hosthires.h"
+#include "load.h"
 #include "midi.h"
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
@@ -23,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <vector>
 #include <thread>
 #include <time.h>
 #include <unistd.h>
@@ -45,6 +47,12 @@ static void usage(const char *program)
             "  --model mk1|mk2            the model the info reply and Lua report (default mk2;\n"
             "                             mk1 changes only that)\n"
             "  --trace FILE               the firmware's behavioural trace (a -DTRACE=ON build)\n"
+            "  --load FILE                a preset into a slot before the boot (repeatable):\n"
+            "                             an .epr (with FILE's .lua, or --lua) or an .eproj;\n"
+            "                             checked first; the last one loaded is the active one\n"
+            "  --slot N                   the slot of the --load before it (1-72; default:\n"
+            "                             1, then the next)\n"
+            "  --lua FILE                 the script of the --load before it\n"
             "  --hires N                  a hi-res display at N x (2-4) beside the exact one:\n"
             "                             in the window and \"screenshot FILE hires\" (Qt 6 build)\n",
             program);
@@ -128,6 +136,12 @@ int main(int argc, char **argv)
     bool through = false;
     double scale = 0;
     int hires = 0;
+    struct Load {
+        std::string file;
+        int slot;
+        std::string lua;
+    };
+    std::vector<Load> loads;
 
     for (int i = 1; i < argc; i++) {
         std::string option = argv[i];
@@ -170,6 +184,23 @@ int main(int argc, char **argv)
                 usage(argv[0]);
                 return 2;
             }
+        } else if (option == "--load") {
+            int next = loads.empty() ? 1 : loads.back().slot + 1;
+            loads.push_back({ value(), next > 72 ? 72 : next, "" });
+        } else if (option == "--slot" || option == "--lua") {
+            if (loads.empty()) {
+                fprintf(stderr, "%s: %s belongs to a --load before it\n", argv[0], option.c_str());
+                return 2;
+            }
+            if (option == "--lua") {
+                loads.back().lua = value();
+            } else {
+                loads.back().slot = atoi(value());
+                if (loads.back().slot < 1 || loads.back().slot > 72) {
+                    fprintf(stderr, "%s: --slot is 1-72\n", argv[0]);
+                    return 2;
+                }
+            }
         } else if (option == "--hires") {
             hires = atoi(value());
             if (hires < 1 || hires > 4) {
@@ -207,6 +238,19 @@ int main(int argc, char **argv)
 
     controlStartClock();
     hostSetCommandLine(argc, argv);
+    /* the presets to load, checked and written before the firmware reads
+     * the card; the last one is the slot it boots into */
+    for (size_t i = 0; i < loads.size(); i++) {
+        std::string problem = loadPreset(loads[i].file, loads[i].slot, loads[i].lua, card,
+                                         i + 1 == loads.size() ? eeprom : "");
+        if (!problem.empty()) {
+            fprintf(stderr, "%s: --load %s: %s\n", argv[0], loads[i].file.c_str(),
+                    problem.c_str());
+            return 2;
+        }
+        fprintf(stderr, "host: loaded %s into slot %d\n", loads[i].file.c_str(), loads[i].slot);
+    }
+
     hostCardSetRoot(card.c_str());
     hostEepromSetFile(eeprom.c_str());
     hostSetRamModel(ramModel);

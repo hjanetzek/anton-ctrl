@@ -1,0 +1,9 @@
+# options: --load tests/fixtures/events/events.epr --slot 5
+# --load at start-up (the slot it loads becomes the active one) and the
+# control port's "load FILE [SLOT]" at run time, both checked first.
+expect log Default preset loaded: filename=/ctrlv2/p004.epr
+expect log preset loaded: name='EVENTS'
+expect reply load tests/fixtures/hires/sampler.epr 9 = ^ok slot 9
+expect log preset loaded: name='HIRES SAMPLER'
+expect reply load tests/fixtures/no-such.epr 3 = ^error: load: .*no such file
+expect reply load tests/fixtures/hires/make_sampler.py 3 = ^error: load: .*not valid JSON

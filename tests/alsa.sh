@@ -88,6 +88,17 @@ check loaded-large waitlog "preset loaded: name='STRESS MIXED'"
 check same-large cmp "$WORK/card/ctrlv2/p008.epr" "$PRESETS/stress-mixed.epr"
 "$REPO/tools/electra_ctl.py" --port "$PORT" screenshot "$WORK/slot9.png" > /dev/null
 
+# a broken preset (not whole JSON) is refused, by the legacy upload and by a
+# staged commit alike, and what was in the slot stays
+printf '{"version":2,"name":"BROKEN","pages":[{"id":1,"name":"P"}],"controls":[' > "$WORK/broken.epr"
+check refused-legacy bash -c "$(declare -f cli); CLI='$CLI' client=$client
+	cli preset set-slot -b 0 -s 6 && ! cli preset upload '$WORK/broken.epr'"
+check kept-legacy cmp "$WORK/card/ctrlv2/p006.epr" "$PRESETS/compat.epr"
+check refused-staged bash -c "$(declare -f cli); CLI='$CLI' client=$client
+	! cli files upload --location slots --type preset --bank 0 --slot 8 --no-progress '$WORK/broken.epr'"
+check kept-staged cmp "$WORK/card/ctrlv2/p008.epr" "$PRESETS/stress-mixed.epr"
+check refused-logged waitlog "not valid JSON"
+
 # the same preset as one legacy upload message (01 01, 150 KB) in 256-byte
 # sequencer events, as a kernel MIDI client delivers it: it reaches the
 # CTRL upload path as ordered USB packets. Paced at 200 us a fragment
