@@ -114,6 +114,9 @@ void triggerComponentCallbacks(Window *window,
     TouchPoint::Event state = touchEvent.getEvent();
 
     for (Component *c = component; c; c = c->getParentComponent()) {
+        if (c->overrideTouch(touchEvent)) {
+            break;
+        }
         if (state == TouchPoint::Start) {
             c->onTouchDown(touchEvent);
         } else if (state == TouchPoint::Move) {

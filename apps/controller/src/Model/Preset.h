@@ -172,6 +172,11 @@ private:
                      size_t startPosition,
                      size_t endPosition,
                      Control &control);
+    /* the control's "events" (ControlEvents.h) */
+    void parseEvents(File &file,
+                     size_t startPosition,
+                     size_t endPosition,
+                     const Control &control);
     Input
         parseInput(File &file, size_t startPosition, const Control &control);
     Input parseInput(const Control &control, JsonObject jInput);

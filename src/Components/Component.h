@@ -259,6 +259,16 @@ public:
      */
     virtual void paint(Graphics &g) = 0;
 
+    /**
+     * A touch the component takes over before its own handlers see it (a
+     * control with a "switch" event, ControlEvents.h): true when it did,
+     * and the touch then goes no further.
+     */
+    virtual bool overrideTouch([[maybe_unused]] const TouchEvent &touchEvent)
+    {
+        return (false);
+    }
+
 #ifdef ELECTRA_HOST
     /**
      * The host build's hi-res display (host/bsp/HiResGraphics.h): the

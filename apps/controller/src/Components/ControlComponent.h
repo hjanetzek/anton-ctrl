@@ -103,6 +103,8 @@ public:
      * @param touchEvent information about the Touch event
      */
     virtual void onPotTouchUp(const PotEvent &potEvent) override;
+    /* the control's "switch" events take the screen touch over */
+    virtual bool overrideTouch(const TouchEvent &touchEvent) override;
 
     /**
      * @brief  Emits (distrubutes) the value change to all required destinations
@@ -178,6 +180,9 @@ private:
                                         const ControlValue &cv);
 
 protected:
+    /** The control's events for what happened (ControlEvents.h). */
+    void fireEvent(uint8_t source, uint8_t type, uint8_t potId);
+
     /**
      * @brief The range of the value the knob is driving.
      *

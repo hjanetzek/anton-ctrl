@@ -1,4 +1,5 @@
 #include "ControllerApp.h"
+#include "ControlEvents.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
 #include "luaExtension.h"
@@ -13,6 +14,7 @@ void Controller::initialise(void)
 
     // Set delegates
     luaDelegate = &delegate;
+    controlEventsMidi = &midi;
 
     /* The window and the command manager each need the other, so neither can
      * be handed the other at construction. */

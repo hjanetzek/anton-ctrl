@@ -1,4 +1,5 @@
 #include "Preset.h"
+#include "ControlEvents.h"
 #include "ComponentTable.h"
 #include "CustomValueIds.h"
 #include <utility>
@@ -153,6 +154,7 @@ uint8_t Preset::getUsableControlSetId(uint8_t pageId,
  */
 void Preset::resetControls(void)
 {
+    ControlEvents::clear();
     controls.clear();
     controlValues.clear();
     controlInputs.clear();
@@ -898,6 +900,8 @@ bool Preset::parseControls(File &file)
                 file, controlStartPosition, controlEndPosition, &control);
             parseInputs(
                 file, controlStartPosition, controlEndPosition, control);
+            parseEvents(
+                file, controlStartPosition, controlEndPosition, control);
             pages[control.getPageId()].setHasObjects(true);
         } else {
             System::logger.write(LOG_ERROR, "parseControls: broken control");
@@ -1376,6 +1380,110 @@ Input Preset::parseInput(File &file,
     }
 
     return (input);
+}
+
+/** Parse a control's "events" array (ControlEvents.h)
+ *
+ */
+void Preset::parseEvents(File &file,
+                         size_t startPosition,
+                         size_t endPosition,
+                         const Control &control)
+{
+    if (file.seek(startPosition) == false) {
+        return;
+    }
+    if (!findElement(file, "\"events\"", ARRAY, endPosition)) {
+        file.seek(endPosition);
+        return;
+    }
+
+    do {
+        DynamicJsonDocument doc(2048);
+        auto err = deserializeJson(doc, file);
+
+        if (err) {
+            System::logger.write(LOG_ERROR,
+                                 "Preset::parseEvents: control %d: %s",
+                                 control.getId(),
+                                 err.c_str());
+            break;
+        }
+        JsonObject jEvent = doc.as<JsonObject>();
+        ControlEvents::Event event;
+        event.source = ControlEvents::translateSource(jEvent["source"]);
+        event.type = ControlEvents::translateType(jEvent["event"]);
+        const bool toggle = !strcmp(jEvent["mode"] | "momentary", "toggle");
+        const bool switchEvent = (event.source == ControlEvents::switchSource)
+                                 && ((event.type == ControlEvents::press)
+                                     || (event.type == ControlEvents::release));
+        const bool touchEvent = (event.source == ControlEvents::touchSource)
+                                && ((event.type == ControlEvents::begin)
+                                    || (event.type == ControlEvents::end));
+
+        if (!switchEvent && !touchEvent) {
+            System::logger.write(LOG_ERROR,
+                                 "Preset::parseEvents: control %d: no such event %s/%s",
+                                 control.getId(),
+                                 jEvent["source"] | "",
+                                 jEvent["event"] | "");
+            continue;
+        }
+
+        for (JsonObject jAction : jEvent["actions"].as<JsonArray>()) {
+            ControlEvents::Action action;
+            const char *type = jAction["type"] | "";
+
+            if (!strcmp(type, "lua")) {
+                const char *function = jAction["function"] | "";
+                if (!function[0]) {
+                    continue;
+                }
+                action.kind = ControlEvents::Action::luaAction;
+                action.name = function;
+            } else if (!strcmp(type, "message")) {
+                JsonObject jMessage = jAction["message"];
+                if (jMessage.isNull()) {
+                    continue;
+                }
+                action.kind = ControlEvents::Action::messageAction;
+                action.message = parseMessage(jMessage, control.getType());
+                if (jMessage["value"].is<const char *>()) {
+                    action.valueIsFunction = true;
+                    action.valueFunction = jMessage["value"].as<const char *>();
+                } else {
+                    action.value = jMessage["value"] | 0;
+                }
+            } else if (!strcmp(type, "command")) {
+                const char *command = jAction["command"] | "";
+                if (strcmp(command, "switchPage") && strcmp(command, "openDetail")
+                    && strcmp(command, "loadSnapshot")) {
+                    System::logger.write(LOG_ERROR,
+                                         "Preset::parseEvents: command %s not supported",
+                                         command);
+                    continue;
+                }
+                action.kind = ControlEvents::Action::commandAction;
+                action.name = command;
+                if (jAction["value"].is<JsonArray>()) {
+                    for (JsonVariant v : jAction["value"].as<JsonArray>()) {
+                        if (action.numArguments < 2) {
+                            action.arguments[action.numArguments++] = v.as<int>();
+                        }
+                    }
+                } else if (!jAction["value"].isNull()) {
+                    action.arguments[0] = jAction["value"].as<int>();
+                    action.numArguments = 1;
+                }
+            } else {
+                continue;
+            }
+            event.actions.push_back(action);
+        }
+        ControlEvents::add(control.getId(), event, toggle);
+    } while (file.findUntil(",", "]"));
+
+    file.seek(endPosition);
 }
 
 /** Parse Input JSON object

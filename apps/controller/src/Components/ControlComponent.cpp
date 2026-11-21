@@ -20,6 +20,8 @@
 */
 
 #include "ControlComponent.h"
+#include "ControlEvents.h"
+#include "ParameterMap.h"
 #include "ControlMetrics.h"
 #include "FaderControl.h"
 #include "ListControl.h"
@@ -141,11 +143,44 @@ float ControlComponent::sensitivityForPot(uint8_t turnedPotId) const
     return (control.getValue(handle).getSensitivity());
 }
 
+namespace
+{
+    /* the value a handle shows now, as a display value */
+    int32_t displayValueOf(const ControlValue &value)
+    {
+        const Message &message = value.message;
+        const uint16_t midiValue = parameterMap.getValue(
+            message.getDeviceId(), message.getType(), message.getParameterNumber());
+
+        return ((midiValue == MIDI_VALUE_DO_NOT_SEND)
+                    ? value.getDefault()
+                    : value.translateMidiValue(midiValue));
+    }
+} // namespace
+
+void ControlComponent::fireEvent(uint8_t source, uint8_t type, uint8_t potId)
+{
+    if (!ControlEvents::hasAny(control.getId())) {
+        return;
+    }
+    const uint8_t handle = handleForPot(potId);
+    const char *valueId = "";
+    int32_t value = 0;
+
+    if (handle < control.values.size()) {
+        valueId = control.getValue(handle).getId();
+        value = displayValueOf(control.getValue(handle));
+    }
+    /* the pot counted from one, zero for none */
+    ControlEvents::fire(control, source, type, potId + 1, valueId, value);
+}
+
 void ControlComponent::onPotTouchDown(const PotEvent &potEvent)
 {
     delegate.setActivePotTouch(potEvent.getPotId(), this);
     setActive(true);
     delegate.sendPotTouchEvent(potEvent.getPotId(), this->getId(), true);
+    fireEvent(ControlEvents::touchSource, ControlEvents::begin, potEvent.getPotId());
 }
 
 void ControlComponent::onPotTouchUp(const PotEvent &potEvent)
@@ -153,6 +188,37 @@ void ControlComponent::onPotTouchUp(const PotEvent &potEvent)
     delegate.resetActivePotTouch(potEvent.getPotId());
     setActive(false);
     delegate.sendPotTouchEvent(potEvent.getPotId(), this->getId(), false);
+    fireEvent(ControlEvents::touchSource, ControlEvents::end, potEvent.getPotId());
+}
+
+bool ControlComponent::overrideTouch(const TouchEvent &touchEvent)
+{
+    if (!ControlEvents::hasSwitch(control.getId())) {
+        return (false);
+    }
+    if (!control.inputs.size()) {
+        /* no pot: potId 0 in the event */
+        const TouchPoint::Event state = touchEvent.getEvent();
+        if ((state == TouchPoint::Start) || (state == TouchPoint::End)) {
+            ControlEvents::fire(control,
+                                ControlEvents::switchSource,
+                                (state == TouchPoint::Start) ? ControlEvents::press
+                                                             : ControlEvents::release,
+                                0,
+                                control.values.size() ? control.getValue(0).getId() : "",
+                                0);
+        }
+        return (true);
+    }
+    const uint8_t potId = control.inputs[0].getPotId();
+    const TouchPoint::Event state = touchEvent.getEvent();
+
+    if (state == TouchPoint::Start) {
+        fireEvent(ControlEvents::switchSource, ControlEvents::press, potId);
+    } else if (state == TouchPoint::End) {
+        fireEvent(ControlEvents::switchSource, ControlEvents::release, potId);
+    }
+    return (true);
 }
 
 void ControlComponent::updateValueFromParameterMap(void)
