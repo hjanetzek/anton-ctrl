@@ -30,6 +30,7 @@
 #include "MainDelegate.h"
 #include "ParameterMap.h"
 #include "Colours.h"
+#include "Hardware.h"
 
 extern Preset *luaPreset;
 extern MainDelegate *luaDelegate;
@@ -383,4 +384,189 @@ int overlay_toTable(lua_State *L)
     }
     lua_setfield(L, -2, "items");
     return (1);
+}
+
+/* --- snapshots: the mk2's module, over the snapshots the window keeps ---
+ *
+ * Undocumented; the signatures are the published presets': banks and slots
+ * count from 1 (Euclidean: "snapshots.save/load are 1-based and raise
+ * outside their range"); 12 banks of 36 slots, as the mk1's window has
+ * them. save(bank, slot [, name [, colour]]), load(bank, slot),
+ * remove(bank, slot), move(fromBank, fromSlot, toBank, toSlot) (what was at
+ * the destination is replaced), isUsed(bank, slot), getBankCount(),
+ * getSlotCount(). They act on the current preset's project, at once (on
+ * the mk2 a save is queued: scripts already allow for both).
+ */
+namespace
+{
+    constexpr int snapshotBanks = 12;
+    constexpr int snapshotSlots = 36;
+
+    void checkBankSlot(lua_State *L, int index, uint8_t &bank, uint8_t &slot)
+    {
+        lua_Integer b = luaL_checkinteger(L, index);
+        lua_Integer s = luaL_checkinteger(L, index + 1);
+
+        if ((b < 1) || (b > snapshotBanks)) {
+            luaL_error(L, "snapshot bank %d is out of range (1-%d)", (int)b, snapshotBanks);
+        }
+        if ((s < 1) || (s > snapshotSlots)) {
+            luaL_error(L, "snapshot slot %d is out of range (1-%d)", (int)s, snapshotSlots);
+        }
+        bank = (uint8_t)(b - 1);
+        slot = (uint8_t)(s - 1);
+    }
+
+    const char *checkProject(lua_State *L)
+    {
+        const char *projectId = luaDelegate->getCurrentProjectId();
+
+        if (!projectId || (projectId[0] == '\0')) {
+            luaL_error(L, "snapshots: the preset has no project id");
+        }
+        return (projectId);
+    }
+
+    bool snapshotExists(const char *projectId, uint8_t bank, uint8_t slot)
+    {
+        char filename[MAX_FILENAME_LENGTH + 1];
+        snprintf(filename,
+                 sizeof(filename),
+                 "ctrlv2/snaps/%s/s%02d%02d.snp",
+                 projectId,
+                 bank,
+                 slot);
+        return (Hardware::sdcard.exists(filename));
+    }
+
+    int snapshots_save(lua_State *L)
+    {
+        uint8_t bank, slot;
+        checkBankSlot(L, 1, bank, slot);
+        const char *name = luaL_optstring(L, 3, "");
+        uint32_t colour = (uint32_t)luaL_optinteger(L, 4, 0xFFFFFF);
+        const char *projectId = checkProject(L);
+
+        luaDelegate->saveSnapshot(projectId, bank, slot, name, colour);
+        return (0);
+    }
+
+    int snapshots_load(lua_State *L)
+    {
+        uint8_t bank, slot;
+        checkBankSlot(L, 1, bank, slot);
+        const char *projectId = checkProject(L);
+
+        if (!snapshotExists(projectId, bank, slot)) {
+            lua_pushboolean(L, 0);
+            return (1);
+        }
+        luaDelegate->loadSnapshot(projectId, bank, slot);
+        lua_pushboolean(L, 1);
+        return (1);
+    }
+
+    int snapshots_remove(lua_State *L)
+    {
+        uint8_t bank, slot;
+        checkBankSlot(L, 1, bank, slot);
+        const char *projectId = checkProject(L);
+
+        if (snapshotExists(projectId, bank, slot)) {
+            luaDelegate->removeSnapshot(projectId, bank, slot);
+        }
+        return (0);
+    }
+
+    int snapshots_move(lua_State *L)
+    {
+        uint8_t fromBank, fromSlot, toBank, toSlot;
+        checkBankSlot(L, 1, fromBank, fromSlot);
+        checkBankSlot(L, 3, toBank, toSlot);
+        const char *projectId = checkProject(L);
+
+        if (((fromBank == toBank) && (fromSlot == toSlot))
+            || !snapshotExists(projectId, fromBank, fromSlot)) {
+            return (0);
+        }
+        if (snapshotExists(projectId, toBank, toSlot)) {
+            luaDelegate->removeSnapshot(projectId, toBank, toSlot);
+        }
+        luaDelegate->swapSnapshots(projectId, fromBank, fromSlot, toBank, toSlot);
+        return (0);
+    }
+
+    int snapshots_isUsed(lua_State *L)
+    {
+        uint8_t bank, slot;
+        checkBankSlot(L, 1, bank, slot);
+        const char *projectId = luaDelegate->getCurrentProjectId();
+
+        lua_pushboolean(L,
+                        projectId && projectId[0]
+                            && snapshotExists(projectId, bank, slot));
+        return (1);
+    }
+
+    int snapshots_getBankCount(lua_State *L)
+    {
+        lua_pushinteger(L, snapshotBanks);
+        return (1);
+    }
+
+    int snapshots_getSlotCount(lua_State *L)
+    {
+        lua_pushinteger(L, snapshotSlots);
+        return (1);
+    }
+
+    const luaL_Reg snapshots_functions[] = {
+        { "save", snapshots_save },
+        { "load", snapshots_load },
+        { "remove", snapshots_remove },
+        { "move", snapshots_move },
+        { "isUsed", snapshots_isUsed },
+        { "getBankCount", snapshots_getBankCount },
+        { "getSlotCount", snapshots_getSlotCount },
+        { NULL, NULL }
+    };
+} // namespace
+
+int luaopen_snapshots(lua_State *L)
+{
+    luaL_newlib(L, snapshots_functions);
+    return (1);
+}
+
+void snapshots_onLoad(uint8_t bankNumber, uint8_t slot)
+{
+    if (!L) {
+        return;
+    }
+    LuaStackGuard guard(L);
+
+    /* only if the script has the module: looking it up would create it */
+    lua_getglobal(L, "package");
+    if (!lua_istable(L, -1)) {
+        return;
+    }
+    lua_getfield(L, -1, "loaded");
+    if (!lua_istable(L, -1)) {
+        return;
+    }
+    lua_getfield(L, -1, "snapshots");
+    if (!lua_istable(L, -1)) {
+        return;
+    }
+    lua_getfield(L, -1, "onLoad");
+    if (!lua_isfunction(L, -1)) {
+        return;
+    }
+    lua_pushinteger(L, bankNumber + 1);
+    lua_pushinteger(L, slot + 1);
+    if (lua_pcall(L, 2, 0, 0) != 0) {
+        System::logger.write(LOG_LUA,
+                             "error running function 'snapshots.onLoad': %s",
+                             lua_tostring(L, -1));
+    }
 }

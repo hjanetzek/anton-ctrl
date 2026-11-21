@@ -20,6 +20,7 @@
 */
 
 #include "luaExtension.h"
+#include "luaMk2.h"
 #include "luaLazyGlobals.h"
 #include "TextBase.h"
 
@@ -105,6 +106,7 @@ static const LuaLazyGlobal controllerGlobals[] = {
     LuaLazyGlobal::module("patch", luaopen_patch),
     LuaLazyGlobal::module("preset", luaopen_preset),
     LuaLazyGlobal::module("schedule", luaopen_schedule),
+    LuaLazyGlobal::module("snapshots", luaopen_snapshots),
 };
 
 void loadLuaLibs(void)

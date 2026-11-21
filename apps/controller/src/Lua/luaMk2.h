@@ -58,3 +58,9 @@ int overlay_getValueByIndex(lua_State *L);
 int overlay_getLabel(lua_State *L);
 int overlay_addItem(lua_State *L);
 int overlay_toTable(lua_State *L);
+
+/* snapshots: the module (1-based banks and slots) */
+int luaopen_snapshots(lua_State *L);
+/** After any snapshot was loaded (the window, the SysEx API, Lua):
+ *  snapshots.onLoad(bank, slot), 1-based, if the script defines it. */
+void snapshots_onLoad(uint8_t bankNumber, uint8_t slot);

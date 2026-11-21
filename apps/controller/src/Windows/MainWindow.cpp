@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "luaMk2.h"
 #include "Profile.h"
 #include "CommandManager.h"
 #include "ListDetailLayout.h"
@@ -983,6 +984,7 @@ void MainWindow::loadSnapshot(const char *projectId,
         slot);
     snapshots.sendSnapshotMessages(projectId, bankNumber, slot);
     sendAllControls();
+    snapshots_onLoad(bankNumber, slot);
 }
 
 void MainWindow::saveSnapshot(const char *projectId,
