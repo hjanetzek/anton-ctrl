@@ -2,7 +2,8 @@
 # (see PLAN.md and README.md)
 #
 #   cmake -S . -B build -G Ninja && cmake --build build      -> build/electra
-#   options: -DSANITIZE=ON (ASan + UBSan), -DZERO_MALLOC=OFF, -DHIRES=OFF
+#   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan),
+#            -DZERO_MALLOC=OFF, -DHIRES=OFF
 #
 # The firmware's source lists and include paths are its Makefile's, as make
 # evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
@@ -85,8 +86,11 @@ option(ZERO_MALLOC "zeroed allocations (host/bsp/hostmemory.cpp)" ON)
 # file given with --trace (host/bsp/hosttrace.cpp): for the compatibility
 # harness, tools/compat_replay.py. Use its own build directory.
 option(TRACE "the firmware's behavioural trace (build-trace/)" OFF)
+option(SANITIZE_THREAD "ThreadSanitizer (build-tsan/; not with SANITIZE)" OFF)
 if(SANITIZE)
 	set(SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
+elseif(SANITIZE_THREAD)
+	set(SANITIZE_FLAGS -fsanitize=thread -fno-omit-frame-pointer)
 endif()
 
 # --- host/ ----------------------------------------------------------------

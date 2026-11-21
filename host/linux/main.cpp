@@ -323,6 +323,9 @@ int main(int argc, char **argv)
     fprintf(stderr, "host: quit after %llu main loop passes\n",
             (unsigned long long)loopStats.passes);
     controlClose();
+#ifdef HOST_WITH_HIRES
+    hiresStop();
+#endif
     /* without the static destructors: the firmware's objects are never
      * destroyed on the unit, and their destructors are not written for it */
     fflush(stdout);

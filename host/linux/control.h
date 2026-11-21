@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,4 +31,4 @@ extern LoopStats loopStats;
 void controlVmidiOut(int port, int cable, const uint8_t *message, size_t length);
 
 /* set by "quit" */
-extern volatile bool quitRequested;
+extern std::atomic<bool> quitRequested;

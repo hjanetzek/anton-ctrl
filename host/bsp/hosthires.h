@@ -115,6 +115,12 @@ void hiresPublish(void);
 /* any thread: the newest published copy, 0xFFRRGGBB (SDL's ARGB8888),
  * (1024 N) x (600 N); false when there is none newer than *generation */
 bool hiresFetch(uint32_t *pixels, uint64_t *generation);
-/* firmware thread: a PNG of the panel's shadow */
+/* firmware thread: a PNG of the panel's shadow, once everything recorded
+ * before has been rendered */
 bool hiresScreenshot(const char *file);
+/* the render thread stopped, after what is queued (before _exit) */
+void hiresStop(void);
+/* how often the render thread fell so far behind that the queue was
+ * replaced by a resync from the 1x canvases */
+uint64_t hiresResyncs(void);
 #endif

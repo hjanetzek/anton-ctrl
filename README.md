@@ -29,6 +29,10 @@ cmake --build build                 # -> build/electra
 Options: `-DSANITIZE=ON` (ASan + UBSan, use a separate build directory, e.g.
 `cmake -S . -B build-asan -G Ninja -DSANITIZE=ON -DZERO_MALLOC=OFF`), `-DZERO_MALLOC=OFF` (no
 zeroed allocations). Run the ASan build with `ASAN_OPTIONS=detect_leaks=0`.
+`-DSANITIZE_THREAD=ON` builds with ThreadSanitizer (e.g. `build-tsan`); run it with
+`TSAN_OPTIONS=suppressions=$PWD/tests/tsan.supp` (Qt and D-Bus are not instrumented, and
+their own locking shows up as false reports), and expect the timing-sensitive sims to run
+too slowly to pass.
 
 ## Run
 

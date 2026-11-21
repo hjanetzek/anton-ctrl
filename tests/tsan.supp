@@ -1,0 +1,9 @@
+# ThreadSanitizer suppressions (build-tsan, -DSANITIZE_THREAD=ON): Qt is not
+# built with TSan, so the synchronisation inside its thread pool (QPainter
+# farms large image operations out to it) is invisible and reported as races.
+called_from_lib:libQt6Core.so.6
+called_from_lib:libQt6Gui.so.6
+race:libQt6Core.so.6
+race:libQt6Gui.so.6
+called_from_lib:libdbus-1.so.3
+deadlock:libdbus-1.so.3

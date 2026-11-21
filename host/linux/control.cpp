@@ -63,7 +63,7 @@
 #include <unistd.h>
 
 LoopStats loopStats = {};
-volatile bool quitRequested = false;
+std::atomic<bool> quitRequested{ false };
 
 static int controlSocket = -1;
 static bool vmidiLog = false;

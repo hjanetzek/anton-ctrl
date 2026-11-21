@@ -21,8 +21,17 @@
  *   the firmware's pen is, the baseline on its baseline, cropped where it
  *   crops (hostshadow.cpp skips the glyphs' own blits).
  *
- * Everything runs on the firmware thread; the window gets a copy
- * (hiresPublish, hiresFetch).
+ * Recorded on the firmware thread, replayed on a render thread (TODO.md
+ * R1): each operation the firmware side hands over is turned into a Command
+ * - with whatever it needs of the 1x display memory copied at that moment
+ * (a source without a shadow, a colour expansion's bits, a memory write's
+ * bytes, whether a dim's tint is flat), since the memory changes after it -
+ * and queued; the render thread paints the commands in order onto the
+ * canvases. Publishing to the window and the hi-res screenshot are commands
+ * in the same queue, so they see exactly what was drawn before them; a
+ * screenshot waits for its turn (a fence). The firmware never reads the
+ * canvases, so nothing else has to wait. If the render thread falls far
+ * behind, the queue is replaced by a resync from the 1x canvases.
  */
 #include "hosthires.h"
 #include "hostapi.h"
@@ -36,7 +45,11 @@
 #include <map>
 #include <string>
 #include <math.h>
+#include <condition_variable>
+#include <deque>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <stdio.h>
 #include <string.h>
 #include <vector>
@@ -51,15 +64,16 @@ static QGuiApplication *application = nullptr;
 struct Shadow {
     uint32_t address;
     bool keyed; /* drawn without anti-aliasing */
-    QImage image;
-    bool dirty;
+    bool active; /* set once at the start, read by both threads */
+    QImage image; /* the render thread's */
+    bool dirty;   /* the render thread's */
 };
 static Shadow shadows[3];
 
 static Shadow *shadowAt(uint32_t address)
 {
     for (Shadow &shadow : shadows) {
-        if (shadow.address == address && !shadow.image.isNull()) {
+        if (shadow.address == address && shadow.active) {
             return &shadow;
         }
     }
@@ -71,7 +85,7 @@ static Shadow *shadowContaining(uint32_t address, int &x, int &y)
 {
     for (Shadow &shadow : shadows) {
         uint32_t size = (uint32_t)screenWidth * screenHeight * 2;
-        if (!shadow.image.isNull() && address >= shadow.address
+        if (shadow.active && address >= shadow.address
             && address < shadow.address + size) {
             uint32_t pixel = (address - shadow.address) / 2;
             x = pixel % screenWidth;
@@ -230,13 +244,10 @@ static void shape(Shadow &shadow, const HostHiResOp &o)
 
 /* --- the BTE --- */
 
-/* the N x picture of a source rectangle: the shadow's, or the 1x memory's
- * scaled */
-static QImage source(uint32_t address, int x, int y, int width, int height)
+/* the 1x picture of a source rectangle without a shadow, taken when the
+ * operation is recorded */
+static QImage snapshot(uint32_t address, int x, int y, int width, int height)
 {
-    if (Shadow *shadow = shadowAt(address)) {
-        return shadow->image.copy(x * s, y * s, width * s, height * s);
-    }
     QImage small(width, height, QImage::Format_RGB32);
     for (int j = 0; j < height; j++) {
         QRgb *row = (QRgb *)small.scanLine(j);
@@ -244,8 +255,27 @@ static QImage source(uint32_t address, int x, int y, int width, int height)
             row[i] = rgbOf(memory16(address + ((uint32_t)(y + j) * bteWidth + (x + i)) * 2));
         }
     }
+    return small;
+}
+
+/* the N x picture of a source rectangle: the shadow's, or the snapshot of
+ * the 1x memory scaled */
+static QImage source(uint32_t address, int x, int y, int width, int height, const QImage &small)
+{
+    if (Shadow *shadow = shadowAt(address)) {
+        return shadow->image.copy(x * s, y * s, width * s, height * s);
+    }
     return small.scaled(width * s, height * s, Qt::IgnoreAspectRatio, Qt::FastTransformation);
 }
+
+/* what replaying an operation needs of the 1x memory, copied when it is
+ * recorded */
+struct Taken {
+    QImage source0, source1;   /* sources without a shadow, 1x */
+    std::vector<uint8_t> bytes; /* a memory write's bytes, an expansion's bits */
+    bool flatDim = false;      /* a dim whose tint is one colour */
+    uint16_t tint = 0;
+};
 
 static inline QRgb rop(int code, QRgb s0, QRgb s1)
 {
@@ -275,43 +305,56 @@ static inline QRgb blend(QRgb s0, QRgb s1, int alpha)
                 (qBlue(s0) * (32 - alpha) + qBlue(s1) * alpha) / 32);
 }
 
-static void bte(Shadow &shadow, const HostHiResOp &o)
+static int bteOperation(const HostHiResOp &o, int &code)
 {
-    int width = o.x2 - o.x1 + 1, height = o.y2 - o.y1 + 1;
-    if (width <= 0 || height <= 0) {
-        return;
-    }
-    QRect target(o.x1 * s, o.y1 * s, width * s, height * s);
-    QImage &image = shadow.image;
-    if (o.kind == hostHiResBteFill) {
-        QPainter p(&image);
-        p.fillRect(target, QColor(rgbOf(o.colour)));
-        return;
-    }
-    if (o.kind == hostHiResBteExpansion) {
-        /* S0: a bit a pixel, a byte per eight, 1024 bytes a row */
-        const uint8_t *m = hostDisplayMemory();
-        QRgb colour = rgbOf(o.colour);
-        for (int y = 0; y < height; y++) {
-            uint32_t row = o.source0 + (uint32_t)(o.sy + y) * bteWidth + o.sx;
-            for (int x = 0; x < width; x++) {
-                uint32_t a = row + x / 8;
-                if (a < 16u * 1024 * 1024 && (m[a] & (0x80 >> (x % 8)))) {
-                    block(image, o.x1 + x, o.y1 + y, colour);
-                }
-            }
-        }
-        return;
-    }
-    int operation = 0x2, code = 0xC;
+    int operation = 0x2;
+    code = 0xC;
     if (o.kind == hostHiResBteCopyRop) {
         operation = o.segment & 0x0F;
         code = (o.segment >> 4) & 0x0F;
     }
-    /* the dim (BitmapTools::dim): opacity with S0 one flat colour (checked
-     * at 1x) onto S1 = the destination, in place - a translucent fill,
-     * which QPainter does fast */
-    if (operation == 0xA && o.source1 == o.canvas && o.s1x == o.x1 && o.s1y == o.y1) {
+    return operation;
+}
+
+static bool isDim(const HostHiResOp &o)
+{
+    int code;
+    return o.kind == hostHiResBteCopyRop && bteOperation(o, code) == 0xA
+           && o.source1 == o.canvas && o.s1x == o.x1 && o.s1y == o.y1;
+}
+
+static bool needsS1(const HostHiResOp &o)
+{
+    int code;
+    int operation = bteOperation(o, code);
+    if (o.kind == hostHiResBteCopyChroma) {
+        return false;
+    }
+    return operation == 0xA
+           || (operation == 0x2 && !(code == 0x0 || code == 0x3 || code == 0xC || code == 0xF));
+}
+
+/* firmware thread: what a BTE operation will need of the 1x memory */
+static void takeForBte(const HostHiResOp &o, Taken &taken)
+{
+    int width = o.x2 - o.x1 + 1, height = o.y2 - o.y1 + 1;
+    if (width <= 0 || height <= 0 || o.kind == hostHiResBteFill) {
+        return;
+    }
+    if (o.kind == hostHiResBteExpansion) {
+        const uint8_t *m = hostDisplayMemory();
+        int stride = (width + 7) / 8;
+        taken.bytes.resize((size_t)stride * height);
+        for (int y = 0; y < height; y++) {
+            uint32_t row = o.source0 + (uint32_t)(o.sy + y) * bteWidth + o.sx;
+            for (int b = 0; b < stride; b++) {
+                uint32_t a = row + b;
+                taken.bytes[(size_t)y * stride + b] = a < 16u * 1024 * 1024 ? m[a] : 0;
+            }
+        }
+        return;
+    }
+    if (isDim(o)) {
         uint32_t first = 0;
         bool flat = true;
         for (int y = 0; y < height && flat; y++) {
@@ -326,15 +369,63 @@ static void bte(Shadow &shadow, const HostHiResOp &o)
             }
         }
         if (flat) {
-            int alpha = o.x3 >= 32 ? 32 : o.x3;
-            QColor tint(rgbOf(first));
-            tint.setAlpha((32 - alpha) * 255 / 32);
-            QPainter p(&image);
-            p.fillRect(target, tint);
+            taken.flatDim = true;
+            taken.tint = (uint16_t)first;
             return;
         }
     }
-    QImage a = source(o.source0, o.sx, o.sy, width, height);
+    if (!shadowAt(o.source0)) {
+        taken.source0 = snapshot(o.source0, o.sx, o.sy, width, height);
+    }
+    if (needsS1(o) && !shadowAt(o.source1)) {
+        taken.source1 = snapshot(o.source1, o.s1x, o.s1y, width, height);
+    }
+}
+
+static void bte(Shadow &shadow, const HostHiResOp &o, const Taken &taken)
+{
+    int width = o.x2 - o.x1 + 1, height = o.y2 - o.y1 + 1;
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    QRect target(o.x1 * s, o.y1 * s, width * s, height * s);
+    QImage &image = shadow.image;
+    if (o.kind == hostHiResBteFill) {
+        QPainter p(&image);
+        p.fillRect(target, QColor(rgbOf(o.colour)));
+        return;
+    }
+    if (o.kind == hostHiResBteExpansion) {
+        /* S0: a bit a pixel, a byte per eight (taken when recorded) */
+        int stride = (width + 7) / 8;
+        if (taken.bytes.size() < (size_t)stride * height) {
+            return;
+        }
+        QRgb colour = rgbOf(o.colour);
+        for (int y = 0; y < height; y++) {
+            const uint8_t *row = &taken.bytes[(size_t)y * stride];
+            for (int x = 0; x < width; x++) {
+                if (row[x / 8] & (0x80 >> (x % 8))) {
+                    block(image, o.x1 + x, o.y1 + y, colour);
+                }
+            }
+        }
+        return;
+    }
+    int code;
+    int operation = bteOperation(o, code);
+    /* the dim (BitmapTools::dim): opacity with S0 one flat colour (checked
+     * at 1x when recorded) onto S1 = the destination, in place - a
+     * translucent fill, which QPainter does fast */
+    if (taken.flatDim) {
+        int alpha = o.x3 >= 32 ? 32 : o.x3;
+        QColor tint(rgbOf(taken.tint));
+        tint.setAlpha((32 - alpha) * 255 / 32);
+        QPainter p(&image);
+        p.fillRect(target, tint);
+        return;
+    }
+    QImage a = source(o.source0, o.sx, o.sy, width, height, taken.source0);
     if (o.kind == hostHiResBteCopyChroma) {
         operation = 0x5;
     }
@@ -348,7 +439,7 @@ static void bte(Shadow &shadow, const HostHiResOp &o)
                   || (operation == 0x2 && !(code == 0x0 || code == 0x3 || code == 0xC || code == 0xF));
     QImage b;
     if (needS1) {
-        b = source(o.source1, o.s1x, o.s1y, width, height);
+        b = source(o.source1, o.s1x, o.s1y, width, height, taken.source1);
     }
     QRgb key = rgbOf(o.colour);
     int w = width * s, h = height * s;
@@ -384,18 +475,18 @@ static void bte(Shadow &shadow, const HostHiResOp &o)
 
 /* --- the memory port: 16 bpp pixels as squares --- */
 
-static void memoryWrite(const HostHiResOp &o)
+static void memoryWrite(const HostHiResOp &o, const std::vector<uint8_t> &data)
 {
-    if (!o.data || o.length < 2) {
+    if (data.size() < 2) {
         return;
     }
     if (o.memoryMode == 0) {
         uint32_t address = ((uint32_t)o.y1 << 16) | (uint32_t)o.x1;
-        for (int i = 0; i + 1 < o.length; i += 2) {
+        for (size_t i = 0; i + 1 < data.size(); i += 2) {
             int x, y;
             if (Shadow *shadow = shadowContaining(address + i, x, y)) {
                 if (((address + i - shadow->address) & 1) == 0) {
-                    block(shadow->image, x, y, rgbOf(o.data[i] | (o.data[i + 1] << 8)));
+                    block(shadow->image, x, y, rgbOf(data[i] | (data[i + 1] << 8)));
                     shadow->dirty = true;
                 }
             }
@@ -408,8 +499,8 @@ static void memoryWrite(const HostHiResOp &o)
     }
     shadow->dirty = true;
     int x = o.x1, y = o.y1;
-    for (int i = 0; i + 1 < o.length; i += 2) {
-        block(shadow->image, x, y, rgbOf(o.data[i] | (o.data[i + 1] << 8)));
+    for (size_t i = 0; i + 1 < data.size(); i += 2) {
+        block(shadow->image, x, y, rgbOf(data[i] | (data[i + 1] << 8)));
         if (++x >= o.clipX + o.clipW) {
             x = o.clipX;
             y++;
@@ -417,11 +508,10 @@ static void memoryWrite(const HostHiResOp &o)
     }
 }
 
-static void onOp(const HostHiResOp *op)
+static void replayOp(const HostHiResOp &o, const Taken &taken)
 {
-    const HostHiResOp &o = *op;
     if (o.kind == hostHiResMemoryWrite) {
-        memoryWrite(o);
+        memoryWrite(o, taken.bytes);
         return;
     }
     Shadow *shadow = shadowAt(o.canvas);
@@ -430,7 +520,7 @@ static void onOp(const HostHiResOp *op)
     }
     shadow->dirty = true;
     if (o.kind >= hostHiResBteFill) {
-        bte(*shadow, o);
+        bte(*shadow, o, taken);
     } else {
         shape(*shadow, o);
     }
@@ -459,9 +549,8 @@ static QFont fontFor(int family, int weight, int pixelSize)
     return font;
 }
 
-static void onGlyph(const HostHiResGlyph *glyph)
+static void replayGlyph(const HostHiResGlyph &g)
 {
-    const HostHiResGlyph &g = *glyph;
     Shadow *shadow = shadowAt(g.canvas);
     if (!shadow) {
         return;
@@ -485,9 +574,8 @@ static void onGlyph(const HostHiResGlyph *glyph)
 
 /* --- a component's own drawing (HiResGraphics) --- */
 
-static void onShape(const HostHiResShape *shape)
+static void replayShape(const HostHiResShape &o)
 {
-    const HostHiResShape &o = *shape;
     Shadow *shadow = shadowAt(o.canvas);
     if (!shadow) {
         return;
@@ -549,14 +637,189 @@ static void onShape(const HostHiResShape *shape)
     }
 }
 
-/* --- the interface --- */
+/* --- the queue between the firmware thread and the render thread --- */
 
-static const HostHiResSink sink = { onOp, onGlyph, onShape };
+struct Fence {
+    std::mutex lock;
+    std::condition_variable done;
+    bool finished = false;
+    bool ok = false;
+    std::string file; /* a screenshot to write, or "" */
+};
+
+struct Command {
+    enum Kind : uint8_t { op, glyph, shape, publish, fence, resync, stop } kind;
+    HostHiResOp o;
+    HostHiResGlyph g;
+    HostHiResShape sh;
+    Taken taken;
+    uint32_t address = 0;           /* publish: the panel's */
+    std::shared_ptr<Fence> barrier; /* fence */
+    QImage canvases[3];             /* resync: the 1x canvases */
+};
+
+static std::mutex queueLock;
+static std::condition_variable queueReady;
+static std::deque<Command> queue;
+static std::thread renderThread;
+static bool rendering = false;
+static uint64_t resyncs = 0;
+/* more than this many waiting, and the render thread is so far behind that
+ * the queue is replaced by a resync from the 1x canvases */
+static const size_t maxQueued = 400000;
 
 static std::mutex publishLock;
 static QImage published;
 static uint64_t publishedGeneration = 0;
 static uint32_t publishedAddress = 0xFFFFFFFF;
+
+static void enqueue(Command &&command)
+{
+    std::lock_guard<std::mutex> guard(queueLock);
+    if (!rendering) {
+        return;
+    }
+    if (queue.size() >= maxQueued && command.kind != Command::fence
+        && command.kind != Command::stop) {
+        /* fences and screenshots waiting in the queue are kept */
+        std::deque<Command> kept;
+        for (Command &c : queue) {
+            if (c.kind == Command::fence) {
+                kept.push_back(std::move(c));
+            }
+        }
+        queue.swap(kept);
+        Command resync;
+        resync.kind = Command::resync;
+        for (int i = 0; i < 3; i++) {
+            resync.canvases[i] = snapshot(shadows[i].address, 0, 0, screenWidth, screenHeight);
+        }
+        queue.push_back(std::move(resync));
+        resyncs++;
+    }
+    bool wasEmpty = queue.empty();
+    queue.push_back(std::move(command));
+    if (wasEmpty) {
+        queueReady.notify_one();
+    }
+}
+
+static void publishFrom(uint32_t address)
+{
+    Shadow *shadow = shadowAt(address);
+    if (!shadow || (!shadow->dirty && address == publishedAddress)) {
+        return;
+    }
+    shadow->dirty = false;
+    std::lock_guard<std::mutex> guard(publishLock);
+    /* implicitly shared: the copy happens when the render thread next
+     * draws on it */
+    published = shadow->image;
+    publishedAddress = address;
+    publishedGeneration++;
+}
+
+static void renderLoop(void)
+{
+    HostHeapUncounted host;
+    std::deque<Command> batch;
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> guard(queueLock);
+            queueReady.wait(guard, [] { return !queue.empty(); });
+            batch.swap(queue);
+        }
+        for (Command &c : batch) {
+            switch (c.kind) {
+                case Command::op:
+                    replayOp(c.o, c.taken);
+                    break;
+                case Command::glyph:
+                    replayGlyph(c.g);
+                    break;
+                case Command::shape:
+                    replayShape(c.sh);
+                    break;
+                case Command::publish:
+                    publishFrom(c.address);
+                    break;
+                case Command::resync:
+                    for (int i = 0; i < 3; i++) {
+                        shadows[i].image = c.canvases[i].scaled(
+                            screenWidth * s, screenHeight * s, Qt::IgnoreAspectRatio,
+                            Qt::FastTransformation);
+                        shadows[i].dirty = true;
+                    }
+                    break;
+                case Command::fence: {
+                    bool ok = true;
+                    if (!c.barrier->file.empty()) {
+                        Shadow *shadow = shadowAt(c.address);
+                        ok = shadow && shadow->image.convertToFormat(QImage::Format_RGB888)
+                                           .save(QString::fromStdString(c.barrier->file), "PNG");
+                    }
+                    std::lock_guard<std::mutex> guard(c.barrier->lock);
+                    c.barrier->ok = ok;
+                    c.barrier->finished = true;
+                    c.barrier->done.notify_all();
+                    break;
+                }
+                case Command::stop:
+                    return;
+            }
+        }
+        batch.clear();
+    }
+}
+
+/* the firmware side's calls (hostshadow.cpp), on the firmware thread */
+
+static void onOp(const HostHiResOp *op)
+{
+    Command c;
+    c.kind = Command::op;
+    c.o = *op;
+    if (op->kind == hostHiResMemoryWrite) {
+        if (op->data && op->length > 0) {
+            c.taken.bytes.assign(op->data, op->data + op->length);
+        }
+    } else if (op->kind >= hostHiResBteFill) {
+        if (!shadowAt(op->canvas)) {
+            return;
+        }
+        takeForBte(*op, c.taken);
+    } else if (!shadowAt(op->canvas)) {
+        return;
+    }
+    c.o.data = nullptr;
+    enqueue(std::move(c));
+}
+
+static void onGlyph(const HostHiResGlyph *glyph)
+{
+    if (!shadowAt(glyph->canvas)) {
+        return;
+    }
+    Command c;
+    c.kind = Command::glyph;
+    c.g = *glyph;
+    enqueue(std::move(c));
+}
+
+static void onShape(const HostHiResShape *shape)
+{
+    if (!shadowAt(shape->canvas)) {
+        return;
+    }
+    Command c;
+    c.kind = Command::shape;
+    c.sh = *shape;
+    enqueue(std::move(c));
+}
+
+/* --- the interface --- */
+
+static const HostHiResSink sink = { onOp, onGlyph, onShape };
 
 bool hiresStart(int scale, int argc, char **argv)
 {
@@ -586,11 +849,33 @@ bool hiresStart(int scale, int argc, char **argv)
         shadows[i].image = QImage(screenWidth * s, screenHeight * s, QImage::Format_RGB32);
         shadows[i].image.fill(Qt::black);
         shadows[i].dirty = true;
+        shadows[i].active = true;
     }
+    rendering = true;
+    renderThread = std::thread(renderLoop);
     hostHiResInstall(&sink);
-    fprintf(stderr, "host: hi-res display at %dx (%dx%d)\n", s, screenWidth * s,
-            screenHeight * s);
+    fprintf(stderr, "host: hi-res display at %dx (%dx%d), rendered on its own thread\n", s,
+            screenWidth * s, screenHeight * s);
     return true;
+}
+
+void hiresStop(void)
+{
+    if (!renderThread.joinable()) {
+        return;
+    }
+    hostHiResInstall(nullptr);
+    {
+        std::lock_guard<std::mutex> guard(queueLock);
+        Command c;
+        c.kind = Command::stop;
+        queue.push_back(std::move(c));
+        queueReady.notify_one();
+    }
+    renderThread.join();
+    std::lock_guard<std::mutex> guard(queueLock);
+    rendering = false;
+    queue.clear();
 }
 
 int hiresScale(void)
@@ -601,17 +886,10 @@ int hiresScale(void)
 void hiresPublish(void)
 {
     HostHeapUncounted host;
-    uint32_t address = hostPanelAddress();
-    Shadow *shadow = shadowAt(address);
-    if (!shadow || (!shadow->dirty && address == publishedAddress)) {
-        return;
-    }
-    shadow->dirty = false;
-    std::lock_guard<std::mutex> guard(publishLock);
-    /* implicitly shared: the copy happens when the firmware next draws */
-    published = shadow->image;
-    publishedAddress = address;
-    publishedGeneration++;
+    Command c;
+    c.kind = Command::publish;
+    c.address = hostPanelAddress();
+    enqueue(std::move(c));
 }
 
 bool hiresFetch(uint32_t *pixels, uint64_t *generation)
@@ -626,12 +904,31 @@ bool hiresFetch(uint32_t *pixels, uint64_t *generation)
     return true;
 }
 
+/* waits until the render thread has replayed everything recorded before,
+ * then writes the canvas the panel shows */
 bool hiresScreenshot(const char *file)
 {
     HostHeapUncounted host;
-    Shadow *shadow = shadowAt(hostPanelAddress());
-    if (!shadow) {
+    if (!shadowAt(hostPanelAddress())) {
         return false;
     }
-    return shadow->image.convertToFormat(QImage::Format_RGB888).save(file, "PNG");
+    auto barrier = std::make_shared<Fence>();
+    barrier->file = file;
+    Command c;
+    c.kind = Command::fence;
+    c.address = hostPanelAddress();
+    c.barrier = barrier;
+    enqueue(std::move(c));
+    std::unique_lock<std::mutex> guard(barrier->lock);
+    if (!barrier->done.wait_for(guard, std::chrono::seconds(30),
+                                [&] { return barrier->finished; })) {
+        return false;
+    }
+    return barrier->ok;
+}
+
+uint64_t hiresResyncs(void)
+{
+    std::lock_guard<std::mutex> guard(queueLock);
+    return resyncs;
 }

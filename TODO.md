@@ -106,10 +106,21 @@ presets are all mk2 by now.
 
 ## Decoupling rendering from processing (`docs/qt-frontend-plan.md` §6a)
 
-- [ ] **R1: hi-res replay on a render thread.** `hostDrawHook` records each operation into
-      a per-frame list, and a render thread replays it onto the QImage canvases. The
-      firmware never reads them, so no barriers are needed. Goal: page switches with
-      `--hires N` as fast as without.
+- [x] **R1: hi-res replay on a render thread** (`host/hires/hires.cpp`). The firmware
+      thread records each operation (with what it needs of the 1× memory copied at that
+      moment) and a render thread replays them; publishing and `screenshot … hires` are
+      commands in the same queue (the screenshot waits for its turn). Longest main-loop pass
+      on a stress-max page switch: 25–29 ms at 1×, 24–27 ms at 2×, 27–28 ms at 3× (before:
+      45–52 and 64–71 ms). The walker's 1× and hi-res screenshots are pixel-identical to
+      before at 2× and 3× (340 + 340). `-DSANITIZE_THREAD=ON`: no report in our code (Qt and
+      D-Bus suppressed, `tests/tsan.supp`); it found `quitRequested` unsynchronised
+      (now atomic).
+- [ ] R1 follow-ups: a `screenshot … hires` right after a page switch answers in 40–50 ms at
+      2× and 90–100 ms at 3× (the render thread catching up plus writing the PNG); the
+      render lag alone is not measured yet. A fast series of switches is drawn late, never
+      skipped: if that matters, coalesce whole frames (a frame that starts by filling the
+      whole canvas makes everything queued before it moot) rather than the resync from 1×,
+      which only triggers at 400,000 queued commands.
 - [ ] **R2: profile a 1× page switch** (25 ms on stress-max): firmware logic vs. the 1×
       RA8876 emulation vs. the paint traversal. That decides R3/R4.
 - [ ] **R3 (if R2 says so): a chip thread** for the 1× RA8876 emulation, with read
