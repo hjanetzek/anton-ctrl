@@ -472,8 +472,8 @@ bool Snapshots::createSnapshotDir(const char *projectId)
                 LOG_ERROR,
                 "Snapshots::createSnapshotDir: cannot create snaps directory: %s",
                 dirname);
+            return (false);
         }
-        return (false);
     }
 
     snprintf(dirname, MAX_DIRNAME_LENGTH, "%s/snaps/%s", appSandbox, projectId);
