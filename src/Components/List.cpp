@@ -39,7 +39,12 @@ void List::setColour(uint32_t newColour)
 
 void List::setIndex(uint16_t newIndex)
 {
-    index = constrain(newIndex, 0, getList()->getMaxIndex());
+    /* A list control whose value names no overlay has no list at all: it
+     * stays on its first index (and draws nothing) instead of reading
+     * through a null pointer while the page is built. */
+    const ListData *list = getList();
+
+    index = list ? constrain(newIndex, 0, list->getMaxIndex()) : 0;
     repaint();
 }
 
