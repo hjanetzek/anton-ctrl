@@ -69,3 +69,8 @@ send ctrl F0 00 21 45 08 0D 'local ok = pcall(pipe.acquire, "x") pipe.send(nil, 
 expect ctrl F0 00 21 45 7F 00 ~ stubs=falsefalse0falsenil
 send ctrl F0 00 21 45 08 0D 'print("type=" .. controls.get(1):getType() .. tostring(DOWN == 1 and MOVE == 2 and UP == 3))' F7
 expect ctrl F0 00 21 45 7F 00 ~ type=fadertrue
+# --- lookups (mk2 reference): controls/groups/devices/overlays.get raise for
+# what the preset lacks, pages.get gives a stand-in page (id 0), and the
+# preset.get*() variants answer nil ---
+send ctrl F0 00 21 45 08 0D 'print("get=" .. tostring(pcall(controls.get, 999)) .. tostring(pcall(groups.get, 999)) .. tostring(pcall(devices.get, 30)) .. tostring(pcall(overlays.get, 200)) .. pages.get(12):getId() .. tostring(preset.getControl(999)) .. tostring(preset.getGroup(999)) .. tostring(preset.getPage(12)) .. tostring(preset.getDevice(30)) .. tostring(preset.getOverlay(200)) .. preset.getControl(1):getId())' F7
+expect ctrl F0 00 21 45 7F 00 ~ get=falsefalsefalsefalse0nilnilnilnilnil1

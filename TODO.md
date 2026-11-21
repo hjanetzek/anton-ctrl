@@ -10,9 +10,13 @@ presets are all mk2 by now.
 
 ## mk2 Lua API (`docs/mk2-lua-gaps.md`)
 
-- [ ] `controls.get(id)` returns nil for a missing control (mk2) instead of raising. This
-      unblocks Send LFO's `onReady`. Check the other getters (`groups.get`, `pages.get`,
-      `devices.get`, `overlays.get`) against the mk2 docs and scripts as well.
+- [x] Lookups as the mk2 reference has them: `controls.get`, `groups.get`, `devices.get`,
+      `overlays.get` (and `Control()` … ) raise for what the preset lacks, as they did;
+      `pages.get` now gives a stand-in page (id 0) for an undeclared page in range;
+      `preset.getControl/getGroup/getPage/getDevice/getOverlay` answer nil (new). Send LFO's
+      `onReady` was not blocked by `controls.get` but by an empty preset: it is a Mini
+      project, its mk2 download has no controls. With `tools/eproj_convert.py` it runs with
+      no Lua error.
 - [ ] Data pipes (`pipe.acquire/send/release`, subscriptions), real, not the stub: Send LFO
       feeding Euclidean's modulation.
 - [ ] Overlay `setItem`, `removeItem`, `clear`.
@@ -53,8 +57,12 @@ presets are all mk2 by now.
 - [ ] `--load FILE [--slot N]` at start-up (`.epr` with an optional `.lua`, or `.eproj`),
       checked before booting.
 - [ ] Control-port `load FILE [SLOT]`: write and switch, with no MIDI upload.
-- [ ] `.eproj` → `.epr` converter, so a downloaded project is enough on its own (today the
-      editor's mk2 `.epr` download is needed too).
+- [x] `.eproj` → `.epr` converter (`tools/eproj_convert.py`): the mk2 layout placed as the
+      editor does (0 differences for Euclidean and Cartesian), a Mini project scaled onto the
+      mk2 screen.
+- [ ] Mini projects placed natively (the Mini's 4 × 2 grid and its context buttons): the
+      converter's scaled placement leaves the mk2 grid's fonts and spacing; Send LFO's MENU and
+      CONTEXT buttons have no mk2 counterpart.
 - [ ] A loud warning when an uploaded preset doesn't parse. Since mk1 fidelity is a
       non-goal: consider refusing it with a NACK so the editor shows an error.
 

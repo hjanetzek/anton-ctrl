@@ -198,6 +198,15 @@ The editor's mk2 preset download is what it sends; the Lua comes out of the proj
 tools/eproj_extract.py "My Project.eproj" --epr "My Project mk2.epr" --card /tmp/card --slot 1
 ```
 
+Without the editor's mk2 download, `tools/eproj_convert.py` makes the preset from the project:
+it places the mk2 layout as the editor does (identical controls, groups and overlays for
+Euclidean and Cartesian, `--compare`), or a Mini project's layout scaled onto the mk2 screen:
+
+```sh
+tools/eproj_convert.py "Send LFO.eproj" -o /tmp/send-lfo.epr
+tools/eproj_extract.py "Send LFO.eproj" --epr /tmp/send-lfo.epr --card /tmp/card --slot 1
+```
+
 ## Fidelity against the firmware's compatibility baselines
 
 ```sh

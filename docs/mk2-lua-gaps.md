@@ -38,6 +38,17 @@ Lua errors after each step:
 | step 4 | `recall` nil (onReady, :3556) | `recall` nil (onReady, :5373); `pipe` nil ×2 | the same |
 | step 5 | none; then `timer.onTick(ticks)` once running (fixed) | `Control:getType` (fixed); then RUN did nothing: `DOWN`/`UP` undefined (fixed) | `controls.get(7)` raises: the mk2 .epr has no controls (the editor's export, not a shim) |
 
+**Lookups (batch 1):** as the reference documents them, `controls.get`, `groups.get`,
+`devices.get`, `overlays.get` and their constructor aliases raise for what the preset lacks;
+`pages.get` gives a stand-in page (id 0) for an undeclared page in range; the new
+`preset.getControl/getGroup/getPage/getDevice/getOverlay` answer nil.
+
+**Send LFO:** a Mini project (no mk2 layout), so the editor's mk2 download has no controls,
+which is what stopped `onReady`. Made with `tools/eproj_convert.py` (the Mini layout scaled
+onto the mk2 screen), it loads with no Lua error and runs: the scope animates and the status
+reads "LFO running". What it needs next: real data pipes (`pipe.acquire/send`, the stub
+raises, so it only draws and sends CC), and a native Mini layout.
+
 **Now (2026-11-21, `tests/realworld.sh`):** Cartesian 1.0 and Euclidean 1.2 load with no Lua
 error, under `--model mk1` and `--model mk2` (the shims only add names). Their Lua-painted
 custom controls draw, and their sequencers play on the internal clock: notes on MIDI 1 after

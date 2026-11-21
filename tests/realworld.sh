@@ -16,28 +16,38 @@ PORT=${PORT:-5104}
 DATA="$REPO/data"
 WORK="$HERE/build/realworld"
 
-# NAME|EPR|RUN: the project, its mk2 preset, and where its sequencer's run
+# NAME|EPR|RUN: the project, its mk2 preset (empty: made from the project with
+# tools/eproj_convert.py - Send LFO is a Mini project, its mk2 download is
+# empty), and where its sequencer's run
 # control is (control set, x y) with the note-on status its defaults play
 # (Euclidean: channel 11, Cartesian: SEQ A on channel 3) - empty for none. Euclidean and Cartesian
-# have to load without a single Lua error (the mk2 shims,
+# (and Send LFO) have to load without a single Lua error (the mk2 shims,
 # docs/mk2-lua-gaps.md), and their sequencers have to play on the internal
 # clock: those notes on MIDI 1 (din1) after the run control is touched.
 table=(
 	"Euclidean 1.2|Euclidean 1.2 mk2.epr|leftBottom 761 527 9A"
 	"CARTESIAN 1.0|CARTESIAN 1.0 mk2.epr|leftBottom 427 527 92"
-	"Send LFO|Send LFO mk2.epr|"
+	"Send LFO||"
 )
 rm -rf "$WORK"; mkdir -p "$WORK"
 found=0
 failed=0
 for row in "${table[@]}"; do
 	IFS='|' read -r p epr run <<< "$row"
-	[ -f "$DATA/$p.eproj" ] && [ -f "$DATA/$epr" ] || continue
+	[ -f "$DATA/$p.eproj" ] || continue
+	if [ -z "$epr" ]; then
+		mkdir -p "$WORK"
+		epr="$WORK/${p// /-}.epr"
+		"$REPO/tools/eproj_convert.py" "$DATA/$p.eproj" -o "$epr" > /dev/null 2>&1 || continue
+	else
+		epr="$DATA/$epr"
+		[ -f "$epr" ] || continue
+	fi
 	found=1
 	name=${p// /-}
 	for model in mk1 mk2; do
 		card="$WORK/$name-$model"
-		"$REPO/tools/eproj_extract.py" "$DATA/$p.eproj" --epr "$DATA/$epr" --card "$card" \
+		"$REPO/tools/eproj_extract.py" "$DATA/$p.eproj" --epr "$epr" --card "$card" \
 			> /dev/null 2>&1
 		log="$WORK/$name-$model.log"
 		"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --model "$model" > "$log" 2>&1 &
@@ -66,7 +76,7 @@ for row in "${table[@]}"; do
 		"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 		wait $pid || result="FAIL (exit $?)"
 		errors=$(grep -c ' lua .*error\| lua .*attempt to' "$log")
-		if [ -n "$run" ] && [ "$errors" -gt 0 ] && [ "$result" = PASS ]; then
+		if [ "$errors" -gt 0 ] && [ "$result" = PASS ]; then
 			result="FAIL ($errors Lua errors)"
 		fi
 		[ "$result" = PASS ] || failed=1
