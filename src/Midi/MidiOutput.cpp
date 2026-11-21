@@ -321,10 +321,11 @@ void MidiOutput::sendUsbHostDevices(MidiInterface::Type interface, uint8_t port)
     for (uint8_t i = 0; i < NR_OF_MIDI_INTERFACES; i++) {
         const USBDevice &device = USBDevices[i];
 
-        /* An empty slot has no driver name, which is what reset() leaves
-         * behind. A socket with nothing in it is left out of the list rather
-         * than reported as a nameless device. */
-        if (device.driver[0] == '\0') {
+        /* A socket with nothing in it is left out of the list rather than
+         * reported as a nameless device. One never used has no driver name;
+         * one whose device was unplugged has the "NONE" that reset() leaves
+         * behind, and no MIDI device. */
+        if ((device.driver[0] == '\0') || (device.midiDevice == nullptr)) {
             continue;
         }
 
