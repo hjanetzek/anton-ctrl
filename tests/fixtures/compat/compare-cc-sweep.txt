@@ -1,0 +1,13 @@
+scenario:  cc-sweep
+baseline:  3.5.4  /home/jeff/bastel/github/electra-one/firmware-mk1/tools/compat/baseline/v3.5.4-cc-sweep.json
+candidate: 5.0.6  /home/jeff/bastel/github/electra-one/tests/build/compat/host-cc-sweep.json
+
+BROKEN COMPATIBILITY
+The candidate no longer does things the baseline did.
+
+behaviour the baseline had and the candidate lost (1):
+  - LC fn=onSysex kind=midi
+
+behaviour the candidate adds (1):
+  + LX fn=onEnter kind=preset
+

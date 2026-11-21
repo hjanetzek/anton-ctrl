@@ -141,3 +141,7 @@ void hostUsbHostAttach(int slot, const char *manufacturer, const char *product,
                        const char *serial, uint16_t vid, uint16_t pid);
 void hostUsbHostDetach(int slot);
 void hostUsbHostIn(int slot, int cable, const uint8_t *bytes, size_t length);
+
+/* --- the trace build (cmake -DTRACE=ON; host/bsp/hosttrace.cpp) --- */
+/* where the firmware's behavioural trace goes (nullptr: nowhere) */
+void hostTraceSetFile(const char *path);

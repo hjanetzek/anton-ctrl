@@ -81,6 +81,10 @@ set(FW_CXX_FLAGS -fexceptions -Wno-reorder)
 
 option(SANITIZE "AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(ZERO_MALLOC "zeroed allocations (host/bsp/hostmemory.cpp)" ON)
+# the firmware's behavioural trace (the Makefile's TRACE=1), written to the
+# file given with --trace (host/bsp/hosttrace.cpp): for the compatibility
+# harness, tools/compat_replay.py. Use its own build directory.
+option(TRACE "the firmware's behavioural trace (build-trace/)" OFF)
 if(SANITIZE)
 	set(SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
 endif()
@@ -112,6 +116,11 @@ target_include_directories(firmware PRIVATE ${HOST_INCLUDES} ${FW_INCLUDES}
 	"${CMAKE_BINARY_DIR}/generated")
 if(NOT ZERO_MALLOC)
 	target_compile_definitions(firmware PRIVATE HOST_NO_ZERO_MALLOC=1)
+endif()
+if(TRACE)
+	target_compile_definitions(firmware PRIVATE ELECTRA_TRACE=1
+		ELECTRA_TRACE_BUFFER_SIZE=32768 BUFFER_SIZE_UP=64
+		SEGGER_RTT_MAX_NUM_UP_BUFFERS=2 SEGGER_RTT_MAX_NUM_DOWN_BUFFERS=1)
 endif()
 target_compile_definitions(firmware PRIVATE ${FW_DEFINES} ELECTRA_HOST=1)
 target_compile_options(firmware PRIVATE ${FW_FLAGS} ${SANITIZE_FLAGS}

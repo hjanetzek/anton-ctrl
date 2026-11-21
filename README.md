@@ -153,6 +153,16 @@ A `.sim` script holds control-port commands, `wait MS` and expectations
 (`expect pixel X Y RRGGBB [TOL]`, `expect log REGEX`, `expect reply CMD = REGEX`); see
 `tools/electra_sim.py`.
 
+## Fidelity against the firmware's compatibility baselines
+
+```sh
+cmake -S . -B build-trace -G Ninja -DTRACE=ON && cmake --build build-trace
+tools/compat_replay.py --compare --probes     # firmware-mk1/tools/compat's scenarios
+```
+
+`--trace FILE` (trace build only) writes the firmware's behavioural trace. Results and their
+explanations: [docs/fidelity-findings.md](docs/fidelity-findings.md).
+
 ## The survey
 
 ```sh

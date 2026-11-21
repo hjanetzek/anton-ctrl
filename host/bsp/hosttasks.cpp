@@ -92,6 +92,9 @@ void host_log(uint8_t level, const char *message)
             (unsigned)(ms % 1000),
             level < 5 ? names[level] : "?",
             message);
+    /* the host's memory, not the firmware's: kept out of the RAM model
+     * (the 5000 lines kept were counted as a preset's heap) */
+    HostHeapUncounted host;
     std::lock_guard<std::mutex> guard(logLock);
     logLines.push_back(message);
     if (logLines.size() > 5000) {
@@ -101,6 +104,7 @@ void host_log(uint8_t level, const char *message)
 
 std::string hostLogTail(size_t lines)
 {
+    HostHeapUncounted host;
     std::lock_guard<std::mutex> guard(logLock);
     std::string out;
     size_t start = logLines.size() > lines ? logLines.size() - lines : 0;

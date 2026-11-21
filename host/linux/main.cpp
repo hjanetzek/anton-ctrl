@@ -40,7 +40,8 @@ static void usage(const char *program)
             "  --midi-trace               every MIDI message in and out on stderr\n"
             "  --usb-host NAME[,NAME]     ALSA clients whose names contain NAME are the\n"
             "                             devices in the USB host sockets\n"
-            "  --through                  connect Electra CTRL both ways with Midi Through:0\n",
+            "  --through                  connect Electra CTRL both ways with Midi Through:0\n"
+            "  --trace FILE               the firmware's behavioural trace (a -DTRACE=ON build)\n",
             program);
 }
 
@@ -136,6 +137,8 @@ int main(int argc, char **argv)
             noAlsa = true;
         } else if (option == "--usb-host") {
             usbHost = value();
+        } else if (option == "--trace") {
+            hostTraceSetFile(value());
         } else if (option == "--through") {
             through = true;
         } else if (option == "--midi-trace") {

@@ -168,13 +168,17 @@ static const uint32_t teensyRam = 262144;
 static const uint32_t teensyStatic = 60 * 1024;
 static const uint32_t teensyStack = 6 * 1024;
 
-/* The host's objects are larger than the unit's: pointers, and the
- * containers holding them, are twice the size. The heap the firmware holds
- * here is taken at 5/8 for the model (assumed: the firmware's model objects
- * are mixed, about half of their bytes pointers; check against the unit with
- * the stress presets, phase 7). */
-static const uint32_t heapScaleNumerator = 5;
-static const uint32_t heapScaleDenominator = 8;
+/* The host's objects are larger than the unit's, and the model takes the
+ * heap the firmware thread holds at 3/4 (assumed; docs/fidelity-findings.md
+ * has the reasoning): the preset model's own types measure 0.8 of their
+ * host size on the unit (Control 32 / 40, ControlValue 52 / 64, Message
+ * 12 / 12; LookupEntry 8 / 16 and the pointer vectors 1/2), and the control
+ * value pool is the largest single part of a big preset's heap. The unit's
+ * own figures (tools/compat/SRAM-CANDIDATES.md, measured after loading
+ * several presets in a row, so bounded by the allocator's high water mark)
+ * cannot settle it more closely. */
+static const uint32_t heapScaleNumerator = 3;
+static const uint32_t heapScaleDenominator = 4;
 
 HostRamFigures hostRamFigures(void)
 {
