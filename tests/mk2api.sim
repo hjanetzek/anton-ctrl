@@ -22,3 +22,10 @@ expect ctrl F0 00 21 45 7F 00 ~ overlay=nil
 send ctrl F0 00 21 45 08 0D 'local c = controls.get(1) c:setOverride("HELLO") print("ov=" .. c:getOverride() .. "/" .. c:getValue():getOverride()) c:setOverride("") print("ov2=[" .. c:getOverride() .. "]")' F7
 expect ctrl F0 00 21 45 7F 00 ~ ov=HELLO/HELLO
 expect ctrl F0 00 21 45 7F 00 ~ ov2=[]
+# --- step 2: the Overlay object ---
+send ctrl F0 00 21 45 08 0D 'local o = overlays.create(7, {{value=10, label="TEN"}, {value=20, label="TWENTY"}}) print("o=" .. o:getId() .. "," .. o:getNumItems() .. "," .. tostring(o:isEmpty()) .. "," .. o:getValueByIndex(1) .. "," .. o:getIndexByValue(10) .. "," .. o:getLabel(1) .. "," .. tostring(o:getItem(5)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ o=7,2,false,20,0,TWENTY,nil
+send ctrl F0 00 21 45 08 0D 'local o = overlays.get(7) local i = o:addItem({value=30, label="THIRTY", color=0xFF0000}) local it = o:getItemByValue(30) local all = o:getItems() print("o2=" .. i .. "," .. it.index .. "," .. it.label .. "," .. rawlen(all) .. "," .. all[2].value .. "," .. string.format("%06X", it.color))' F7
+expect ctrl F0 00 21 45 7F 00 ~ o2=2,2,THIRTY,3,20,FF0000
+send ctrl F0 00 21 45 08 0D 'local v = controls.get(1):getValue() v:setOverlayId(7) print("vo=" .. v:getOverlay():getId())' F7
+expect ctrl F0 00 21 45 7F 00 ~ vo=7

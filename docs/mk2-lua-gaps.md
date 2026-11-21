@@ -20,7 +20,7 @@ unless noted. Errors are the run-time Lua errors after boot with `--model mk2`
 | 0 | `MAXVARS` 249 | done | `ed84486` |
 | 1 | `timer.setPeriod` rounds fractions | done (unconditional: only calls that used to fail change) | `392ea19` |
 | 1 | `ControlValue:updateValue`, `getOverlay`, `getOverride`; `Control:setOverride`, `getOverride`, `cancelOverride` | done | `392ea19` |
-| 2 | Overlay object methods | open | |
+| 2 | Overlay object methods: getId, getNumItems, isEmpty, getItems, getItem, getItemByValue, getIndexByValue, getValueByIndex, getLabel, addItem, toTable (not yet: setItem, removeItem, clear) | done | `16396b8` |
 | 3 | `transport` clock master, `midi.at` | open | |
 | 4 | `snapshots` module | open | |
 | 5 | persist/recall; `pipe`, `dmx`, `osc`, `midici` stubs | open | |
@@ -31,6 +31,7 @@ Lua errors after each step:
 | After | Cartesian 1.0 | Euclidean 1.2 | Send LFO |
 | --- | --- | --- | --- |
 | step 1 | `snapshots` nil (onReady, :288); `transport.stopClock`, `clearClockSource` | `snapshots` nil (main chunk, :5171); `Overlay:getValueByIndex` ×6; `transport.setTempo` | `recallJson` nil (onReady) |
+| step 2 | the same | `snapshots` nil (main chunk); `pipe` nil ×2 (:2577; the static check missed it); `transport.setTempo` | the same |
 
 ## Sources
 
