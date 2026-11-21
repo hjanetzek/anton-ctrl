@@ -24,18 +24,21 @@ WORK="$HERE/build/realworld"
 # (and Send LFO) have to load without a single Lua error (the mk2 shims,
 # docs/mk2-lua-gaps.md), and their sequencers have to play on the internal
 # clock: those notes on MIDI 1 (din1) after the run control is touched.
+# KNOB: a knob and the start of what turning it must send (DrivenByMoss: a
+# relative CC on channel 16 - the DAW is not there, the controls are).
 # TAP: the tempo control with a "touch" event for tap tempo (page 1, control
 # set 3, knob 7): four taps 400 ms apart must set it to about 150 BPM.
 table=(
 	"Euclidean 1.2|Euclidean 1.2 mk2.epr|leftBottom 761 527 9A|3"
 	"CARTESIAN 1.0|CARTESIAN 1.0 mk2.epr|leftBottom 427 527 92|43"
 	"Send LFO|||"
+	"DrivenByMoss||||1 BF 0A"
 )
 rm -rf "$WORK"; mkdir -p "$WORK"
 found=0
 failed=0
 for row in "${table[@]}"; do
-	IFS='|' read -r p epr run tap <<< "$row"
+	IFS='|' read -r p epr run tap knob <<< "$row"
 	[ -f "$DATA/$p.eproj" ] || continue
 	if [ -z "$epr" ]; then
 		mkdir -p "$WORK"
@@ -73,6 +76,17 @@ for row in "${table[@]}"; do
 				playing=", playing"
 			else
 				result="FAIL (no notes on MIDI 1 after the run control)"
+			fi
+		fi
+		if [ -n "$knob" ] && [ "$result" = PASS ]; then
+			read -r pot expected <<< "$knob"
+			printf 'wait 500\npot %s 3\nwait 300\nexpect port1 %s\n' "$pot" "$expected" \
+				> "$WORK/$name-knob.sim"
+			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-knob.sim" \
+				> "$WORK/$name-$model-knob.out" 2>&1; then
+				playing="$playing, knob sends $expected"
+			else
+				result="FAIL (knob $pot sent no $expected)"
 			fi
 		fi
 		if [ -n "$tap" ] && [ "$result" = PASS ]; then

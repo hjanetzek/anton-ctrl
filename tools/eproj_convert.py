@@ -24,6 +24,10 @@ This places the tiles of one layout on the mk2's grid, as the editor's own
   (117 x 51 at x 277 + 130 c, y 363). Placed on the mk2 screen scaled by
   1024/800 x 565/440; knobs 6 r + c + 1, the buttons none; one control set.
 - a tile with its own "placement" bounds (resized in the editor) keeps them.
+- the older format (schemaVersion 2, no layouts; DrivenByMoss): the tiles
+  carry their own slotId (the mk2 grid above), and bounds, controlSetId and
+  inputs where the editor stored them; those are kept where the bounds agree
+  with the slot (3 of 182 in DrivenByMoss do not, and are stale).
 - a list's inline items ("textValues") become overlays, numbered in the
   order they first appear, identical lists shared.
 
@@ -78,7 +82,84 @@ def mini_place(slot, tile, kind):
     return page + 1, scaled(20 + 196 * column, 36 + 162 * row, width, 122), (row, column)
 
 
+def convert_v2(project):
+    """The older project format (schemaVersion 2, no layouts): every tile
+    placed on the mk2 grid by its own slotId (72 a page, as the mk2
+    layout's), with its own controlSetId and inputs where it has them and
+    its stored bounds agree with the slot (where they disagree all three
+    are stale and the cell's are used)."""
+    overlays, overlay_ids, controls, groups = [], {}, [], []
+
+    def overlay_for(items):
+        key = json.dumps(items, sort_keys=True)
+        if key not in overlay_ids:
+            overlay_ids[key] = len(overlays) + 1
+            overlays.append({"id": len(overlays) + 1, "items": items})
+        return overlay_ids[key]
+
+    for tile in sorted(project.get("tiles", []), key=lambda t: (t.get("slotId") or 0)):
+        if "reference" not in tile or tile.get("slotId") is None:
+            continue
+        kind = tile.get("type")
+        placed = mk2_place(tile["slotId"], tile, kind)
+        own = tile.get("bounds")
+        if placed is None:
+            continue
+        page, bounds, cell = placed
+        # a tile's own bounds (and the controlSetId and inputs stored with
+        # them) are kept only where they agree with its slotId: in
+        # DrivenByMoss the few that disagree are stale (PAGE 2's would put
+        # it on top of PAGE 5)
+        stale = bool(own) and list(own) != bounds
+        if kind == "label":
+            groups.append({"id": tile["reference"], "pageId": page,
+                           "name": tile.get("name", ""), "color": tile.get("color", "FFFFFF"),
+                           "bounds": bounds})
+            continue
+        row, column = cell
+        control = {"id": tile["reference"]}
+        for key, value in tile.items():
+            if key not in SKIP_KEYS and key not in ("slotId", "categoryId"):
+                control[key] = value
+        if stale:
+            control.pop("inputs", None)
+            control.pop("controlSetId", None)
+        control.setdefault("color", "FFFFFF")
+        control["bounds"] = bounds
+        control["pageId"] = page
+        control.setdefault("controlSetId", row // 2 + 1)
+        if "inputs" not in control and control.get("values"):
+            control["inputs"] = [{"potId": 6 * (row % 2) + column + 1,
+                                  "valueId": tile.get("primaryValue") or "value"}]
+        values = []
+        for value in control.get("values", []):
+            value = dict(value)
+            items = value.pop("textValues", None)
+            if items:
+                value["overlayId"] = overlay_for(
+                    [{k: v for k, v in item.items() if k != "index"} for item in items])
+            values.append(value)
+        if values:
+            control["values"] = values
+        controls.append(control)
+
+    devices = [{k: v for k, v in d.items() if k != "instrumentId"}
+               for d in project.get("devices", [])]
+    return {
+        "version": 2,
+        "name": project.get("name", ""),
+        "projectId": project.get("id", ""),
+        "pages": [{"id": p["id"], "name": p.get("name", "")} for p in project.get("pages", [])],
+        "groups": groups,
+        "devices": devices,
+        "overlays": overlays,
+        "controls": controls,
+    }
+
+
 def convert(project, layout_name=None):
+    if not project.get("layouts") or project.get("schemaVersion") == 2:
+        return convert_v2(project)
     layouts = {l["targetDevice"]: l for l in project.get("layouts", [])}
     if layout_name is None:
         layout_name = "mk2" if layouts.get("mk2", {}).get("slots") else "mini"

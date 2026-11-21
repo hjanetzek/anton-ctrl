@@ -229,7 +229,9 @@ tools/eproj_extract.py "My Project.eproj" --epr "My Project mk2.epr" --card /tmp
 
 Without the editor's mk2 download, `tools/eproj_convert.py` makes the preset from the project:
 it places the mk2 layout as the editor does (identical controls, groups and overlays for
-Euclidean and Cartesian, `--compare`), or a Mini project's layout scaled onto the mk2 screen:
+Euclidean and Cartesian, `--compare`), a Mini project's layout scaled onto the mk2 screen, or
+an older project (`schemaVersion` 2, no layouts, e.g. DrivenByMoss) by its tiles' own slots.
+`--load` uses it for any `.eproj`:
 
 ```sh
 tools/eproj_convert.py "Send LFO.eproj" -o /tmp/send-lfo.epr

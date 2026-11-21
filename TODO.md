@@ -71,6 +71,13 @@ presets are all mk2 by now.
 - [x] `.eproj` → `.epr` converter (`tools/eproj_convert.py`): the mk2 layout placed as the
       editor does (0 differences for Euclidean and Cartesian), a Mini project scaled onto the
       mk2 screen.
+- [x] The older project format (`schemaVersion` 2, no layouts: DrivenByMoss): tiles placed
+      by their own `slotId` on the mk2 grid, with their stored controlSetId/inputs where their
+      bounds agree with the slot (3 of 182 are stale), labels as groups; the mk2's `"relative"`
+      message type read as the firmware's `relcc`. Loads with no Lua error; its knobs send
+      relative CCs on channel 16 (`tests/realworld.sh`).
+- [ ] DrivenByMoss with Bitwig: the DAW's side (names, values and labels over MIDI, SysEx
+      and its `sgt()` Lua) is untested without the DAW.
 - [ ] Mini projects placed natively (the Mini's 4 × 2 grid and its context buttons): the
       converter's scaled placement leaves the mk2 grid's fonts and spacing; Send LFO's MENU and
       CONTEXT buttons have no mk2 counterpart.
