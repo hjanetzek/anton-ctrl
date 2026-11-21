@@ -754,6 +754,41 @@ them, in the way MDT's phase B (native layouts page by page) builds on its phase
   means real firmware changes, which the owner accepts. It is a later option, done page by
   page.
 
+**A reference for the hi-res look: the web editor's SVG previews** (verified 2026-11-21,
+`data/euclidean2.svg`, `euclidean3.svg`, `send-lfo2.svg`, `send-lfo3.svg`; third-party
+files, not committed). The editor (app.electra.one) renders each preset page as SVG
+(`class="display preview-image computed-image"`):
+
+- **The canvas:** 1024×565 for the mk1/mk2 layout (`layoutId="mk2-6x6"`), 800×440 for the
+  Mini. That is the screen area under the top bar of port labels. The device draws that
+  bar itself, about 27 px high on our 1024×600 screen (assumed from one comparison: the
+  LENGTH fader's track is at SVG y 50 and at about y 77 in our screenshot).
+- **One `<g>` per control**, with `type` (`fader`, `label`, …), `pageId`, `id` and
+  `bounds` taken straight from the preset (e.g. the LENGTH fader at `20,28,146,56`, where
+  the emulator draws it too). So each control's vector drawing can be read off by type.
+- **Per widget**, e.g. a fader:
+  - a track of 146×7 at y 22 with `rx` 3 (`#192d42` for a blue control);
+  - the value bar on top of it (`#529eef`);
+  - the value text at y 16 and the label at y 49, centred;
+  - Open Sans 600 at 16.8 px.
+
+  A group is a 1 px `#313131` outline with `rx` 2, and its title (11.2 px, 700) sits on a
+  black box over the line.
+- **Text with per-glyph x positions** (`<text x="64 73">16</text>`): the editor places
+  each character where the device's own font puts it. So hi-res text can keep the
+  firmware's positions and widths exactly while using a vector font (the text hook above).
+- **Not covered:** Lua-painted custom controls (the editor leaves them empty), and the
+  mk2-only types and buttons the mk1 firmware doesn't draw (e.g. Euclidean's
+  MESSAGE/LOGIC buttons).
+- **A device reference:** `data/euclidean1.png` and `send-lfo1.png` are device screenshots
+  (1024×600 and 800×480, probably an mk2 and a Mini). They are useful for comparing the
+  firmware's own look, including Lua graphics, not for the mk1's pixels.
+
+For step 2 this means: implement `paintHiRes` per control type to match the editor's SVG
+(sizes, radii, fonts, colours) at N×. A test can render the editor's SVG with
+`rsvg-convert -z N` and compare it with our hi-res frame of the same page, cropped to the
+1024×565 area under the top bar, with a tolerance.
+
 **Open:**
 
 - Qt (`QPainter`) or a rasteriser of our own: Qt would add a dependency to an SDL build.
