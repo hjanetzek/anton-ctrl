@@ -202,6 +202,16 @@ void SnapshotsView::updateSnapsButtons(void)
     SnapshotRecord snapRec;
     char snapshotFilename[MAX_FILENAME_LENGTH + 1];
 
+    /* no preset, or one without a project id: no snapshots to show */
+    if (!currentProjectId || currentProjectId[0] == '\0') {
+        for (uint8_t i = 0; i < 36; i++) {
+            if (snapsButton[i]) {
+                snapsButton[i]->setUsed(false);
+            }
+        }
+        return;
+    }
+
     snprintf(snapshotFilename,
              MAX_FILENAME_LENGTH,
              "ctrlv2/snaps/%s/snapshot.db",

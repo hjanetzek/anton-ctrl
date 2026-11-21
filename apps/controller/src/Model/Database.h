@@ -106,6 +106,16 @@ public:
             return (false);
         }
 
+        /* FILE_WRITE creates the file, and an empty one is a broken database
+         * that then stays: createSnapshotDatabase() makes one only where
+         * there is none. A database that is not there is not opened. */
+        if (!Hardware::sdcard.exists(filename)) {
+            System::logger.write(LOG_ERROR,
+                                 "Database::open: no such database: file='%s'",
+                                 filename);
+            return (false);
+        }
+
         file = Hardware::sdcard.createOutputStream(filename, FILE_WRITE);
 
         if (!file) {

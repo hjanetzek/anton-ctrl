@@ -11,6 +11,12 @@ Snapshots::Snapshots(const char *newAppSandbox)
 
 bool Snapshots::initialise(const char *newProjectId)
 {
+    /* A preset without a project id has no snapshots: "snaps//" is not a
+     * place to keep them. */
+    if (!newProjectId || newProjectId[0] == '\0') {
+        return (true);
+    }
+
     System::sysExBusy = true;
     if (!createSnapshotDir(newProjectId)) {
         System::logger.write(
@@ -505,7 +511,18 @@ bool Snapshots::createSnapshotDatabase(const char *projectId)
              projectId);
     Database dbSnapshot(snapshotDbFilename);
 
-    if (!Hardware::sdcard.exists(snapshotDbFilename)) {
+    /* An empty file is what an open of a missing database used to leave:
+     * made again, as if there were none. */
+    bool empty = false;
+    if (Hardware::sdcard.exists(snapshotDbFilename)) {
+        auto existing = Hardware::sdcard.createInputStream(snapshotDbFilename);
+        empty = existing && (existing.size() == 0);
+        if (existing) {
+            existing.close();
+        }
+    }
+
+    if (!Hardware::sdcard.exists(snapshotDbFilename) || empty) {
         System::logger.write(
             LOG_ERROR,
             "ElectraApp::createSnapshotDatabase: creating db file %s",
