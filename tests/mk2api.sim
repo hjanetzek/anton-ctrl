@@ -60,3 +60,12 @@ send ctrl F0 00 21 45 08 0D 'snapshots.load(2, 3)' F7
 expect log lua: onload=2,3
 send ctrl F0 00 21 45 08 0D 'snapshots.remove(2, 3) print("removed=" .. tostring(snapshots.isUsed(2, 3)) .. tostring(pcall(snapshots.save, 13, 1)))' F7
 expect ctrl F0 00 21 45 7F 00 ~ removed=falsefalse
+# --- step 5: persist/recall (the slot's own file), json, the stubs ---
+send ctrl F0 00 21 45 08 0D 'persist({ a = 1, b = { 2, 3 }, s = "x" }) local t = { junk = 1 } local ok = recall(t) print("recall=" .. tostring(ok) .. t.a .. t.b[2] .. t.s .. tostring(t.junk))' F7
+expect ctrl F0 00 21 45 7F 00 ~ recall=true13xnil
+send ctrl F0 00 21 45 08 0D 'persistJson(json.encode({ k = 5 })) local d = json.decode(recallJson()) print("json=" .. d.k .. "," .. tostring(pcall(json.decode, "{nope")))' F7
+expect ctrl F0 00 21 45 7F 00 ~ json=5,false
+send ctrl F0 00 21 45 08 0D 'local ok = pcall(pipe.acquire, "x") pipe.send(nil, 1) print("stubs=" .. tostring(ok) .. tostring(dmx.isAvailable()) .. osc.getDeviceCount() .. tostring(midici.isConnected()) .. tostring(pipe.anything()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ stubs=falsefalse0falsenil
+send ctrl F0 00 21 45 08 0D 'print("type=" .. controls.get(1):getType() .. tostring(DOWN == 1 and MOVE == 2 and UP == 3))' F7
+expect ctrl F0 00 21 45 7F 00 ~ type=fadertrue

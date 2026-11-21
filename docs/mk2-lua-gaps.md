@@ -5,7 +5,7 @@ Community presets are written for the mk2 (and Mini) firmware, 5.x. The public m
 what is missing, what the mk2 does there, and what the nearest mk1 call is. It is the
 worklist for mk2 shims behind `--model mk2` (PLAN.md §3.10).
 
-Status: started 2026-11-21. **verified** = read in the firmware source or seen failing at
+Status: started 2026-11-21; shims through step 5 done the same day (table below). **verified** = read in the firmware source or seen failing at
 run time; **documented** = in the mk2 reference; **assumed** = inferred from how scripts use
 it, not documented anywhere we could read.
 
@@ -23,7 +23,8 @@ unless noted. Errors are the run-time Lua errors after boot with `--model mk2`
 | 2 | Overlay object methods: getId, getNumItems, isEmpty, getItems, getItem, getItemByValue, getIndexByValue, getValueByIndex, getLabel, addItem, toTable (not yet: setItem, removeItem, clear) | done | `16396b8` |
 | 3 | `transport` clock master (setTempo, getTempo, getBpm, enable/disableClock, isClockEnabled, start/stop/continueClock, set/clearClockSource, setClockOutputs); `midi.at`, `midi.getPending` | done (assumptions below) | `24f0967` |
 | 4 | `snapshots` module: save, load, remove, move, isUsed, getBankCount, getSlotCount, the `snapshots.onLoad(bank, slot)` callback | done (assumed: 1-based, 12 × 36, the current project, move replaces the destination, synchronous) | `0cd060d` |
-| 5 | persist/recall; `pipe`, `dmx`, `osc`, `midici` stubs | open | |
+| 5 | `persist`, `recall`, `persistJson`, `recallJson` (one file per slot, `ctrlv2/pNNN.json`); `json.encode`/`decode`; `pipe`, `dmx`, `osc`, `midici` stubs | done | `aaecd29` |
+| 5 | found on the way: `Control:getType()`, the touch constants `DOWN` 1, `MOVE` 2, `UP` 3, `timer.onTick(ticks)` | done | `aaecd29` |
 | host | control port: 64 KB datagrams, an error when longer | done | outer repo |
 
 Lua errors after each step:
@@ -34,6 +35,15 @@ Lua errors after each step:
 | step 2 | the same | `snapshots` nil (main chunk); `pipe` nil ×2 (:2577; the static check missed it); `transport.setTempo` | the same |
 | step 3 | `snapshots` nil (onReady) | `snapshots` nil (main chunk); `pipe` nil ×2 | the same |
 | step 4 | `recall` nil (onReady, :3556) | `recall` nil (onReady, :5373); `pipe` nil ×2 | the same |
+| step 5 | none; then `timer.onTick(ticks)` once running (fixed) | `Control:getType` (fixed); then RUN did nothing: `DOWN`/`UP` undefined (fixed) | `controls.get(7)` raises: the mk2 .epr has no controls (the editor's export, not a shim) |
+
+**Now (2026-11-21, `tests/realworld.sh`):** Cartesian 1.0 and Euclidean 1.2 load with no Lua
+error, under `--model mk1` and `--model mk2` (the shims only add names). Their Lua-painted
+custom controls draw, and their sequencers play on the internal clock: notes on MIDI 1 after
+the run control is touched. Send LFO still stops in `onReady`: its mk2 preset has no
+controls, so `controls.get(7)` raises on the mk1. The script checks for nil, which suggests
+the mk2's `controls.get` answers nil for a missing control; that was not changed (it would
+change mk1 behaviour).
 
 ### Assumptions made for the internal clock and `midi.at`
 

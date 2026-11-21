@@ -6,8 +6,8 @@
 # For each: the mk2 preset (.epr) and the Lua extracted from the project
 # (.eproj, tools/eproj_extract.py) into slot 1, booted with --model mk1 and
 # --model mk2. Checked: the preset loads, the firmware keeps running (the
-# control port answers, quit ends it with 0), the Lua errors expected from
-# mk2-only API are logged as Lua errors.
+# control port answers, quit ends it with 0); see the table below for
+# what each must do beyond that.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
@@ -16,18 +16,28 @@ PORT=${PORT:-5104}
 DATA="$REPO/data"
 WORK="$HERE/build/realworld"
 
-presets=()
-for p in "Euclidean 1.2" "Send LFO"; do
-	[ -f "$DATA/$p.eproj" ] && [ -f "$DATA/$p mk2.epr" ] && presets+=("$p")
-done
-[ ${#presets[@]} -gt 0 ] || { echo "SKIP realworld: no presets in data/"; exit 77; }
+# NAME|EPR|RUN: the project, its mk2 preset, and where its sequencer's run
+# control is (control set, x y) with the note-on status its defaults play
+# (Euclidean: channel 11, Cartesian: SEQ A on channel 3) - empty for none. Euclidean and Cartesian
+# have to load without a single Lua error (the mk2 shims,
+# docs/mk2-lua-gaps.md), and their sequencers have to play on the internal
+# clock: those notes on MIDI 1 (din1) after the run control is touched.
+table=(
+	"Euclidean 1.2|Euclidean 1.2 mk2.epr|leftBottom 761 527 9A"
+	"CARTESIAN 1.0|CARTESIAN 1.0 mk2.epr|leftBottom 427 527 92"
+	"Send LFO|Send LFO mk2.epr|"
+)
 rm -rf "$WORK"; mkdir -p "$WORK"
+found=0
 failed=0
-for p in "${presets[@]}"; do
+for row in "${table[@]}"; do
+	IFS='|' read -r p epr run <<< "$row"
+	[ -f "$DATA/$p.eproj" ] && [ -f "$DATA/$epr" ] || continue
+	found=1
 	name=${p// /-}
 	for model in mk1 mk2; do
 		card="$WORK/$name-$model"
-		"$REPO/tools/eproj_extract.py" "$DATA/$p.eproj" --epr "$DATA/$p mk2.epr" --card "$card" \
+		"$REPO/tools/eproj_extract.py" "$DATA/$p.eproj" --epr "$DATA/$epr" --card "$card" \
 			> /dev/null 2>&1
 		log="$WORK/$name-$model.log"
 		"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --model "$model" > "$log" 2>&1 &
@@ -41,11 +51,27 @@ for p in "${presets[@]}"; do
 		grep -q "preset loaded: name='$p'" "$log" || result="FAIL (not loaded)"
 		"$REPO/tools/electra_ctl.py" --port "$PORT" screenshot "$WORK/$name-$model.png" > /dev/null \
 			|| result="FAIL (no answer)"
+		playing=""
+		if [ -n "$run" ] && [ "$result" = PASS ]; then
+			read -r set x y note <<< "$run"
+			printf 'button %s\nwait 500\ntouch %s %s 150\nwait 2500\nexpect din1 %s\n' \
+				"$set" "$x" "$y" "$note" > "$WORK/$name-run.sim"
+			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-run.sim" \
+				> "$WORK/$name-$model-run.out" 2>&1; then
+				playing=", playing"
+			else
+				result="FAIL (no notes on MIDI 1 after the run control)"
+			fi
+		fi
 		"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 		wait $pid || result="FAIL (exit $?)"
-		errors=$(grep -c ' lua .*error' "$log")
+		errors=$(grep -c ' lua .*error\| lua .*attempt to' "$log")
+		if [ -n "$run" ] && [ "$errors" -gt 0 ] && [ "$result" = PASS ]; then
+			result="FAIL ($errors Lua errors)"
+		fi
 		[ "$result" = PASS ] || failed=1
-		echo "$result $p --model $model ($errors Lua errors logged; $log)"
+		echo "$result $p --model $model ($errors Lua errors logged$playing; $log)"
 	done
 done
+[ $found -eq 1 ] || { echo "SKIP realworld: no presets in data/"; exit 77; }
 exit $failed
