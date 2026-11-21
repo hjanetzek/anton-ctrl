@@ -261,11 +261,13 @@ void Presets::reset(void)
     // Reset Lua
     closeLua();
 
+    /* The parameter map first: its entries chain the preset's values
+     * (LookupEntry::removeAllDestinations walks and rewrites them), which
+     * preset.reset() frees. */
+    parameterMap.clear();
+
     // Reset preset
     preset.reset();
-
-    // Reset parameterMap
-    parameterMap.clear();
 
     /* Everything the preset put in the display's memory dies with it. Without
      * this the stores only ever grow, and after enough preset loads they fill
