@@ -11,20 +11,21 @@ it, not documented anywhere we could read.
 
 ## Status of the shims
 
-Firmware commits are on `electra-host` (the "mk2 compatibility" group). They only add names
-unless noted. Errors are the run-time Lua errors after boot with `--model mk2`
+Firmware commits are on `electra-host`, as the "mk2 compatibility" group between the upstream
+fixes and the host-only commits (`4d0fe21..ad59c87`). They only add names unless noted; the
+branch before this grouping is tagged `electra-host-before-mk2-group`. Errors are the run-time Lua errors after boot with `--model mk2`
 (`tests/realworld.sh`).
 
 | Step | Item | Status | Commit |
 | --- | --- | --- | --- |
-| 0 | `MAXVARS` 249 | done | `ed84486` |
-| 1 | `timer.setPeriod` rounds fractions | done (unconditional: only calls that used to fail change) | `392ea19` |
-| 1 | `ControlValue:updateValue`, `getOverlay`, `getOverride`; `Control:setOverride`, `getOverride`, `cancelOverride` | done | `392ea19` |
-| 2 | Overlay object methods: getId, getNumItems, isEmpty, getItems, getItem, getItemByValue, getIndexByValue, getValueByIndex, getLabel, addItem, toTable (not yet: setItem, removeItem, clear) | done | `16396b8` |
-| 3 | `transport` clock master (setTempo, getTempo, getBpm, enable/disableClock, isClockEnabled, start/stop/continueClock, set/clearClockSource, setClockOutputs); `midi.at`, `midi.getPending` | done (assumptions below) | `24f0967` |
-| 4 | `snapshots` module: save, load, remove, move, isUsed, getBankCount, getSlotCount, the `snapshots.onLoad(bank, slot)` callback | done (assumed: 1-based, 12 × 36, the current project, move replaces the destination, synchronous) | `0cd060d` |
-| 5 | `persist`, `recall`, `persistJson`, `recallJson` (one file per slot, `ctrlv2/pNNN.json`); `json.encode`/`decode`; `pipe`, `dmx`, `osc`, `midici` stubs | done | `aaecd29` |
-| 5 | found on the way: `Control:getType()`, the touch constants `DOWN` 1, `MOVE` 2, `UP` 3, `timer.onTick(ticks)` | done | `aaecd29` |
+| 0 | `MAXVARS` 249 | done | `dacbf49` |
+| 1 | `timer.setPeriod` rounds fractions | done (unconditional: only calls that used to fail change) | `8aec92f` |
+| 1 | `ControlValue:updateValue`, `getOverlay`, `getOverride`; `Control:setOverride`, `getOverride`, `cancelOverride` | done | `8aec92f` |
+| 2 | Overlay object methods: getId, getNumItems, isEmpty, getItems, getItem, getItemByValue, getIndexByValue, getValueByIndex, getLabel, addItem, toTable (not yet: setItem, removeItem, clear) | done | `bc70110` |
+| 3 | `transport` clock master (setTempo, getTempo, getBpm, enable/disableClock, isClockEnabled, start/stop/continueClock, set/clearClockSource, setClockOutputs); `midi.at`, `midi.getPending` | done (assumptions below) | `f671a2b` |
+| 4 | `snapshots` module: save, load, remove, move, isUsed, getBankCount, getSlotCount, the `snapshots.onLoad(bank, slot)` callback | done (assumed: 1-based, 12 × 36, the current project, move replaces the destination, synchronous) | `9aed355` |
+| 5 | `persist`, `recall`, `persistJson`, `recallJson` (one file per slot, `ctrlv2/pNNN.json`); `json.encode`/`decode`; `pipe`, `dmx`, `osc`, `midici` stubs | done | `ad59c87` |
+| 5 | found on the way: `Control:getType()`, the touch constants `DOWN` 1, `MOVE` 2, `UP` 3, `timer.onTick(ticks)` | done | `ad59c87` |
 | host | control port: 64 KB datagrams, an error when longer | done | outer repo |
 
 Lua errors after each step:

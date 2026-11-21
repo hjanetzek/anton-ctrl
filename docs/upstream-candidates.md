@@ -78,7 +78,11 @@ compiled and tested on the host build only: this machine has `arm-none-eabi-gcc`
 so the firmware Makefile's own build could not be run (open: build them with the vendor's
 toolchain and try them on a unit, B9 in particular).
 
-**Host only (8 commits, `4d0fe21..electra-host`), not for upstream as they are:** the size
+**mk2 compatibility (6 commits, `4d0fe21..ad59c87`):** MAXVARS 249, then the mk2 Lua shims
+(docs/mk2-lua-gaps.md). They only add names and could go upstream as a group if the mk1 is to
+run mk2 presets; they come after the fixes and before the host-only commits.
+
+**Host only (8 commits, `ad59c87..electra-host`), not for upstream as they are:** the size
 asserts skipped on 64-bit (`ELECTRA_HOST`), Print::printf without newlib's vdprintf, the
 Logger's host hook, Reset and RamMonitor for the host, the ArduinoJson capacity scale, the
 `--model` hook, and the hi-res display's text hook and `paintHiRes()` (phase 9). B10 was
