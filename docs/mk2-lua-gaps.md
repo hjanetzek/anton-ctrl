@@ -1,0 +1,119 @@
+# mk2 Lua API missing from the mk1 firmware
+
+Community presets are written for the mk2 (and Mini) firmware, 5.x. The public mk1 firmware
+(v5.0.6) has most of that Lua API under the mk2's names, but not all of it. This file lists
+what is missing, what the mk2 does there, and what the nearest mk1 call is. It is the
+worklist for mk2 shims behind `--model mk2` (PLAN.md §3.10).
+
+Status: started 2026-11-21. **verified** = read in the firmware source or seen failing at
+run time; **documented** = in the mk2 reference; **assumed** = inferred from how scripts use
+it, not documented anywhere we could read.
+
+## Sources
+
+- **mk1, what exists:** `firmware-mk1/LUA-API.md` (module by module, with a "Not
+  implemented" section) and, authoritative, the registration tables in
+  `firmware-mk1/src/Lua/*.h` and `apps/controller/src/Lua/*.h` (`luaL_Reg` arrays).
+  Modules are registered lazily (`LuaLazyGlobal::module`, `src/Lua/luaExtensionBase.cpp`),
+  so a dump of `_G` from a running script misses those not touched yet.
+- **mk2, what scripts expect:** https://docs.electra.one/developers/luaext.html (firmware 5.0
+  selector). It covers midi, bytes, SysexBlock, dmx, osc, midi-ci, controls, Control,
+  Value, Message, pages, groups, overlays, devices, parameterMap and patch in detail. It
+  links to pages for timer, transport, snapshots, persist/recall, pipes, preset and globals,
+  but those pages answer with the site's landing page. So those modules are **not
+  documented** anywhere we could read, and their semantics below are inferred from scripts.
+- **Which calls presets make:** `tools/lua_api_check.py SCRIPT.lua|PROJECT.eproj …`
+  (static, heuristic: module calls against the mk1 registration tables, `:method(` calls
+  against every mk1 object binding). Plus the run-time errors in the log
+  (`logsearch "lua"`), which also catch semantic differences the static check can't see.
+- **Presets checked so far** (`data/`, not committed): Euclidean 1.2, Cartesian 1.0, Send
+  LFO, DrivenByMoss (`DrivenByMoss` uses nothing missing).
+
+## Not a missing function: limits and semantics
+
+| Item | mk1 | mk2 | Seen in | Status |
+| --- | --- | --- | --- | --- |
+| Local variables per function | `MAXVARS` 200 (`lib/lua/lparser.c`, stock Lua 5.4) | larger (assumed: Cartesian compiles there) | Cartesian: `p000.lua:3152: too many local variables (limit is 200) in main function` | verified. Raising it to 249, the bytecode format's ceiling, makes Cartesian compile; the change is in the working tree, not committed |
+| `timer.setPeriod(ms)` with a fraction | refuses: "number has no integer representation" (`luaL_checkinteger`) | accepts it (assumed: the docs say `midi.at` rounds fractions to the millisecond; timer is undocumented) | Cartesian `p000.lua:4347` (4×) | verified on mk1; shim: round |
+| Number type | `LUA_32BITS` 1 (`lib/lua/luaconf.h`) | `LUA_32BITS` (documented) | - | same |
+| Open standard libraries | base, package, coroutine, table, string, math, debug (lazy) | the same; no io, os, utf8 (documented) | - | same (check `package`/`require` paths if a preset uses modules) |
+
+## Missing modules
+
+| Module | Used by | What the mk2 has (as scripts use it) | mk1 | Shim idea |
+| --- | --- | --- | --- | --- |
+| `snapshots` | Euclidean, Cartesian | `save`, `load`, `remove`, `move`, `isUsed`, `getBankCount`, `getSlotCount` (assumed signatures: bank/slot addressed) | no Lua module. The firmware has snapshots (SysEx API, `Snapshots.cpp`, the snapshots window) | a Lua module on top of the firmware's `Snapshots` class: the same database the window uses |
+| `pipe` | Send LFO | `acquire`, `send`, `release`: data pipes between presets/modules (undocumented) | none ("Not implemented" in LUA-API.md) | stubs that do nothing and return failure, so scripts take their fallback |
+| `dmx`, `osc`, `midici` | (none of ours yet) | documented (osc: mk3 only) | none | stubs: `isAvailable`/`isConnected` false, `getDeviceCount` 0 |
+| persist/recall globals | Send LFO (`recallJson`) | `persist(table)`, `recall(table)`, `persistJson()`, `recallJson()`: one file per preset slot (overview only) | none; `parameterMap.keep/recall/forget` is a different thing (the map's state) | a file per slot on the card (`ctrlv2/pNNN.dat`), JSON via the firmware's ArduinoJson |
+
+## Missing functions in existing modules
+
+### `transport`: the mk2's internal clock
+
+The mk1 `transport` module has only `enable()`, `disable()`, `isEnabled()` and the
+callbacks (`onClock`, `onStart`, `onStop`, `onContinue`, `onSongSelect`,
+`onSongPosition`). It follows incoming clock. The mk2's `transport` is also a clock master.
+None of this is documented; the semantics are inferred from Euclidean and Cartesian:
+
+| Function | Used by | Meaning (assumed) | mk1 nearest |
+| --- | --- | --- | --- |
+| `transport.setTempo(bpm)` | Euclidean 3, Cartesian 2 | internal clock tempo | `timer.setBpm(bpm)` (a timer, not a MIDI clock) |
+| `transport.getBpm()` | Euclidean 2, Cartesian 1, Send LFO 1 | the current tempo (internal or measured from incoming clock) | `timer.getBpm()` |
+| `transport.startClock()`, `stopClock()`, `continueClock()` | Euclidean, Cartesian | start/stop/continue the internal clock (sends Start/Stop/Continue and 24 ppq clock) | none (`midi.sendStart`/`sendClock` by hand) |
+| `transport.enableClock()`, `disableClock()` | Euclidean, Cartesian | turn clock generation on or off | none |
+| `transport.setClockSource(src)`, `clearClockSource()` | Euclidean 6, Cartesian 2 | follow an external clock on an interface/port, or the internal one | none (`transport.enable()` follows any incoming clock) |
+| `transport.setClockOutputs(outputs)` | Euclidean 2 | where the internal clock is sent | none |
+
+Shim: an internal clock on a host timer (or the firmware's `timer` machinery), feeding
+`transport.onClock` with `{internal = true}` (documented for the mk2's internal clock) and
+sending clock bytes to the outputs. This is the largest item.
+
+### `midi`
+
+| Function | Used by | mk2 (documented) | mk1 | Shim idea |
+| --- | --- | --- | --- | --- |
+| `midi.at([time])` | Euclidean 4, Cartesian 2 | holds later sends until `time` on the `schedule.now()` clock; nil sends at once; 256 pending | none (mk1 has `schedule.*`) | queue sends in a host-side list and release them from the timer task; or send at once (loses timing, keeps function) |
+
+### Objects
+
+| Method | Used by | mk2 (documented) | mk1 nearest | Shim idea |
+| --- | --- | --- | --- | --- |
+| `ControlValue:updateValue(displayValue)` | Cartesian 128, Euclidean 24, Send LFO 1 | sets the value and repaints; sends nothing, runs no callbacks; clamped like `setValue` | `parameterMap.updateValue(deviceId, type, parameterNumber, midiValue)` (stores and repaints, no MIDI, no callback) | `value:getMessage()` → device, type, parameter number; `value:toMidi(v)` → `parameterMap.updateValue(...)` |
+| `ControlValue:getOverlay()` | Euclidean 1 | the Overlay object the value shows, or nil | `getOverlayId()` + `overlays.get(id)` | exactly that |
+| `Control:setOverride(text [, valueId])`, `getOverride([valueId])` | Cartesian 15 + 4, Send LFO 2 + 1 | override text on a control's value (Control-level, documented) | `ControlValue:overrideValue(text)`, `cancelOverride()` | `self:getValue(valueId):overrideValue(text)`; keep the text in a table for `getOverride` |
+| `Overlay:getValueByIndex(index)` | Euclidean 1 | MIDI value at a zero-based index | Overlay objects have no methods on mk1 (`luaOverlay.h` registers `get`, `create`, `print`) | the Overlay object methods as a group (documented list) |
+
+## Seen at run time (Cartesian 1.0, `--model mk2`, MAXVARS 249)
+
+```
+p000.lua:4347: bad argument #1 to 'setPeriod' (number has no integer representation)  ×4
+p000.lua:328:  field 'stopClock' is not callable (a nil value)                         ×2
+p000.lua:316:  field 'clearClockSource' is not callable (a nil value)                  ×2
+p000.lua:3014: method 'updateValue' is not callable (a nil value)
+p000.lua:4748: method 'updateValue' is not callable (a nil value)   (in onReady)
+p000.lua:288:  attempt to index a nil value (global 'snapshots')
+```
+
+The first error in `onReady` stops the rest of it, so later gaps only show once the earlier
+ones are shimmed. The static list above is the better worklist.
+
+## Order of work (proposal)
+
+1. `MAXVARS` 249 (done in the working tree), `timer.setPeriod` rounding,
+   `ControlValue:updateValue`, `getOverlay`, `Control:setOverride/getOverride`. These are
+   small and unblock `onReady` in all three presets.
+2. The Overlay object methods.
+3. `transport` clock master, and `midi.at`.
+4. `snapshots` as a Lua module over the firmware's snapshots.
+5. persist/recall; `pipe`, `dmx`, `osc`, `midici` stubs.
+
+Each shim is active only with `--model mk2` (or always, if it can't change mk1 behaviour,
+i.e. it only adds names), and gets a line in a test sim.
+
+## Host issue found on the way
+
+The UDP control port reads at most 1500 bytes per datagram (`host/linux/control.cpp`,
+`controlPoll`). A longer command is cut, and still answered "ok". So a long
+`vmidi send ctrl F0 … 08 0D <lua> F7` runs nothing. Use `electraone lua exec --file` over
+ALSA instead, or fix the control port (a larger buffer, and an error on truncation).
