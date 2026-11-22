@@ -856,6 +856,8 @@ void MainWindow::setPageName(uint8_t pageId, const char *newName)
     Page &page = preset.getPage(pageId);
     if (page.isValid()) {
         page.setName(newName);
+        /* the page list of 02 52 has every page's name */
+        pageViewChanged();
 
         if ((currentPageId == page.getId()) && pageView) {
             pageView->changePageName(newName);

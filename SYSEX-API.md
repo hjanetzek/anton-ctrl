@@ -194,6 +194,7 @@ One message, written a piece at a time as `01 41`; keys in this order:
 ```json
 {"version":1,"projectId":"surface-view","page":{"id":1,"name":"VIEW"},
  "controlSetId":1,"row":1,"selectedControlId":0,
+ "pages":[{"id":1,"name":"VIEW","hidden":false},{"id":2,"name":"OTHER","hidden":false}],
  "controls":[
   {"id":1,"type":"adsr","variant":"default","mode":"default","name":"ENV",
    "color":"03A598","visible":true,"controlSetId":1,"bounds":[20,28,313,146],
@@ -212,6 +213,8 @@ One message, written a piece at a time as `01 41`; keys in this order:
 
 - `page` the current page; `controlSetId` (1-3) and `row` (1-6, as `02 50`)
   the active ones; `selectedControlId` as `02 51`.
+- `pages`: every page of the preset in id order (1-based), its name and hidden
+  flag as they are now (Lua's `setName`, `setHidden` included).
 - `controls`: every control of the page, hidden ones (`"visible":false`) and
   those of the other control sets included, in id order. `type`, `variant` and
   `mode` are the names a preset writes; `color` RGB in hex; `controlSetId` and
@@ -231,11 +234,13 @@ One message, written a piece at a time as `01 41`; keys in this order:
   inputs' knobs, each turning its own value; every other control to its first
   input's.
 - Changed - a control moved, hidden, shown, renamed, recoloured, given another
-  shape, knob, overlay, range or text by Lua or SysEx, a handle switched, the
+  shape, knob, overlay, range or text by Lua or SysEx, any page renamed or
+  hidden or shown (not only the current one), a handle switched, the
   control set, the page or the preset switched - it is announced with
   `7E 62 [page id]` on the event port while the control-set events are
   subscribed (`14 79` bit 1), at most one every 50 ms and the last of a burst
-  always, for a control of the current page only. The host fetches `02 52`
+  always, for a control of the current page only (a page's name or flag: any
+  page). The host fetches `02 52`
   again; `02 01` (the preset file) does not have Lua's changes.
 
 #### Setting a value — `14 55`

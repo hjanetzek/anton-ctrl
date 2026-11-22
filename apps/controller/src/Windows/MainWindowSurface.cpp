@@ -285,6 +285,7 @@ const char *MainWindow::getActiveValueId(uint16_t controlId)
  *
  *   {"version":1,"projectId":"...","page":{"id":1,"name":"..."},
  *    "controlSetId":1,"row":1,"selectedControlId":0,
+ *    "pages":[{"id":1,"name":"VIEW","hidden":false}, ...],
  *    "controls":[{"id":1,"type":"fader","variant":"default","mode":"default",
  *      "name":"R1C1","color":"F49500","visible":true,"controlSetId":1,
  *      "bounds":[20,28,146,56],"cell":{"row":1,"column":1},
@@ -320,6 +321,27 @@ void MainWindow::sendPageView(uint8_t port)
     out.number(getRow());
     out.text(",\"selectedControlId\":");
     out.number(selectedControlId);
+    out.text(",\"pages\":[");
+
+    bool firstPage = true;
+
+    /* the preset's pages, in id order (the map's), without getPage()'s
+     * complaint about a page that is not there */
+    for (const auto &entry : preset.pages) {
+        const uint8_t pageId = entry.first;
+        const Page &listed = entry.second;
+
+        if (!listed.isValid()) {
+            continue;
+        }
+        out.text(firstPage ? "{\"id\":" : ",{\"id\":");
+        firstPage = false;
+        out.number(pageId);
+        out.text(",\"name\":");
+        out.string(listed.getName());
+        out.text(listed.isHidden() ? ",\"hidden\":true}" : ",\"hidden\":false}");
+    }
+    out.text("]");
     out.text(",\"controls\":[");
 
     bool firstControl = true;

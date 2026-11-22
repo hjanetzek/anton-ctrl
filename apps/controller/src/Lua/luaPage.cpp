@@ -220,7 +220,11 @@ int page_setHidden(lua_State *L)
     bool shouldBeHidden = luaLE_checkBoolean(L, 2);
 
     if (page) {
-        page->setHidden(shouldBeHidden);
+        if (page->isHidden() != shouldBeHidden) {
+            page->setHidden(shouldBeHidden);
+            /* the page list of 02 52 has every page's flag (7E 62) */
+            luaDelegate->pageViewChanged();
+        }
     } else {
         return (luaL_error(L, "failed: not a valid page"));
     }
