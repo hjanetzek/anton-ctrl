@@ -346,6 +346,7 @@ DrivenByMoss Electra controller) publishes its pages, and any controller with a 
 plus encoders (a Maschine JAM first) can attach and drive it. The link itself lives in
 DrivenByMoss. The emulator side:
 
+- [ ] **Implement the agreed contract, `docs/surface-link.md` §6b** (SysEx `09 50`/`02 50`, `14 51`/`02 51`, events `7E 60`/`7E 61`, Lua `surface.*`, the capability in the info reply; the DrivenByMoss side builds against it). Covers the next three items.
 - [ ] **The active row settable from outside:** a Lua/SysEx extension (e.g.
       `rows.setActive(r)`) that sets the control set in the firmware and the odd/even half
       in the host's compact-panel mux (`host/linux/panelmux.cpp`), the row marker and the
