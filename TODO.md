@@ -315,6 +315,21 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         key/keydown/keyup, resize), as the SDL window's.
   - [ ] Q1 by hand: the window on a desktop and on a hi-DPI screen; real-GPU numbers
         (`wstats`, `top`).
+  - [x] **The compact panel** (`--panel compact`): 6 encoders, 6 row buttons beside the
+        mk2 grid's screen rows, the 3 right buttons; the rows muxed by the host
+        (`host/linux/panelmux.cpp`: a row's set by its left button, the half kept by the
+        host, followed when the firmware changes the set or page itself, read in
+        `host/bsp/hostcontrolset.cpp`). `--rows dim|marker|button` (the firmware's dimming
+        off for marker and button: the host imposes `activeControlSetType` none; the dimming
+        behind windows stays). `tests/qtwindow-compact.sim`, `tests/qtwindow-rows.sim`.
+  - [ ] Compact panel by hand: the row buttons and encoders with the mouse, the keys
+        (Shift+F1–F3), the marker and the lit button at several sizes and with `--hires 2`;
+        a preset whose Lua changes the control set (`pages.setActiveControlSet`).
+  - [ ] Compact panel: a row button within 300 ms of a knob turn is the firmware's handle
+        switch (the knob still counts as touched). Decide whether row buttons should
+        bypass that (release the touch first, or a set command instead of the button).
+  - [ ] The row marker's frame is drawn over pop-up windows too (the host does not know
+        when the firmware shows one).
 - [ ] Tests for button long-hold and double-click.
 - [ ] Under TSan (`build-tsan`, the whole suite) two sims fail without a race report:
       `mk2api.sim` (TSan cannot follow Lua's `longjmp` on a raised error: "can't find

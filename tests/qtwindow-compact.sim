@@ -1,0 +1,87 @@
+# qt
+# options: --panel compact --scale 1
+# card: tests/fixtures/gallery/gallery-grid.epr
+# The compact panel (--panel compact, docs/qt-frontend-plan.md): 6 encoders
+# and 6 row buttons, the rows muxed by the host. On the grid preset (R1C1 ..
+# R6C6, CC 10 x row + column): a knob turn says on port 1 which cell it
+# moved. Row buttons at x 22..102, y 88 + 90 r; the marker at x 118..130
+# beside the screen row; encoders at y 700, x 225 + 171 e. With the compact
+# panel, --rows is marker,button: no dimming of the other sets, the active
+# row marked and its button lit; the dimming behind a detail window stays.
+expect log App initialisation completed
+expect log preset loaded: name='GALLERY GRID'
+wait 800
+# row 1: marked, its button lit, the next one not
+expect reply row = ^row 1$
+expect reply wpixel 124 116 = 30A0FF
+expect reply wpixel 30 100 = 1D4F7A
+expect reply wpixel 30 190 = 2A2A2E
+# no dimming: the first column's bars of rows 1, 3 and 5 alike
+expect pixel 40 60 4A2C00
+expect pixel 40 240 4A2C00
+expect pixel 40 420 4A2C00
+# encoder 2 on row 1: R1C2 (CC 12)
+pot 2 5
+expect port1 B0 0C
+# row 2, the same set: only the half flips; encoder 2 is R2C2 (CC 22)
+button row2
+expect reply row = ^row 2$
+expect reply wpixel 124 206 = 30A0FF
+expect reply wpixel 30 190 = 1D4F7A
+pot 2 5
+expect port1 B0 16
+# row 4 by a click on its button: set 2, the lower half; R4C3 (CC 43). A
+# knob turn leaves its knob touched for 300 ms, and a left button while a
+# knob is touched is the firmware's handle switch: a pause first
+wait 400
+winput click 62 386 150
+expect reply row = ^row 4$
+expect reply wpixel 124 386 = 30A0FF
+# (the firmware takes the set with its button scan)
+wait 400
+pot 3 5
+expect port1 B0 2B
+# the window's encoder 1 (the wheel): R4C1 (CC 41)
+winput wheel 225 700 3
+expect port1 B0 29
+# F3: the upper row of set 3; R5C1 (CC 51)
+wait 400
+winput key F3
+expect reply row = ^row 5$
+wait 400
+pot 1 2
+expect port1 B0 33
+# the raw pots stay: firmware pot 8 in set 3 is R6C2 (CC 62)
+rawpot 8 2
+expect port1 B0 3E
+wait 400
+# the firmware changes the set itself (a touch on a control of another set
+# switches to its set): followed, back to the upper row; R3C1 (CC 31)
+button row6
+expect reply row = ^row 6$
+touch 93 261 100
+expect reply row = ^row 3$
+expect reply wpixel 124 296 = 30A0FF
+pot 1 1
+expect port1 B0 1F
+# a page switch with the lower row active: back to the upper row
+wait 400
+button row4
+expect reply row = ^row 4$
+wait 400
+send ctrl F0 00 21 45 09 0A 01 F7
+expect log Page switched: page=2
+expect reply row = ^row 3$
+send ctrl F0 00 21 45 09 0A 00 F7
+expect log Page switched: page=1
+wait 500
+# the dimming behind a detail window stays: a long touch on R3C1
+touch 93 261 800
+expect log ParameterMap::addWindow
+wait 600
+expect pixel 40 435 100C00
+expect reply wscreenshot tests/build/qtwindow-compact-detail.png = ^ok
+touch 512 10
+wait 600
+expect pixel 40 420 4A2C00
+wscreenshot tests/build/qtwindow-compact.png

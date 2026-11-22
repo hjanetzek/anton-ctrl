@@ -1,0 +1,1539 @@
+{
+ "version": 2,
+ "name": "GALLERY GRID",
+ "projectId": "gallery-grid",
+ "pages": [
+  {
+   "id": 1,
+   "name": "GRID"
+  },
+  {
+   "id": 2,
+   "name": "SECOND"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "GALLERY",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "R1C1",
+   "color": "F49500",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "fader",
+   "name": "R1C2",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 12,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "fader",
+   "name": "R1C3",
+   "color": "03A598",
+   "bounds": [
+    354,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 13,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "fader",
+   "name": "R1C4",
+   "color": "C44795",
+   "bounds": [
+    521,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 14,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "fader",
+   "name": "R1C5",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 15,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "fader",
+   "name": "R1C6",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 16,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "fader",
+   "name": "R2C1",
+   "color": "F49500",
+   "bounds": [
+    20,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "fader",
+   "name": "R2C2",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 8,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "fader",
+   "name": "R2C3",
+   "color": "03A598",
+   "bounds": [
+    354,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 9,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 23,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "fader",
+   "name": "R2C4",
+   "color": "C44795",
+   "bounds": [
+    521,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 10,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 24,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "fader",
+   "name": "R2C5",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 11,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 25,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "fader",
+   "name": "R2C6",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 12,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 26,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "fader",
+   "name": "R3C1",
+   "color": "F49500",
+   "bounds": [
+    20,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 31,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "type": "fader",
+   "name": "R3C2",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 32,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "type": "fader",
+   "name": "R3C3",
+   "color": "03A598",
+   "bounds": [
+    354,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 33,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "type": "fader",
+   "name": "R3C4",
+   "color": "C44795",
+   "bounds": [
+    521,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 34,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "type": "fader",
+   "name": "R3C5",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 35,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "type": "fader",
+   "name": "R3C6",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    208,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 36,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "type": "fader",
+   "name": "R4C1",
+   "color": "F49500",
+   "bounds": [
+    20,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 41,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "type": "fader",
+   "name": "R4C2",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 8,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 42,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "type": "fader",
+   "name": "R4C3",
+   "color": "03A598",
+   "bounds": [
+    354,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 9,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 43,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "type": "fader",
+   "name": "R4C4",
+   "color": "C44795",
+   "bounds": [
+    521,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 10,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 44,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "type": "fader",
+   "name": "R4C5",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 11,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 45,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "type": "fader",
+   "name": "R4C6",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    298,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 12,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 46,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 25,
+   "type": "fader",
+   "name": "R5C1",
+   "color": "F49500",
+   "bounds": [
+    20,
+    388,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 51,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 26,
+   "type": "fader",
+   "name": "R5C2",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    388,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 52,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 27,
+   "type": "fader",
+   "name": "R5C3",
+   "color": "03A598",
+   "bounds": [
+    354,
+    388,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 53,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 28,
+   "type": "fader",
+   "name": "R5C4",
+   "color": "C44795",
+   "bounds": [
+    521,
+    388,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 54,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 29,
+   "type": "fader",
+   "name": "R5C5",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    388,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 55,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "type": "fader",
+   "name": "R5C6",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    388,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 56,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 31,
+   "type": "fader",
+   "name": "R6C1",
+   "color": "F49500",
+   "bounds": [
+    20,
+    478,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 61,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 32,
+   "type": "fader",
+   "name": "R6C2",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    478,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 8,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 62,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 33,
+   "type": "fader",
+   "name": "R6C3",
+   "color": "03A598",
+   "bounds": [
+    354,
+    478,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 9,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 63,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 34,
+   "type": "fader",
+   "name": "R6C4",
+   "color": "C44795",
+   "bounds": [
+    521,
+    478,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 10,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 64,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 35,
+   "type": "fader",
+   "name": "R6C5",
+   "color": "FFFFFF",
+   "bounds": [
+    688,
+    478,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 11,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 65,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 36,
+   "type": "fader",
+   "name": "R6C6",
+   "color": "F45C51",
+   "bounds": [
+    855,
+    478,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 12,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 66,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 137,
+   "type": "fader",
+   "name": "P2C1",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 71,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 138,
+   "type": "fader",
+   "name": "P2C2",
+   "color": "03A598",
+   "bounds": [
+    187,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 72,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 139,
+   "type": "fader",
+   "name": "P2C3",
+   "color": "C44795",
+   "bounds": [
+    354,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 73,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 140,
+   "type": "fader",
+   "name": "P2C4",
+   "color": "FFFFFF",
+   "bounds": [
+    521,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 74,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 141,
+   "type": "fader",
+   "name": "P2C5",
+   "color": "F45C51",
+   "bounds": [
+    688,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 75,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 142,
+   "type": "fader",
+   "name": "P2C6",
+   "color": "F49500",
+   "bounds": [
+    855,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 76,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

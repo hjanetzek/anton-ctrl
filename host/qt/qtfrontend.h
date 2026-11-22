@@ -20,7 +20,13 @@ bool hostQtApplication(int argc, char **argv, bool offscreen);
  * the event loop on this thread, the firmware on its own (firmware());
  * returns when the window is closed or quit is requested, after the
  * firmware thread has ended. False when there is no window to open. */
-bool qtFrontendRun(double scale, void (*firmware)(void));
+struct QtFrontendOptions {
+    double scale = 1.0;     /* the panel's size, times its logical size */
+    bool compact = false;   /* 6 encoders and 6 row buttons (panelmux.h) */
+    bool rowMarker = false; /* a marker beside the active screen row(s) */
+    bool rowButton = false; /* the active row's (set's) button lit */
+};
+bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void));
 /* any thread: something new may be there to show (the firmware thread's
  * publish); one queued look at a time */
 void qtFrontendWake(void);

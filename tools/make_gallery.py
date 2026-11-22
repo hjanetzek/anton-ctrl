@@ -21,6 +21,7 @@ Deterministic: the same files every run. The grid is the mk2's: 6 columns of
                     long labels)
   gallery-envelopes adr, ar, adsr, adssr, ahdsr, dx7envelope in four
                     shapes (flat, ramp, max, typical); page 2: xypad
+  gallery-grid      the compact panel's grid: R1C1..R6C6, CC 10 x row + column
   gallery-custom    custom controls painted by Lua (graphics.*: rects,
                     round rects, lines, triangles, circles, ellipses, curves,
                     arcs, text in every face and size, colours); overrides
@@ -422,13 +423,32 @@ end
     return p, lua
 
 
+def grid():
+    """the compact panel's test grid: page 1 full, a fader per cell named
+    for its row and column (R1C1 .. R6C6) whose CC is 10 x row + column, so
+    a knob turn says on the MIDI out which cell it moved; page 2 one row"""
+    p = Preset("GALLERY GRID", "gallery-grid")
+    p.page(1, "GRID")
+    for slot in range(36):
+        row, column = divmod(slot, 6)
+        v = p.value(default=0)
+        v["message"]["parameterNumber"] = 10 * (row + 1) + column + 1
+        p.control(1, slot, "fader", "R%dC%d" % (row + 1, column + 1), [v])
+    p.page(2, "SECOND")
+    for column in range(6):
+        v = p.value(default=0)
+        v["message"]["parameterNumber"] = 70 + column + 1
+        p.control(2, column, "fader", "P2C%d" % (column + 1), [v])
+    return p, None
+
+
 def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else \
         Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "gallery"
     out.mkdir(parents=True, exist_ok=True)
     for stem, make in [("gallery-faders", faders), ("gallery-lists", lists),
                        ("gallery-pads", pads), ("gallery-envelopes", envelopes),
-                       ("gallery-custom", custom)]:
+                       ("gallery-custom", custom), ("gallery-grid", grid)]:
         preset, lua = make()
         preset.write(out, stem, lua)
         print("%s/%s.epr: %d controls, %d groups, %d pages" % (

@@ -8,11 +8,13 @@ import Electra
 Item {
     id: knobItem
     property int knob: 0
+    // the firmware pot it shows (the compact panel: of the active row)
+    property int pot: knob
     property real centreX: 0
     property real centreY: 0
     property var wheelTarget
     readonly property int radius: 34
-    readonly property bool touched: (PanelBackend.knobTouched & (1 << knob)) !== 0
+    readonly property bool touched: (PanelBackend.knobTouched & (1 << pot)) !== 0
 
     x: centreX - radius - 6
     y: centreY - radius - 6
@@ -33,7 +35,7 @@ Item {
     Item {
         anchors.centerIn: parent
         width: 0; height: 0
-        rotation: PanelBackend.knobAngles[knobItem.knob]
+        rotation: PanelBackend.knobAngles[knobItem.pot]
         Rectangle {
             x: -2; y: -(knobItem.radius - 8)
             width: 4; height: knobItem.radius - 8; radius: 2

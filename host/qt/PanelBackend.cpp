@@ -5,6 +5,7 @@
 
 #include "control.h"
 #include "hostapi.h"
+#include "panelmux.h"
 
 #include <QQmlEngine>
 #include <string.h>
@@ -39,6 +40,13 @@ QVariantList PanelBackend::knobAngles(void) const
     return angles;
 }
 
+void PanelBackend::configure(bool compact, bool rowMarker, bool rowButton)
+{
+    compactPanel = compact;
+    markRow = rowMarker;
+    lightRow = rowButton;
+}
+
 void PanelBackend::poll(void)
 {
     HostPanelState now = hostPanelState();
@@ -51,6 +59,9 @@ void PanelBackend::poll(void)
     next.touching = now.touching;
     next.touchX = now.touchX;
     next.touchY = now.touchY;
+    int set = hostCurrentControlSet();
+    next.set = set < 0 ? 0 : set;
+    next.row = compactPanel ? panelMuxActiveRow() : next.set * 2;
     if (!(next == state)) {
         state = next;
         emit panelChanged();
@@ -72,29 +83,50 @@ int PanelBackend::step(bool fine) const
     return fine ? hostKnobFineStep : hostKnobStep;
 }
 
+/* the compact panel's knobs are its 6 encoders, on the pots of the active
+ * row (panelmux.h); the normal panel's are the firmware's 12 pots */
 void PanelBackend::knobPress(int knob)
 {
-    if (knob < 0 || knob > 11) {
+    if (knob < 0 || knob > (compactPanel ? 5 : 11)) {
         return;
     }
     if (selected != knob) {
         selected = knob;
         emit selectedKnobChanged();
     }
-    queue(HostInputEvent::PotTouch, knob, 1);
+    if (compactPanel) {
+        panelMuxEncoderTouch(knob, true);
+    } else {
+        queue(HostInputEvent::PotTouch, knob, 1);
+    }
 }
 
 void PanelBackend::knobRelease(int knob)
 {
-    if (knob >= 0 && knob <= 11) {
+    if (knob < 0 || knob > (compactPanel ? 5 : 11)) {
+        return;
+    }
+    if (compactPanel) {
+        panelMuxEncoderTouch(knob, false);
+    } else {
         queue(HostInputEvent::PotTouch, knob, 0);
     }
 }
 
 void PanelBackend::knobTurn(int knob, int counts, bool autoTouch)
 {
-    if (knob >= 0 && knob <= 11 && counts != 0) {
-        queue(HostInputEvent::Pot, knob, counts, autoTouch ? 1 : 0);
+    if (knob < 0 || knob > (compactPanel ? 5 : 11) || counts == 0) {
+        return;
+    }
+    int pot = compactPanel ? panelMuxPot(knob) : knob;
+    queue(HostInputEvent::Pot, pot, counts, autoTouch ? 1 : 0);
+}
+
+void PanelBackend::rowPress(int row, bool down)
+{
+    if (compactPanel) {
+        panelMuxRowButton(row, down);
+        poll();
     }
 }
 
@@ -132,6 +164,9 @@ bool PanelBackend::key(int key, int modifiers, bool down, bool autoRepeat)
     if (key == Qt::Key_Z) {
         knob = 11; /* German layout: Z where Y is */
     }
+    if (compactPanel && knob >= 6) {
+        knob -= 6; /* Q-Y: the 6 encoders too */
+    }
     /* Shift+1 arrives as "!": the knobs by their keys' places too */
     static const int shifted[6] = { Qt::Key_Exclam, Qt::Key_At, Qt::Key_NumberSign,
                                     Qt::Key_Dollar, Qt::Key_Percent, Qt::Key_AsciiCircum };
@@ -148,7 +183,18 @@ bool PanelBackend::key(int key, int modifiers, bool down, bool autoRepeat)
                     emit selectedKnobChanged();
                 }
             }
-            queue(HostInputEvent::PotTouch, knob, down ? 1 : 0);
+            if (compactPanel) {
+                panelMuxEncoderTouch(knob, down);
+            } else {
+                queue(HostInputEvent::PotTouch, knob, down ? 1 : 0);
+            }
+        }
+        return true;
+    }
+    /* the compact panel: F1-F3 the upper row of a set, Shift the lower */
+    if (compactPanel && key >= Qt::Key_F1 && key <= Qt::Key_F3) {
+        if (!autoRepeat) {
+            rowPress((key - Qt::Key_F1) * 2 + (fine ? 1 : 0), down);
         }
         return true;
     }

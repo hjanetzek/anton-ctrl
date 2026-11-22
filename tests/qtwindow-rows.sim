@@ -1,0 +1,26 @@
+# qt
+# options: --rows marker,button --scale 1
+# card: tests/fixtures/gallery/gallery-grid.epr
+# The normal panel with --rows marker,button: no dimming of the other
+# control sets; the set's two screen rows marked beside the screen, and the
+# set's left button lit.
+expect log App initialisation completed
+expect log preset loaded: name='GALLERY GRID'
+wait 800
+expect reply wpixel 124 116 = 30A0FF
+expect reply wpixel 124 206 = 30A0FF
+expect reply wpixel 124 296 = 1C1C1E
+expect reply wpixel 40 110 = 1D4F7A
+expect pixel 40 240 4A2C00
+# F2: set 2, its rows and button
+winput key F2
+expect reply wpixel 124 296 = 30A0FF
+expect reply wpixel 124 386 = 30A0FF
+expect reply wpixel 124 116 = 1C1C1E
+expect reply wpixel 40 110 = 2A2A2E
+pot 1 2
+expect port1 B0 1F
+pot 7 2
+expect port1 B0 29
+expect pixel 40 60 4A2C00
+wscreenshot tests/build/qtwindow-rows.png

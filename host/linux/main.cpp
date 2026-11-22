@@ -11,6 +11,7 @@
 #include "hosthires.h"
 #include "load.h"
 #include "midi.h"
+#include "panelmux.h"
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
 #endif
@@ -41,7 +42,14 @@ static void usage(const char *program)
             "  --headless                 no window (the firmware on the main thread)\n"
             "  --scale F                  the window's size, times 1304 x 870 (default 1)\n"
             "  --ui sdl|qt                the window: SDL (the default) or the Qt Quick front\n"
-            "                             end (Q0: the screen alone; a Qt 6 Quick build)\n"
+            "                             end (a Qt 6 Quick build)\n"
+            "  --panel normal|compact     the Qt window's panel: 12 knobs (the default), or 6\n"
+            "                             encoders and 6 row buttons, the rows muxed by the host\n"
+            "                             (also headless: the control port's row buttons)\n"
+            "  --rows dim|marker|button|marker,button\n"
+            "                             how the active row shows: the firmware's dimming (the\n"
+            "                             default; compact: marker,button), a marker beside the\n"
+            "                             screen row, the row's button lit (Qt window)\n"
             "  --port N                   UDP control port on 127.0.0.1 (default 5000, 0: none)\n"
             "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n"
             "  --no-alsa                  no ALSA sequencer client (the virtual cables only)\n"
@@ -78,6 +86,9 @@ static void firmwareIdle(void)
     HostHeapUncounted host;
     controlPoll();
     hostInputPoll();
+    /* the firmware's set and page, for the front ends and the row muxing */
+    hostControlSetPoll();
+    panelMuxPoll();
     midiPoll();
     /* the window's copy of the panel, 60 times a second (also while the
      * firmware waits in delay(), as during the boot) */
@@ -152,6 +163,8 @@ int main(int argc, char **argv)
     double scale = 0;
     int hires = 0;
     std::string ui = "sdl";
+    std::string panel = "normal";
+    std::string rows;
     struct Load {
         std::string file;
         int slot;
@@ -203,6 +216,19 @@ int main(int argc, char **argv)
         } else if (option == "--ui") {
             ui = value();
             if (ui != "sdl" && ui != "qt") {
+                usage(argv[0]);
+                return 2;
+            }
+        } else if (option == "--panel") {
+            panel = value();
+            if (panel != "normal" && panel != "compact") {
+                usage(argv[0]);
+                return 2;
+            }
+        } else if (option == "--rows") {
+            rows = value();
+            if (rows != "dim" && rows != "marker" && rows != "button" && rows != "marker,button"
+                && rows != "button,marker") {
                 usage(argv[0]);
                 return 2;
             }
@@ -282,6 +308,22 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
 
     bool qtWindow = !headless && ui == "qt";
+    const bool compact = panel == "compact";
+    if (compact && !headless && !qtWindow) {
+        fprintf(stderr, "%s: --panel compact is the Qt window's (--ui qt) or headless\n", argv[0]);
+        return 2;
+    }
+    if (rows.empty()) {
+        rows = compact ? "marker,button" : "dim";
+    }
+    const bool rowMarker = rows.find("marker") != std::string::npos;
+    const bool rowButton = rows.find("button") != std::string::npos;
+    /* the front end shows the active row: the firmware dims nothing
+     * outside it (its dimming behind windows stays) */
+    if (rowMarker || rowButton) {
+        hostSetActiveControlSetType(0);
+    }
+    panelMuxEnable(compact);
 #ifndef HOST_WITH_QTQUICK
     if (qtWindow) {
         fprintf(stderr, "host: built without Qt 6 Quick: no --ui qt\n");
@@ -333,7 +375,12 @@ int main(int argc, char **argv)
         hostSetNoFirmwareThreadYet();
         windowAttached = true;
         /* as the SDL window: as large as a hi-res frame shows */
-        if (!qtFrontendRun(scale > 0 ? scale : (hires > 1 ? hires : 1.0), runFirmware)) {
+        QtFrontendOptions frontend;
+        frontend.scale = scale > 0 ? scale : (hires > 1 ? hires : 1.0);
+        frontend.compact = compact;
+        frontend.rowMarker = rowMarker;
+        frontend.rowButton = rowButton;
+        if (!qtFrontendRun(frontend, runFirmware)) {
             fprintf(stderr, "host: no Qt window, use --headless\n");
             return 1;
         }

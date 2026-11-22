@@ -128,6 +128,20 @@ struct HostPanelState {
 };
 HostPanelState hostPanelState(void);
 
+/* the firmware's current control set (0-2) and page (0-11), -1 before
+ * there is one (hostcontrolset.cpp): polled on the firmware thread, read
+ * on any */
+void hostControlSetPoll(void);
+int hostCurrentControlSet(void);
+int hostCurrentPage(void);
+
+/* the dimming of the controls outside the active control set
+ * (uiFeatures.activeControlSetType in setup.cfg): -1 as configured,
+ * otherwise the type the host imposes (0 none, 1 dim, 2 bars, 3
+ * background). Set before the firmware starts. */
+void hostSetActiveControlSetType(int type);
+int hostActiveControlSetType(void);
+
 /* an edge on a pin the firmware attached an interrupt to (hostcore.cpp);
  * firmware thread */
 void hostRaisePinInterrupt(int pin);

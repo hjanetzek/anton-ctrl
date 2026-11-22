@@ -19,8 +19,13 @@
  *   pot N STEPS    -> turn knob N (1-12, top row 1-6) by STEPS (signed) of
  *                     1/64 turn; the knob counts as touched for 300 ms
  *   potTouch N 0|1 -> touch or release knob N
+ *                     (--panel compact: pot and potTouch 1-6 are the
+ *                     encoders of the active row; rawpot and rawpotTouch the
+ *                     firmware's pots 1-12)
+ *   row            -> the compact panel's active row, "row N" (1-6)
  *   button NAME [down|up] -> leftTop, leftMiddle, leftBottom, rightTop,
- *                     rightMiddle, rightBottom (or 1-6); without down or up a
+ *                     rightMiddle, rightBottom (or 1-6), row1-row6 (the
+ *                     compact panel's row buttons); without down or up a
  *                     press of 120 ms
  *   wscreenshot FILE -> a PNG of the whole window (window mode)
  *   wpixel X Y     -> a pixel of the composed window, RRGGBB
@@ -49,6 +54,7 @@
 #include "hosthires.h"
 #include "load.h"
 #include "midi.h"
+#include "panelmux.h"
 #ifdef HOST_WITH_WINDOW
 #include "window.h"
 #endif
@@ -344,27 +350,61 @@ static std::string handle(const char *command, const sockaddr_in &sender)
         hostInputTouchUp();
         return "ok";
     }
-    if (strcmp(word, "pot") == 0) {
+    /* with --panel compact, pot and potTouch 1-6 are the encoders of the
+     * active row (panelmux.h); rawpot and rawpotTouch are the firmware's
+     * 12 pots always */
+    bool raw = strcmp(word, "rawpot") == 0 || strcmp(word, "rawpotTouch") == 0;
+    if (strcmp(word, "pot") == 0 || strcmp(word, "rawpot") == 0) {
         int n, steps;
         if (sscanf(command, "%*s %d %d", &n, &steps) != 2 || n < 1 || n > 12) {
             return "error: pot N STEPS (N 1-12)";
         }
-        hostInputPot(n - 1, steps * hostKnobStep, true);
+        int pot = n - 1;
+        if (!raw && panelMuxEnabled() && n <= 6) {
+            pot = panelMuxPot(n - 1);
+        }
+        hostInputPot(pot, steps * hostKnobStep, true);
         return "ok";
     }
-    if (strcmp(word, "potTouch") == 0) {
+    if (strcmp(word, "potTouch") == 0 || strcmp(word, "rawpotTouch") == 0) {
         int n, on;
         if (sscanf(command, "%*s %d %d", &n, &on) != 2 || n < 1 || n > 12) {
             return "error: potTouch N 0|1 (N 1-12)";
         }
-        hostInputPotTouch(n - 1, on != 0);
+        if (!raw && panelMuxEnabled() && n <= 6) {
+            panelMuxEncoderTouch(n - 1, on != 0);
+        } else {
+            hostInputPotTouch(n - 1, on != 0);
+        }
         return "ok";
+    }
+    if (strcmp(word, "row") == 0) {
+        /* the compact panel's active row, 1-6 */
+        if (!panelMuxEnabled()) {
+            return "error: row: not the compact panel (--panel compact)";
+        }
+        return "row " + std::to_string(panelMuxActiveRow() + 1);
     }
     if (strcmp(word, "button") == 0) {
         static const char *const names[] = { "leftTop",  "leftMiddle",  "leftBottom",
                                              "rightTop", "rightMiddle", "rightBottom" };
         char name[32] = "", action[16] = "";
         sscanf(command, "%*s %31s %15s", name, action);
+        /* the compact panel's row buttons: row1-row6 */
+        if (strncasecmp(name, "row", 3) == 0 && name[3] >= '1' && name[3] <= '6' && !name[4]) {
+            if (!panelMuxEnabled()) {
+                return "error: button rowN: not the compact panel (--panel compact)";
+            }
+            int row = name[3] - '1';
+            if (strcmp(action, "down") == 0) {
+                panelMuxRowButton(row, true);
+            } else if (strcmp(action, "up") == 0) {
+                panelMuxRowButton(row, false);
+            } else {
+                panelMuxRowPress(row, 120);
+            }
+            return "ok";
+        }
         int button = -1;
         for (int i = 0; i < 6; i++) {
             if (strcasecmp(name, names[i]) == 0 || (name[0] == '1' + i && name[1] == 0)) {

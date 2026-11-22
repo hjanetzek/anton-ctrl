@@ -129,8 +129,12 @@ static void preferSoftwareOnSoftwareGl(void)
     }
 }
 
-bool qtFrontendRun(double scale, void (*firmware)(void))
+bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void))
 {
+    double scale = options.scale;
+    PanelBackend::instance()->configure(options.compact, options.rowMarker, options.rowButton);
+    const int logicalHeight =
+        options.compact ? PanelBackend::compactHeight : PanelBackend::logicalHeight;
     preferSoftwareOnSoftwareGl();
 
     /* not larger than the desktop (a hi-res window asks for N times), as
@@ -140,7 +144,7 @@ bool qtFrontendRun(double scale, void (*firmware)(void))
         if (usable.width() > 0 && usable.height() > 0
             && QGuiApplication::platformName() != "offscreen") {
             double fit = qMin((double)usable.width() / PanelBackend::logicalWidth,
-                              (double)usable.height() / PanelBackend::logicalHeight);
+                              (double)usable.height() / logicalHeight);
             if (scale > fit) {
                 scale = fit;
             }

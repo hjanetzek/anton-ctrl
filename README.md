@@ -89,7 +89,7 @@ sides.
 | `F12` | `window-N.png` |
 | `Ctrl+Q` or closing the window | quit |
 
-**The Qt Quick front end** (`--ui qt`, a Qt 6 Quick build; steps Q0-Q1 of
+**The Qt Quick front end** (`--ui qt`, a Qt 6 Quick build; steps Q0–Q1 of
 `docs/qt-frontend-plan.md`): the same panel, mouse and keys as the SDL window (the table
 above), in a window that can be resized to any size, the panel keeping its aspect. `--scale
 F` sizes it (1304 × 870 × F; with `--hires N`, N; never larger than the desktop). Without a
@@ -103,7 +103,36 @@ used instead; `QT_QUICK_BACKEND` overrides that.
 ```sh
 build/electra --card /tmp/card --ui qt
 build/electra --card /tmp/card --ui qt --hires 2
+build/electra --card /tmp/card --ui qt --panel compact
 ```
+
+**The compact panel** (`--panel compact`): one row of 6 encoders under the screen, 6 row
+buttons on the left beside the screen rows of the mk2's 6 × 6 grid, and the 3 right buttons
+as before. The rows are muxed by the host, not the firmware:
+
+- Row buttons 1/2 are control set 1, 3/4 set 2, 5/6 set 3. A row button whose set is not
+  the active one presses that set's left button (as F1–F3); within a set the host keeps the
+  half: an odd row drives the firmware's pots 1–6, an even row pots 7–12. The other row of
+  the same set only flips the half.
+- The 6 encoders (and their touch) go to the 6 pots of the active row.
+- When the firmware changes the set or the page itself (a touch on another set's control,
+  Lua, a page switch), the active row goes back to the upper row of the set.
+- Keys: 1–6 (and Q–Y) the encoders, F1–F3 the upper row of set 1–3, Shift+F1–F3 the lower
+  row, F4–F6 the right buttons, arrows turn the selected encoder.
+- A row button pressed within 300 ms of a knob turn is the firmware's handle switch, not a
+  set change: the turn leaves its knob touched for that long (as on the normal panel).
+
+| Input | Does |
+| --- | --- |
+| `--rows dim` | the firmware dims the controls outside the active set (the default with the normal panel) |
+| `--rows marker` | no dimming; a bar beside the active screen row(s) and a thin frame around them |
+| `--rows button` | no dimming; the active row's button (the normal panel: the set's left button) lit |
+| `--rows marker,button` | both (the default with the compact panel) |
+
+The control port: `button row1`…`row6 [down|up]` the row buttons, `row` the active row,
+`pot N STEPS` and `potTouch N 0|1` with N 1–6 the encoders of the active row, and `rawpot`,
+`rawpotTouch` the firmware's pots 1–12. The row muxing also works headless
+(`--headless --panel compact`), through the control port.
 
 - `--card DIR`: the SD card (a directory; created and laid out by the firmware on its first
   boot). Default `./card`.

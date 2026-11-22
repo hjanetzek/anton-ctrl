@@ -32,6 +32,11 @@ bool hostQtApplication(int argc, char **argv, bool offscreen)
             return false;
         }
     }
+    /* Qt's warnings (a QML error among them) into the log with ours, not
+     * to the journal */
+    if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING")) {
+        qputenv("QT_FORCE_STDERR_LOGGING", "1");
+    }
     static int qtArgc = 1;
     static char *qtArgv[] = { argc > 0 ? argv[0] : (char *)"electra", nullptr };
     /* QCoreApplication sets the locale from the environment
