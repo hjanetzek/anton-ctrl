@@ -135,6 +135,41 @@ With `02 41`, a value-change event and the row/selection extension, this variant
 nothing beyond the standard API. It could also be the provider side of the generic link
 (§5), fed from the Electra instead of from DrivenByMoss's own pages.
 
+## 6b. The contract for rows and selection (agreed with the DrivenByMoss side)
+
+Status: proposed 2026-11-22 to the DrivenByMoss session ("dbm-surface-link"), not built yet.
+The emulator implements it in the firmware (`electra-host`), so the host's compact panel,
+the row marker and the lit row button follow the firmware's state instead of host-only
+state.
+
+**Rows:** row r = 1..6; control set = ceil(r/2); half = upper for odd r, lower for even r.
+The firmware keeps the active row; the control set stays what it is today, and the half is
+new. `09 0B [set]` (switch control set) still works and selects the upper row of that set.
+
+| | SysEx (CTRL) | Lua |
+| --- | --- | --- |
+| Set the active row | `F0 00 21 45 09 50 [r] F7`, r = 1..6 → ACK; out of range → NACK | `surface.setRow(r)` |
+| Read the active row | `F0 00 21 45 02 50 F7` → `F0 00 21 45 01 50 [r] F7` | `surface.getRow()` |
+| Select a slot (highlight) | `F0 00 21 45 14 51 [id lsb] [id msb] F7`, control id, 0 = none → ACK | `surface.select(id)` |
+| Read the selection | `F0 00 21 45 02 51 F7` → `F0 00 21 45 01 51 [id lsb] [id msb] F7` | `surface.getSelected()` |
+| Row changed (event) | `F0 00 21 45 7E 60 [r] [origin] F7` | callback `surface.onRowChange(r, origin)` |
+| Selection changed (event) | `F0 00 21 45 7E 61 [id lsb] [id msb] [origin] F7` | callback `surface.onSelect(id, origin)` |
+
+- Ids are 14-bit, 7 bits per byte, low first, as in `14 07`.
+- `origin`: 0 = the device itself (panel, keys, touch), 1 = SysEx, 2 = Lua.
+- The two events go out on the event port when control-set events are subscribed (the
+  existing `14 79` control-set flag), right after a `7E 07` if the set changed too. A
+  provider that already subscribes to `7E 06`/`7E 07` gets them without a new flag.
+- A page switch resets the row to the upper row of the page's default control set, and the
+  selection to none; both are reported.
+- **Capability:** the info reply (`02 7F` → `01 7F`) gains
+  `"surface": {"rows": true, "selection": true}` on the emulator. A real Electra
+  doesn't have the key; it NACKs `09 50`/`14 51`/`02 50`/`02 51` (unknown object), and its
+  Lua has no `surface` module. Providers fall back to `09 0B` and no highlight.
+- The `02 41` parameter map dump and the value-change event (§6a, being implemented) will
+  use the formats electraone-cli expects (mk2), documented in
+  `firmware-mk1/SYSEX-API.md` when done.
+
 ## 7. Later: the emulator as a provider (goal 2)
 
 The same model could be exported by the emulator itself: the loaded preset's current page
