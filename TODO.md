@@ -391,6 +391,20 @@ DrivenByMoss. The emulator side:
       exported through the control port or the event socket, so any preset can be played
       from a JAM.
 
+## Zynthian integration (`docs/zynthian-integration.md`)
+
+- [ ] L0: static presets from LV2 metadata (`tools/lv2/lv2_to_electra.py`, being written; see
+      `docs/lv2-to-electra.md`).
+- [ ] L1: a zynthian ctrldev driver (`zyngine/ctrldev/zynthian_ctrldev_electra_one.py` in the
+      zynthian-ui fork): presets generated from zynthian's controller model for any engine,
+      relative CC turns → `zctrl.nudge`, values and zynthian's texts back via `14 55`/`14 0E`,
+      page ↔ controller screen sync, active-chain following, CUIA buttons.
+- [ ] L2: the sequencer loop: automation playback shown on the Electra, recording the Electra's
+      moves (zynseq's record path to check), zynseq clock to the Electra's sequencer presets.
+- [ ] L3: the emulator on the zynthian device, optionally shown in zynthian's Qt UI via the frame
+      socket.
+- [ ] Decide the shared addressing (NRPN bindings in zynthian vs CC allocation), §4.
+
 ## Later (`PLAN.md` §3.11)
 
 - [ ] A frame and event socket for another front end (QML, PySide6, a tablet). Qt is
