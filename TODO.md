@@ -339,6 +339,28 @@ callbacks run from the 1 ms task and wait for the end of a paint.
 - [ ] The zeroing allocator now looks unnecessary (sanitizers are clean without it). Turn it
       off by default?
 
+## Surface link (`docs/surface-link.md`)
+
+A generic 6×6 page surface between controllers (in DrivenByMoss): a provider (the
+DrivenByMoss Electra controller) publishes its pages, and any controller with a 6×6 grid
+plus encoders (a Maschine JAM first) can attach and drive it. The link itself lives in
+DrivenByMoss. The emulator side:
+
+- [ ] **The active row settable from outside:** a Lua/SysEx extension (e.g.
+      `rows.setActive(r)`) that sets the control set in the firmware and the odd/even half
+      in the host's compact-panel mux (`host/linux/panelmux.cpp`), the row marker and the
+      lit row button. A real Electra would apply the control set and ignore the half.
+      Decide: an extension, or "active row" as a firmware concept (control set plus half).
+- [ ] **The selected slot shown:** a per-slot highlight for the slot a surface's main
+      encoder fine-tunes, set the same way, drawn by the front end like the row marker
+      (or as a firmware highlight).
+- [ ] **Reporting back:** row (half) changes made on the emulator itself, as an event or a
+      Lua callback, so the provider and its surfaces follow. Page and control-set events
+      exist already.
+- [ ] Later (goal 2): the emulator itself as a provider: the current page's 36 slots
+      exported through the control port or the event socket, so any preset can be played
+      from a JAM.
+
 ## Later (`PLAN.md` §3.11)
 
 - [ ] A frame and event socket for another front end (QML, PySide6, a tablet). Qt is
