@@ -152,6 +152,10 @@ bool Presets::loadPreset(LocalFile file)
                     LOG_ERROR,
                     "Presets::loadPreset: Preset is too large: file=%s",
                     presetFile);
+                /* The map chains the values preset.reset() frees, and the
+                 * reset() that follows a failed load walks the chains: it
+                 * goes first, as in reset() (B6). */
+                parameterMap.clear();
                 preset.reset();
                 return (false);
             }
@@ -159,6 +163,7 @@ bool Presets::loadPreset(LocalFile file)
             System::logger.write(LOG_ERROR,
                                  "Presets::loadPreset: Invalid preset: file=%s",
                                  presetFile);
+            parameterMap.clear();
             preset.reset();
             return (false);
         }
