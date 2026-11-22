@@ -464,6 +464,12 @@ void transport_tick(void)
 void transport_reset(void)
 {
     __disable_irq();
+    /* a running internal clock is stopped as stopClock() stops it (its
+     * followers would run on, or hang waiting for the next pulse); only
+     * the callback is not run, the preset is going */
+    if (internalClock.armed && internalClock.running) {
+        sendToOutputs(MidiMessage::Type::Stop);
+    }
     internalClock.armed = false;
     internalClock.running = false;
     internalClock.bpm = 120.0f;

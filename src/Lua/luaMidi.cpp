@@ -178,12 +178,48 @@ void midi_sendDue(uint32_t now)
     }
 }
 
+/*
+ * The preset's end (a switch, a reload of its script, a refused load): what
+ * midi.at holds is dropped, except the note-offs - a note-off, or a note-on
+ * with velocity 0 - which go out at once, in order, on their ports. A
+ * sequencer schedules its gate ends this way (Euclidean); dropped, the
+ * synth was left holding the notes that were sounding.
+ */
 void midi_resetPending(void)
 {
+    size_t offs = 0;
+
+    /* the note-offs to the front, nothing left for the interrupt */
     __disable_irq();
+    for (size_t i = 0; i < heldCount; i++) {
+        const HeldMessage &message = held[i];
+        const bool noteOff =
+            (message.type == MidiMessage::Type::NoteOff)
+            || ((message.type == MidiMessage::Type::NoteOn) && (message.data2 == 0));
+        if (noteOff) {
+            held[offs++] = message;
+        }
+    }
     heldCount = 0;
     __enable_irq();
     holding = false;
+
+    /* Nothing adds to held meanwhile: no Lua runs during a teardown. A full
+     * DIN line is waited for, a little. */
+    for (size_t i = 0; i < offs; i++) {
+        const HeldMessage &message = held[i];
+        for (uint8_t attempt = 0; attempt < 50; attempt++) {
+            if (MidiOutput::sendNow(message.interface,
+                                    message.port,
+                                    message.type,
+                                    message.channel,
+                                    message.data1,
+                                    message.data2)) {
+                break;
+            }
+            delay(1);
+        }
+    }
 }
 
 /**
