@@ -453,6 +453,19 @@ public:
      */
     bool isWindow(void);
 
+    /**
+     * How many components have been destroyed so far.
+     *
+     * A dispatch that walks bare component pointers (a knob or a touch going
+     * up the parents) reads it before a callback and after: when it changed,
+     * any of those pointers may be dangling, the callback having closed a
+     * window or switched a page.
+     */
+    static uint32_t getDestroyedCount(void)
+    {
+        return (destroyedCount);
+    }
+
 protected:
     static const int MaxNameLength = 15;
     const char *name;
@@ -468,6 +481,8 @@ protected:
     void setParentComponent(Component *newParent);
 
 private:
+    static uint32_t destroyedCount;
+
     Component *parentComponent;
     friend class Window;
     bool shouldBeDisplayed(void) const;

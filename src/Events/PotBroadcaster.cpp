@@ -29,20 +29,37 @@
 #include "PotListener.h"
 #include "Component.h"
 #include "System.h"
+#include <utility>
+#include <vector>
 
-PotBroadcaster::PotBroadcaster() : iteratorInvalidated(false)
+PotBroadcaster::PotBroadcaster()
+    : lastSerial(0), removals(0), propagationStopped(false)
 {
 }
 
 void PotBroadcaster::addListener(PotListener *newListener)
 {
-    listeners[newListener] = 1;
+    /* assignPot() is called again to change the knob: the listener keeps the
+     * registration it has. A new one gets a serial of its own, so that one
+     * allocated where a deleted listener was is not taken for it. */
+    if (listeners.find(newListener) == listeners.end()) {
+        listeners[newListener] = ++lastSerial;
+    }
 }
 
 void PotBroadcaster::removeListener(PotListener *listenerToRemove)
 {
-    iteratorInvalidated = true;
+    /* Counted whether it was registered or not: every Component releases its
+     * pot when it is destroyed. */
+    removals++;
     listeners.erase(listenerToRemove);
+}
+
+bool PotBroadcaster::isRegistered(PotListener *listener, uint32_t serial) const
+{
+    auto entry = listeners.find(listener);
+
+    return ((entry != listeners.end()) && (entry->second == serial));
 }
 
 void PotBroadcaster::potChange(uint8_t potId, int16_t relativeChange)
@@ -65,19 +82,39 @@ void PotBroadcaster::potTouchUp(uint8_t potId)
 
 void PotBroadcaster::stopPropagation(void)
 {
-    iteratorInvalidated = true;
+    propagationStopped = true;
 }
 
 void PotBroadcaster::triggerCallbacks(PotEvent &potEvent, plFunction function)
 {
+    /* A callback may close a window or switch a page, and with it delete
+     * listeners still to be walked, the one called among them: a knob lifted
+     * over a tile of the page selection chooses the page and closes the
+     * selection from its onPotTouchUp, deleting the tile's button and its
+     * siblings. The walk used to read the button again afterwards (to reset
+     * its step count) and went on in the live map.
+     *
+     * So: the event goes to the listeners registered when it came, each one
+     * looked up again before it is called; nothing a callback may have
+     * deleted is touched after it; and, as before, a listener removed during
+     * the dispatch ends it (it used to be there for the map iterator, it
+     * stays as the behaviour). */
     Window *originatingWindow = System::windowManager.getActiveWindow();
+    const std::vector<std::pair<PotListener *, uint32_t>> registered(
+        listeners.begin(), listeners.end());
+    const uint32_t removalsAtStart = removals;
 
-    iteratorInvalidated = false;
-    auto i = listeners.begin();
+    propagationStopped = false;
 
-    while (i != listeners.end()) {
-        auto current = i++;
-        auto listener = current->first;
+    for (const auto &entry : registered) {
+        PotListener *listener = entry.first;
+
+        if (propagationStopped || (removals != removalsAtStart)) {
+            break;
+        }
+        if (!isRegistered(listener, entry.second)) {
+            continue;
+        }
 
         if (listener->listensToPot(potEvent.getPotId())) {
             Component *eventComponent = static_cast<Component *>(listener);
@@ -96,10 +133,21 @@ void PotBroadcaster::triggerCallbacks(PotEvent &potEvent, plFunction function)
                 for (Component *c = eventComponent; c;
                      c = c->getParentComponent()) {
                     if (PotListener *pl = dynamic_cast<PotListener *>(c)) {
+                        /* Before the callback, which may delete pl. Nothing
+                         * the callback does reads the step count. */
+                        if (function == &PotListener::onPotTouchUp) {
+                            pl->resetStepCount();
+                        }
+
+                        const uint32_t destroyedBefore =
+                            Component::getDestroyedCount();
+
                         (pl->*function)(potEvent);
 
-                        if (function == &PotListener::onPotTouchUp) {
-                            (pl->resetStepCount)();
+                        if (Component::getDestroyedCount() != destroyedBefore) {
+                            /* c and its parents may be gone; the removal
+                             * that came with it ends the dispatch */
+                            break;
                         }
                     }
 
@@ -107,14 +155,11 @@ void PotBroadcaster::triggerCallbacks(PotEvent &potEvent, plFunction function)
                         != System::windowManager.getActiveWindow()) {
                         break;
                     }
-                    if (iteratorInvalidated) {
+                    if (propagationStopped || (removals != removalsAtStart)) {
                         break;
                     }
                 }
             }
-        }
-        if (iteratorInvalidated) {
-            break;
         }
     }
 }

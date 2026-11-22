@@ -28,7 +28,7 @@
 #include "ButtonBroadcaster.h"
 #include "ButtonListener.h"
 #include "System.h"
-#include <algorithm>
+#include <utility>
 #include <vector>
 
 void ButtonBroadcaster::buttonDown(uint8_t buttonId)
@@ -52,30 +52,33 @@ void ButtonBroadcaster::triggerCallbacks(uint8_t buttonId, blFunction function)
      * that closes on it activates the one beneath, and the map is ordered by
      * address: when that window sorts later, it used to get the same press
      * (closing the preset selection with the right middle button opened the
-     * snapshots, depending on where the windows were allocated). Listeners
-     * are still looked up in the live map, so one deleted meanwhile is
-     * skipped. */
-    std::vector<ButtonListener *> activeAtStart;
+     * snapshots, depending on where the windows were allocated). The ones
+     * noted are walked, not the map, which a callback may change under the
+     * walk (a window closed is erased from it), and each is looked up again
+     * before it is called: one removed, suspended or deleted meanwhile is
+     * skipped, and so is another listener allocated where a deleted one
+     * was. */
+    std::vector<std::pair<ButtonListener *, uint32_t>> activeAtStart;
 
     for (const auto &entry : listeners) {
-        if (entry.second == 1) {
-            activeAtStart.push_back(entry.first);
+        if (entry.second.active == 1) {
+            activeAtStart.emplace_back(entry.first, entry.second.serial);
         }
     }
 
-    auto i = listeners.begin();
+    for (const auto &noted : activeAtStart) {
+        auto entry = listeners.find(noted.first);
 
-    while (i != listeners.end()) {
-        auto current = i++;
-        auto listener = current->first;
+        if ((entry == listeners.end()) || (entry->second.serial != noted.second)
+            || (entry->second.active != 1)) {
+            continue;
+        }
 
-        if ((current->second == 1)
-            && (std::find(activeAtStart.begin(), activeAtStart.end(), listener)
-                != activeAtStart.end())) {
-            if ((listener->buttonId == ButtonListener::AllButtons)
-                || (buttonId == listener->buttonId)) {
-                (listener->*function)(buttonId);
-            }
+        ButtonListener *listener = noted.first;
+
+        if ((listener->buttonId == ButtonListener::AllButtons)
+            || (buttonId == listener->buttonId)) {
+            (listener->*function)(buttonId);
         }
     }
 }
@@ -87,6 +90,6 @@ void ButtonBroadcaster::listListeners(void)
         System::logger.write(LOG_ERROR,
                              "listListeners: buttonListener: %x is active: %d",
                              listener,
-                             listeners[listener]);
+                             i->second.active);
     }
 }

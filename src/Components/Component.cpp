@@ -31,6 +31,8 @@
 #include "helpers.h"
 #include <algorithm>
 
+uint32_t Component::destroyedCount = 0;
+
 Component::Component()
     : name(""), id(0), parentComponent(nullptr), visible(false), dimmed(false)
 {
@@ -58,6 +60,7 @@ Component::~Component()
      * it by emptying the queue from its own destructor - which worked for
      * that one window and for nothing else. */
     System::repaintManager.invalidateEntries(this);
+    destroyedCount++;
 
     setParentComponent(nullptr);
     releasePot();

@@ -51,6 +51,12 @@ public:
 
 private:
     void triggerCallbacks(PotEvent &pe, plFunction function);
-    std::map<PotListener *, uint8_t> listeners;
-    bool iteratorInvalidated;
+    bool isRegistered(PotListener *listener, uint32_t serial) const;
+
+    /* each listener with the serial it was registered under */
+    std::map<PotListener *, uint32_t> listeners;
+    uint32_t lastSerial;
+    /* listeners removed so far: a dispatch ends when one goes meanwhile */
+    uint32_t removals;
+    bool propagationStopped;
 };

@@ -114,6 +114,11 @@ void triggerComponentCallbacks(Window *window,
     TouchPoint::Event state = touchEvent.getEvent();
 
     for (Component *c = component; c; c = c->getParentComponent()) {
+        /* A callback that deletes components without closing the window or
+         * replacing its content (which the checks below catch) may have
+         * deleted c or a parent: the walk ends there rather than read them. */
+        const uint32_t destroyedBefore = Component::getDestroyedCount();
+
         if (c->overrideTouch(touchEvent)) {
             break;
         }
@@ -132,7 +137,8 @@ void triggerComponentCallbacks(Window *window,
         }
 
         if (window != System::windowManager.getActiveWindow()
-            || !window->areUiEventsValid()) {
+            || !window->areUiEventsValid()
+            || (Component::getDestroyedCount() != destroyedBefore)) {
             break;
         }
     }

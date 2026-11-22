@@ -35,14 +35,14 @@ template <class T>
 class Broadcaster
 {
 public:
-    Broadcaster()
+    Broadcaster() : lastSerial(0)
     {
     }
     virtual ~Broadcaster() = default;
 
     void addListener(T *newListener)
     {
-        listeners[newListener] = 1; // make active immedia
+        registration(newListener).active = 1; // make active immedia
     }
 
     void removeListener(T *listenerToRemove)
@@ -52,14 +52,36 @@ public:
 
     void suspendListener(T *listenerToSuspend)
     {
-        listeners[listenerToSuspend] = 0; // suspend
+        registration(listenerToSuspend).active = 0; // suspend
     }
 
     void resumeListener(T *listenerToSuspend)
     {
-        listeners[listenerToSuspend] = 1; // make active
+        registration(listenerToSuspend).active = 1; // make active
     }
 
 protected:
-    std::map<T *, uint8_t> listeners;
+    /* Whether the listener is active, and the serial it was registered under:
+     * a dispatch that noted a listener can tell it from another one allocated
+     * where it was after it was deleted. */
+    struct Registration {
+        uint8_t active = 0;
+        uint32_t serial = 0;
+    };
+
+    /* the listener's registration, made when there is none */
+    Registration &registration(T *listener)
+    {
+        Registration &entry = listeners[listener];
+
+        if (entry.serial == 0) {
+            entry.serial = ++lastSerial;
+        }
+        return (entry);
+    }
+
+    std::map<T *, Registration> listeners;
+
+private:
+    uint32_t lastSerial;
 };
