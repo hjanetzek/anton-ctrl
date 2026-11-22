@@ -220,7 +220,9 @@ bool MainWindow::switchControlSet(uint8_t controlSetId)
     }
 
     if (0 <= controlSetId && controlSetId <= 2) {
-        pageView->setControlSet(controlSetId);
+        if (pageView) {
+            pageView->setControlSet(controlSetId);
+        }
         currentControlSetId = controlSetId;
 
         Page &page = preset.getPage(currentPageId);
@@ -530,6 +532,11 @@ void MainWindow::setControlSlot(uint16_t controlId,
     if (control.isValid()) {
         preset.moveControlToSlot(controlId, newPageId, newSlot);
 
+        /* no page view yet (Lua's preset.onLoad runs before the first page
+         * is built): the model is updated, and the view is made from it */
+        if (!pageView) {
+            return;
+        }
         if (newPageId != originalPageId) {
             if (newPageId == currentPageId) {
                 pageView->addControl(control);
@@ -827,7 +834,9 @@ const char *MainWindow::getInfoText(void) const
 
 void MainWindow::setRamPercentage(uint8_t newPercentage)
 {
-    pageView->setRamPercentage(newPercentage);
+    if (pageView) {
+        pageView->setRamPercentage(newPercentage);
+    }
 }
 
 void MainWindow::sendSnapshotList(uint8_t port, const char *projectId)
