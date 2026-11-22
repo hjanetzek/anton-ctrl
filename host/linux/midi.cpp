@@ -76,6 +76,13 @@ void midiPoll(void)
     hostMidiPoll(sink);
 }
 
+void midiPollOutput(void)
+{
+    /* what is allocated here is the host's (the trace, the datagrams) */
+    HostHeapUncounted host;
+    hostMidiPollOutput(sink);
+}
+
 int midiPortByName(const char *name)
 {
     for (int i = 0; i < hostMidiPorts + 2; i++) {

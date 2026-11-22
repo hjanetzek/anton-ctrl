@@ -12,6 +12,17 @@
  * instructions" at task granularity, never at the same time as the main
  * loop, as on the chip. A callback that is late runs once, not once per
  * missed period (the PIT does not queue interrupts either).
+ *
+ * And from inside the display's operations (hostPreemptPoint, called by the
+ * host RA8876 at the start of each one; TODO.md R5a): on the unit the MIDI
+ * interrupt preempts a repaint between two chip commands, so a page switch
+ * - one task pass - does not hold back MIDI in, the router, the USB flush
+ * or the internal clock. Checked at most every preemptCheckUs. The firmware
+ * learns of it through hostTimersPreempting() (System::displayBusy()): the
+ * drawing has the display set up for itself, and what the interrupt would
+ * write into the display's memory waits. A timer of the lowest priority
+ * (255: the boot spinner, which paints) does not preempt a display
+ * operation.
  */
 #include "Arduino.h"
 #include "IntervalTimer.h"
@@ -173,20 +184,19 @@ void IntervalTimer::end()
     }
 }
 
-int hostRunDueTimers(void)
+static bool preempting = false;
+static uint64_t preemptRuns = 0;
+
+static int runDueTimers(bool preempt)
 {
-    /* an "ISR" that waits (delay) does not run the others meanwhile, and a
-     * masked section holds them back */
-    if (inTimer || irqDepth > 0 || !hostOnFirmwareThread()) {
-        return 0;
-    }
     int count = 0;
     double now = (double)nowMicros();
     inTimer = true;
     /* by index: a callback may begin() or end() timers */
     for (size_t i = 0; i < timers().size(); i++) {
         IntervalTimer *timer = timers()[i];
-        if (!timer->active || now < timer->nextDueUs) {
+        if (!timer->active || now < timer->nextDueUs
+            || (preempt && timer->nvic_priority >= 255)) {
             continue;
         }
         timer->nextDueUs += timer->periodUs;
@@ -199,6 +209,50 @@ int hostRunDueTimers(void)
     }
     inTimer = false;
     return count;
+}
+
+int hostRunDueTimers(void)
+{
+    /* an "ISR" that waits (delay) does not run the others meanwhile, and a
+     * masked section holds them back */
+    if (inTimer || irqDepth > 0 || !hostOnFirmwareThread()) {
+        return 0;
+    }
+    return runDueTimers(false);
+}
+
+static const uint64_t preemptCheckUs = 50;
+
+void hostPreemptPoint(void)
+{
+    static uint64_t nextCheck = 0;
+    if (inTimer || irqDepth > 0) {
+        return;
+    }
+    uint64_t now = nowMicros();
+    if (now < nextCheck || !hostOnFirmwareThread()) {
+        return;
+    }
+    nextCheck = now + preemptCheckUs;
+    preempting = true;
+    if (runDueTimers(true) > 0) {
+        preemptRuns++;
+    }
+    preempting = false;
+}
+
+bool hostTimersPreempting(void)
+{
+    return preempting;
+}
+
+void hostAddTimer(void (*callback)(void), double periodUs)
+{
+    /* the host's, not the firmware's heap */
+    HostHeapUncounted host;
+    IntervalTimer *timer = new IntervalTimer;
+    timer->priority(150);
+    timer->begin(callback, periodUs);
 }
 
 double hostNextTimerDueIn(void)
@@ -285,6 +339,7 @@ HostStats hostStats(void)
     stats.timerCalls = timerCalls;
     stats.delayCalls = delayCalls;
     stats.irqDepthMax = irqDepthMax;
+    stats.preemptRuns = preemptRuns;
     return stats;
 }
 

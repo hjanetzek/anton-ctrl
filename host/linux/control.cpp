@@ -228,10 +228,12 @@ static std::string handle(const char *command, const sockaddr_in &sender)
         char reply[256];
         snprintf(reply,
                  sizeof reply,
-                 "uptime %.3f loops %llu timers %llu longest-pass-us %u heap %zu heap-peak %zu",
+                 "uptime %.3f loops %llu timers %llu preempted %llu longest-pass-us %u heap %zu "
+                 "heap-peak %zu",
                  uptimeSeconds(),
                  (unsigned long long)loopStats.passes,
                  (unsigned long long)stats.timerCalls,
+                 (unsigned long long)stats.preemptRuns,
                  loopStats.longestPassUs,
                  hostHeapUsed(),
                  hostHeapPeak());

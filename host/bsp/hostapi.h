@@ -25,6 +25,13 @@ void hostSetNoFirmwareThreadYet(void);
 int hostRunDueTimers(void);
 /* microseconds until the next timer is due (large when none is) */
 double hostNextTimerDueIn(void);
+/* the due timers from inside a display operation, rate-limited (the host
+ * RA8876); and whether that is what is running now (System::displayBusy) */
+void hostPreemptPoint(void);
+bool hostTimersPreempting(void);
+/* a timer of the host's own, as an IntervalTimer: an "interrupt" on the
+ * firmware thread, also from inside the display's operations */
+void hostAddTimer(void (*callback)(void), double periodUs);
 /* the callback the firmware thread runs while it waits in delay() and
  * between main loop passes: the control port's queued commands */
 void hostSetIdleHandler(void (*handler)(void));
@@ -35,6 +42,7 @@ struct HostStats {
     uint64_t timerCalls;    /* IntervalTimer callbacks run */
     uint64_t delayCalls;    /* delay() and delayMicroseconds() */
     uint32_t irqDepthMax;   /* deepest __disable_irq nesting */
+    uint64_t preemptRuns;   /* display operations the timers preempted */
 };
 HostStats hostStats(void);
 
@@ -134,8 +142,13 @@ typedef void (*HostMidiSink)(int port, int cable, const uint8_t *message, size_t
 void hostMidiStart(void);
 /* bytes into a port, from any thread, in fragments of any size */
 void hostMidiIn(int port, const uint8_t *bytes, size_t length);
-/* firmware thread: what the firmware sent, as complete messages */
+/* firmware thread: what the firmware sent, as complete messages, and the
+ * USB host sockets' plug events */
 void hostMidiPoll(HostMidiSink sink);
+/* only what the firmware sent: from a timer, also inside a repaint; the
+ * USB device port's partly filled packet goes at most every millisecond
+ * (the USB frame) */
+void hostMidiPollOutput(HostMidiSink sink);
 /* port1, port2, ctrl, din1, din2, host1, host2 */
 const char *hostMidiPortName(int port);
 /* the USB host sockets (slot 0, 1 = midiDevice1, midiDevice2), from any
