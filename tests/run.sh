@@ -18,7 +18,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 ELECTRA=${ELECTRA:-$REPO/build/electra}
 PORT=${PORT:-5100}
-WORK="$HERE/build"
+WORK=${WORK:-"$HERE/build"}
 mkdir -p "$WORK"
 # relative paths in the scripts (screenshot FILE) are the repository's
 cd "$REPO"

@@ -12,7 +12,7 @@ REPO=$(cd "$HERE/.." && pwd)
 ELECTRA=${ELECTRA:-$REPO/build/electra}
 CLI=${CLI:-$REPO/build/cli/electraone}
 PORT=${PORT:-5101}
-WORK="$HERE/build/alsa"
+WORK=${WORK:-"$HERE/build/alsa"}
 PRESETS="$REPO/firmware-mk1/tools/compat/presets"
 
 skip() { echo "SKIP alsa: $*"; exit 77; }

@@ -14,7 +14,7 @@ REPO=$(cd "$HERE/.." && pwd)
 ELECTRA=${ELECTRA:-$REPO/build/electra}
 PORT=${PORT:-5104}
 DATA="$REPO/data"
-WORK="$HERE/build/realworld"
+WORK=${WORK:-"$HERE/build/realworld"}
 
 # NAME|EPR|RUN: the project, its mk2 preset (empty: made from the project with
 # tools/eproj_convert.py - Send LFO is a Mini project, its mk2 download is
