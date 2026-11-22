@@ -48,8 +48,8 @@ def mk2_place(slot, tile, kind):
     page, index = divmod(slot, 72)
     band, column = divmod(index, 6)
     row = band // 2
-    span = tile.get("span") or 1
-    vspan = tile.get("vspan") or 0
+    span = int(tile.get("span") or 1)
+    vspan = int(tile.get("vspan") or 0)
     if kind == "label":
         width = 158 + 167 * (span - 1)
         height = 16 if vspan == 0 else 90 * vspan - 9
@@ -66,7 +66,7 @@ def mk2_place(slot, tile, kind):
 def mini_place(slot, tile, kind):
     page, index = divmod(slot, 24)
     band, column = divmod(index, 4)
-    span = tile.get("span") or 1
+    span = int(tile.get("span") or 1)
     sx, sy = 1024 / 800, 565 / 440
 
     def scaled(x, y, w, h):
@@ -113,7 +113,7 @@ def convert_v2(project):
         stale = bool(own) and list(own) != bounds
         if kind == "label":
             groups.append({"id": tile["reference"], "pageId": page,
-                           "name": tile.get("name", ""), "color": tile.get("color", "FFFFFF"),
+                           "name": case(tile.get("name", "")), "color": tile.get("color", "FFFFFF"),
                            "bounds": bounds})
             continue
         row, column = cell
@@ -124,6 +124,8 @@ def convert_v2(project):
         if stale:
             control.pop("inputs", None)
             control.pop("controlSetId", None)
+        if isinstance(control.get("name"), str):
+            control["name"] = case(control["name"])
         control.setdefault("color", "FFFFFF")
         control["bounds"] = bounds
         control["pageId"] = page
@@ -157,7 +159,18 @@ def convert_v2(project):
     }
 
 
+UPPER = [False]
+
+
+def case(name):
+    """Older projects (no presetVersion: e.g. Acid Machine 0.9.3.1) come out of
+    the editor's mk2 download with control and group names upper-cased; newer
+    ones keep the names as written (Euclidean's "Auto Reset")."""
+    return name.upper() if UPPER[0] else name
+
+
 def convert(project, layout_name=None):
+    UPPER[0] = "presetVersion" not in project
     if not project.get("layouts") or project.get("schemaVersion") == 2:
         return convert_v2(project)
     layouts = {l["targetDevice"]: l for l in project.get("layouts", [])}
@@ -200,13 +213,15 @@ def convert(project, layout_name=None):
             bounds = list(own)
         if kind == "label":
             groups.append({"id": tile["reference"], "pageId": page,
-                           "name": tile.get("name", ""), "color": tile.get("color", "FFFFFF"),
+                           "name": case(tile.get("name", "")), "color": tile.get("color", "FFFFFF"),
                            "bounds": bounds})
             continue
         control = {"id": tile["reference"]}
         for key, value in tile.items():
             if key not in SKIP_KEYS:
                 control[key] = value
+        if isinstance(control.get("name"), str):
+            control["name"] = case(control["name"])
         control.setdefault("color", "FFFFFF")
         control["bounds"] = bounds
         control["pageId"] = page
@@ -277,6 +292,8 @@ def compare(ours, theirs):
     for gid in sorted(set(tg) | set(og)):
         if gid not in tg or gid not in og:
             problems.append("group %d only in %s" % (gid, "ours" if gid in og else "theirs"))
+        elif og[gid].get("name") != tg[gid].get("name"):
+            problems.append("group %d name: %s / %s" % (gid, og[gid].get("name"), tg[gid].get("name")))
         elif og[gid]["bounds"] != tg[gid]["bounds"] or og[gid]["pageId"] != tg[gid]["pageId"]:
             problems.append("group %d: %s p%s / %s p%s" % (gid, og[gid]["bounds"], og[gid]["pageId"],
                                                           tg[gid]["bounds"], tg[gid]["pageId"]))
