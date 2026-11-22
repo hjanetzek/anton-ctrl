@@ -3,6 +3,7 @@
 #include "ControlEvents.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
+#include "luaPipe.h"
 #include "luaExtension.h"
 #include "Trace.h"
 
@@ -236,6 +237,8 @@ void Controller::runScheduled(void)
     /* the Lua callbacks the mk2's internal clock owes; its pulses and the
      * midi.at() sends go out from a timer (runMidiClock) */
     transport_run(L);
+    /* the data pipes' subscribed functions, for what was sent since */
+    pipe_run(L);
 }
 
 void Controller::runUserTask(void)

@@ -164,6 +164,7 @@ code.
 | `sysexQueue` | `SysexTransport` (104 B) | 32 | USB SysEx callback (ISR) → `processSysex` | Same masked shift. |
 | `MidiOutput::outgoingQueue` | `MidiMessageTransport` | 64 | main loop → `sendMidi` | Single context, no masking. When full, `addToQueue` sends a tick's worth synchronously instead of overwriting the oldest entry, so a script sending a bank of values loses none. |
 | `patchRequests` | `PatchRequest` | 32 | main loop → `userTask` | Single context. |
+| data pipe subscriptions (`luaPipe.cpp`) | sample (float, `micros()`) | 64 per subscription, 32 subscriptions | `pipe.send` and the host (control port, idle handler) → `runScheduled` | Pushed and popped with interrupts masked. When full the oldest sample goes (counted). |
 | repaint queue | `RepaintRequest` (component pointer or area) | vector | main loop → `repaintGraphics` | A component removes itself from the queue in its destructor. |
 
 A `MidiMessageTransport` is 116 bytes because a `MidiMessage` carries a
@@ -442,7 +443,8 @@ One `lua_State` per loaded preset (`initLua`/`closeLua` in
 `Presets::runPresetLuaScript`), on the main loop only. Callbacks into the
 script: `parameterMap.onChange` per change; value formatters and functions
 from the repaint task; `midi.*`/`transport.*` handlers from `processMidi`;
-`preset.onLoad/onReady/onExit`; timers from `runTimer`; control paint,
+`preset.onLoad/onReady/onExit`; timers from `runTimer`; the internal
+clock's callbacks and the data pipe subscriptions from `runScheduled`; control paint,
 touch, pot and switch callbacks from the components. Every call goes
 through `lua_pcall` with the error logged at `LOG_LUA`. Formatters and
 functions are looked up by name in `_G` on each call — about a

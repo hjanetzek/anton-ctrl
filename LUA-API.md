@@ -399,6 +399,30 @@ rather than being masked.
 
 ---
 
+### `pipe` — `apps/controller/src/Lua/luaPipe.cpp`
+
+Data pipes, the mk2's module: a preset sends samples down a named pipe, other
+presets (and itself) subscribe to it by the sender's preset slot and the name.
+Undocumented on the mk2; the semantics are inferred from Send LFO and Euclidean
+1.2 (docs/mk2-lua-gaps.md "Data pipes" in the host build).
+
+| Function | |
+| --- | --- |
+| `acquire(name)` | a pipe of the running preset (name 1-31 characters); answers an integer handle, the same one for a name already acquired. Raises when all 16 are in use |
+| `send(handle, value)` | one sample, a number (sent as a 32-bit float); `true`, or `false` when the handle is not acquired. Nobody listening is not an error |
+| `release(handle)` | `true`, or `false` when it was not acquired |
+| `subscribe(bank, slot, name, fn)` | `fn(value, time)` for each sample on the pipe `name` of the preset in bank 1-6, slot 1-12 (`time`: when it was sent, ms on the `schedule.now()` clock). The same bank, slot and name again replaces `fn`. At most 32 |
+| `unsubscribe(bank, slot, name)` | `true`, or `false` when there was no such subscription |
+| `isAvailable()` | `true` |
+
+`send` only queues: 64 samples per subscription, the oldest dropped when full.
+The functions run from the scheduler task (every millisecond), not inside
+`send` and not inside a paint; a function sending to a pipe it hears is called
+again on the next pass, not recursively. A preset's pipes and subscriptions end
+with it. On the host build the samples also reach the host: pinned presets
+running as instances of their own (`--pin`), and the control port's `pipe`
+commands.
+
 ## Objects
 
 ### `Control` — from `controls.get()`
@@ -564,5 +588,5 @@ The Lua standard library is open, and `print()` goes to the firmware log.
 Deliberately, because each needs functionality this model does not have rather
 than a binding:
 
-* **Data pipes** (`pipe.acquire`, `pipe.send`, `pipe.release`) and the capture
-  API. Out of scope for this firmware.
+* The capture API. Out of scope for this firmware. (Data pipes, once listed
+  here, are the `pipe` module above.)

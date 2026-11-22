@@ -67,14 +67,13 @@ int luaopen_snapshots(lua_State *L);
 void snapshots_onLoad(uint8_t bankNumber, uint8_t slot);
 
 /* persist(table), recall(table), persistJson(text), recallJson(): one file
- * per preset slot; json.encode/decode; the pipe, dmx, osc and midici
+ * per preset slot; json.encode/decode; the dmx, osc and midici
  * modules as stubs that say no. Each open function gives the global. */
 int luaopen_persist(lua_State *L);
 int luaopen_recall(lua_State *L);
 int luaopen_persistJson(lua_State *L);
 int luaopen_recallJson(lua_State *L);
 int luaopen_json(lua_State *L);
-int luaopen_pipe(lua_State *L);
 int luaopen_dmx(lua_State *L);
 int luaopen_osc(lua_State *L);
 int luaopen_midici(lua_State *L);

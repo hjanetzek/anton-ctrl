@@ -22,6 +22,7 @@
 #include "luaSurface.h"
 #include "luaExtension.h"
 #include "luaMk2.h"
+#include "luaPipe.h"
 #include "luaLazyGlobals.h"
 #include "TextBase.h"
 

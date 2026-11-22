@@ -1,6 +1,7 @@
 #include "Presets.h"
 #include "ValueEvents.h"
 #include "luaMk2.h"
+#include "luaPipe.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
 #include "Profile.h"
@@ -277,6 +278,7 @@ void Presets::reset(void)
     /* What schedule.after(), every() and whenNotes() are holding, in the
      * registry of the state that is about to close. */
     schedule_reset(L);
+    pipe_reset(L);
     midi_resetPending();
     transport_reset();
 
@@ -391,6 +393,7 @@ void Presets::runPresetLuaScript(void)
 
     clearControlCallbacks(L);
     schedule_reset(L);
+    pipe_reset(L);
     midi_resetPending();
     transport_reset();
     closeLua();
@@ -403,6 +406,8 @@ void Presets::runPresetLuaScript(void)
         /* persist()'s file is this script's slot, even when it is called
          * from onExit while the next preset is already being loaded */
         mk2_bindDataFile(L, System::context.getCurrentLuaFile());
+        /* the slot its pipes are known by (pipe.subscribe's bank, slot) */
+        pipe_setOwner(currentBankNumber + 1, currentSlot + 1);
 
         executeElectraLua(System::context.getCurrentLuaFile());
 

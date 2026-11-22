@@ -1037,14 +1037,6 @@ int luaopen_json(lua_State *L)
     return (1);
 }
 
-int luaopen_pipe(lua_State *L)
-{
-    static const char *const raising[] = { "acquire", "subscribe", nullptr };
-    static const char *const asking[] = { "isAvailable", nullptr };
-    stubModule(L, "pipe", raising, asking);
-    return (1);
-}
-
 int luaopen_dmx(lua_State *L)
 {
     static const char *const raising[] = { "send", "sendFrame", nullptr };
