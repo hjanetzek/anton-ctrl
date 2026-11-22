@@ -101,6 +101,40 @@ SysEx/Lua path. New are the row and the selection:
    already sends page and control-set events (`events subscribe`). The half would need a
    new event or a Lua callback.
 
+## 6a. Variant: a provider over the Electra's standard SysEx API
+
+Besides the link between two DrivenByMoss instances, a provider (in the DrivenByMoss core,
+or a surface on its own) can talk to the Electra's CTRL port directly with the firmware's
+existing SysEx API (`firmware-mk1/SYSEX-API.md`). That works with a real Electra as well as
+with the emulator, and with any preset, not only DrivenByMoss's.
+
+| Need | Message (exists today) |
+| --- | --- |
+| Page layout: controls, positions, names, colours, overlays, pages | `02 01`: fetch the loaded preset (JSON) |
+| Page and control-set changes | events `7E 06` page switched, `7E 07` control set switched (subscribe with `14 79`) |
+| Knob touch, buttons, screen touch, windows | `14 79` flags: e.g. `7E 0A` pot touched |
+| Switch page / control set | `09 0A [page]`, `09 0B [set]` |
+| Set a control's value, name, colour, visibility | `14 07 [id lsb] [id msb]` (live) |
+| Override a value's text | `14 0E [id lsb] [id msb]` |
+| Hardware-button functions | `08 13` instrument commands (`switchPage`, …) |
+| Anything else | `08 0D`: a line of Lua, e.g. `controls.get(id):getValue():setValue(v)` |
+| Values the user changes on the device | they go out as the controls' own MIDI (CC/NRPN) on the device ports |
+
+Gaps (the emulator's firmware can close them; the mk2 firmware has some):
+- **Current values:** the parameter map dump `02 41` is NACKed on mk1 (the mk2 answers it).
+  Without it, a surface only knows values it set or saw go out as MIDI.
+- **Live UI state:** `02 01` returns the preset file, not what Lua changed since (names,
+  colours, visibility, overrides).
+- **Value changes as events:** none; only the controls' outgoing MIDI. That covers
+  parameter-mapped controls, not virtual or Lua-only ones.
+- **Input as if from the hardware:** no "turn knob N" or "touch x,y" over SysEx, only
+  value setting. Buttons only as far as the instrument commands go.
+- **Rows and selection:** no row half, no selected slot (§6).
+
+With `02 41`, a value-change event and the row/selection extension, this variant needs
+nothing beyond the standard API. It could also be the provider side of the generic link
+(§5), fed from the Electra instead of from DrivenByMoss's own pages.
+
 ## 7. Later: the emulator as a provider (goal 2)
 
 The same model could be exported by the emulator itself: the loaded preset's current page

@@ -357,6 +357,15 @@ DrivenByMoss. The emulator side:
 - [ ] **Reporting back:** row (half) changes made on the emulator itself, as an event or a
       Lua callback, so the provider and its surfaces follow. Page and control-set events
       exist already.
+- [ ] **Parameter map dump `02 41`** (NACKed on mk1, answered by the mk2): the current
+      values of all parameters, so a surface or provider over the standard SysEx API
+      (`docs/surface-link.md` §6a) can start from the real state. Match the mk2's reply
+      format if it can be found (the cli's `parameter-map list` shows what a host expects).
+- [ ] **A value-change event:** "control/value X is now Y" on the event port (an `14 79`
+      flag), for virtual and Lua-only controls whose changes send no MIDI. Rate-limited.
+- [ ] Optional: live UI state over SysEx (names, colours, visibility and overrides after Lua
+      changed them): a fetch of the current page's controls as they are, not as the file
+      has them.
 - [ ] Later (goal 2): the emulator itself as a provider: the current page's 36 slots
       exported through the control port or the event socket, so any preset can be played
       from a JAM.
