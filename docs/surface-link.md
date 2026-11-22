@@ -214,7 +214,9 @@ extensions, possible upstream proposals later.
 
 **As implemented** (the exact bytes and shapes are in SYSEX-API.md):
 - `02 52` → `01 52 {"version":1,"projectId","page":{"id","name"},"controlSetId","row",
-  "selectedControlId","controls":[…],"knobs":[…]}`. Per control: `id`, `type`, `variant`,
+  "selectedControlId","pages":[{"id","name","hidden"}],"controls":[…],"knobs":[…]}`.
+  `pages`: every page of the preset, live (Lua `setName`/`setHidden`), 1-based, in id order
+  (added on request, firmware `5f425dc`). Per control: `id`, `type`, `variant`,
   `mode`, `name`, `color` (hex), `visible`, `controlSetId` (1-3), `bounds`, `cell`
   `{row,column}` and `span` `{columns,rows}` on the mk2 grid, `inputs` `[{potId,valueId}]`,
   `activeValueId`, `values`. Per value: `id`, `min`, `max`, `default`, `value`, `midiValue`
@@ -226,7 +228,8 @@ extensions, possible upstream proposals later.
   control-set events (`14 79` bit 1), at most one per 50 ms, the last always sent; for a
   change to a control of the current page (Lua or SysEx: setVisible, setName, setColor,
   setVariant, setPot, setBounds, setSlot, value labels, overlays, ranges), a handle switch
-  (`14 56`, `setActiveValueId`, the next/previous buttons), a control set switch, a page
+  (`14 56`, `setActiveValueId`, the next/previous buttons), any page renamed or hidden or
+  shown (`7E 62` still carries the current page's id), a control set switch, a page
   switch and a preset switch.
 - `14 53 [pot] [lsb] [msb] [flags]`: one step is the panel's knob step, 1/64 of a turn (128
   of 8192 decoder counts; the window's wheel notch, the control port's `pot N 1`), a fine

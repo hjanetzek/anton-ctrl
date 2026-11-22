@@ -14,7 +14,10 @@ send ctrl F0 00 21 45 02 7F F7
 expect ctrl F0 00 21 45 01 7F ~ "surface":{"rows":true,"selection":true,"view":true,"input":true}
 # the page, its control set and row, the selection
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ {"version":1,"projectId":"surface-view","page":{"id":1,"name":"VIEW"},"controlSetId":1,"row":1,"selectedControlId":0,"controls":[{"id":1,
+expect ctrl F0 00 21 45 01 52 ~ {"version":1,"projectId":"surface-view","page":{"id":1,"name":"VIEW"},"controlSetId":1,"row":1,"selectedControlId":0,"pages":[
+# every page of the preset, live
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "selectedControlId":0,"pages":[{"id":1,"name":"VIEW","hidden":false},{"id":2,"name":"OTHER","hidden":false}],"controls":[
 # an envelope: its cell and span from the bounds, one knob, its handle,
 # every value with its range, value and text
 send ctrl F0 00 21 45 02 52 F7
@@ -75,6 +78,23 @@ wait 100
 send ctrl F0 00 21 45 08 0D 'controls.get(9):setName("ELSEWHERE")' F7
 expect ctrl F0 00 21 45 7E 01
 expect no ctrl F0 00 21 45 7E 62
+# another page renamed and hidden by Lua: 7E 62 [current page] each time,
+# and the page list has it
+wait 100
+send ctrl F0 00 21 45 08 0D 'pages.get(2):setName("RENAMED")' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+wait 100
+send ctrl F0 00 21 45 08 0D 'pages.get(2):setHidden(true)' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "pages":[{"id":1,"name":"VIEW","hidden":false},{"id":2,"name":"RENAMED","hidden":true}]
+# hidden again (no change): no event
+wait 100
+send ctrl F0 00 21 45 08 0D 'pages.get(2):setHidden(true)' F7
+expect ctrl F0 00 21 45 7E 01
+expect no ctrl F0 00 21 45 7E 62
+send ctrl F0 00 21 45 08 0D 'pages.get(2):setHidden(false)' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
 # a control set switch: the knobs turn set 2 now
 send ctrl F0 00 21 45 09 0B 01 F7
 expect ctrl F0 00 21 45 7E 62 01 F7
@@ -88,7 +108,7 @@ wait 100
 send ctrl F0 00 21 45 09 0A 01 F7
 expect ctrl F0 00 21 45 7E 62 02 F7
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ "page":{"id":2,"name":"OTHER"},"controlSetId":2,"row":3,"selectedControlId":0,"controls":[{"id":9,"type":"fader","variant":"default","mode":"bipolar","name":"ELSEWHERE",
+expect ctrl F0 00 21 45 01 52 ~ "page":{"id":2,"name":"RENAMED"},"controlSetId":2,"row":3,"selectedControlId":0,"pages":[{"id":1,"name":"VIEW","hidden":false},{"id":2,"name":"RENAMED","hidden":false}],"controls":[{"id":9,"type":"fader","variant":"default","mode":"bipolar","name":"ELSEWHERE",
 send ctrl F0 00 21 45 02 52 F7
 expect no ctrl F0 00 21 45 01 52 ~ "name":"ENV"
 expect ctrl F0 00 21 45 01 52
