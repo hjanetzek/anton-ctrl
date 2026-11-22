@@ -3,7 +3,8 @@
  * (docs/qt-frontend-plan.md §3, Q0): the 1x frame the firmware thread
  * publishes (RGB565, shown as QImage::Format_RGB16 with no conversion) or,
  * with --hires N, the hi-res display's published canvas. A frame is
- * uploaded to the scene graph only when its generation changed. The mouse
+ * uploaded to the scene graph only when its generation changed, looked for
+ * when the firmware or the hi-res renderer has published one. The mouse
  * is finger 0, mapped from the item's size to the 1024 x 600 screen.
  */
 #pragma once
@@ -11,7 +12,6 @@
 #include <QElapsedTimer>
 #include <QImage>
 #include <QQuickItem>
-#include <QTimer>
 #include <atomic>
 #include <mutex>
 #include <stdint.h>
@@ -30,6 +30,10 @@ public:
     /* the frame statistics since the last call, as text (wstats) */
     QString takeStats(void);
 
+    /* GUI thread: a newer frame, if there is one, for the next sync (on a
+     * publish: qtFrontendWake()) */
+    void poll(void);
+
 protected:
     QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -38,12 +42,10 @@ protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
 
 private:
-    void poll(void);
     QPoint toScreen(const QPointF &position) const;
     void onBeforeSynchronizing(void);
     void onAfterRendering(void);
 
-    QTimer pollTimer;
     QImage staging;          /* the 1x frame, fetched into */
     uint64_t generation = 0; /* of the frame shown */
     bool hires = false;

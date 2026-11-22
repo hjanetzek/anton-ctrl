@@ -20,10 +20,6 @@ ScreenItem::ScreenItem(QQuickItem *parent)
     setAcceptedMouseButtons(Qt::LeftButton);
     hires = hiresScale() > 0;
     theInstance = this;
-    /* the firmware thread publishes at most 60 times a second; looking 120
-     * times a second keeps the latency under a frame */
-    connect(&pollTimer, &QTimer::timeout, this, &ScreenItem::poll);
-    pollTimer.start(8);
 }
 
 ScreenItem *ScreenItem::instance(void)

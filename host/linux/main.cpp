@@ -88,6 +88,11 @@ static void firmwareIdle(void)
 #ifdef HOST_WITH_HIRES
         hiresPublish();
 #endif
+#ifdef HOST_WITH_QTQUICK
+        /* the Qt window looks once (the hi-res renderer wakes it itself
+         * when its frame is ready) */
+        qtFrontendWake();
+#endif
     }
 }
 

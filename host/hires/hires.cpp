@@ -47,6 +47,7 @@
 #include <map>
 #include <string>
 #include <math.h>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -785,6 +786,13 @@ static void enqueue(Command &&command)
     }
 }
 
+static std::atomic<void (*)(void)> publishCallback{ nullptr };
+
+void hiresSetPublishCallback(void (*callback)(void))
+{
+    publishCallback = callback;
+}
+
 static void publishFrom(uint32_t address)
 {
     Shadow *shadow = shadowAt(address);
@@ -792,12 +800,22 @@ static void publishFrom(uint32_t address)
         return;
     }
     shadow->dirty = false;
-    std::lock_guard<std::mutex> guard(publishLock);
-    /* implicitly shared: the copy happens when the render thread next
-     * draws on it */
-    published = shadow->image;
-    publishedAddress = address;
-    publishedGeneration++;
+    {
+        std::lock_guard<std::mutex> guard(publishLock);
+        /* drawn on, but to the same pixels (a value repainted unchanged, a
+         * blink back): no new frame for the window to upload */
+        if (address == publishedAddress && !published.isNull() && published == shadow->image) {
+            return;
+        }
+        /* implicitly shared: the copy happens when the render thread next
+         * draws on it */
+        published = shadow->image;
+        publishedAddress = address;
+        publishedGeneration++;
+    }
+    if (auto callback = publishCallback.load()) {
+        callback();
+    }
 }
 
 static void renderLoop(void)

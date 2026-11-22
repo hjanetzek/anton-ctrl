@@ -1,0 +1,39 @@
+# qt
+# options: --scale 1
+# env: QT_SCALE_FACTOR=2
+# The Qt Quick front end at a device pixel ratio of 2 (QT_SCALE_FACTOR on
+# Qt's offscreen platform): the window grab has twice the pixels, and the
+# panel's logical points - knobs, buttons, touch - stay where it shows
+# them; then at a size of another shape.
+expect log App initialisation completed
+expect log preset loaded: name='COMPAT TEST'
+wait 800
+expect reply wpixel 180 100 = 4A494A
+winput wheel 225 700 10
+expect log emitValueChange: display=23, midi=23
+expect reply wpixel 180 100 = FFFFFF
+# the knob is touched while the turn lasts: a button then is a handle switch
+wait 400
+winput click 70 340 150
+expect pixel 60 60 101410
+winput key F1
+expect pixel 200 60 4A1818
+winput keydown 1
+expect reply wpixel 262 700 = 30A0FF
+winput keyup 1
+winput press 232 107
+wait 800
+winput release 232 107
+expect pixel 500 300 4A494A
+expect reply wpixel 640 340 = 4A494A
+winput click 652 50 100
+wait 800
+expect reply wpixel 640 340 = 000000
+winput resize 900 900
+wait 500
+winput press 232 107
+wait 800
+winput release 232 107
+expect pixel 500 300 4A494A
+expect reply wpixel 640 340 = 4A494A
+wscreenshot tests/build/qtwindow-dpr.png

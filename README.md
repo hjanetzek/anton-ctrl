@@ -89,14 +89,16 @@ sides.
 | `F12` | `window-N.png` |
 | `Ctrl+Q` or closing the window | quit |
 
-**The Qt Quick front end** (`--ui qt`, a Qt 6 Quick build; step Q0 of
-`docs/qt-frontend-plan.md`): the screen alone in a resizable window (no knobs or buttons
-yet: use the control port for those). The left mouse button is a finger; the screen keeps
-its aspect at any window size. `--scale F` sizes it (1024 × 600 × F; with `--hires N`, N).
-Without a display, `QT_QPA_PLATFORM=offscreen` runs it, and the control port's `winput
-press|release|move X Y`, `click X Y [MS]`, `resize W H`, `wscreenshot FILE`, `wpixel X Y`
-and `wstats` (frames and upload times since the last call) drive it. `QT_QUICK_BACKEND=software`
-selects Qt's software scene graph.
+**The Qt Quick front end** (`--ui qt`, a Qt 6 Quick build; steps Q0-Q1 of
+`docs/qt-frontend-plan.md`): the same panel, mouse and keys as the SDL window (the table
+above), in a window that can be resized to any size, the panel keeping its aspect. `--scale
+F` sizes it (1304 × 870 × F; with `--hires N`, N; never larger than the desktop). Without a
+display, `QT_QPA_PLATFORM=offscreen` runs it, and the control port's `winput` (as the SDL
+window's: `press|release|move X Y [fine]`, `click X Y [MS]`, `wheel X Y N [fine]`,
+`key|keydown|keyup NAME`, plus `resize W H`; X Y in the panel's logical pixels),
+`wscreenshot FILE`, `wpixel X Y` and `wstats` (frames and upload times since the last call)
+drive it. Where OpenGL is a software rasteriser (llvmpipe), Qt's software scene graph is
+used instead; `QT_QUICK_BACKEND` overrides that.
 
 ```sh
 build/electra --card /tmp/card --ui qt

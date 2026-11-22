@@ -38,10 +38,12 @@ for test in "$@"; do
 	options="$(sed -n 's/^# options: *//p' "$test" | head -1) ${EXTRA_OPTIONS:-}"
 	# "# window" in the script: the window mode, on SDL's dummy video
 	# driver (no display needed)
+	# "# env: VAR=VALUE ..." in the script: more environment for the run
+	environment=$(sed -n 's/^# env: *//p' "$test" | head -1)
 	if grep -q '^# qt' "$test"; then
 		# "# qt": the Qt Quick front end, on Qt's offscreen platform
-		QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} "$ELECTRA" --no-alsa --ui qt --port "$PORT" \
-			--card "$card" $options > "$WORK/$name.log" 2>&1 &
+		env QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} $environment "$ELECTRA" --no-alsa --ui qt \
+			--port "$PORT" --card "$card" $options > "$WORK/$name.log" 2>&1 &
 	elif grep -q '^# window' "$test"; then
 		SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} "$ELECTRA" --no-alsa --port "$PORT" --card "$card" $options \
 			> "$WORK/$name.log" 2>&1 &

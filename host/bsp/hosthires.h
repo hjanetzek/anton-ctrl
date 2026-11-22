@@ -119,6 +119,9 @@ bool hiresFetch(uint32_t *pixels, uint64_t *generation);
 /* firmware thread: a PNG of the panel's shadow, once everything recorded
  * before has been rendered */
 bool hiresScreenshot(const char *file);
+/* called on the render thread after each frame it published with new
+ * pixels (the Qt front end wakes on it); null for none */
+void hiresSetPublishCallback(void (*callback)(void));
 /* the render thread stopped, after what is queued (before _exit) */
 void hiresStop(void);
 /* how often the render thread fell so far behind that the queue was

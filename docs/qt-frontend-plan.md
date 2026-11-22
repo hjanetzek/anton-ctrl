@@ -161,7 +161,7 @@ is the target, so that's allowed).
 | # | Step | Done when |
 | --- | --- | --- |
 | Q0 | **Spike** (a day, done 2026-11-22: see Q0 result below): `QGuiApplication` moved to the main thread, a `QQuickWindow` with `ScreenItem` showing the 1× and hi-res frames, mouse = finger 0. Measure the frame upload cost at 1× and 3× (only on change). | the screen shows and responds to mouse touch; firmware and hi-res behave as before; the upload cost is noted |
-| Q1 | **Parity with the SDL window:** the panel in QML (knobs, buttons, rings, selection dot), the keyboard map, F12, `--scale`, **resizable** (ticks the TODO item), touch and knob mapping at any size and DPR | by hand: everything in the README's key table works at several window sizes, and on a hi-DPI screen |
+| Q1 | **Parity with the SDL window** (done 2026-11-22, see Q1 result): the panel in QML (knobs, buttons, rings, selection dot), the keyboard map, F12, `--scale`, **resizable** (ticks the TODO item), touch and knob mapping at any size and DPR | by hand: everything in the README's key table works at several window sizes, and on a hi-DPI screen |
 | Q2 | **Test parity:** `winput`, `wscreenshot` and `wpixel` on Qt; the offscreen platform in `tests/run.sh` (`# window` scripts) | `tests/window.sim` passes on the Qt front end, also under ASan (with suppressions for Qt if needed) |
 | Q3 | **Drop SDL:** remove `host/linux/window.cpp`'s SDL code, the `SDL2` CMake option and its docs; keep only the Qt front end | the build has no SDL dependency, and every sim and alsa.sh passes |
 | Q4 | **Multi-touch, firmware side:** five fingers in `hostinput.cpp`, the FT5x16 report with ids, the control-port commands, plus the investigation of §4.2 and any firmware change it calls for | `tests/multitouch.sim` (headless) passes: two points reach the driver with their ids, and a two-point gesture reaches its consumer |
@@ -244,6 +244,40 @@ a software rasteriser (`QQuickWindow::graphicsApi()`/renderer string at start-up
 document `QT_QUICK_BACKEND=software`. In Q1, also: wake the item from the firmware's publish
 (a queued call) instead of polling at 120 Hz, and let the hi-res side skip a publish whose
 canvas did not change in pixels. Dirty-rectangle uploads are not needed at these costs.
+
+### Q1 result (2026-11-22)
+
+**Done:**
+- **The panel in QML** (`host/qt/qml/Main.qml`, `Knob.qml`, `HwButton.qml`) at its logical
+  1304×870 in a scaled `Item`, laid out as `host/linux/window.cpp`: the screen with its
+  bezel at (140, 40), 12 knobs (cap, pointer at the decoder's angle, blue ring while touched,
+  a dot under the selected one; pressed = knob touch, dragging up turns clockwise a quarter
+  step per 4 pixels, the wheel a step a click, Shift fine), the 6 buttons (drawn down while
+  the firmware sees them down), and the touch ring. `PanelBackend` (a QML singleton) reads
+  `hostPanelState()` and queues input as the SDL window does.
+- **Keys:** the SDL window's map (1–6, Q–Y and Z, arrows, F1–F6, F12 = `window-N.png` of the
+  window grab, Ctrl+Q), `--scale` (never larger than the desktop, as SDL).
+- **Resizable** at any size and device pixel ratio: everything maps through the panel item's
+  transform, so touch, knobs and buttons stay where they are shown
+  (`tests/qtwindow.sim` resizes to tall and to wide shapes; `tests/qtwindow-dpr.sim` runs at
+  `QT_SCALE_FACTOR=2`).
+- **Q0's recommendations:** the window wakes on the firmware's publish and on the hi-res
+  renderer's (`hiresSetPublishCallback`), a queued call with at most one waiting, instead of
+  a 120 Hz timer; a hi-res canvas whose pixels did not change is not published again; and
+  where OpenGL is a software rasteriser (checked once with an offscreen GL context before the
+  window exists), Qt's software scene graph is used: on Xvfb at 3× while switching pages,
+  20% CPU instead of 146%.
+- **Tests:** `winput` on the Qt window takes the panel's logical pixels, as SDL's
+  (`press|release|move X Y [fine]`, `click X Y [MS]`, `wheel X Y N [fine]`,
+  `key|keydown|keyup NAME` with SDL's or Qt's key names, `resize W H`); `wpixel X Y` is
+  logical too. `tests/qtwindow.sim` is `tests/window.sim` step by step plus a knob drag and
+  two resizes; `tests/run.sh` reads `# env:` for a script's environment.
+
+**Costs now** (the whole panel at N×, offscreen software; idle / knobs / pages): 1× 4.4 / 5.6 /
+6.1% CPU, upload frame 0.32 ms; 3× (a 3912×2610 window) 4.4 / 12.3 / 20.0%, 4.3–4.5 ms.
+Frames without an upload (a knob's pointer moving) take 0.1–0.25 ms.
+
+**Left for the user (by hand):** a desktop session and a hi-DPI screen; real-GPU numbers.
 
 ### 6a. Decoupling rendering from processing (alongside Q0–Q2)
 

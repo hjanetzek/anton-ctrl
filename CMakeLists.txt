@@ -203,14 +203,18 @@ if(HOST_LINUX_SOURCES)
 	endif()
 	if(HIRES AND Qt6Gui_FOUND AND QTQUICK AND Qt6Quick_FOUND)
 		set_target_properties(electra PROPERTIES AUTOMOC ON)
-		set_source_files_properties("${HOST}/qt/qml/Main.qml" PROPERTIES
-			QT_RESOURCE_ALIAS "Main.qml")
+		foreach(qml Main Knob HwButton)
+			set_source_files_properties("${HOST}/qt/qml/${qml}.qml" PROPERTIES
+				QT_RESOURCE_ALIAS "${qml}.qml")
+		endforeach()
 		qt_add_qml_module(electra
 			URI Electra
 			VERSION 1.0
 			NO_RESOURCE_TARGET_PATH
-			QML_FILES "${HOST}/qt/qml/Main.qml"
+			QML_FILES "${HOST}/qt/qml/Main.qml" "${HOST}/qt/qml/Knob.qml"
+				"${HOST}/qt/qml/HwButton.qml"
 			SOURCES "${HOST}/qt/ScreenItem.h" "${HOST}/qt/ScreenItem.cpp"
+				"${HOST}/qt/PanelBackend.h" "${HOST}/qt/PanelBackend.cpp"
 				"${HOST}/qt/frontend.cpp")
 		target_compile_definitions(electra PRIVATE HOST_WITH_QTQUICK=1)
 		target_link_libraries(electra PRIVATE Qt6::Quick Qt6::Qml)

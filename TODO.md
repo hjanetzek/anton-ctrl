@@ -120,8 +120,10 @@ presets are all mk2 by now.
 - [x] `tests/hires.sim` skips on a build without Qt (`tests/run.sh`: SKIP, and exit 77
       when every script was skipped).
 - [ ] The real Open Sans SemiCondensed face (only static faces are installed).
-- [ ] The window is not resizable (input scaling was broken; fixed in `b22e9f4`). Allow
-      resizing again once tested by hand.
+- [x] The window is not resizable: the Qt window (`--ui qt`, Q1) is, at any size and pixel
+      ratio, with touch, knobs and buttons mapped through the panel's scaling
+      (`tests/qtwindow.sim`, `tests/qtwindow-dpr.sim`). The SDL window stays fixed until it
+      goes (Q3).
 
 ## Widget gallery (`tools/make_gallery.py`, `tests/gallery.sim`)
 
@@ -235,9 +237,16 @@ that closed a window could reach the window beneath (`docs/upstream-candidates.m
         (plan §6, "Q0 result"): software backend ≤ 3 ms a frame and ≤ 18% CPU at 3×; idle
         4.4% (the 1× publish now copies rows and skips unchanged frames: an idle Qt window
         cost 14% before, the SDL window 39% → 23%).
-  - [ ] Q1: parity with the SDL window (the plan's recommendation: wake the item on a
-        publish instead of polling; the software backend when Qt reports a software
-        rasteriser; measure on a real GPU by hand).
+  - [x] **Q1, parity with the SDL window:** the panel in QML (12 knobs with pointer, touch
+        ring and selection dot; wheel, drag, Shift fine; the 6 buttons; the touch ring), the
+        SDL window's key map (1-6, Q-Y/Z, arrows, F1-F6, F12, Ctrl+Q), `--scale`, resizable
+        at any size and pixel ratio. The window wakes on a publish (no polling); a hi-res
+        canvas with unchanged pixels is not published again; Qt's software scene graph is
+        chosen when OpenGL is a software rasteriser (llvmpipe: 146% → 20% CPU at 3× on
+        Xvfb). `winput` takes logical panel pixels (press/release/move [fine], click, wheel,
+        key/keydown/keyup, resize), as the SDL window's.
+  - [ ] Q1 by hand: the window on a desktop and on a hi-DPI screen; real-GPU numbers
+        (`wstats`, `top`).
 - [ ] Tests for button long-hold and double-click.
 - [ ] Under TSan (`build-tsan`, the whole suite) two sims fail without a race report:
       `mk2api.sim` (TSan cannot follow Lua's `longjmp` on a raised error: "can't find

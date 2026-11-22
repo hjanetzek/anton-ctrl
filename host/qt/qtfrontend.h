@@ -16,15 +16,18 @@ bool hostQtApplication(int argc, char **argv, bool offscreen);
 
 /* the Qt Quick front end (host/qt/frontend.cpp), built with Qt 6 Quick */
 #ifdef HOST_WITH_QTQUICK
-/* opens the window (the screen at scale x 1024 x 600, resizable) and runs
+/* opens the window (the panel at scale x 1304 x 870, resizable) and runs
  * the event loop on this thread, the firmware on its own (firmware());
  * returns when the window is closed or quit is requested, after the
  * firmware thread has ended. False when there is no window to open. */
 bool qtFrontendRun(double scale, void (*firmware)(void));
+/* any thread: something new may be there to show (the firmware thread's
+ * publish); one queued look at a time */
+void qtFrontendWake(void);
 
 /* for the control port (firmware thread), shaped for Q2's winput,
- * wscreenshot and wpixel; X Y are window pixels. Return an error text,
- * or "" when done. */
+ * wscreenshot and wpixel; X Y are the panel's logical pixels (1304 x 870),
+ * as the SDL window's. Return an error text, or "" when done. */
 bool qtWindowIsOpen(void);
 std::string qtWindowScreenshot(const char *file);
 std::string qtWindowInput(const char *arguments);
