@@ -21,6 +21,8 @@
 
 #include "TaskRunScheduled.h"
 #include "App.h"
+#include "luaMidi.h"
+#include "luaTransport.h"
 
 /*
  * runScheduled
@@ -28,4 +30,16 @@
 void runScheduled(void)
 {
     App::get()->runScheduled();
+}
+
+/*
+ * runMidiClock: what has to be on time to the sub-millisecond, from a timer
+ * interrupt (SystemTasks::timerMidiClock): the mk2 internal clock's pulses
+ * and the midi.at() messages that are due. No Lua and no display here; the
+ * Lua callbacks the clock owes run from runScheduled.
+ */
+void runMidiClock(void)
+{
+    midi_sendDue(millis());
+    transport_tick();
 }

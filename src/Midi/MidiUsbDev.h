@@ -207,6 +207,11 @@ public:
         }
     }
 
+    bool pending(uint8_t port) const override
+    {
+        return (usb_midi_available() > 0);
+    }
+
     bool read(uint8_t port) override
     {
         bool status = usbMIDI.read();

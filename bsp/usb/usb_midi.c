@@ -526,6 +526,35 @@ system_common_or_realtime:
 	return (0);
 }
 
+/* Teensyduino's: the bytes of USB MIDI packets waiting to be read */
+uint32_t usb_midi_available (void)
+{
+	uint32_t index;
+
+	if (!rx_packet)
+	{
+		if (!usb_configuration)
+		{
+			return (0);
+		}
+		rx_packet = usb_rx (MIDI_RX_ENDPOINT);
+
+		if (!rx_packet)
+		{
+			return (0);
+		}
+
+		if (rx_packet->len == 0)
+		{
+			usb_free (rx_packet);
+			rx_packet = NULL;
+			return (0);
+		}
+	}
+	index = rx_packet->index;
+	return (rx_packet->len - index);
+}
+
 int usb_midi_read_sysex (void)
 {
 	uint32_t n, index, type1, b1;

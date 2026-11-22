@@ -22,6 +22,10 @@
 #include "SysexCallbacks.h"
 #include "SysexHandler.h"
 #include "SysexHandlerCtrl.h"
+#include "System.h"
+#include "LinkInbox.h"
+
+#include <string.h>
 
 /* The handlers fill and copy SysEx buffers from the MIDI interrupt, so they
  * are kept below the SRAM bank boundary at 0x20000000, where an access
@@ -54,19 +58,9 @@ static LOWRAM SysexHandlerCtrl handlerMidiUsbDevCtrl(MidiInterface::Type::MidiUs
 static LOWRAM SysexHandlerCtrl handlerMidiUsbHostCtrl(MidiInterface::Type::MidiUsbHost,
                                                2);
 
-/* From the main loop: messages the CTRL handlers kept back during a repaint.
- * See SysexHandlerCtrl::flushDeferred(). */
-void flushDeferredCtrlSysex(void)
-{
-    handlerMidiUsbDevCtrl0.flushDeferred();
-    handlerMidiUsbDevCtrl1.flushDeferred();
-    handlerMidiUsbDevCtrl.flushDeferred();
-    handlerMidiUsbHostCtrl.flushDeferred();
-}
-
-void handleMidiIoSysExPort0(const uint8_t *sysExData,
-                            uint16_t sysExSize,
-                            bool complete)
+static void deliverMidiIoSysExPort0(const uint8_t *sysExData,
+                                    uint16_t sysExSize,
+                                    bool complete)
 {
     if (MidiInputCallback::routePartialSysexCallback) {
         MidiInput midiInput(MidiInterface::Type::MidiIo, 0);
@@ -76,9 +70,9 @@ void handleMidiIoSysExPort0(const uint8_t *sysExData,
     handlerMidiIo1.process(sysExData, sysExSize, complete);
 }
 
-void handleMidiIoSysExPort1(const uint8_t *sysExData,
-                            uint16_t sysExSize,
-                            bool complete)
+static void deliverMidiIoSysExPort1(const uint8_t *sysExData,
+                                    uint16_t sysExSize,
+                                    bool complete)
 {
     if (MidiInputCallback::routePartialSysexCallback) {
         MidiInput midiInput(MidiInterface::Type::MidiIo, 1);
@@ -88,10 +82,10 @@ void handleMidiIoSysExPort1(const uint8_t *sysExData,
     handlerMidiIo2.process(sysExData, sysExSize, complete);
 }
 
-void handleMidiUsbDevSysEx(uint8_t cable,
-                           const uint8_t *sysExData,
-                           uint16_t sysExSize,
-                           bool complete)
+static void deliverMidiUsbDevSysEx(uint8_t cable,
+                                   const uint8_t *sysExData,
+                                   uint16_t sysExSize,
+                                   bool complete)
 {
     // \todo accepting Electra SysEx messages on non-CTRL port will be replaced
     // with message routing. This is a quick fix for now, to allow @jhh working
@@ -133,10 +127,10 @@ void handleMidiUsbDevSysEx(uint8_t cable,
     }
 }
 
-void handleMidiUsbHostSysExPort0(uint8_t cable,
-                                 const uint8_t *sysExData,
-                                 uint16_t sysExSize,
-                                 bool complete)
+static void deliverMidiUsbHostSysExPort0(uint8_t cable,
+                                         const uint8_t *sysExData,
+                                         uint16_t sysExSize,
+                                         bool complete)
 {
     if (cable != 2 && MidiInputCallback::routePartialSysexCallback) {
         MidiInput midiInput(MidiInterface::Type::MidiUsbHost, 0);
@@ -150,10 +144,10 @@ void handleMidiUsbHostSysExPort0(uint8_t cable,
     }
 }
 
-void handleMidiUsbHostSysExPort1(uint8_t cable,
-                                 const uint8_t *sysExData,
-                                 uint16_t sysExSize,
-                                 bool complete)
+static void deliverMidiUsbHostSysExPort1(uint8_t cable,
+                                         const uint8_t *sysExData,
+                                         uint16_t sysExSize,
+                                         bool complete)
 {
     if (cable != 2 && MidiInputCallback::routePartialSysexCallback) {
         MidiInput midiInput(MidiInterface::Type::MidiUsbHost, 1);
@@ -164,5 +158,158 @@ void handleMidiUsbHostSysExPort1(uint8_t cable,
         handlerMidiUsbHostCtrl.process(sysExData, sysExSize, complete);
     } else {
         handlerMidiUsbHost2.process(sysExData, sysExSize, complete);
+    }
+}
+
+/*
+ * SysEx that arrives while the main loop is part way through drawing
+ * (System::displayBusy()) waits here, in main memory, and is handed to the
+ * handlers above the next time the interrupt runs with the display free.
+ * The handlers write into the SysEx pool, which is in the display's memory,
+ * through the display's registers that the drawing has set up for itself;
+ * and some do more (start a CTRL upload, write a file). This used to be
+ * "no MIDI is read during a repaint" (System::repaintActive), which held
+ * back all MIDI - the clock, notes, the router - for as long as a page
+ * took to draw.
+ *
+ * Interrupt context only (readMidi, readCtrlMidi), so not masked. Records
+ * of: source, cable, complete, length (two bytes), the bytes. A callback
+ * gets at most 128 bytes (a chunk of the USB, USB host and DIN MIDI
+ * drivers), and readMidi() reads nothing while less than keepReserve is
+ * free, so it does not run out of room.
+ */
+namespace
+{
+    enum class Source : uint8_t { MidiIo0, MidiIo1, UsbDev, UsbHost0, UsbHost1 };
+
+    constexpr size_t keepCapacity = 16384;
+    constexpr size_t keepReserve = 4096;
+    constexpr size_t keepHeader = 5;
+    LOWRAM uint8_t kept[keepCapacity];
+    size_t keptLength = 0;
+    bool handingOver = false;
+
+    void deliver(Source source,
+                 uint8_t cable,
+                 const uint8_t *data,
+                 uint16_t size,
+                 bool complete)
+    {
+        switch (source) {
+            case Source::MidiIo0:
+                deliverMidiIoSysExPort0(data, size, complete);
+                break;
+            case Source::MidiIo1:
+                deliverMidiIoSysExPort1(data, size, complete);
+                break;
+            case Source::UsbDev:
+                deliverMidiUsbDevSysEx(cable, data, size, complete);
+                break;
+            case Source::UsbHost0:
+                deliverMidiUsbHostSysExPort0(cable, data, size, complete);
+                break;
+            case Source::UsbHost1:
+                deliverMidiUsbHostSysExPort1(cable, data, size, complete);
+                break;
+        }
+    }
+
+    /* true: kept, to be handed over later */
+    bool keep(Source source,
+              uint8_t cable,
+              const uint8_t *data,
+              uint16_t size,
+              bool complete)
+    {
+        if (handingOver || ((keptLength == 0) && !System::displayBusy())) {
+            return (false);
+        }
+        if (keptLength + keepHeader + size > keepCapacity) {
+            /* cannot happen while readMidi() keeps to keepReserve */
+            LinkInbox::countRefused();
+            return (true);
+        }
+        uint8_t *record = kept + keptLength;
+        record[0] = (uint8_t)source;
+        record[1] = cable;
+        record[2] = complete ? 1 : 0;
+        record[3] = (uint8_t)(size & 0xFF);
+        record[4] = (uint8_t)(size >> 8);
+        memcpy(record + keepHeader, data, size);
+        keptLength += keepHeader + size;
+        return (true);
+    }
+} // namespace
+
+void handOverKeptSysex(void)
+{
+    if ((keptLength == 0) || System::displayBusy()) {
+        return;
+    }
+    handingOver = true;
+    for (size_t at = 0; at < keptLength;) {
+        const uint8_t *record = kept + at;
+        uint16_t size = (uint16_t)(record[3] | (record[4] << 8));
+        deliver((Source)record[0],
+                record[1],
+                record + keepHeader,
+                size,
+                record[2] != 0);
+        at += keepHeader + size;
+    }
+    keptLength = 0;
+    handingOver = false;
+}
+
+bool keptSysexHasRoom(void)
+{
+    return ((keepCapacity - keptLength) >= keepReserve);
+}
+
+void handleMidiIoSysExPort0(const uint8_t *sysExData,
+                            uint16_t sysExSize,
+                            bool complete)
+{
+    if (!keep(Source::MidiIo0, 0, sysExData, sysExSize, complete)) {
+        deliverMidiIoSysExPort0(sysExData, sysExSize, complete);
+    }
+}
+
+void handleMidiIoSysExPort1(const uint8_t *sysExData,
+                            uint16_t sysExSize,
+                            bool complete)
+{
+    if (!keep(Source::MidiIo1, 0, sysExData, sysExSize, complete)) {
+        deliverMidiIoSysExPort1(sysExData, sysExSize, complete);
+    }
+}
+
+void handleMidiUsbDevSysEx(uint8_t cable,
+                           const uint8_t *sysExData,
+                           uint16_t sysExSize,
+                           bool complete)
+{
+    if (!keep(Source::UsbDev, cable, sysExData, sysExSize, complete)) {
+        deliverMidiUsbDevSysEx(cable, sysExData, sysExSize, complete);
+    }
+}
+
+void handleMidiUsbHostSysExPort0(uint8_t cable,
+                                 const uint8_t *sysExData,
+                                 uint16_t sysExSize,
+                                 bool complete)
+{
+    if (!keep(Source::UsbHost0, cable, sysExData, sysExSize, complete)) {
+        deliverMidiUsbHostSysExPort0(cable, sysExData, sysExSize, complete);
+    }
+}
+
+void handleMidiUsbHostSysExPort1(uint8_t cable,
+                                 const uint8_t *sysExData,
+                                 uint16_t sysExSize,
+                                 bool complete)
+{
+    if (!keep(Source::UsbHost1, cable, sysExData, sysExSize, complete)) {
+        deliverMidiUsbHostSysExPort1(cable, sysExData, sysExSize, complete);
     }
 }

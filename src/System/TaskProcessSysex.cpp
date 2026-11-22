@@ -41,10 +41,6 @@ CircularBuffer<SysexTransport, SYSEX_QUEUE_SIZE> sysexQueue;
 
 void processSysex(void)
 {
-    /* A request that landed during a repaint is handed over here, on the
-     * main loop, and joins the queue like any other. */
-    flushDeferredCtrlSysex();
-
     while (sysexQueue.isEmpty() != true) {
         /* Pushed from the USB SysEx callback on the timer interrupt; see
          * processMidi() for why the shift is masked. */

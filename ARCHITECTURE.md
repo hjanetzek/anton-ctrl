@@ -125,7 +125,32 @@ for. The forward to USB (`usb_midi_write_packed`) can still spin for a
 bounded time when the host is not polling; that is a known cost, not a
 fixed one.
 
+**During a repaint.** The interrupt reads everything while the main loop
+is drawing, too: a channel message goes to the router and to L2, neither of
+which touches the display. A SysEx is different: its handler writes it into
+the SysEx pool, in the display's memory, through the display's registers
+that the drawing has set up for itself (and a CTRL message may start an
+upload or write a file). So while `System::displayBusy()` - a repaint pass,
+or on the host the timers running from inside a display operation - a SysEx
+chunk is kept in main memory (`SysexCallbacks.cpp`, 16 KB) and handed to
+the handlers the next time the interrupt runs with the display free; the
+interrupt stops reading while less than 4 KB of that is free. This used to
+be "nothing is read during a repaint" (`System::repaintActive`), which held
+back the clock, the notes and the router for as long as a page took to
+draw. A SysEx packet that completes no message no longer ends the tick's
+reads on the USB device port either (up to sixteen such packets a tick):
+a page switch from the editor, three packets, used to hold up what followed
+it by three ticks.
+
 ### 2.3 Other interrupts
+
+`timerMidiClock` (every 250 µs, priority 150) runs `runMidiClock`: the mk2
+internal clock's pulses (`transport_tick`) and the `midi.at()` messages
+that are due (`midi_sendDue`), sent at once with `MidiOutput::sendNow`, not
+through the outgoing queue. No Lua runs there: the `onClock` callbacks the
+clock owes, and its start/stop/continue callbacks, run from the 1 ms
+`runScheduled` task; `midi.at()` keeps the messages a send function would
+send (`MidiOutput::hold`), checked when the script sends them.
 
 `timerSpinner` (priority 255) animates the boot spinner. The UART, USB, I²C
 and SysTick interrupts belong to the BSP. None of them run application
@@ -345,8 +370,9 @@ never gets near it.
 the 362 controls, creates the ~36 components of the page, assigns pots) and
 enables the parameter-map repaint task: **0.8–1.7 ms**. Then the repaint
 task paints the page: **88–93 ms** for a full page of 36 controls — the
-display, not the CPU. During those 90 ms `readMidi` skips its reads
-(`System::repaintActive`); the USB stack buffers.
+display, not the CPU. During those 90 ms `readMidi` used to skip its reads
+(`System::repaintActive`), and the USB stack buffered; now it reads, and
+only a SysEx waits for the end of the repaint (§2.2).
 
 ### 5.5 A preset load
 

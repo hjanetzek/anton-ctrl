@@ -95,6 +95,13 @@ public:
 
     virtual void readNoAction(uint8_t port) const = 0;
     virtual bool read(uint8_t port) = 0;
+    /** Whether more is waiting after a read() that answered false (it may
+     *  have taken part of a SysEx). */
+    virtual bool pending(uint8_t port) const
+    {
+        (void)port;
+        return (false);
+    }
 
     virtual uint8_t getChannel(uint8_t port) const = 0;
     virtual uint8_t getType(uint8_t port) const = 0;

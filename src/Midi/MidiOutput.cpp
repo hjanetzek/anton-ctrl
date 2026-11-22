@@ -27,6 +27,22 @@
 #include "Profile.h"
 #include "MidiUsbHost.h"
 
+MidiOutput::Hold MidiOutput::hold = nullptr;
+
+namespace
+{
+    bool held(MidiInterface::Type interface,
+              uint8_t port,
+              MidiMessage::Type type,
+              uint8_t channel = 0,
+              uint8_t data1 = 0,
+              uint8_t data2 = 0)
+    {
+        return (MidiOutput::hold
+                && MidiOutput::hold(interface, port, type, channel, data1, data2));
+    }
+} // namespace
+
 /** Constructor
  *
  */
@@ -926,6 +942,9 @@ void MidiOutput::sendControlChange(MidiInterface::Type interface,
                                    uint8_t parameterNumber,
                                    uint8_t value)
 {
+    if (held(interface, port, MidiMessage::Type::ControlChange, channel, parameterNumber, value)) {
+        return;
+    }
     MidiMessage message(
         channel, MidiMessage::Type::ControlChange, parameterNumber, value);
     sendMessage(interface, port, message);
@@ -938,6 +957,9 @@ void MidiOutput::sendNoteOn(MidiInterface::Type interface,
                             uint8_t noteNumber,
                             uint8_t velocity)
 {
+    if (held(interface, port, MidiMessage::Type::NoteOn, channel, noteNumber, velocity)) {
+        return;
+    }
     MidiInterface::get(interface)->sendNoteOn(
         port, channel, noteNumber, velocity);
     indicate(interface, port, Direction::out, MidiMessage::Type::NoteOn);
@@ -949,6 +971,9 @@ void MidiOutput::sendNoteOff(MidiInterface::Type interface,
                              uint8_t noteNumber,
                              uint8_t velocity)
 {
+    if (held(interface, port, MidiMessage::Type::NoteOff, channel, noteNumber, velocity)) {
+        return;
+    }
     MidiInterface::get(interface)->sendNoteOff(
         port, channel, noteNumber, velocity);
     indicate(interface, port, Direction::out, MidiMessage::Type::NoteOff);
@@ -956,18 +981,27 @@ void MidiOutput::sendNoteOff(MidiInterface::Type interface,
 
 void MidiOutput::sendStart(MidiInterface::Type interface, uint8_t port)
 {
+    if (held(interface, port, MidiMessage::Type::Start)) {
+        return;
+    }
     MidiInterface::get(interface)->sendStart(port);
     indicate(interface, port, Direction::out, MidiMessage::Type::Start);
 }
 
 void MidiOutput::sendStop(MidiInterface::Type interface, uint8_t port)
 {
+    if (held(interface, port, MidiMessage::Type::Stop)) {
+        return;
+    }
     MidiInterface::get(interface)->sendStop(port);
     indicate(interface, port, Direction::out, MidiMessage::Type::Stop);
 }
 
 void MidiOutput::sendTuneRequest(MidiInterface::Type interface, uint8_t port)
 {
+    if (held(interface, port, MidiMessage::Type::TuneRequest)) {
+        return;
+    }
     MidiInterface::get(interface)->sendTuneRequest(port);
     indicate(interface, port, Direction::out, MidiMessage::Type::TuneRequest);
 }
@@ -977,6 +1011,9 @@ void MidiOutput::sendProgramChange(MidiInterface::Type interface,
                                    uint8_t channel,
                                    uint8_t programNumber)
 {
+    if (held(interface, port, MidiMessage::Type::ProgramChange, channel, programNumber)) {
+        return;
+    }
     MidiMessage message(
         channel, MidiMessage::Type::ProgramChange, programNumber, 0);
     sendMessage(interface, port, message);
@@ -1020,6 +1057,9 @@ void MidiOutput::sendPitchBend(MidiInterface::Type interface,
                                uint8_t channel,
                                uint16_t value)
 {
+    if (held(interface, port, MidiMessage::Type::PitchBend, channel, value & 0x7F, (value >> 7) & 0x7F)) {
+        return;
+    }
     MidiInterface::get(interface)->sendPitchBend(port, channel, value);
     indicate(interface, port, Direction::out, MidiMessage::Type::PitchBend);
 }
@@ -1030,6 +1070,9 @@ void MidiOutput::sendAfterTouchPoly(MidiInterface::Type interface,
                                     uint8_t noteNumber,
                                     uint8_t pressure)
 {
+    if (held(interface, port, MidiMessage::Type::AfterTouchPoly, channel, noteNumber, pressure)) {
+        return;
+    }
     MidiInterface::get(interface)->sendAfterTouchPoly(
         port, channel, noteNumber, pressure);
     indicate(
@@ -1041,6 +1084,9 @@ void MidiOutput::sendAfterTouchChannel(MidiInterface::Type interface,
                                        uint8_t channel,
                                        uint8_t pressure)
 {
+    if (held(interface, port, MidiMessage::Type::AfterTouchChannel, channel, pressure)) {
+        return;
+    }
     MidiInterface::get(interface)->sendAfterTouchChannel(
         port, channel, pressure);
     indicate(
@@ -1049,24 +1095,36 @@ void MidiOutput::sendAfterTouchChannel(MidiInterface::Type interface,
 
 void MidiOutput::sendClock(MidiInterface::Type interface, uint8_t port)
 {
+    if (held(interface, port, MidiMessage::Type::Clock)) {
+        return;
+    }
     MidiInterface::get(interface)->sendClock(port);
     indicate(interface, port, Direction::out, MidiMessage::Type::Clock);
 }
 
 void MidiOutput::sendContinue(MidiInterface::Type interface, uint8_t port)
 {
+    if (held(interface, port, MidiMessage::Type::Continue)) {
+        return;
+    }
     MidiInterface::get(interface)->sendContinue(port);
     indicate(interface, port, Direction::out, MidiMessage::Type::Continue);
 }
 
 void MidiOutput::sendActiveSensing(MidiInterface::Type interface, uint8_t port)
 {
+    if (held(interface, port, MidiMessage::Type::ActiveSensing)) {
+        return;
+    }
     MidiInterface::get(interface)->sendActiveSensing(port);
     indicate(interface, port, Direction::out, MidiMessage::Type::ActiveSensing);
 }
 
 void MidiOutput::sendSystemReset(MidiInterface::Type interface, uint8_t port)
 {
+    if (held(interface, port, MidiMessage::Type::SystemReset)) {
+        return;
+    }
     MidiInterface::get(interface)->sendSystemReset(port);
     indicate(interface, port, Direction::out, MidiMessage::Type::SystemReset);
 }
@@ -1075,6 +1133,9 @@ void MidiOutput::sendSongSelect(MidiInterface::Type interface,
                                 uint8_t port,
                                 uint8_t song)
 {
+    if (held(interface, port, MidiMessage::Type::SongSelect, 0, song)) {
+        return;
+    }
     MidiInterface::get(interface)->sendSongSelect(port, song);
     indicate(interface, port, Direction::out, MidiMessage::Type::SongSelect);
 }
@@ -1083,6 +1144,9 @@ void MidiOutput::sendSongPosition(MidiInterface::Type interface,
                                   uint8_t port,
                                   uint16_t beats)
 {
+    if (held(interface, port, MidiMessage::Type::SongPosition, 0, beats & 0x7F, (beats >> 7) & 0x7F)) {
+        return;
+    }
     MidiInterface::get(interface)->sendSongPosition(port, beats);
     indicate(interface, port, Direction::out, MidiMessage::Type::SongPosition);
 }
@@ -1154,6 +1218,86 @@ void MidiOutput::sendControlChange14Bit(MidiInterface::Type interface,
         sendControlChange(
             interface, port, channel, parameterNumber + 32, midiValue & 0x7F);
     }
+}
+
+bool MidiOutput::sendNow(MidiInterface::Type interface,
+                         uint8_t port,
+                         MidiMessage::Type type,
+                         uint8_t channel,
+                         uint8_t data1,
+                         uint8_t data2)
+{
+    if (interface == MidiInterface::Type::MidiAll) {
+        for (const auto &each : MidiInterface::allInterfaceTypes) {
+            sendNow(each, port, type, channel, data1, data2);
+        }
+        return (true);
+    }
+    MidiBase *out = MidiInterface::get(interface);
+
+    if (!out) {
+        return (true);
+    }
+    /* the interrupt may not wait for the line (see MidiRouter) */
+    if ((interface == MidiInterface::Type::MidiIo) && !out->canSend(port, 3)) {
+        return (false);
+    }
+    const uint16_t value14 = (uint16_t)(data1 & 0x7F) | ((uint16_t)(data2 & 0x7F) << 7);
+
+    switch (type) {
+        case MidiMessage::Type::ControlChange:
+            out->sendControlChange(port, data1, data2, channel);
+            break;
+        case MidiMessage::Type::NoteOn:
+            out->sendNoteOn(port, channel, data1, data2);
+            break;
+        case MidiMessage::Type::NoteOff:
+            out->sendNoteOff(port, channel, data1, data2);
+            break;
+        case MidiMessage::Type::ProgramChange:
+            out->sendProgramChange(port, channel, data1);
+            break;
+        case MidiMessage::Type::PitchBend:
+            out->sendPitchBend(port, channel, value14);
+            break;
+        case MidiMessage::Type::AfterTouchPoly:
+            out->sendAfterTouchPoly(port, channel, data1, data2);
+            break;
+        case MidiMessage::Type::AfterTouchChannel:
+            out->sendAfterTouchChannel(port, channel, data1);
+            break;
+        case MidiMessage::Type::Clock:
+            out->sendClock(port);
+            break;
+        case MidiMessage::Type::Start:
+            out->sendStart(port);
+            break;
+        case MidiMessage::Type::Stop:
+            out->sendStop(port);
+            break;
+        case MidiMessage::Type::Continue:
+            out->sendContinue(port);
+            break;
+        case MidiMessage::Type::ActiveSensing:
+            out->sendActiveSensing(port);
+            break;
+        case MidiMessage::Type::SystemReset:
+            out->sendSystemReset(port);
+            break;
+        case MidiMessage::Type::TuneRequest:
+            out->sendTuneRequest(port);
+            break;
+        case MidiMessage::Type::SongSelect:
+            out->sendSongSelect(port, data1);
+            break;
+        case MidiMessage::Type::SongPosition:
+            out->sendSongPosition(port, value14);
+            break;
+        default:
+            return (true);
+    }
+    indicate(interface, port, Direction::out, type);
+    return (true);
 }
 
 void MidiOutput::enableThru(MidiInterface::Type interface,

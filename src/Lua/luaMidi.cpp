@@ -35,48 +35,77 @@
  * most 256 messages are held; more are sent at once.
  *
  * Each send function of the module is registered behind heldSend(), which
- * either calls it or keeps its arguments for midi_runPending() to call it
- * with when the time comes.
+ * calls it with MidiOutput::hold set when a time is given: the function
+ * checks its arguments as ever, and the messages it would send are kept,
+ * as bytes, instead. midi_sendDue() sends them when their time comes, from
+ * a timer interrupt (SystemTasks::timerMidiClock), so a repaint does not
+ * hold them back, and no Lua runs there.
  */
 namespace
 {
     bool holding = false;
     uint32_t holdUntil = 0;
 
-    struct HeldSend {
+    struct HeldMessage {
         uint32_t due;
-        lua_CFunction send;
-        int arguments; /* a registry reference to a table of them */
+        MidiInterface::Type interface;
+        uint8_t port;
+        MidiMessage::Type type;
+        uint8_t channel;
+        uint8_t data1;
+        uint8_t data2;
     };
-    std::vector<HeldSend> held;
+    /* In time order; the same time in the order they were sent. Added to on
+     * the main loop with interrupts masked, taken from on the interrupt. */
     constexpr size_t maxHeld = 256;
+    HeldMessage held[maxHeld];
+    volatile size_t heldCount = 0;
+
+    bool holdMessage(MidiInterface::Type interface,
+                     uint8_t port,
+                     MidiMessage::Type type,
+                     uint8_t channel,
+                     uint8_t data1,
+                     uint8_t data2)
+    {
+        bool taken = false;
+
+        __disable_irq();
+        if (heldCount < maxHeld) {
+            size_t at = heldCount;
+            while ((at > 0) && ((int32_t)(held[at - 1].due - holdUntil) > 0)) {
+                held[at] = held[at - 1];
+                at--;
+            }
+            held[at] = { holdUntil, interface, port, type, channel, data1, data2 };
+            heldCount = heldCount + 1;
+            taken = true;
+        }
+        __enable_irq();
+        return (taken);
+    }
 
     int heldSend(lua_State *L)
     {
         lua_CFunction send = lua_tocfunction(L, lua_upvalueindex(1));
 
-        if (!holding || ((int32_t)(holdUntil - millis()) <= 0)
-            || (held.size() >= maxHeld)) {
+        if (!holding || ((int32_t)(holdUntil - millis()) <= 0)) {
             return (send(L));
         }
 
+        /* Called protected, so that an error in the arguments does not
+         * leave the hold set: it is raised again once it is cleared. */
         int count = lua_gettop(L);
-        lua_createtable(L, count, 1);
-        for (int i = 1; i <= count; i++) {
-            lua_pushvalue(L, i);
-            lua_rawseti(L, -2, i);
-        }
-        lua_pushinteger(L, count);
-        lua_setfield(L, -2, "n");
-        int reference = luaL_ref(L, LUA_REGISTRYINDEX);
+        lua_pushcfunction(L, send);
+        lua_insert(L, 1);
+        MidiOutput::hold = &holdMessage;
+        int status = lua_pcall(L, count, LUA_MULTRET, 0);
+        MidiOutput::hold = nullptr;
 
-        /* in time order; the same time in the order they were sent */
-        auto at = held.end();
-        while ((at != held.begin()) && ((int32_t)((at - 1)->due - holdUntil) > 0)) {
-            at--;
+        if (status != LUA_OK) {
+            return (lua_error(L));
         }
-        held.insert(at, { holdUntil, send, reference });
-        return (0);
+        return (lua_gettop(L));
     }
 } // namespace
 
@@ -119,39 +148,41 @@ int midi_at(lua_State *L)
 
 int midi_getPending(lua_State *L)
 {
-    lua_pushinteger(L, (lua_Integer)held.size());
+    lua_pushinteger(L, (lua_Integer)heldCount);
     return (1);
 }
 
-void midi_runPending(lua_State *L, uint32_t now)
+void midi_sendDue(uint32_t now)
 {
-    while (L && !held.empty() && ((int32_t)(now - held.front().due) >= 0)) {
-        HeldSend next = held.front();
-        held.erase(held.begin());
+    /* the interrupt: nothing preempts this, so no masking */
+    size_t sent = 0;
 
-        LuaStackGuard guard(L);
-        lua_pushcfunction(L, next.send);
-        lua_rawgeti(L, LUA_REGISTRYINDEX, next.arguments);
-        lua_getfield(L, -1, "n");
-        int count = (int)lua_tointeger(L, -1);
-        lua_pop(L, 1);
-        for (int i = 1; i <= count; i++) {
-            lua_rawgeti(L, -1 - (i - 1), i);
+    while ((sent < heldCount) && ((int32_t)(now - held[sent].due) >= 0)) {
+        const HeldMessage &message = held[sent];
+        if (!MidiOutput::sendNow(message.interface,
+                                 message.port,
+                                 message.type,
+                                 message.channel,
+                                 message.data1,
+                                 message.data2)) {
+            /* the DIN line is full: the rest at the next tick, in order */
+            break;
         }
-        lua_remove(L, -1 - count);
-        luaL_unref(L, LUA_REGISTRYINDEX, next.arguments);
-
-        if (lua_pcall(L, count, 0, 0) != 0) {
-            System::logger.write(LOG_LUA,
-                                 "error sending a held MIDI message: %s",
-                                 lua_tostring(L, -1));
+        sent++;
+    }
+    if (sent > 0) {
+        for (size_t i = sent; i < heldCount; i++) {
+            held[i - sent] = held[i];
         }
+        heldCount = heldCount - sent;
     }
 }
 
 void midi_resetPending(void)
 {
-    held.clear();
+    __disable_irq();
+    heldCount = 0;
+    __enable_irq();
     holding = false;
 }
 

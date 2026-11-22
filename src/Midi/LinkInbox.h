@@ -94,12 +94,12 @@ public:
     static uint32_t getDropped(void);
 
     /**
-     * @brief Note a SysEx that was not a link message and was refused.
+     * @brief Note a SysEx chunk lost on the way in.
      *
-     * The interrupt reads the USB port through a repaint only while the
-     * inbox is up, and a message that would have gone into the pool across
-     * the display's bus at that moment is thrown away instead. Counted here
-     * because this is the one place both handlers already reach.
+     * A SysEx arriving while the main loop is drawing waits in main memory
+     * (SysexCallbacks.cpp) and the interrupt stops reading before that runs
+     * out, so none is expected. It used to count the messages thrown away
+     * because they arrived during a repaint.
      */
     static void countRefused(void);
 

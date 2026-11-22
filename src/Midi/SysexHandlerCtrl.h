@@ -47,47 +47,8 @@ public:
           filename(nullptr),
           hasTransactionId(false),
           transactionId(0),
-          linkMessage(false),
-          refusing(false),
-          deferring(false),
-          deferredReady(false),
-          deferredFromMainLoop(false),
-          deferredLength(0),
-          deferredPort(-1)
+          linkMessage(false)
     {
-    }
-
-    /**
-     * @brief Handle a message kept back during a repaint.
-     *
-     * Called from the main loop, where the pool may be written: the message
-     * goes through process() as one complete packet, so everything the
-     * interrupt would have done with it is done now instead.
-     */
-    void flushDeferred(void)
-    {
-        if (!deferredReady) {
-            return;
-        }
-
-        /* Not while the interrupt is part way through another message on
-         * this handler: the packet counter and the block are one set of
-         * state, and this would be a second message interleaved with the
-         * first. The next pass will find the counter back at zero. */
-        if (packetNr != 0) {
-            return;
-        }
-
-        /* Masked for the hand-over: the interrupt must not start a message
-         * of its own between the check above and the end of this one. The
-         * pool write inside takes a fraction of a millisecond. */
-        __disable_irq();
-        deferredReady = false;
-        deferredFromMainLoop = true;
-        process(deferred, deferredLength, true, deferredPort);
-        deferredFromMainLoop = false;
-        deferredLength = 0;
-        __enable_irq();
     }
 
     virtual ~SysexHandlerCtrl() = default;
@@ -118,59 +79,9 @@ public:
             return;
         }
 
-        /* Anything else arriving while the main loop holds the display's
-         * bus would be written into the pool across that same bus, from
-         * here, in the middle of whatever is being drawn. Only possible with
-         * the inbox up, which is the only time this runs during a repaint.
-         * A message that fits the deferral buffer is kept in main memory and
-         * handled from the main loop, exactly as if it had arrived then; one
-         * that does not - or that arrives while another is still waiting -
-         * is refused whole rather than corrupting a picture, and counted. */
-        if (packetNr == 0) {
-            deferring = false;
-            refusing = false;
-
-            if (LinkInbox::isEnabled() && System::repaintActive
-                && !deferredFromMainLoop) {
-                if (deferredLength == 0) {
-                    deferring = true;
-                } else {
-                    refusing = true;
-                }
-            }
-        }
-
-        if (deferring) {
-            if ((deferredLength + sysExSize) > sizeof(deferred)) {
-                deferring = false;
-                refusing = true;
-                deferredLength = 0;
-            } else {
-                memcpy(deferred + deferredLength, sysExData, sysExSize);
-                deferredLength += sysExSize;
-                deferredPort = portOverride;
-                packetNr++;
-
-                if (complete) {
-                    packetNr = 0;
-                    deferring = false;
-                    deferredReady = true;
-                }
-                return;
-            }
-        }
-
-        if (refusing) {
-            packetNr++;
-
-            if (complete) {
-                packetNr = 0;
-                refusing = false;
-                LinkInbox::countRefused();
-            }
-            return;
-        }
-
+        /* Nothing here runs while the main loop is part way through
+         * drawing: a SysEx arriving then waits in SysexCallbacks.cpp, so
+         * the pool, on the far side of the display's bus, is free. */
         if (packetNr == 0) {
             App::get()->enableMidi = false;
 
@@ -454,25 +365,4 @@ private:
 
     /** Whether the message being received is going to the link inbox. */
     bool linkMessage;
-
-    /** Whether the message being received is being thrown away. */
-    bool refusing;
-
-    /** Whether it is being kept in main memory for the main loop instead. */
-    bool deferring;
-
-    /** A kept message is whole and waiting for flushDeferred(). */
-    volatile bool deferredReady;
-
-    /** flushDeferred() is running: do not defer the message it is handing
-     *  over, whatever the display is doing. */
-    bool deferredFromMainLoop;
-
-    /** Room for a request. Anything bigger is refused; a file upload was
-     *  never going to be handled here. */
-    static constexpr uint16_t DeferredCapacity = 512;
-
-    uint8_t deferred[DeferredCapacity];
-    uint16_t deferredLength;
-    int8_t deferredPort;
 };

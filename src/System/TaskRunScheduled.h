@@ -28,3 +28,5 @@
 #pragma once
 
 void runScheduled(void);
+/** The internal clock and midi.at(), from a timer interrupt. */
+void runMidiClock(void);

@@ -26,6 +26,7 @@
 #include "App.h" // \todo To be removed.
 #include "Trace.h"
 #include "luaTransport.h"
+#include "SysexCallbacks.h"
 
 #define USB_MIDI_PORT_CTRL 2
 
@@ -48,6 +49,11 @@ uint8_t readMidiUsbDevBudget = 4;
  */
 void readCtrlMidi(void)
 {
+    handOverKeptSysex();
+
+    if (!keptSysexHasRoom()) {
+        return;
+    }
     MidiInterface::get(MidiInterface::Type::MidiIo)->readNoAction(0);
     MidiInterface::get(MidiInterface::Type::MidiIo)->readNoAction(1);
     MidiInterface::get(MidiInterface::Type::MidiUsbDev)->readNoAction(0);
@@ -74,19 +80,20 @@ void readMidi(void)
     }
 
     /*
-     * A repaint holds the display's SPI bus from the main loop, and a SysEx
-     * assembled here goes into the pool on the far side of that bus - so
-     * nothing used to be read while one was on. That was the whole input
-     * stalling for as long as a page took to draw, which a computer forgives
-     * and a primary driving an Electra Link does not: its host port fills, and
-     * what it could not send is gone. With the link inbox up, the USB device
-     * port is read through a repaint - a link message lands in main memory
-     * and never near the bus, and the SysEx handlers refuse anything else
-     * that starts while the bus is busy. See LinkInbox.h.
+     * Everything is read, also while the main loop is part way through a
+     * repaint: a channel message goes to the router and the queue, which
+     * never touch the display. A SysEx arriving then would go into the pool,
+     * in the display's memory; it is kept aside and handed to the handlers
+     * here once the display is free (SysexCallbacks.cpp). Reading used to
+     * stop altogether for a repaint (System::repaintActive), which held back
+     * the clock, the notes and the router for as long as a page took to
+     * draw - 90 ms on the unit.
      */
-    const bool repainting = System::repaintActive;
+    handOverKeptSysex();
 
-    if (repainting && !LinkInbox::isEnabled()) {
+    if (!keptSysexHasRoom()) {
+        /* while the display is busy, and only with a lot of SysEx kept */
+        PROFILE_END(MidiInIsr);
         return;
     }
 
@@ -123,10 +130,25 @@ void readMidi(void)
      * processMidi(), within what the queue holds. */
     constexpr uint8_t MaxReadsPerInterface = 4;
 
+    /* A packet that is part of a SysEx is taken without a message to show
+     * for it. The loop used to stop there, so a SysEx of n packets - a page
+     * switch from the editor is three - held up whatever followed it by n
+     * ticks; now it goes on with what is waiting, up to sixteen such
+     * packets a tick. */
+    const uint16_t maxUsbDevPackets = (uint16_t)readMidiUsbDevBudget + 16;
+
     MidiBase *midiInterface =
         MidiInterface::get(MidiInterface::Type::MidiUsbDev);
-    for (uint8_t i = 0; (i < readMidiUsbDevBudget) && midiInterface->read(0);
-         i++) {
+    for (uint16_t i = 0, packets = 0;
+         (i < readMidiUsbDevBudget) && (packets < maxUsbDevPackets);
+         packets++) {
+        if (!midiInterface->read(0)) {
+            if (!midiInterface->pending(0)) {
+                break;
+            }
+            continue;
+        }
+        i++;
         uint8_t port = midiInterface->getActivePort();
         MidiMessageTransport message(
             MidiInterface::Type::MidiUsbDev,
@@ -136,11 +158,6 @@ void readMidi(void)
             midiInterface->getData1(port),
             midiInterface->getData2(port));
         forward(message);
-    }
-
-    if (repainting) {
-        PROFILE_END(MidiInIsr);
-        return;
     }
 
     // Process inbound MIDI messages on USB host ports.

@@ -69,9 +69,12 @@ static const luaL_Reg transport_functions[] = {
     { NULL, NULL }
 };
 
-/** The internal clock's pulses and the callbacks it owes, every
- *  millisecond (Controller::runScheduled). */
+/** The callbacks the internal clock owes, every millisecond
+ *  (Controller::runScheduled). */
 void transport_run(lua_State *L);
+/** The internal clock's pulses, from the timer interrupt
+ *  (SystemTasks::timerMidiClock). */
+void transport_tick(void);
 /** Back to no clock, for the next preset. */
 void transport_reset(void);
 /** Every MIDI clock that arrives, for getBpm() (TaskReadMidi). */

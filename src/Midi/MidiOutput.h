@@ -342,6 +342,38 @@ public:
     static constexpr uint16_t queueSize = 64;
     static CircularBuffer<MidiMessageTransport, queueSize> outgoingQueue;
 
+    /*
+     * midi.at() (luaMidi.cpp): while a hold is set, the channel and system
+     * messages the send functions below would send are handed to it
+     * instead. It answers false when it takes no more, and the message goes
+     * out as usual. SysEx is never held. Set on the main loop, for the
+     * length of one Lua send function.
+     */
+    using Hold = bool (*)(MidiInterface::Type interface,
+                          uint8_t port,
+                          MidiMessage::Type type,
+                          uint8_t channel,
+                          uint8_t data1,
+                          uint8_t data2);
+    static Hold hold;
+
+    /**
+     * @brief Send a channel or system message at once, on the interrupt as
+     * well as on the main loop: never through the outgoing queue.
+     *
+     * A 14-bit value (pitch bend, song position) is data1 (low seven bits)
+     * and data2 (high seven).
+     *
+     * @return false when the DIN line has no room for it (nothing sent);
+     *  to all interfaces, a full DIN line is left out
+     */
+    static bool sendNow(MidiInterface::Type interface,
+                        uint8_t port,
+                        MidiMessage::Type type,
+                        uint8_t channel,
+                        uint8_t data1,
+                        uint8_t data2);
+
 private:
     static void indicate(MidiInterface::Type interface,
                          uint8_t port,

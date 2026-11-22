@@ -91,6 +91,7 @@ void SystemTasks::enableAll()
     taskRepaintGraphics.enable();
     taskUserTask.enable();
     taskRunScheduled.enable();
+    enableMidiClock();
     taskRunTimer.disable();
     taskSendMidi.enable();
     taskProcessMidi.enable();
@@ -112,6 +113,7 @@ void SystemTasks::enableSleepMode()
     taskRepaintGraphics.disable();
     taskUserTask.disable();
     taskRunScheduled.disable();
+    timerMidiClock.end();
     taskRunTimer.disable();
     taskSendMidi.disable();
     taskProcessMidi.disable();
@@ -195,12 +197,20 @@ void SystemTasks::enableUserTask(void)
 {
     taskUserTask.enable();
     taskRunScheduled.enable();
+    enableMidiClock();
 }
 
 void SystemTasks::disableUserTask(void)
 {
     taskUserTask.disable();
     taskRunScheduled.disable();
+    timerMidiClock.end();
+}
+
+void SystemTasks::enableMidiClock(void)
+{
+    timerMidiClock.priority(150);
+    timerMidiClock.begin(runMidiClock, 250);
 }
 
 void SystemTasks::enableSpinner(void)

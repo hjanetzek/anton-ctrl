@@ -225,8 +225,8 @@ void Controller::handleElectraSysex(uint8_t port, const SysexBlock &sysexBlock)
 void Controller::runScheduled(void)
 {
     schedule_run(L, millis());
-    /* the mk2's midi.at() sends that are due, and its internal clock */
-    midi_runPending(L, millis());
+    /* the Lua callbacks the mk2's internal clock owes; its pulses and the
+     * midi.at() sends go out from a timer (runMidiClock) */
     transport_run(L);
 }
 

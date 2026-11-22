@@ -57,6 +57,20 @@ public:
     static Logger logger;
     static lua_State *L;
 
+    /** A repaint pass (repaintGraphics) is in progress. */
     static bool repaintActive;
     static bool sysExBusy;
+
+    /**
+     * @brief Whether the MIDI interrupt has the main loop stopped part way
+     * through drawing.
+     *
+     * A repaint pass, or (host build) a timer run from inside one of the
+     * display's operations: the host's RA8876 calls the due timers between
+     * two of them, as the timer interrupt preempts a repaint on the unit.
+     * The drawing has the display's registers set up for itself then, so
+     * the interrupt must not use the display - and the SysEx pool is in its
+     * memory: a SysEx arriving meanwhile waits (SysexCallbacks.cpp).
+     */
+    static bool displayBusy(void);
 };

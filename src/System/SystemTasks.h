@@ -76,11 +76,15 @@ public:
     void disableSpinner(void);
     void displayUpdateModeScreen(void);
     void stopWindowRepaint(void);
+    /** The internal clock and midi.at() on time (runMidiClock). */
+    void enableMidiClock(void);
     void resumeWindowRepaint(void);
 
 private:
     IntervalTimer timerReadMidi;
     IntervalTimer timerSpinner;
+    /** runMidiClock, every 250 us while taskRunScheduled is enabled */
+    IntervalTimer timerMidiClock;
 
     Task taskMonitorFreeMemory;
     Task taskCollectGarbage;

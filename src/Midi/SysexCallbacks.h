@@ -48,5 +48,12 @@ void handleMidiUsbHostSysExPort1(uint8_t cable,
                                  uint16_t sysExSize,
                                  bool complete);
 
-/** Handle what the CTRL handlers kept back during a repaint. */
-void flushDeferredCtrlSysex(void);
+/*
+ * A SysEx arriving while the main loop is part way through drawing is kept
+ * and handed to the handlers later (SysexCallbacks.cpp). From the MIDI
+ * interrupt only.
+ */
+/** Hands what was kept to the handlers, unless the display is still busy. */
+void handOverKeptSysex(void);
+/** Whether there is room to read more while the display is busy. */
+bool keptSysexHasRoom(void);

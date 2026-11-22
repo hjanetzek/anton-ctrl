@@ -120,8 +120,9 @@ void midi_onMidiSysex(lua_State *L,
 
 int midi_at(lua_State *L);
 int midi_getPending(lua_State *L);
-/** The held sends that are due, every millisecond (Controller::runScheduled). */
-void midi_runPending(lua_State *L, uint32_t now);
+/** Sends the held messages that are due (millis()), from the timer
+ *  interrupt (SystemTasks::timerMidiClock). */
+void midi_sendDue(uint32_t now);
 /** Nothing held, for the next preset (its state is about to close). */
 void midi_resetPending(void);
 
