@@ -36,6 +36,7 @@ nice to have, not a requirement (PLAN.md §3.9).
 | B15 | `apps/controller/src/Components/GroupControl.cpp`, `paint` (and the `LookAndFeel::paint…Group` it calls) | the label is printed at the group's width, but the text renderer does not clip, so a longer label runs past the group's right edge | A long group label is drawn over the next group, and the part outside the group stays bright when the group is dimmed | the widget gallery (`gallery-pads`, page 2) | fixed `24280ce` |
 | B16 | `apps/controller/src/Model/Presets.cpp`, `loadPreset` | the preset list's slot names are read from the files only at start-up and after an upload | A slot whose file changed any other way keeps its old name in the preset selection until the next restart (on the host: after a control-port `load`) | `tests/gallery.sim` (`gallery-window-presets`) | fixed `c8a98c6` |
 | B17 | `apps/controller/src/Windows/MainWindow.cpp`, `setControlSlot` (page form), `switchControlSet`, `setRamPercentage` | they call `pageView->…` unguarded, but Lua's `preset.onLoad` runs before the first page view is built | A preset whose `onLoad` moves a control to another slot (`control:setSlot`) calls into a null `PageView`: undefined behaviour, a crash under ASan | the XY Pad and LFO template (`data/xy-lfo`) under ASan | fixed `6bf9edb` |
+| B18 | `src/Events/PotBroadcaster.cpp`, `triggerCallbacks` | the dispatch walks the live listener map and, on a touch-up, resets each listener's step count after calling it; a callback that closes a window deletes the listener it is in and its siblings. The same pattern, without a crash seen: `ButtonBroadcaster` (B14 kept the live map iterator, which a callback that closes the next window in the map leaves dangling) and the touch dispatch's walk up the parents (guarded only by the window change and `uiEventsValid`) | A knob lifted over a tile of the page selection: the tile's `Button::onPotTouchUp` chooses the page and `PageSelection::setActivePage` closes the selection (unless the right bottom button is held), deleting the button, which the dispatch then reads: heap-use-after-free, a crash under ASan (seen after 80 minutes with Send LFO). On a unit it writes into freed heap | `tests/pagetouch.sim` under ASan | fixed `732ec5e` |
 
 ## Portability
 
@@ -95,7 +96,7 @@ run mk2 presets; they come after the fixes and before the host-only commits.
 asserts skipped on 64-bit (`ELECTRA_HOST`), Print::printf without newlib's vdprintf, the
 Logger's host hook, Reset and RamMonitor for the host, the ArduinoJson capacity scale, the
 `--model` hook, and the hi-res display's text hook and `paintHiRes()` (phase 9).
-B11–B16 and C2 (2026-11-21/22, the widget gallery) are on top of the branch for now, after the mk2
+B11–B16 and C2 (2026-11-21/22, the widget gallery), B17 and B18 are on top of the branch for now, after the mk2
 commits; they belong in the portable part at the next reordering. B10 was
 added to the portable part later the same day; the branch before that is tagged
 `electra-host-before-b10`. P2 (`"String.h"` in bsp/compat.h) stays open: the host replaces that header.
