@@ -1,0 +1,21 @@
+# The parameter map dump (02 41, firmware-mk1/SYSEX-API.md): one reply,
+# 01 41 and a JSON document with every parameter - device, type, number,
+# MIDI value (null until set) - and the control values bound to it. On the
+# compat preset: CC7 is control 1's value on device 1.
+expect log App initialisation completed
+wait 500
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ {"version":1,"projectId":"
+expect log SysexApi::sendParameterMap
+# a knob turn: CC7 to 23, as the map says
+pot 1 10
+expect log emitValueChange: display=23, midi=23
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ {"deviceId":1,"messageType":1,"type":"cc7","parameterNumber":7,"midiValue":23,"controls":[{"controlId":1,"valueId":"value","value":23}]}
+# incoming MIDI on port 1: CC7 to 51
+send port1 B0 07 33
+expect log processMidi: Control change midi message: parameter=7, value=51
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ "parameterNumber":7,"midiValue":51,"controls":[{"controlId":1,"valueId":"value","value":51}]
+# the other entries are there too, CC14 on parameter 10
+expect log SysexApi::sendParameterMap

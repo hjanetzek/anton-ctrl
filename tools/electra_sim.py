@@ -18,6 +18,9 @@ Lines ("#" starts a comment):
                                   byte), and its bytes as text contain TEXT;
                                   each message matches once
     expect no CABLE HEX           no such message arrived (checked at once)
+    expect count CABLE MIN MAX HEX [~ TEXT]
+                                  between MIN and MAX such messages arrived
+                                  until now (all of them taken)
     expect screenshot NAME [TOL]  the panel matches tests/fixtures/screens/NAME.png,
                                   each channel within TOL (default 0), leaving
                                   out the status line's MIDI activity labels and
@@ -111,6 +114,16 @@ def check(control, words, line):
             return None
         seen = [" ".join("%02X" % b for b in d[:12]) for c, d in control.midi if c == kind]
         return "not among %d: %s" % (len(seen), "; ".join(seen[-3:]))
+    if kind == "count":
+        # expect count CABLE MIN MAX HEX [~ TEXT]: as many such messages as
+        # arrived until now, between MIN and MAX; all of them are taken
+        cable, low, high = words[2], int(words[3]), int(words[4])
+        rest = line.split(None, 5)[5]
+        control.send("ping")
+        n = 0
+        while find_midi(control, cable, ["expect", cable], "expect %s %s" % (cable, rest)) is not None:
+            n += 1
+        return None if low <= n <= high else "%d of them" % n
     if kind == "no":
         control.send("ping")
         found = find_midi(control, words[2], words, line, consume=False)

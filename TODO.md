@@ -358,12 +358,20 @@ DrivenByMoss. The emulator side:
 - [ ] **Reporting back:** row (half) changes made on the emulator itself, as an event or a
       Lua callback, so the provider and its surfaces follow. Page and control-set events
       exist already.
-- [ ] **Parameter map dump `02 41`** (NACKed on mk1, answered by the mk2): the current
-      values of all parameters, so a surface or provider over the standard SysEx API
-      (`docs/surface-link.md` §6a) can start from the real state. Match the mk2's reply
-      format if it can be found (the cli's `parameter-map list` shows what a host expects).
-- [ ] **A value-change event:** "control/value X is now Y" on the event port (an `14 79`
-      flag), for virtual and Lua-only controls whose changes send no MIDI. Rate-limited.
+- [x] **Parameter map dump `02 41`:** answered (`01 41` and JSON: every parameter, its MIDI
+      value or null, the control values bound to it), written in pieces; `electraone
+      parameter-map list` prints it (240 parameters, 49 KB for stress-mixed through ALSA).
+      The mk2's own format is not documented and the cli does not parse it: this one
+      follows the map's state file. `tests/parametermap*.sim`, `tests/alsa.sh`.
+- [x] **A value-change event:** `7E 0D` with JSON (controlId, valueId, value, midiValue,
+      origin), subscribed with `14 79`'s second flags byte (bit 0), rate-limited to one
+      event per value every 20 ms with the last change always sent. `tests/valueevents.sim`,
+      `tests/alsa.sh` (`events listen` prints it as hex: the cli does not know the event).
+- [ ] The cli knows neither the second flags byte nor `7E 0D`: a flag and a decoder there
+      (cli/ is not ours to change here).
+- [ ] `02 41` writes its reply in one go: 0.8 ms for stress-mixed's 49 KB on the host
+      (`tasks`: processSysex's longest run), but on a unit the USB link sets the pace
+      (a few hundred ms for 49 KB). Send it in steps from a task if that matters there.
 - [ ] Optional: live UI state over SysEx (names, colours, visibility and overrides after Lua
       changed them): a fetch of the current page's controls as they are, not as the file
       has them.

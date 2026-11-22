@@ -67,6 +67,33 @@ sleep 0.5
 kill $dump 2> /dev/null
 check knob grep -qE 'Control change +0, controller 7, value 23' "$WORK/aseqdump.out"
 
+# the parameter map dump (02 41) as the cli lists it: CC 7 at 23 on control 1
+check parameter-map bash -c "$(declare -f cli); CLI='$CLI' client=$client
+	cli parameter-map list > '$WORK/parameter-map.json' && python3 -c \"
+import json, sys
+d = json.load(open('$WORK/parameter-map.json'))
+p = [e for e in d['parameters'] if e['type'] == 'cc7' and e['parameterNumber'] == 7][0]
+assert p['midiValue'] == 23 and p['controls'][0]['controlId'] == 1, p
+\""
+# value-change events (7E 0D) in the cli's events listen: subscribed with
+# the second flags byte (the cli's --all sends the first byte only, which
+# leaves the value changes on), then two knob turns and incoming MIDI
+check events-subscribe bash -c "$(declare -f cli); CLI='$CLI' client=$client
+	cli raw --bytes 'F0 00 21 45 14 79 00 01 F7'"
+(cli events listen --duration 3 > "$WORK/events.out" 2>&1 &)
+sleep 1
+"$REPO/tools/electra_ctl.py" --port "$PORT" pot 1 2 > /dev/null
+sleep 0.3
+"$REPO/tools/electra_ctl.py" --port "$PORT" vmidi send port1 B0 07 40 > /dev/null
+sleep 2.5
+check events-listen bash -c "python3 -c \"
+import re
+t = open('$WORK/events.out').read()
+values = [bytes(int(x, 16) for x in m.split()).decode() for m in re.findall(r'0x7e/0xd payload=([0-9A-F ]+)', t)]
+assert any('\\\"origin\\\":\\\"internal\\\"' in v for v in values), t
+assert any('\\\"value\\\":64' in v and 'midi' in v for v in values), t
+\""
+
 # a preset and its script into bank 1 slot 7 with the cli (one SysEx
 # message each, which RtMidi's ALSA backend sends as one event: at most
 # 16 KB), then switch to it
@@ -86,6 +113,14 @@ check upload-large bash -c "$(declare -f cli); CLI='$CLI' client=$client
 	cli preset switch -b 0 -s 8"
 check loaded-large waitlog "preset loaded: name='STRESS MIXED'"
 check same-large cmp "$WORK/card/ctrlv2/p008.epr" "$PRESETS/stress-mixed.epr"
+# its parameter map: one reply of tens of kilobytes, whole and parseable
+check parameter-map-large bash -c "$(declare -f cli); CLI='$CLI' client=$client
+	cli --timeout 10000 parameter-map list > '$WORK/parameter-map-large.json' && python3 -c \"
+import json
+d = json.load(open('$WORK/parameter-map-large.json'))
+assert d['projectId'] == 'stress-mixed' and len(d['parameters']) > 100, len(d['parameters'])
+print(len(d['parameters']), 'parameters,', len(open('$WORK/parameter-map-large.json').read()), 'bytes')
+\""
 "$REPO/tools/electra_ctl.py" --port "$PORT" screenshot "$WORK/slot9.png" > /dev/null
 
 # a broken preset (not whole JSON) is refused, by the legacy upload and by a

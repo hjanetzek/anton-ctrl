@@ -119,14 +119,19 @@ with the emulator, and with any preset, not only DrivenByMoss's.
 | Hardware-button functions | `08 13` instrument commands (`switchPage`, …) |
 | Anything else | `08 0D`: a line of Lua, e.g. `controls.get(id):getValue():setValue(v)` |
 | Values the user changes on the device | they go out as the controls' own MIDI (CC/NRPN) on the device ports |
+| Current values of all parameters (emulator) | `02 41` → `01 41 {"version":1,"projectId":…,"parameters":[{"deviceId","messageType","type","parameterNumber","midiValue" (or null),"controls":[{"controlId","valueId","value"}]}]}` |
+| Value changes from any origin (emulator) | event `7E 0D {"controlId","valueId","value","midiValue","origin"}`, subscribed with `14 79 [flags] 01` (second flags byte, bit 0); at most one per value every 20 ms, the last change always sent |
 
 Gaps (the emulator's firmware can close them; the mk2 firmware has some):
-- **Current values:** the parameter map dump `02 41` is NACKed on mk1 (the mk2 answers it).
-  Without it, a surface only knows values it set or saw go out as MIDI.
+- ~~**Current values:**~~ closed in the emulator (2026-11-22): `02 41` answers with every
+  parameter, its MIDI value and the control values bound to it (format in
+  `firmware-mk1/SYSEX-API.md`). The mk2 answers `02 41` too, in a format not documented;
+  a provider talking to a real mk2 must check what it gets.
 - **Live UI state:** `02 01` returns the preset file, not what Lua changed since (names,
   colours, visibility, overrides).
-- **Value changes as events:** none; only the controls' outgoing MIDI. That covers
-  parameter-mapped controls, not virtual or Lua-only ones.
+- ~~**Value changes as events:**~~ closed in the emulator: `7E 0D` for every changed
+  control value, virtual and Lua-driven ones included, with its origin (`internal`, `midi`,
+  `lua`, `modulation`, `file`). This firmware's own event: a real Electra does not send it.
 - **Input as if from the hardware:** no "turn knob N" or "touch x,y" over SysEx, only
   value setting. Buttons only as far as the instrument commands go.
 - **Rows and selection:** no row half, no selected slot (§6).

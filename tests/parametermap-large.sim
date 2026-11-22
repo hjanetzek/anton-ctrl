@@ -1,0 +1,15 @@
+# card: stress-max
+# The parameter map dump of a large preset (02 41 on stress-max, hundreds
+# of parameters, tens of kilobytes): one SysEx written in pieces, its
+# start checked here (the control port's datagram shows the first 21,000
+# bytes); tests/alsa.sh reads it whole through electraone-cli and parses it.
+expect log App initialisation completed
+wait 500
+pot 1 5
+wait 300
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ {"version":1,"projectId":"stress-max","parameters":[{"deviceId":
+expect log SysexApi::sendParameterMap
+# the firmware goes on afterwards
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ "controls":[{"controlId":
