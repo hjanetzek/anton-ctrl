@@ -273,6 +273,17 @@ public:
     void print(uint8_t logLevel = LOG_TRACE);
 
     /**
+     * @brief Sends the whole map to a host: the reply to the parameter map
+     * request (02 41), one SysEx (01 41) written in pieces, holding every
+     * entry - device, type, parameter number, current MIDI value (null when
+     * none is set) - and the control values bound to it with their display
+     * values. See SYSEX-API.md.
+     *
+     * @param port the USB device port (cable) to answer on
+     */
+    void sendMap(uint8_t port);
+
+    /**
      * @brief Keep the current state of the ParameterMap
      * 
      * The current state is stored on the persistent storage

@@ -25,6 +25,10 @@
 #include "JsonTools.h"
 #include "luaExtension.h"
 #include <algorithm>
+#include "ControlValue.h"
+#include "Control.h"
+#include "MidiOutput.h"
+#include "ElectraCommand.h"
 
 
 
@@ -834,4 +838,143 @@ inline uint8_t ParameterMap::getType(uint32_t hash)
 inline uint16_t ParameterMap::getParameterNumber(uint32_t hash)
 {
     return (hash & 0xFFFF);
+}
+/*
+ * The parameter map request (02 41): one reply, 01 41 and a JSON document,
+ * sent a piece at a time so a large map needs no buffer of its size. The
+ * shape follows the map's own state file (keep()) - version, projectId,
+ * and per parameter deviceId, messageType, parameterNumber, midiValue - with
+ * the type's name, a null midiValue for a parameter nothing has set yet, and
+ * the control values listening to it (controlId, valueId, value as shown).
+ */
+namespace
+{
+    /* a piece of the reply, appended to and sent when it fills */
+    class ReplyWriter
+    {
+    public:
+        explicit ReplyWriter(uint8_t newPort) : port(newPort), length(0)
+        {
+        }
+
+        void bytes(const uint8_t *data, size_t count)
+        {
+            for (size_t i = 0; i < count; i++) {
+                if (length == sizeof(buffer)) {
+                    flush();
+                }
+                buffer[length++] = data[i];
+            }
+        }
+
+        void text(const char *t)
+        {
+            bytes((const uint8_t *)t, strlen(t));
+        }
+
+        /* a JSON string: the 7-bit printable characters, quotes and
+         * backslashes escaped, anything else dropped */
+        void string(const char *t)
+        {
+            text("\"");
+            for (const char *c = t ? t : ""; *c; c++) {
+                if (*c == '"' || *c == '\\') {
+                    text("\\");
+                }
+                if ((uint8_t)*c >= 0x20 && (uint8_t)*c < 0x7F) {
+                    bytes((const uint8_t *)c, 1);
+                }
+            }
+            text("\"");
+        }
+
+        void number(long n)
+        {
+            char t[16];
+            snprintf(t, sizeof(t), "%ld", n);
+            text(t);
+        }
+
+        void flush(void)
+        {
+            if (length > 0) {
+                MidiOutput::sendSysExPartial(
+                    MidiInterface::Type::MidiUsbDev, port, buffer, length, false);
+                length = 0;
+                /* The USB device's buffers are small and a large map is tens
+                 * of kilobytes: a breather for them to drain, as the file
+                 * transfers take (sendSysExFile). */
+                delay(0);
+            }
+        }
+
+    private:
+        uint8_t port;
+        uint8_t buffer[192];
+        size_t length;
+    };
+} // namespace
+
+void ParameterMap::sendMap(uint8_t port)
+{
+    ReplyWriter out(port);
+    const uint8_t header[] = { 0xF0, 0x00, 0x21, 0x45, 0x01,
+                               (uint8_t)ElectraCommand::Object::ParameterMap };
+
+    out.bytes(header, sizeof(header));
+    out.text("{\"version\":1,\"projectId\":");
+    out.string(projectId);
+    out.text(",\"parameters\":[");
+
+    bool firstRecord = true;
+
+    for (const auto &record : index) {
+        const uint32_t hash = record.hash;
+        const LookupEntry &entry = *record.entry;
+        const auto messageType = (Message::Type)getType(hash);
+        const uint16_t midiValue = entry.getMidiValue();
+        const bool set = (midiValue != MIDI_VALUE_DO_NOT_SEND);
+
+        out.text(firstRecord ? "{" : ",{");
+        firstRecord = false;
+        out.text("\"deviceId\":");
+        out.number(getDeviceId(hash));
+        out.text(",\"messageType\":");
+        out.number((long)messageType);
+        out.text(",\"type\":");
+        out.string(Message::translateType(messageType));
+        out.text(",\"parameterNumber\":");
+        out.number(getParameterNumber(hash));
+        out.text(",\"midiValue\":");
+        if (set) {
+            out.number(midiValue);
+        } else {
+            out.text("null");
+        }
+        out.text(",\"controls\":[");
+
+        bool firstValue = true;
+
+        for (ControlValue *value : entry.getDestinations()) {
+            const Control *control = value->getControl();
+
+            out.text(firstValue ? "{" : ",{");
+            firstValue = false;
+            out.text("\"controlId\":");
+            out.number(control ? control->getId() : 0);
+            out.text(",\"valueId\":");
+            out.string(value->getId());
+            out.text(",\"value\":");
+            if (set) {
+                out.number(value->translateMidiValue(midiValue));
+            } else {
+                out.number(value->getDefault());
+            }
+            out.text("}");
+        }
+        out.text("]}");
+    }
+    const uint8_t end[] = { ']', '}', 0xF7 };
+    out.bytes(end, sizeof(end));
+    out.flush();
 }

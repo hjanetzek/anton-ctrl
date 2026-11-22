@@ -5,6 +5,8 @@
 #include "SubscribedEvents.h"
 #include "FileTransfer.h"
 #include "ScreenCapture.h"
+#include "ParameterMap.h"
+#include "ValueEvents.h"
 
 SysexApi::SysexApi(MainDelegate &newDelegate,
                    CommandManager &newCommandManager)
@@ -47,6 +49,9 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
             sendPresetSlotInfo(port, cmd.getByte1(), cmd.getByte2());
         } else if (object == ElectraCommand::Object::UsbHostList) {
             sendUsbHostDevices(port);
+        } else if (object == ElectraCommand::Object::ParameterMap) {
+            System::logger.write(LOG_ERROR, "SysexApi::sendParameterMap");
+            parameterMap.sendMap(port);
         } else {
             handled = false;
         }
@@ -75,7 +80,7 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
         } else if (object == ElectraCommand::Object::PresetSlot) {
             setPresetSlot(port, cmd.getByte1(), cmd.getByte2());
         } else if (object == ElectraCommand::Object::EventSubscription) {
-            subscribeEvents(port, cmd.getByte1());
+            subscribeEvents(port, cmd.getByte1(), sysexPayload);
         } else if (object == ElectraCommand::Object::ControlPort) {
             setControlPort(port, cmd.getByte1());
         } else if (object == ElectraCommand::Object::Value) {
@@ -527,6 +532,7 @@ void SysexApi::setControlPort(uint8_t port, uint8_t newControlPort)
         System::logger.write(
             LOG_ERROR, "setControlPort: new controlPort=%d", newControlPort);
         delegate.setControlPort(newControlPort);
+        valueEvents.setPort(newControlPort);
         MidiOutput::sendAck(MidiInterface::Type::MidiUsbDev, port);
     } else {
         System::logger.write(
@@ -542,11 +548,33 @@ uint8_t SysexApi::getControlPort(void)
     return (delegate.getControlPort());
 }
 
-void SysexApi::subscribeEvents(uint8_t port, uint8_t newEvents)
+/*
+ * 14 79 [flags] [flags2]: the first byte's seven events as the mk2 has them;
+ * an optional second byte, bit 0: the value-change event (7E 0D, this
+ * firmware's). A message with the first byte only - what a host written for
+ * the mk2 sends - leaves the second byte's events as they were, so it cannot
+ * turn on a flood it does not expect, nor turn off what another host asked
+ * for with the second byte.
+ */
+void SysexApi::subscribeEvents(uint8_t port,
+                               uint8_t newEvents,
+                               const MemoryBlock &payload)
 {
     System::logger.write(
         LOG_ERROR, "subscribeEvents: new events=%02x", newEvents);
     delegate.setSubscribedEvents(newEvents);
+
+    if (payload.getLength() >= 2) {
+        uint8_t bytes[2] = {};
+        MemoryBlock block = payload;
+
+        block.seek(0);
+        block.readBytes(bytes, 2);
+        valueEvents.setPort(delegate.getControlPort());
+        valueEvents.setEnabled(bytes[1] & 0x01);
+        System::logger.write(
+            LOG_ERROR, "subscribeEvents: value changes=%d", bytes[1] & 0x01);
+    }
     MidiOutput::sendAck(MidiInterface::Type::MidiUsbDev, port);
 }
 

@@ -68,6 +68,8 @@
 #define PRESET_BANK_SWITCH 0x08
 #define USB_HOST_CHANGE 0x09
 #define POT_TOUCH 0x0A
+/* a control value changed (14 79's second flags byte, bit 0) */
+#define VALUE_CHANGE 0x0D
 #define STAGED_PROGRESS 0x2D
 #define AVAILABLE 0x7F
 

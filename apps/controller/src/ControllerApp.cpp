@@ -1,4 +1,5 @@
 #include "ControllerApp.h"
+#include "ValueEvents.h"
 #include "ControlEvents.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
@@ -54,8 +55,12 @@ void Controller::initialise(void)
     parameterMap.setAppSandbox(getApplicationSandbox());
 
     // Register ParameterMap onChange callback
+    valueEvents.setPreset(&model.currentPreset);
     parameterMap.onChange = [this](LookupEntry *entry, Origin origin) {
         if (entry) {
+            /* the value-change event (7E 0D), when a host asked for it */
+            valueEvents.note(entry, origin, millis());
+
             TRACE_PMAP_CHANGE(origin,
                               entry->getMessage().getDeviceId(),
                               entry->getMessage().getType(),
@@ -224,6 +229,7 @@ void Controller::handleElectraSysex(uint8_t port, const SysexBlock &sysexBlock)
  */
 void Controller::runScheduled(void)
 {
+    valueEvents.flush(millis());
     schedule_run(L, millis());
     /* the Lua callbacks the mk2's internal clock owes; its pulses and the
      * midi.at() sends go out from a timer (runMidiClock) */

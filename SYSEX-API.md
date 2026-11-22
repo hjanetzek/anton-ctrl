@@ -26,6 +26,34 @@ flight from one that will never be answered, so silence stops its queue.
 | `02 7E` | Runtime info: free memory |
 | `14 7E` | Reset the memory markers the free-memory figure is measured from |
 | `02 10` | The devices plugged into the USB host sockets |
+| `02 41` | The parameter map: every parameter and its current value (below) |
+
+#### The parameter map — `02 41`
+
+`F0 00 21 45 02 41 F7` is answered with one message, `F0 00 21 45 01 41` and a
+JSON document, `F7`. It is written a piece at a time, so a large preset's map
+(tens of kilobytes) needs no buffer of its size; a host reads it as one SysEx,
+as it reads a preset. The shape is the map's own state file's (what
+`keepPresetState` saves), with more in each entry:
+
+```json
+{"version":1,"projectId":"compat-harness","parameters":[
+  {"deviceId":1,"messageType":1,"type":"cc7","parameterNumber":7,"midiValue":23,
+   "controls":[{"controlId":1,"valueId":"value","value":23}]},
+  {"deviceId":1,"messageType":2,"type":"cc14","parameterNumber":10,"midiValue":null,
+   "controls":[{"controlId":2,"valueId":"value","value":0}]}
+]}
+```
+
+- One entry per parameter in the map, in the map's order: `deviceId`,
+  `messageType` (the firmware's number) and `type` (its name, as a preset
+  writes it), `parameterNumber`, and `midiValue`, `null` while nothing has set
+  it.
+- `controls`: the control values bound to the parameter, with `value` as the
+  control shows it (its default while `midiValue` is null).
+- The mk2 answers this message too; its format is not documented, and this one
+  follows the mk1's own state file. electraone-cli's `parameter-map list`
+  prints it.
 
 ### Presets
 
@@ -102,7 +130,7 @@ for one, are in COMMANDS.md.
 
 | Message | What it does |
 | --- | --- |
-| `14 79 [flags]` | Which events to report |
+| `14 79 [flags] [flags2]` | Which events to report. `flags` as the mk2: bit 0 page switched, 1 control set switched, 2 USB host changed, 3 pots, 4 touch, 5 buttons, 6 windows. `flags2`, optional and this firmware's: bit 0 value changes (`7E 0D`). A message without `flags2` leaves it as it was |
 | `14 7B [port]` | Which port to report them on |
 | `7F 7D [on] [level]` | The logger, and its level |
 | `14 7D [port]` | Which port the logger writes to |
@@ -180,8 +208,29 @@ go into the slot together, and the slot is never left holding one of them.
 `7E 01` ACK · `7E 00` NACK · `7E 02` preset switched · `7E 03` snapshot changed
 · `7E 04` snapshot bank switched · `7E 05` preset list changed · `7E 06` page
 switched · `7E 07` control set switched · `7E 08` preset bank switched · `7E 09`
-USB host changed · `7E 0A` pot touched · `03` MIDI learn report · `7F 00` log
-line.
+USB host changed · `7E 0A` pot touched · `7E 0D` value changed · `03` MIDI
+learn report · `7F 00` log line.
+
+#### Value changed — `7E 0D`
+
+Sent on the event port while `14 79`'s `flags2` bit 0 is set, for every
+control value whose parameter changed, whatever changed it:
+
+```
+F0 00 21 45 7E 0D {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"internal"} F7
+```
+
+- `value` as the control shows it, `midiValue` the parameter's MIDI value
+  (`null` while not set).
+- `origin`: `internal` (a knob, a touch, the controller itself), `midi`
+  (incoming MIDI), `lua`, `modulation`, `file` (a recalled state).
+- Rate-limited per value: at most one event every 20 ms; a change inside the
+  interval goes out when it ends, with the value as it is then, so the last
+  change of a sweep always arrives.
+- `14 07`'s `value` sets a value's text, not the value: it sends no event.
+- electraone-cli's `events listen` does not know the event and prints it as
+  `0x7e/0xd payload=…` (the JSON as hex); its `--all` subscribes with `flags`
+  only, which leaves the value changes as they were.
 
 ---
 
@@ -215,12 +264,6 @@ on cards.
 
 A pinned preset keeps running after the controller switches away from it. There
 is one preset in memory on this model.
-
-### The parameter map dump — `02 41`
-
-A debugging aid rather than something an editor needs. Cheap to add if it is
-ever wanted: the map already knows how to write itself to a file, and a file is
-already sendable.
 
 ### Other locations for the file API
 

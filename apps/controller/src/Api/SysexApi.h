@@ -44,7 +44,7 @@ private:
     void swapSnapshots(uint8_t port, MemoryBlock &sysexPayload);
     void setCurrentSnapshotBank(uint8_t port, uint8_t bankNumber);
     void setControlPort(uint8_t port, uint8_t newControlPort);
-    void subscribeEvents(uint8_t port, uint8_t newEvents);
+    void subscribeEvents(uint8_t port, uint8_t newEvents, const MemoryBlock &payload);
     uint8_t getControlPort(void);
 
     void sendPresetSlotInfo(uint8_t port, uint8_t bankNumber, uint8_t slot);

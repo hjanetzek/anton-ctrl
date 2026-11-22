@@ -79,6 +79,8 @@ public:
         StagedHeader = 0x2E,
         StagedChunk = 0x2F,
         Location = 0x34, /* a directory, by descriptor */
+        /* the parameter map: every parameter with its value (02 41) */
+        ParameterMap = 0x41,
         File = 0x35, /* one file, by descriptor */
         Directory = 0x36, /* a directory to make or remove, by descriptor */
         AppState = 0x75, /* settings and configuration, as one thing */
@@ -155,6 +157,8 @@ public:
             return (Object::Value);
         } else if (objectByte == 0x10) {
             return (Object::UsbHostList);
+        } else if (objectByte == 0x41) {
+            return (Object::ParameterMap);
         } else if (objectByte == 0x13) {
             return (Object::Command);
         } else if (objectByte == 0x70) {

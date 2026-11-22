@@ -1,4 +1,5 @@
 #include "Presets.h"
+#include "ValueEvents.h"
 #include "luaMk2.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
@@ -241,6 +242,9 @@ void Presets::removePreset(uint16_t slotId)
  */
 void Presets::reset(void)
 {
+    // Nothing of the preset going away is due as a value-change event
+    valueEvents.clear();
+
     // Disable the ParameterMap sync
     parameterMap.disable();
     if (keepPresetState) {
