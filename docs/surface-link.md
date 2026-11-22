@@ -1,6 +1,6 @@
 # Surface link: a generic 6×6 page surface between controllers
 
-Status: design (2026-11-22), nothing built. Context: a Maschine JAM (or any controller with a
+Status: built on both sides and tested end to end (2026-11-22, §6b). Context: a Maschine JAM (or any controller with a
 grid and encoders) running DrivenByMoss should be able to switch from its own DAW modes to
 being the control surface for the Electra pages. The Electra (the emulator here, or a real
 unit) can be connected to the same DAW through the DrivenByMoss Electra controller at the
@@ -157,6 +157,16 @@ panel follows the firmware's row). Implementation notes:
 The emulator implements it in the firmware (`electra-host`), so the host's compact panel,
 the row marker and the lit row button follow the firmware's state instead of host-only
 state.
+
+**End-to-end test passed (2026-11-22, reported by the DrivenByMoss side):** the JAM simulator
+→ `dbm_host_alsa.py` (Electra and JAM controllers in one process, drivenbymoss-rust main)
+→ this emulator (84826e5 / firmware 8d29d7f, `--headless --panel compact --model mk2`).
+- The `"surface"` key in the info reply is detected.
+- JAM row selectors → `09 50`: the emulator's row follows (3, then 2).
+- JAM slot selection → `14 51`: the 2 px frame appears around the control and stays after
+  a row change.
+- A row button on the emulator → `7E 60` origin 0 → the JAM's row selector lights up.
+- No deviations; the interpretations in the status note caused no problems.
 
 **Rows:** row r = 1..6; control set = ceil(r/2); half = upper for odd r, lower for even r.
 The firmware keeps the active row; the control set stays what it is today, and the half is
