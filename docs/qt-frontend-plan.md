@@ -283,12 +283,11 @@ Frames without an upload (a knob's pointer moving) take 0.1–0.25 ms.
 
 `--panel compact`: one row of 6 encoders, 6 row buttons on the left beside the screen rows
 of the mk2's 6×6 grid (row r's band at screen y 25 + 6 + 90 r), and the 3 right buttons. The
-rows are muxed in the host (`host/linux/panelmux.cpp`), not the firmware: a row button whose
-set is not the active one presses the set's left button for the firmware (as F1–F3); the
-host keeps the half (odd row: pots 1–6, even row: pots 7–12) and routes the 6 encoders and
-their touch to it. The firmware's own set and page changes are read on the firmware thread
-from the delegate the Lua extensions use (`host/bsp/hostcontrolset.cpp`) and reset the half
-to the upper row. `--rows marker|button` turns the firmware's dimming of the other sets off
+rows were first muxed in the host; since the surface contract (`docs/surface-link.md` §6b)
+the active row is the firmware's: a row button asks for it (`hostRequestRow`, applied on
+the firmware thread as the device's own change), and `host/linux/panelmux.cpp` routes the
+6 encoders and their touch to the active row's half, read back in
+`host/bsp/hostcontrolset.cpp`. `--rows marker|button` turns the firmware's dimming of the other sets off
 by imposing `activeControlSetType` none (firmware: `PageView::controlSetType()`, host only;
 the dimming behind windows is `dimAll` and stays) and marks the active row in QML: a bar on
 the bezel and a thin frame (the normal panel: the set's two rows), and/or the row's (set's)

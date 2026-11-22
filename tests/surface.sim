@@ -1,0 +1,89 @@
+# card: tests/fixtures/gallery/gallery-grid.epr
+# The surface contract over SysEx (docs/surface-link.md 6b): the active row
+# (09 50 [r], 02 50 -> 01 50 [r]) and the selection (14 51 [id lsb] [id msb],
+# 02 51 -> 01 51 ...), their events 7E 60 [r] [origin] and 7E 61 [id lsb]
+# [id msb] [origin] with the control-set events (14 79 bit 1), origins 0
+# device, 1 SysEx, 2 Lua, the resets of a page switch, and the capability
+# in the info reply. On the grid preset: R1C1..R6C6 are controls 1-36 on
+# page 1, P2C1.. are 137-142 on page 2.
+expect log App initialisation completed
+wait 500
+send ctrl F0 00 21 45 02 7F F7
+expect ctrl F0 00 21 45 01 7F ~ "surface":{"rows":true,"selection":true}
+# the row at start: 1, nothing selected
+send ctrl F0 00 21 45 02 50 F7
+expect ctrl F0 00 21 45 01 50 01 F7
+send ctrl F0 00 21 45 02 51 F7
+expect ctrl F0 00 21 45 01 51 00 00 F7
+# subscribed to control-set events: the row and selection events with them
+send ctrl F0 00 21 45 14 79 02 F7
+expect ctrl F0 00 21 45 7E 01
+# row 2: the same set, only the half; no 7E 07
+send ctrl F0 00 21 45 09 50 02 F7
+expect ctrl F0 00 21 45 7E 01
+expect ctrl F0 00 21 45 7E 60 02 01 F7
+expect no ctrl F0 00 21 45 7E 07
+send ctrl F0 00 21 45 02 50 F7
+expect ctrl F0 00 21 45 01 50 02 F7
+# the encoders of row 2 are the lower pots: pot 7 is R2C1 (CC 21)
+rawpot 7 2
+expect port1 B0 15
+# row 4: set 2 (7E 07 [1]), then 7E 60 4
+send ctrl F0 00 21 45 09 50 04 F7
+expect ctrl F0 00 21 45 7E 07 01 F7
+expect ctrl F0 00 21 45 7E 60 04 01 F7
+rawpot 7 2
+expect port1 B0 29
+# out of range: NACK, the row unchanged
+send ctrl F0 00 21 45 09 50 07 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 09 50 00 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 02 50 F7
+expect ctrl F0 00 21 45 01 50 04 F7
+# 09 0B: the upper row of the set, as a side effect of SysEx origin
+send ctrl F0 00 21 45 09 0B 02 F7
+expect ctrl F0 00 21 45 7E 07 02 F7
+expect ctrl F0 00 21 45 7E 60 05 01 F7
+# a button on the device: set 1, row 1, origin 0
+button leftTop
+expect ctrl F0 00 21 45 7E 60 01 00 F7
+# select R2C3 (id 9): ACK, the event, the highlight (a frame in 31A2FF)
+send ctrl F0 00 21 45 14 51 09 00 F7
+expect ctrl F0 00 21 45 7E 01
+expect ctrl F0 00 21 45 7E 61 09 00 01 F7
+send ctrl F0 00 21 45 02 51 F7
+expect ctrl F0 00 21 45 01 51 09 00 F7
+expect pixel 354 143 31A2FF
+expect pixel 355 144 31A2FF
+# a control of another page (137) and no control at all (99): NACK, kept
+send ctrl F0 00 21 45 14 51 09 01 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 51 63 00 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 02 51 F7
+expect ctrl F0 00 21 45 01 51 09 00 F7
+# a 14-bit id: none selected (0), the frame gone
+send ctrl F0 00 21 45 14 51 00 00 F7
+expect ctrl F0 00 21 45 7E 61 00 00 01 F7
+expect pixel 354 143 000000
+# row 3 and a selection, then a page switch over SysEx: both reset, origin 1
+send ctrl F0 00 21 45 09 50 03 F7
+expect ctrl F0 00 21 45 7E 60 03 01 F7
+send ctrl F0 00 21 45 14 51 01 00 F7
+expect ctrl F0 00 21 45 7E 61 01 00 01 F7
+send ctrl F0 00 21 45 09 0A 01 F7
+expect log Page switched: page=2
+expect ctrl F0 00 21 45 7E 60 03 01 F7
+expect ctrl F0 00 21 45 7E 61 00 00 01 F7
+# on page 2, its own controls can be selected
+send ctrl F0 00 21 45 14 51 09 01 F7
+expect ctrl F0 00 21 45 7E 61 09 01 01 F7
+# the control set unsubscribed: no events, the state still kept
+send ctrl F0 00 21 45 14 79 00 F7
+send ctrl F0 00 21 45 09 50 06 F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 02 50 F7
+expect ctrl F0 00 21 45 01 50 06 F7
+wait 200
+expect no ctrl F0 00 21 45 7E 60

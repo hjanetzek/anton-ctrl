@@ -325,9 +325,8 @@ callbacks run from the 1 ms task and wait for the end of a paint.
   - [ ] Compact panel by hand: the row buttons and encoders with the mouse, the keys
         (Shift+F1–F3), the marker and the lit button at several sizes and with `--hires 2`;
         a preset whose Lua changes the control set (`pages.setActiveControlSet`).
-  - [ ] Compact panel: a row button within 300 ms of a knob turn is the firmware's handle
-        switch (the knob still counts as touched). Decide whether row buttons should
-        bypass that (release the touch first, or a set command instead of the button).
+  - [x] Compact panel: a row button within 300 ms of a knob turn was the firmware's handle
+        switch. Gone: a row button sets the firmware's row (§6b), it is no left button.
   - [ ] The row marker's frame is drawn over pop-up windows too (the host does not know
         when the firmware shows one).
 - [ ] Tests for button long-hold and double-click.
@@ -346,18 +345,18 @@ DrivenByMoss Electra controller) publishes its pages, and any controller with a 
 plus encoders (a Maschine JAM first) can attach and drive it. The link itself lives in
 DrivenByMoss. The emulator side:
 
-- [ ] **Implement the agreed contract, `docs/surface-link.md` §6b** (SysEx `09 50`/`02 50`, `14 51`/`02 51`, events `7E 60`/`7E 61`, Lua `surface.*`, the capability in the info reply; the DrivenByMoss side builds against it). Covers the next three items.
-- [ ] **The active row settable from outside:** a Lua/SysEx extension (e.g.
-      `rows.setActive(r)`) that sets the control set in the firmware and the odd/even half
-      in the host's compact-panel mux (`host/linux/panelmux.cpp`), the row marker and the
-      lit row button. A real Electra would apply the control set and ignore the half.
-      Decide: an extension, or "active row" as a firmware concept (control set plus half).
-- [ ] **The selected slot shown:** a per-slot highlight for the slot a surface's main
-      encoder fine-tunes, set the same way, drawn by the front end like the row marker
-      (or as a firmware highlight).
-- [ ] **Reporting back:** row (half) changes made on the emulator itself, as an event or a
-      Lua callback, so the provider and its surfaces follow. Page and control-set events
-      exist already.
+- [x] **Implement the agreed contract, `docs/surface-link.md` §6b:** the active row (1-6:
+      control set and half) and a selected control as firmware state; SysEx `09 50`/`02 50`,
+      `14 51`/`02 51`; events `7E 60 [r] [origin]`, `7E 61 [id] [origin]` with the
+      control-set events; Lua `surface.*` and its callbacks; `"surface"` in the info reply.
+      The compact panel's rows are the firmware's (a row button asks for its row, origin 0);
+      the selection is framed by the firmware itself (headless screenshots and every front
+      end show it). `tests/surface.sim`, `tests/surface-lua.sim`, `tests/qtwindow-compact.sim`,
+      `tests/alsa.sh`.
+- [x] **The active row settable from outside** (the firmware's row: §6b).
+- [x] **The selected slot shown** (a frame drawn by the firmware, also at hi-res).
+- [x] **Reporting back** (`7E 60`/`7E 61` with their origin, `surface.onRowChange`/`onSelect`).
+- [ ] §6b end to end with the DrivenByMoss provider and a surface (the DrivenByMoss side).
 - [x] **Parameter map dump `02 41`:** answered (`01 41` and JSON: every parameter, its MIDI
       value or null, the control values bound to it), written in pieces; `electraone
       parameter-map list` prints it (240 parameters, 49 KB for stress-mixed through ALSA).

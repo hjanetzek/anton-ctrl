@@ -2,7 +2,9 @@
 # options: --panel compact --scale 1
 # card: tests/fixtures/gallery/gallery-grid.epr
 # The compact panel (--panel compact, docs/qt-frontend-plan.md): 6 encoders
-# and 6 row buttons, the rows muxed by the host. On the grid preset (R1C1 ..
+# and 6 row buttons on the firmware's rows (the surface contract,
+# docs/surface-link.md 6b): a row button sets the firmware's row, reported
+# as 7E 60 [r] 00 (the device's own change). On the grid preset (R1C1 ..
 # R6C6, CC 10 x row + column): a knob turn says on port 1 which cell it
 # moved. Row buttons at x 22..102, y 88 + 90 r; the marker at x 118..130
 # beside the screen row; encoders at y 700, x 225 + 171 e. With the compact
@@ -11,6 +13,8 @@
 expect log App initialisation completed
 expect log preset loaded: name='GALLERY GRID'
 wait 800
+send ctrl F0 00 21 45 14 79 02 F7
+expect ctrl F0 00 21 45 7E 01
 # row 1: marked, its button lit, the next one not
 expect reply row = ^row 1$
 expect reply wpixel 124 116 = 30A0FF
@@ -26,55 +30,59 @@ expect port1 B0 0C
 # row 2, the same set: only the half flips; encoder 2 is R2C2 (CC 22)
 button row2
 expect reply row = ^row 2$
+expect ctrl F0 00 21 45 7E 60 02 00 F7
 expect reply wpixel 124 206 = 30A0FF
 expect reply wpixel 30 190 = 1D4F7A
 pot 2 5
 expect port1 B0 16
-# row 4 by a click on its button: set 2, the lower half; R4C3 (CC 43). A
-# knob turn leaves its knob touched for 300 ms, and a left button while a
-# knob is touched is the firmware's handle switch: a pause first
-wait 400
+# row 4 by a click on its button: set 2 (7E 07), the lower half; R4C3
+# (CC 43). Right after a knob turn, too: a row is no longer a left button
 winput click 62 386 150
 expect reply row = ^row 4$
+expect ctrl F0 00 21 45 7E 07 01 F7
+expect ctrl F0 00 21 45 7E 60 04 00 F7
 expect reply wpixel 124 386 = 30A0FF
-# (the firmware takes the set with its button scan)
-wait 400
 pot 3 5
 expect port1 B0 2B
 # the window's encoder 1 (the wheel): R4C1 (CC 41)
 winput wheel 225 700 3
 expect port1 B0 29
 # F3: the upper row of set 3; R5C1 (CC 51)
-wait 400
 winput key F3
 expect reply row = ^row 5$
-wait 400
+expect ctrl F0 00 21 45 7E 60 05 00 F7
 pot 1 2
 expect port1 B0 33
 # the raw pots stay: firmware pot 8 in set 3 is R6C2 (CC 62)
 rawpot 8 2
 expect port1 B0 3E
-wait 400
 # the firmware changes the set itself (a touch on a control of another set
 # switches to its set): followed, back to the upper row; R3C1 (CC 31)
 button row6
 expect reply row = ^row 6$
 touch 93 261 100
 expect reply row = ^row 3$
+expect ctrl F0 00 21 45 7E 60 03 00 F7
 expect reply wpixel 124 296 = 30A0FF
 pot 1 1
 expect port1 B0 1F
-# a page switch with the lower row active: back to the upper row
-wait 400
+# a page switch over SysEx with the lower row active: back to the upper
+# row, origin 1
 button row4
 expect reply row = ^row 4$
-wait 400
 send ctrl F0 00 21 45 09 0A 01 F7
 expect log Page switched: page=2
 expect reply row = ^row 3$
+expect ctrl F0 00 21 45 7E 60 03 01 F7
 send ctrl F0 00 21 45 09 0A 00 F7
 expect log Page switched: page=1
 wait 500
+# a selection (R3C2, id 14) shows as the firmware's frame in the window
+send ctrl F0 00 21 45 14 51 0E 00 F7
+expect ctrl F0 00 21 45 7E 61 0E 00 01 F7
+expect reply wpixel 327 273 = 31A2FF
+send ctrl F0 00 21 45 14 51 00 00 F7
+expect ctrl F0 00 21 45 7E 61 00 00 01 F7
 # the dimming behind a detail window stays: a long touch on R3C1
 touch 93 261 800
 expect log ParameterMap::addWindow

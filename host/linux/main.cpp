@@ -88,7 +88,6 @@ static void firmwareIdle(void)
     hostInputPoll();
     /* the firmware's set and page, for the front ends and the row muxing */
     hostControlSetPoll();
-    panelMuxPoll();
     midiPoll();
     /* the window's copy of the panel, 60 times a second (also while the
      * firmware waits in delay(), as during the boot) */

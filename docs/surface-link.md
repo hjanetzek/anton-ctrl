@@ -142,7 +142,18 @@ nothing beyond the standard API. It could also be the provider side of the gener
 
 ## 6b. The contract for rows and selection (agreed with the DrivenByMoss side)
 
-Status: agreed 2026-11-22 with the DrivenByMoss session ("dbm-surface-link"), not built yet.
+Status: agreed 2026-11-22 with the DrivenByMoss session ("dbm-surface-link"); implemented
+in the emulator on 2026-11-22 (firmware `8d29d7f` on `electra-host`; the host's compact
+panel follows the firmware's row). Implementation notes:
+- The selection's highlight is a frame the firmware draws around the control (two pixels,
+  `#30A0FF`), so headless screenshots, the SDL and the Qt window and `--hires` all show it.
+- "The page's default control set" is read as the set the page opens on, which is what the
+  firmware's control-set mode says (global: the current set; local: the page's last one;
+  custom: the page's default).
+- A page switch reports both events, the row even when it stays the same.
+- `09 50` to a row of another set on a page that holds its control set: NACK.
+- A row change that changes the set sends `7E 07` first, also when it comes from Lua or the
+  device (the existing `pages.setActiveControlSet` still sends no `7E 07`, as before).
 The emulator implements it in the firmware (`electra-host`), so the host's compact panel,
 the row marker and the lit row button follow the firmware's state instead of host-only
 state.

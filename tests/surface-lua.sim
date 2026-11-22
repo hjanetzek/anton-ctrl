@@ -1,0 +1,41 @@
+# card: tests/fixtures/gallery/gallery-faders.epr
+# The surface contract in Lua (docs/surface-link.md 6b): surface.setRow,
+# getRow, select, getSelected, and the callbacks onRowChange and onSelect
+# with the origin (0 device, 1 SysEx, 2 Lua); Lua's changes are reported
+# on the event port with origin 2, as are the resets pages.display causes.
+expect log App initialisation completed
+wait 500
+send ctrl F0 00 21 45 14 79 02 F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 08 0D 'function surface.onRowChange(r, o) print("row=" .. r .. " origin=" .. o) end function surface.onSelect(id, o) print("select=" .. id .. " origin=" .. o) end print("callbacks set")' F7
+expect ctrl F0 00 21 45 7F 00 ~ callbacks set
+# setRow from Lua: true, the row, origin 2 on the port and to the callback
+send ctrl F0 00 21 45 08 0D 'print("set=" .. tostring(surface.setRow(4)) .. " now=" .. surface.getRow())' F7
+expect ctrl F0 00 21 45 7F 00 ~ set=true now=4
+expect ctrl F0 00 21 45 7E 07 01 F7
+expect ctrl F0 00 21 45 7E 60 04 02 F7
+expect ctrl F0 00 21 45 7F 00 ~ row=4 origin=2
+send ctrl F0 00 21 45 08 0D 'print("bad=" .. tostring(surface.setRow(9)) .. " now=" .. surface.getRow())' F7
+expect ctrl F0 00 21 45 7F 00 ~ bad=false now=4
+# select from Lua: control 2 (DEF MID), origin 2
+send ctrl F0 00 21 45 08 0D 'print("sel=" .. tostring(surface.select(2)) .. " now=" .. surface.getSelected())' F7
+expect ctrl F0 00 21 45 7F 00 ~ sel=true now=2
+expect ctrl F0 00 21 45 7E 61 02 00 02 F7
+expect ctrl F0 00 21 45 7F 00 ~ select=2 origin=2
+# a control of page 2 (131): false, kept
+send ctrl F0 00 21 45 08 0D 'print("other=" .. tostring(surface.select(131)) .. " now=" .. surface.getSelected())' F7
+expect ctrl F0 00 21 45 7F 00 ~ other=false now=2
+# SysEx changes reach the callbacks with origin 1, the device's with 0
+send ctrl F0 00 21 45 09 50 05 F7
+expect ctrl F0 00 21 45 7F 00 ~ row=5 origin=1
+button leftTop
+expect ctrl F0 00 21 45 7F 00 ~ row=1 origin=0
+# pages.display from Lua: the resets are Lua's
+send ctrl F0 00 21 45 08 0D 'pages.display(2)' F7
+expect log Page switched: page=2
+expect ctrl F0 00 21 45 7E 60 01 02 F7
+expect ctrl F0 00 21 45 7E 61 00 00 02 F7
+expect ctrl F0 00 21 45 7F 00 ~ select=0 origin=2
+# pages.setActiveControlSet from Lua: row 5, origin 2
+send ctrl F0 00 21 45 08 0D 'pages.setActiveControlSet(3)' F7
+expect ctrl F0 00 21 45 7E 60 05 02 F7

@@ -8,6 +8,7 @@
  */
 #include "hostapi.h"
 #include "Delegates/MainDelegate.h"
+#include "Model/SurfaceOrigin.h"
 
 #include <atomic>
 
@@ -15,14 +16,44 @@ extern MainDelegate *luaDelegate;
 
 static std::atomic<int> currentControlSet{ -1 };
 static std::atomic<int> currentPage{ -1 };
+static std::atomic<int> currentRow{ -1 };
+static std::atomic<int> currentSelection{ 0 };
+static std::atomic<int> requestedRow{ 0 };
 
 void hostControlSetPoll(void)
 {
     if (!luaDelegate) {
         return;
     }
+    /* a row a front end asked for (a compact panel's row button): the
+     * device's own doing, whatever the firmware was in the middle of when
+     * this poll came (it runs in delay() too) */
+    if (int row = requestedRow.exchange(0)) {
+        SurfaceOrigin::Scope origin(SurfaceOrigin::device);
+        luaDelegate->setRow((uint8_t)row);
+    }
     currentControlSet = luaDelegate->getCurrentControlSetId();
     currentPage = luaDelegate->getCurrentPageId();
+    currentRow = luaDelegate->getRow();
+    currentSelection = luaDelegate->getSelectedControl();
+}
+
+int hostCurrentRow(void)
+{
+    int pending = requestedRow;
+    return pending ? pending : (int)currentRow;
+}
+
+int hostSelectedControl(void)
+{
+    return currentSelection;
+}
+
+void hostRequestRow(int row)
+{
+    if (row >= 1 && row <= 6) {
+        requestedRow = row;
+    }
 }
 
 int hostCurrentControlSet(void)

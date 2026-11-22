@@ -1,18 +1,15 @@
 /*
- * panelmux.h - the compact panel's row muxing (--panel compact), in the
- * host, not the firmware: 6 encoders and 6 row buttons stand for the
- * firmware's 12 pots and 3 control sets.
+ * panelmux.h - the compact panel's row muxing (--panel compact): 6 encoders
+ * and 6 row buttons stand for the firmware's 12 pots and its 6 rows.
  *
- * Row buttons 1-6 are the mk2 6 x 6 grid's screen rows: rows 1/2 are
- * control set 1, 3/4 set 2, 5/6 set 3. For the firmware a row button is
- * the left button of its set (as F1-F3), and only when the set changes;
- * within a set the host keeps the half: an odd row is the upper half (the
- * firmware's pots 1-6), an even row the lower (pots 7-12). The 6 encoders
- * and their touch go to the 6 pots of the active half. When the firmware
- * changes the set or the page itself (a page's default set, Lua, a
- * control-set event), the half goes back to the upper row.
+ * The rows are the firmware's (the surface contract, docs/surface-link.md
+ * 6b): row r is control set (r - 1) / 2, its upper half (pots 1-6) for odd
+ * r, its lower half (pots 7-12) for even r. A row button asks the firmware
+ * for its row (the device's own change, origin 0); the 6 encoders and
+ * their touch go to the 6 pots of the firmware's active row, which follows
+ * whatever else changes it (a page switch, SysEx, Lua, the left buttons).
  *
- * Any thread (a lock inside); the poll on the firmware thread.
+ * Any thread.
  */
 #pragma once
 
@@ -32,6 +29,3 @@ void panelMuxEncoderTouch(int encoder, bool touched);
 
 /* the active row (0-5): the firmware's set and the host's half */
 int panelMuxActiveRow(void);
-
-/* firmware thread: follow the firmware's own set and page changes */
-void panelMuxPoll(void);

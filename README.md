@@ -110,17 +110,16 @@ build/electra --card /tmp/card --ui qt --panel compact
 buttons on the left beside the screen rows of the mk2's 6 × 6 grid, and the 3 right buttons
 as before. The rows are muxed by the host, not the firmware:
 
-- Row buttons 1/2 are control set 1, 3/4 set 2, 5/6 set 3. A row button whose set is not
-  the active one presses that set's left button (as F1–F3); within a set the host keeps the
-  half: an odd row drives the firmware's pots 1–6, an even row pots 7–12. The other row of
-  the same set only flips the half.
+- The rows are the firmware's (the surface contract, `docs/surface-link.md` §6b): row r is
+  control set (r − 1) / 2 + 1, its upper half (pots 1–6) for odd r and its lower half
+  (pots 7–12) for even r. A row button sets the firmware's row, as `09 50 [r]` would (a
+  `7E 60 [r] 00` event to a subscribed host).
 - The 6 encoders (and their touch) go to the 6 pots of the active row.
-- When the firmware changes the set or the page itself (a touch on another set's control,
-  Lua, a page switch), the active row goes back to the upper row of the set.
+- Whatever else changes the row follows: a page switch or `09 0B` (the upper row), a touch
+  on another set's control, Lua `surface.setRow`, SysEx `09 50` from a host.
+- A selected control (`14 51`, `surface.select`) is framed by the firmware.
 - Keys: 1–6 (and Q–Y) the encoders, F1–F3 the upper row of set 1–3, Shift+F1–F3 the lower
   row, F4–F6 the right buttons, arrows turn the selected encoder.
-- A row button pressed within 300 ms of a knob turn is the firmware's handle switch, not a
-  set change: the turn leaves its knob touched for that long (as on the normal panel).
 
 | Input | Does |
 | --- | --- |

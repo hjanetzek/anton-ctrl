@@ -67,6 +67,18 @@ sleep 0.5
 kill $dump 2> /dev/null
 check knob grep -qE 'Control change +0, controller 7, value 23' "$WORK/aseqdump.out"
 
+# the surface contract (docs/surface-link.md 6b) from an external client:
+# rows and the selection set over ALSA, their events back (7E 60, 7E 61,
+# origin 1: SysEx), with the control-set events subscribed
+SEQ="$REPO/build/seqsysex"
+check surface-subscribe bash -c "'$SEQ' $client:2 -F0002145147902F7 16 500 | grep -q 'F0 00 21 45 7E 01'"
+check surface-row bash -c "'$SEQ' $client:2 -F0002145095003F7 16 800 | grep -q 'F0 00 21 45 7E 60 03 01 F7'"
+check surface-row-read bash -c "'$SEQ' $client:2 -F00021450250F7 16 500 | grep -q 'F0 00 21 45 01 50 03 F7'"
+check surface-select bash -c "'$SEQ' $client:2 -F000214514510100F7 16 800 | grep -q 'F0 00 21 45 7E 61 01 00 01 F7'"
+check surface-select-nack bash -c "'$SEQ' $client:2 -F000214514516300F7 16 500 | grep -q 'F0 00 21 45 7E 00'"
+"$SEQ" "$client:2" -F0002145147900F7 16 300 > /dev/null 2>&1   # unsubscribed again
+"$SEQ" "$client:2" -F0002145095001F7 16 300 > /dev/null 2>&1   # row 1 again
+
 # the parameter map dump (02 41) as the cli lists it: CC 7 at 23 on control 1
 check parameter-map bash -c "$(declare -f cli); CLI='$CLI' client=$client
 	cli parameter-map list > '$WORK/parameter-map.json' && python3 -c \"

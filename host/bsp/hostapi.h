@@ -134,6 +134,13 @@ HostPanelState hostPanelState(void);
 void hostControlSetPoll(void);
 int hostCurrentControlSet(void);
 int hostCurrentPage(void);
+/* the firmware's active row (1-6; one asked for and not applied yet counts),
+ * the selected control (0: none), and a row asked for (applied on the
+ * firmware thread at the next poll, as the device's own change) - the
+ * surface contract, docs/surface-link.md 6b */
+int hostCurrentRow(void);
+int hostSelectedControl(void);
+void hostRequestRow(int row);
 
 /* the dimming of the controls outside the active control set
  * (uiFeatures.activeControlSetType in setup.cfg): -1 as configured,
