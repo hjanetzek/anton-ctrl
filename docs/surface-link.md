@@ -205,6 +205,61 @@ new. `09 0B [set]` (switch control set) still works and selects the upper row of
   use the formats electraone-cli expects (mk2), documented in
   `firmware-mk1/SYSEX-API.md` when done.
 
+## 6c. Proposal: a generic provider for any preset (emulator extensions)
+
+Status: proposed 2026-11-22 to the DrivenByMoss side, not built. Target: the mk2 emulator
+(`--model mk2`); these are emulator extensions, possible upstream proposals later.
+
+**How the firmware maps knobs (verified in the code).**
+- A control's component is assigned exactly one knob: the first entry of its `inputs`
+  (`PageView::assignPots`; `potId` 1–12 within its control set).
+- Multi-value standard controls (ADSR and the other envelopes, XY pads) have one knob. It
+  turns the active value ("handle"), which the knob touch plus next/previous handle
+  selects (mk2: `Control:getActiveValueId`/`setActiveValueId`).
+- Only Custom controls listen to several knobs (`listensToPot`): e.g. Euclidean's grid
+  control declares 8 inputs, knobs 1–8.
+- So the unit of input is the **knob** (cell), not the control. Cell (row r, column c) ↔
+  control set ceil(r/2), knob c (odd r) or 6 + c (even r).
+
+**Proposed SysEx (objects 0x52–0x55, free in the firmware and in electraone-cli).**
+- `02 52` → `01 52 <JSON>`: **the page as the firmware sees it now** (after Lua changes):
+  - page id and name, the active control set and row;
+  - per control: id, type, variant, name, colour, visible, `controlSetId`, grid cell and
+    span (from bounds), `inputs` (`potId`, `valueId`), the active value;
+  - per value: id, label, min/max, display and MIDI value, formatted text, overlay items
+    for lists;
+  - per knob 1–12 of the active set: the control and value it drives (the encoder map).
+  - `7E 62` "page view changed" when Lua moves, hides or renames controls, so a provider
+    can re-fetch instead of reading `02 01` (the file, stale after Lua changes).
+- `14 53 [pot] [delta lsb] [delta msb] [flags]`: **turn knob N by a signed delta**, exactly
+  as the hardware does it (the same path as a real turn). flags: fine; with touch (a touch
+  begin and end around the turn, for handle focus). The firmware does all the value math:
+  ranges, steps, acceleration, overlays, relative messages, NRPN, SysEx templates, Lua
+  functions and formatters. Answers ACK; the change comes back as `7E 0D`.
+- `14 54 [pot] [0|1]`: knob touch on or off (handle focus, knob-touch events).
+- `14 55 <JSON>` `{"controlId":…,"valueId":"attack","value":…}`: **set a value to a display
+  value** (`ControlValue:setValue` semantics: clamped, display → MIDI, overlays by item
+  value, the control's function and callbacks run, the MIDI goes out). For absolute
+  values from the surface (e.g. a fader). Or `{"controlId":…,"valueId":…,"step":±n}`.
+- `14 56 <JSON>` `{"controlId":…,"valueId":…}`: **make a value the active one** (the handle).
+  Plus `"next": true`/`"prev": true`.
+- `7E 0D` gains `"text"`: the formatted text of the value (formatter output or overlay
+  label), so no provider reimplements formatters.
+- Virtual and Lua-only controls: covered by all of these, since they go through the
+  firmware's own control and parameter-map path.
+
+**Mapping to the 6×6 slot model:** one slot per cell. A slot that is a knob's cell carries
+the control and value that knob drives (for an envelope: the control, with its active value
+named, e.g. "ENV · Attack"). A control spanning several cells occupies them; for a Custom
+control with several inputs, each input's cell is a slot of its own value. The main encoder
+and the selection act on the selected slot's active value; next/previous value via
+`14 56`.
+
+**Compared with `08 0D` + `parameterMap.set`:** that works for parameter-mapped values,
+but the provider has to replicate the display ↔ MIDI math, overlays, steps and formatters,
+and knob turns don't behave like the hardware. The pot-turn path gives the hardware's
+behaviour for free.
+
 ## 7. Later: the emulator as a provider (goal 2)
 
 The same model could be exported by the emulator itself: the loaded preset's current page
