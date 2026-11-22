@@ -1,0 +1,155 @@
+# A made-up plugin for tests/lv2_test.py: one port or parameter for each case
+# of tools/lv2/lv2_to_electra.py's mapping (docs/lv2-to-electra.md). Not a
+# real plugin; written by hand for the test.
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix pg:    <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix param: <http://lv2plug.in/ns/ext/parameters#> .
+@prefix epp:   <http://lv2plug.in/ns/ext/port-props#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+@prefix midi:  <http://lv2plug.in/ns/ext/midi#> .
+@prefix patch: <http://lv2plug.in/ns/ext/patch#> .
+@prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix t:     <urn:electra-one:test:mapping#> .
+
+# groups -------------------------------------------------------------------
+t:master  a param:ControlGroup ; lv2:name "Master" ; lv2:symbol "master" ;
+    lv2:displayPriority 2 .                 # shown first, though its ports come last
+t:ampenv  a param:EnvelopeControls ; lv2:name "Amp Env" ; lv2:symbol "amp_env" .
+t:oscmain a param:OscillatorControls ; lv2:name "Osc - Main" ; lv2:symbol "osc_main" .
+t:oscmod  a param:OscillatorControls ; lv2:name "Osc - Mod" ; lv2:symbol "osc_mod" .
+t:filter  a param:FilterControls ; lv2:name "Filter" ; lv2:symbol "filter" .
+t:fltenv  a param:EnvelopeControls ; rdfs:label "Filter Env" ; lv2:symbol "flt_env" .
+t:modenv  a param:EnvelopeControls ; lv2:name "Mod Env" ; lv2:symbol "mod_env" .
+t:steps   a param:ControlGroup ; lv2:name "Steps" ; lv2:symbol "steps" .
+t:nosym   a param:ControlGroup ; lv2:name "No Symbol" .   # no lv2:symbol: zynthian's "Params"
+
+t:spread a lv2:Parameter ; rdfs:label "Spread" ; rdfs:range atom:Float ;
+    lv2:default 0.25 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ; pg:group t:master .
+t:sample a lv2:Parameter ; rdfs:label "Sample" ; rdfs:range atom:Path .
+
+<urn:electra-one:test:mapping>
+    a lv2:Plugin , lv2:InstrumentPlugin ;
+    doap:name "Mapping Test" ;
+    patch:writable t:spread , t:sample ;
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ; lv2:index 0 ; lv2:symbol "control" ; lv2:name "Control"
+    ] , [
+        a lv2:OutputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] ,
+    # Amp Env: the four designations -> one adsr control
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 2 ; lv2:symbol "amp_a" ; lv2:name "Amp Attack" ;
+      lv2:default 0.01 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ; units:unit units:s ;
+      lv2:designation param:attack ; pg:group t:ampenv ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 3 ; lv2:symbol "amp_d" ; lv2:name "Amp Decay" ;
+      lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ; units:unit units:s ;
+      lv2:designation param:decay ; pg:group t:ampenv ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 4 ; lv2:symbol "amp_s" ; lv2:name "Amp Sustain" ;
+      lv2:default 0.7 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+      lv2:designation param:sustain ; pg:group t:ampenv ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 5 ; lv2:symbol "amp_r" ; lv2:name "Amp Release" ;
+      lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ; units:unit units:s ;
+      lv2:designation param:release ; pg:group t:ampenv ] ,
+    # Osc - Main: an enumeration, a symmetric float (bipolar), a symmetric
+    # integer, a toggle
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 6 ; lv2:symbol "osc_wave" ; lv2:name "Osc Waveform" ;
+      lv2:portProperty lv2:integer , lv2:enumeration ;
+      lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 3 ;
+      lv2:scalePoint [ rdf:value 0 ; rdfs:label "Sine" ] , [ rdf:value 1 ; rdfs:label "Saw" ] ,
+                     [ rdf:value 2 ; rdfs:label "Square" ] , [ rdf:value 3 ; rdfs:label "Noise \"white\"" ] ;
+      pg:group t:oscmain ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 7 ; lv2:symbol "osc_tune" ; lv2:name "Osc Fine Tune" ;
+      lv2:default 0.0 ; lv2:minimum -50.0 ; lv2:maximum 50.0 ; units:unit units:cent ;
+      pg:group t:oscmain ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 8 ; lv2:symbol "osc_oct" ; lv2:name "Osc Octave" ;
+      lv2:portProperty lv2:integer ; lv2:default 0 ; lv2:minimum -2 ; lv2:maximum 2 ;
+      pg:group t:oscmain ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 9 ; lv2:symbol "osc_sync" ; lv2:name "Osc Sync" ;
+      lv2:portProperty lv2:toggled ; lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
+      pg:group t:oscmain ] ,
+    # Osc - Mod: same prefix as Osc - Main (one section, one page name "Osc")
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 10 ; lv2:symbol "osc_pw" ; lv2:name "Pulse Width" ;
+      lv2:default 0.5 ; lv2:minimum 0.05 ; lv2:maximum 0.95 ; pg:group t:oscmod ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 11 ; lv2:symbol "osc_fm" ; lv2:name "FM Ratio" ;
+      lv2:portProperty epp:logarithmic ; lv2:default 1.0 ; lv2:minimum 0.125 ; lv2:maximum 8.0 ;
+      pg:group t:oscmod ] ,
+    # Filter: 6 controls -> zynthian pages "Filter 1" and "Filter 2"
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 12 ; lv2:symbol "cutoff" ; lv2:name "Filter Cutoff" ;
+      lv2:portProperty <http://lv2plug.in/ns/ext/port-props#logarithmic> ;
+      lv2:default 1000 ; lv2:minimum 20 ; lv2:maximum 20000 ; units:unit units:hz ;
+      lv2:designation param:cutoffFrequency ; midi:binding [ a midi:Controller ; midi:controllerNumber 74 ] ;
+      pg:group t:filter ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 13 ; lv2:symbol "reso" ; lv2:name "Filter Resonance" ;
+      lv2:default 0.2 ; lv2:minimum 0 ; lv2:maximum 1 ; lv2:designation param:resonance ;
+      pg:group t:filter ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 14 ; lv2:symbol "flt_type" ; lv2:name "Filter Type" ;
+      lv2:portProperty lv2:enumeration ; lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 2 ;
+      lv2:scalePoint [ rdf:value 2 ; rdfs:label "Highpass" ] , [ rdf:value 0 ; rdfs:label "Lowpass" ] ,
+                     [ rdf:value 1 ; rdfs:label "Bandpass" ] ;
+      pg:group t:filter ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 15 ; lv2:symbol "keytrack" ; lv2:name "Key Tracking" ;
+      lv2:portProperty lv2:integer ; lv2:default 50 ; lv2:minimum 0 ; lv2:maximum 100 ;
+      units:unit units:pc ; pg:group t:filter ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 16 ; lv2:symbol "drive" ; lv2:name "Drive" ;
+      lv2:default 0.0 ; lv2:minimum -12.0 ; lv2:maximum 12.0 ; units:unit units:db ;
+      pg:group t:filter ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 17 ; lv2:symbol "flt_env_amt" ; lv2:name "Env Amount" ;
+      lv2:default 0.3 ; lv2:minimum -1 ; lv2:maximum 1 ; pg:group t:filter ] ,
+    # Filter Env: attack, decay, release by name (no designations) -> adr
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 18 ; lv2:symbol "fe_a" ; lv2:name "FEnv Attack" ;
+      lv2:default 0.1 ; lv2:minimum 0 ; lv2:maximum 5 ; pg:group t:fltenv ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 19 ; lv2:symbol "fe_d" ; lv2:name "FEnv Decay" ;
+      lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 5 ; pg:group t:fltenv ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 20 ; lv2:symbol "fe_r" ; lv2:name "FEnv Release" ;
+      lv2:default 2 ; lv2:minimum 0 ; lv2:maximum 5 ; pg:group t:fltenv ] ,
+    # Mod Env: delay and hold have no Electra envelope -> faders
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 21 ; lv2:symbol "me_delay" ; lv2:name "Mod Delay" ;
+      lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ; lv2:designation param:delay ; pg:group t:modenv ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 22 ; lv2:symbol "me_attack" ; lv2:name "Mod Attack" ;
+      lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ; lv2:designation param:attack ; pg:group t:modenv ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 23 ; lv2:symbol "me_hold" ; lv2:name "Mod Hold" ;
+      lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ; lv2:designation param:hold ; pg:group t:modenv ] ,
+    # ungrouped ("Params"): hidden, trigger, bypass, scale points on a float
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 24 ; lv2:symbol "hidden" ; lv2:name "Hidden" ;
+      lv2:portProperty epp:notOnGUI ; lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 25 ; lv2:symbol "reset" ; lv2:name "Reset" ;
+      lv2:portProperty epp:trigger ; lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 26 ; lv2:symbol "enabled" ; lv2:name "Enabled" ;
+      lv2:portProperty lv2:toggled , lv2:integer ; lv2:designation lv2:enabled ;
+      lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 27 ; lv2:symbol "level" ; lv2:name "Level" ;
+      lv2:default 0.5 ; lv2:minimum 0 ; lv2:maximum 1 ;
+      lv2:scalePoint [ rdf:value 0 ; rdfs:label "Off" ] , [ rdf:value 0.5 ; rdfs:label "Half" ] ,
+                     [ rdf:value 1 ; rdfs:label "Full" ] ] ,
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 28 ; lv2:symbol "orphan" ; lv2:name "Orphan" ;
+      lv2:default 0.5 ; lv2:minimum 0 ; lv2:maximum 1 ; pg:group t:nosym ] ,
+    # an output: a meter for later, not a control
+    [ a lv2:OutputPort , lv2:ControlPort ; lv2:index 29 ; lv2:symbol "meter" ; lv2:name "Meter" ;
+      lv2:minimum 0 ; lv2:maximum 1 ] ,
+    # Master: displayPriority 2 on the group puts it first
+    [ a lv2:InputPort , lv2:ControlPort ; lv2:index 30 ; lv2:symbol "volume" ; lv2:name "Master Volume" ;
+      lv2:default -6 ; lv2:minimum -60 ; lv2:maximum 6 ; units:unit units:db ; pg:group t:master ] ,
+    # Steps: 20 controls, 5 zynthian pages: a section that does not fit the
+    # first Electra page's remaining blocks and starts the second
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 31; lv2:symbol "step1"; lv2:name "Step 1"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 32; lv2:symbol "step2"; lv2:name "Step 2"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 33; lv2:symbol "step3"; lv2:name "Step 3"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 34; lv2:symbol "step4"; lv2:name "Step 4"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 35; lv2:symbol "step5"; lv2:name "Step 5"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 36; lv2:symbol "step6"; lv2:name "Step 6"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 37; lv2:symbol "step7"; lv2:name "Step 7"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 38; lv2:symbol "step8"; lv2:name "Step 8"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 39; lv2:symbol "step9"; lv2:name "Step 9"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 40; lv2:symbol "step10"; lv2:name "Step 10"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 41; lv2:symbol "step11"; lv2:name "Step 11"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 42; lv2:symbol "step12"; lv2:name "Step 12"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 43; lv2:symbol "step13"; lv2:name "Step 13"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 44; lv2:symbol "step14"; lv2:name "Step 14"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 45; lv2:symbol "step15"; lv2:name "Step 15"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 46; lv2:symbol "step16"; lv2:name "Step 16"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 47; lv2:symbol "step17"; lv2:name "Step 17"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 48; lv2:symbol "step18"; lv2:name "Step 18"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 49; lv2:symbol "step19"; lv2:name "Step 19"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
+    [ a lv2:InputPort, lv2:ControlPort; lv2:index 50; lv2:symbol "step20"; lv2:name "Step 20"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] .
