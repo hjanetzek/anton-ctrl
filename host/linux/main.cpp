@@ -17,6 +17,9 @@
 #ifdef HOST_WITH_WINDOW
 #include "window.h"
 #endif
+#ifdef HOST_WITH_HIRES
+#include "qtfrontend.h"
+#endif
 
 #include <errno.h>
 #include <signal.h>
@@ -37,6 +40,8 @@ static void usage(const char *program)
             "  --eeprom FILE              the EEPROM (default DIR.eeprom next to the card)\n"
             "  --headless                 no window (the firmware on the main thread)\n"
             "  --scale F                  the window's size, times 1304 x 870 (default 1)\n"
+            "  --ui sdl|qt                the window: SDL (the default) or the Qt Quick front\n"
+            "                             end (Q0: the screen alone; a Qt 6 Quick build)\n"
             "  --port N                   UDP control port on 127.0.0.1 (default 5000, 0: none)\n"
             "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n"
             "  --no-alsa                  no ALSA sequencer client (the virtual cables only)\n"
@@ -136,6 +141,7 @@ int main(int argc, char **argv)
     bool through = false;
     double scale = 0;
     int hires = 0;
+    std::string ui = "sdl";
     struct Load {
         std::string file;
         int slot;
@@ -181,6 +187,12 @@ int main(int argc, char **argv)
         } else if (option == "--scale") {
             scale = atof(value());
             if (scale <= 0.1 || scale > 8) {
+                usage(argv[0]);
+                return 2;
+            }
+        } else if (option == "--ui") {
+            ui = value();
+            if (ui != "sdl" && ui != "qt") {
                 usage(argv[0]);
                 return 2;
             }
@@ -259,6 +271,21 @@ int main(int argc, char **argv)
     signal(SIGTERM, onSignal);
     signal(SIGPIPE, SIG_IGN);
 
+    bool qtWindow = !headless && ui == "qt";
+#ifndef HOST_WITH_QTQUICK
+    if (qtWindow) {
+        fprintf(stderr, "host: built without Qt 6 Quick: no --ui qt\n");
+        return 2;
+    }
+#endif
+#ifdef HOST_WITH_HIRES
+    /* the one QGuiApplication, here on the main thread before any other:
+     * the Qt window's (the desktop's platform), or the hi-res display's
+     * alone (offscreen) */
+    if ((qtWindow || hires) && !hostQtApplication(argc, argv, !qtWindow)) {
+        return 1;
+    }
+#endif
     if (hires) {
 #ifdef HOST_WITH_HIRES
         if (!hiresStart(hires, argc, argv)) {
@@ -290,6 +317,18 @@ int main(int argc, char **argv)
     (void)through;
 #endif
 
+#ifdef HOST_WITH_QTQUICK
+    if (qtWindow) {
+        /* the Qt event loop on the main thread, the firmware on its own */
+        hostSetNoFirmwareThreadYet();
+        windowAttached = true;
+        /* as the SDL window: as large as a hi-res frame shows */
+        if (!qtFrontendRun(scale > 0 ? scale : (hires > 1 ? hires : 1.0), runFirmware)) {
+            fprintf(stderr, "host: no Qt window, use --headless\n");
+            return 1;
+        }
+    } else
+#endif
 #ifdef HOST_WITH_WINDOW
     if (!headless) {
         /* SDL on the main thread, the firmware on its own (the MDT port's

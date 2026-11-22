@@ -9,8 +9,10 @@
 #   ELECTRA=build-asan/electra tests/run.sh another binary
 #   EXTRA_OPTIONS="--hires 2" tests/run.sh  more options for every run (the
 #                                           1x output must not change)
-# A script that needs --hires (tests/hires.sim) on a build without Qt 6 is
-# SKIPped; when every script is skipped the exit status is 77.
+# "# qt" in the script: the Qt Quick front end (--ui qt) on Qt's offscreen
+# platform. A script that needs --hires (tests/hires.sim) or the Qt front
+# end on a build without them is SKIPped; when every script is skipped the
+# exit status is 77.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
@@ -36,7 +38,11 @@ for test in "$@"; do
 	options="$(sed -n 's/^# options: *//p' "$test" | head -1) ${EXTRA_OPTIONS:-}"
 	# "# window" in the script: the window mode, on SDL's dummy video
 	# driver (no display needed)
-	if grep -q '^# window' "$test"; then
+	if grep -q '^# qt' "$test"; then
+		# "# qt": the Qt Quick front end, on Qt's offscreen platform
+		QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} "$ELECTRA" --no-alsa --ui qt --port "$PORT" \
+			--card "$card" $options > "$WORK/$name.log" 2>&1 &
+	elif grep -q '^# window' "$test"; then
 		SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy} "$ELECTRA" --no-alsa --port "$PORT" --card "$card" $options \
 			> "$WORK/$name.log" 2>&1 &
 	else
@@ -50,9 +56,9 @@ for test in "$@"; do
 		sleep 0.1
 	done
 	# a build without Qt 6 refuses --hires: the script is skipped, not failed
-	if ! kill -0 $pid 2> /dev/null && grep -q 'built without Qt 6: no --hires' "$WORK/$name.log"; then
+	if ! kill -0 $pid 2> /dev/null && grep -q 'built without Qt 6\( Quick\)\?: no --' "$WORK/$name.log"; then
 		wait $pid
-		echo "SKIP $name (built without Qt 6: no --hires)"
+		echo "SKIP $name ($(grep -o 'built without Qt 6[^:]*: no --[a-z]*' "$WORK/$name.log" | head -1))"
 		skipped=$((skipped + 1))
 		continue
 	fi

@@ -160,13 +160,90 @@ is the target, so that's allowed).
 
 | # | Step | Done when |
 | --- | --- | --- |
-| Q0 | **Spike** (a day): `QGuiApplication` moved to the main thread, a `QQuickWindow` with `ScreenItem` showing the 1× and hi-res frames, mouse = finger 0. Measure the frame upload cost at 1× and 3× (only on change). | the screen shows and responds to mouse touch; firmware and hi-res behave as before; the upload cost is noted |
+| Q0 | **Spike** (a day, done 2026-11-22: see Q0 result below): `QGuiApplication` moved to the main thread, a `QQuickWindow` with `ScreenItem` showing the 1× and hi-res frames, mouse = finger 0. Measure the frame upload cost at 1× and 3× (only on change). | the screen shows and responds to mouse touch; firmware and hi-res behave as before; the upload cost is noted |
 | Q1 | **Parity with the SDL window:** the panel in QML (knobs, buttons, rings, selection dot), the keyboard map, F12, `--scale`, **resizable** (ticks the TODO item), touch and knob mapping at any size and DPR | by hand: everything in the README's key table works at several window sizes, and on a hi-DPI screen |
 | Q2 | **Test parity:** `winput`, `wscreenshot` and `wpixel` on Qt; the offscreen platform in `tests/run.sh` (`# window` scripts) | `tests/window.sim` passes on the Qt front end, also under ASan (with suppressions for Qt if needed) |
 | Q3 | **Drop SDL:** remove `host/linux/window.cpp`'s SDL code, the `SDL2` CMake option and its docs; keep only the Qt front end | the build has no SDL dependency, and every sim and alsa.sh passes |
 | Q4 | **Multi-touch, firmware side:** five fingers in `hostinput.cpp`, the FT5x16 report with ids, the control-port commands, plus the investigation of §4.2 and any firmware change it calls for | `tests/multitouch.sim` (headless) passes: two points reach the driver with their ids, and a two-point gesture reaches its consumer |
 | Q5 | **Multi-touch, front end:** touchscreen points → slots; mouse pinned fingers and pinch mode; rings for every finger; `winput touch` | `multitouch.sim`'s window part passes; by hand on a touchscreen: two fingers on the screen, and finger plus knob |
 | Q6 | **Optional:** the frame/event socket (§3.11) on the same backend interfaces, and a small PySide6 client as a proof | a PySide6 window shows the screen and sends touches |
+
+### Q0 result (2026-11-22)
+
+**Done:** `--ui qt` (SDL stays the default) opens a resizable `QQuickWindow` from
+`Main.qml` (module `Electra`, compiled in with `qt_add_qml_module`), showing a C++
+`ScreenItem` (`host/qt/ScreenItem.cpp`): the 1× frame as `QImage::Format_RGB16` with no
+conversion on our side, or with `--hires N` the render thread's published canvas, taken
+without a copy (`hiresFetchImage`, implicitly shared). A texture is made in
+`updatePaintNode` only for a new generation. The mouse is finger 0, mapped from the item to
+1024×600; the item is the largest 1024:600 rectangle the window holds, centred, so resizing
+keeps the aspect and touch stays right. The one `QGuiApplication` is made in `main()` on the
+main thread (`host/qt/qtapp.cpp`, the locale fix kept): the desktop's platform for `--ui qt`,
+offscreen for `--hires` alone (headless or beside SDL). For tests without a display:
+`QT_QPA_PLATFORM=offscreen` and control-port verbs shaped for Q2 — `winput press|release|
+move X Y`, `click X Y [MS]`, `resize W H` (Qt mouse events posted to the window, window
+pixels), `wscreenshot FILE` and `wpixel X Y` (`QQuickWindow::grabWindow()`, hi-res
+included), `wstats` (the upload statistics below).
+
+**Two fixes it needed in what feeds a window** (they help SDL too):
+
+- `hostPanelPublish()` copied the 1× frame pixel by pixel through `hostPanelPixel()`, 60 times
+  a second: 70% of an idle Qt process. It copies rows now, and a frame equal to the last one
+  gets no new generation, so an idle panel uploads nothing.
+- `QGuiApplication`'s own memory counted against the RAM model when made before the firmware
+  thread was known; under xcb (≈500 KB) the stress preset no longer loaded ("too large").
+  Made under `HostHeapUncounted` now.
+
+**Found on the way:** the fader's detail view drew the small fader on the hi-res display
+(`FaderDetailControl` inherited `FaderControl::paintHiRes()`; since phase 9): a grab of the
+Qt window at `--hires` showed it; fixed (the detail's own drawing at N×). The hi-res walker
+screenshots of fader details change accordingly; every other 1× and hi-res walker screenshot
+is identical, apart from the memory gauge, which follows the heap and differs between runs.
+The walker pressed the left top and right bottom buttons in one go before the windows, and
+sometimes the window came up over control set 2: it waits between them now.
+
+**Measurements** (this machine; stress-max; 5 s each: idle, 100 knob steps at 20 Hz,
+16 page switches at 3 Hz; CPU of the whole process; upload frame = from
+`beforeSynchronizing` to `afterRendering` of a frame that sets a new texture; the window at
+N× its size with `--hires N`):
+
+| Front end, scene graph | N | CPU idle | CPU knobs | CPU pages | upload frame avg / max (ms) |
+| --- | --- | --- | --- | --- | --- |
+| headless (no window), reference | 1 | 3.0% | 3.0% | 3.4% | – |
+| headless `--hires`, reference | 2 / 3 | 3.0% / 3.0% | 4.6% / 6.5% | 8.3% / 12.1% | – |
+| Qt, offscreen platform (software) | 1 | 4.4% | 5.2% | 6.3% | 0.27 / 0.63 |
+| | 2 | 4.4% | 7.9% | 11.9% | 1.24 / 2.29 |
+| | 3 | 4.2% | 11.2% | 18.3% | 2.85 / 6.18 |
+| Qt, xcb on Xvfb, `QT_QUICK_BACKEND=software` | 1 | 4.2% | 5.3% | 6.5% | 0.34 / 0.52 |
+| | 2 | 4.4% | 7.8% | 11.7% | 1.31 / 2.04 |
+| | 3 | 4.8% | 11.5% | 18.3% | 2.93 / 5.08 |
+| Qt, xcb on Xvfb, RHI OpenGL on llvmpipe (no GPU) | 1 | 4.8% | 12.6% | 21.5% | 0.60 / 0.78 |
+| | 2 | 4.6% | 44.9% | 68.0% | 2.18 / 5.29 |
+| | 3 | 4.4% | 96.7% | 145.7% | 3.46 / 10.88 |
+| SDL, dummy video driver | 1 | 23% | 24% | 23% | – |
+| SDL, x11 on Xvfb (its GL renderer on llvmpipe) | 1 / 3 | 194% / 936% | 195% / 831% | 195% / 766% | – |
+
+- Uploads happen only on change: 0 while idle; at 1× one per changed frame (39 in the knob
+  phase), with `--hires` one per published canvas (56: the hi-res side publishes whenever
+  it drew, even the same pixels). `createTextureFromImage` itself takes 0.005 ms; the copy
+  to the texture happens in the render pass, which the upload frame figure contains.
+- The SDL window composes and presents the whole panel every 16 ms whether or not anything
+  changed; that, not the frame copy, is its cost.
+- Not measured: a real GPU. There is no GPU-backed surface without a display here, and I did
+  not open windows on the desktop in use. By hand: `build/electra --card DIR --ui qt
+  --hires 3`, turn knobs and switch pages for a while, then `tools/electra_ctl.py wstats`
+  (the figures since the last call) and `top` for the CPU.
+- `QSG_RHI_BACKEND=vulkan` with the offscreen platform crashes inside Qt (no Vulkan surface
+  there); with a display it is Qt's choice as usual.
+
+**Recommendation for Q1:** go ahead with Qt Quick. The software backend is a fallback good
+enough for every scale (3 ms a frame and 18% CPU at 3× while switching pages, about what the
+hi-res rendering costs anyway); RHI on a real GPU should only be cheaper. Without a GPU, RHI
+on llvmpipe is the one bad case (146% CPU at 3×): prefer the software backend when Qt reports
+a software rasteriser (`QQuickWindow::graphicsApi()`/renderer string at start-up), or
+document `QT_QUICK_BACKEND=software`. In Q1, also: wake the item from the firmware's publish
+(a queued call) instead of polling at 120 Hz, and let the hi-res side skip a publish whose
+canvas did not change in pixels. Dirty-rectangle uploads are not needed at these costs.
 
 ### 6a. Decoupling rendering from processing (alongside Q0–Q2)
 

@@ -188,11 +188,34 @@ if(HOST_LINUX_SOURCES)
 		find_package(Qt6 QUIET COMPONENTS Gui)
 	endif()
 	if(HIRES AND Qt6Gui_FOUND)
-		target_sources(electra PRIVATE "${HOST}/hires/hires.cpp")
+		target_sources(electra PRIVATE "${HOST}/hires/hires.cpp" "${HOST}/qt/qtapp.cpp")
+		target_include_directories(electra PRIVATE "${HOST}/qt" "${HOST}/hires")
 		target_compile_definitions(electra PRIVATE HOST_WITH_HIRES=1)
 		target_link_libraries(electra PRIVATE Qt6::Gui)
 	elseif(HIRES)
 		message(WARNING "Qt 6 not found: building without the hi-res display")
+	endif()
+	# the Qt Quick front end (host/qt, --ui qt; docs/qt-frontend-plan.md),
+	# when Qt 6 Quick is there: QML compiled in (module Electra)
+	option(QTQUICK "the Qt Quick front end (--ui qt), when Qt 6 Quick is found" ON)
+	if(HIRES AND Qt6Gui_FOUND AND QTQUICK)
+		find_package(Qt6 QUIET COMPONENTS Quick Qml)
+	endif()
+	if(HIRES AND Qt6Gui_FOUND AND QTQUICK AND Qt6Quick_FOUND)
+		set_target_properties(electra PROPERTIES AUTOMOC ON)
+		set_source_files_properties("${HOST}/qt/qml/Main.qml" PROPERTIES
+			QT_RESOURCE_ALIAS "Main.qml")
+		qt_add_qml_module(electra
+			URI Electra
+			VERSION 1.0
+			NO_RESOURCE_TARGET_PATH
+			QML_FILES "${HOST}/qt/qml/Main.qml"
+			SOURCES "${HOST}/qt/ScreenItem.h" "${HOST}/qt/ScreenItem.cpp"
+				"${HOST}/qt/frontend.cpp")
+		target_compile_definitions(electra PRIVATE HOST_WITH_QTQUICK=1)
+		target_link_libraries(electra PRIVATE Qt6::Quick Qt6::Qml)
+	elseif(QTQUICK AND HIRES AND Qt6Gui_FOUND)
+		message(WARNING "Qt 6 Quick not found: building without the Qt front end")
 	endif()
 	set_target_properties(electra PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()

@@ -116,6 +116,20 @@ uint16_t RA8876::hostPanelPixel(uint16_t x, uint16_t y) const
     return get16(mainWindowAddress + ((uint32_t)y * mainWindowWidth + x) * 2);
 }
 
+void RA8876::hostPanelRow(uint16_t y, uint16_t *out, uint16_t width) const
+{
+    const uint32_t start = mainWindowAddress + (uint32_t)y * mainWindowWidth * 2;
+    if (start + (uint32_t)width * 2 > memorySize) {
+        for (uint16_t x = 0; x < width; x++) {
+            out[x] = hostPanelPixel(x, y);
+        }
+        return;
+    }
+    /* the memory holds a pixel low byte first, as x86 and ARM do */
+    static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "a little-endian host");
+    memcpy(out, hostMemory() + start, (size_t)width * 2);
+}
+
 /* --- construction --- */
 
 RA8876::RA8876(int csPin, int resetPin)

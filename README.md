@@ -72,6 +72,20 @@ sides.
 | `F12` | `window-N.png` |
 | `Ctrl+Q` or closing the window | quit |
 
+**The Qt Quick front end** (`--ui qt`, a Qt 6 Quick build; step Q0 of
+`docs/qt-frontend-plan.md`): the screen alone in a resizable window (no knobs or buttons
+yet: use the control port for those). The left mouse button is a finger; the screen keeps
+its aspect at any window size. `--scale F` sizes it (1024 × 600 × F; with `--hires N`, N).
+Without a display, `QT_QPA_PLATFORM=offscreen` runs it, and the control port's `winput
+press|release|move X Y`, `click X Y [MS]`, `resize W H`, `wscreenshot FILE`, `wpixel X Y`
+and `wstats` (frames and upload times since the last call) drive it. `QT_QUICK_BACKEND=software`
+selects Qt's software scene graph.
+
+```sh
+build/electra --card /tmp/card --ui qt
+build/electra --card /tmp/card --ui qt --hires 2
+```
+
 - `--card DIR`: the SD card (a directory; created and laid out by the firmware on its first
   boot). Default `./card`.
 - `--headless`: no window (no display needed; the screen is rendered in software either way).

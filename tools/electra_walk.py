@@ -159,6 +159,7 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=
 
     c.send("vmidi send ctrl F0 00 21 45 09 0A 00 F7")
     c.send("button leftTop")
+    time.sleep(0.4)  # the set switched before the next button is read
     c.send("button rightBottom")
     shot("page-selection")
     if gallery:

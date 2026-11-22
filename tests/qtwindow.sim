@@ -1,0 +1,39 @@
+# qt
+# options: --scale 1
+# The Qt Quick front end (docs/qt-frontend-plan.md, Q0) on Qt's offscreen
+# platform: the screen in the window, the mouse as finger 0 through the
+# window's scaling, resizing that keeps the aspect, and the control port's
+# window commands (winput, wscreenshot, wpixel, wstats). On the compat
+# preset; window pixels = screen pixels at scale 1.
+expect log App initialisation completed
+expect log preset loaded: name='COMPAT TEST'
+wait 800
+# the CC7 fader's body (40,60 on the screen) in the window
+expect reply wpixel 40 60 = 4A494A
+expect reply wpixel 500 300 = 000000
+# a long press on the CC7 fader: the detail view, as "touch 92 67 800"
+winput press 92 67
+wait 900
+winput release 92 67
+expect log ParameterMap::addWindow
+wait 600
+expect reply wpixel 500 300 = 4A494A
+expect pixel 500 300 4A494A
+expect reply wscreenshot tests/build/qtwindow-detail.png = ^ok
+# a touch outside the detail closes it
+winput click 512 10 100
+wait 800
+expect reply wpixel 500 300 = 000000
+# twice as wide: the screen keeps its aspect, centred (x offset 512), and
+# a touch lands where it is shown
+winput resize 2048 600
+wait 500
+expect reply wpixel 40 60 = 141414
+expect reply wpixel 552 60 = 4A494A
+winput press 604 67
+wait 900
+winput release 604 67
+wait 600
+expect pixel 500 300 4A494A
+# uploads happen on a new frame only: frames and uploads are counted
+expect reply wstats = ^frames [0-9]+ uploads [0-9]+

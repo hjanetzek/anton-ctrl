@@ -572,6 +572,8 @@ public:
     }
     /* the RGB565 pixel the panel shows at x, y */
     uint16_t hostPanelPixel(uint16_t x, uint16_t y) const;
+    /* a row of the panel's pixels, RGB565, width() of them, into out */
+    void hostPanelRow(uint16_t y, uint16_t *out, uint16_t width) const;
 
     /* called after each change of the main window address (a buffer swap):
      * the hook for the window, screenshots and a frame socket */

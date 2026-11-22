@@ -70,8 +70,10 @@ uint32_t host_cycle_count(void)
 
 /* --- the firmware thread --- */
 
-static std::thread::id firmwareThread;
-static bool firmwareThreadSet = false;
+/* atomic: every thread's allocations ask (hostmemory.cpp), while the
+ * firmware thread sets itself */
+static std::atomic<std::thread::id> firmwareThread{ std::thread::id() };
+static std::atomic<bool> firmwareThreadSet{ false };
 
 void hostSetFirmwareThread(void)
 {

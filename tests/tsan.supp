@@ -7,3 +7,14 @@ race:libQt6Core.so.6
 race:libQt6Gui.so.6
 called_from_lib:libdbus-1.so.3
 deadlock:libdbus-1.so.3
+# The Qt Quick front end (--ui qt): QML, the scene graph and the GLib event
+# loop under Qt's GUI thread are not instrumented either.
+called_from_lib:libQt6Qml.so.6
+called_from_lib:libQt6Quick.so.6
+called_from_lib:libglib-2.0.so.0
+race:libQt6Qml.so.6
+race:libQt6Quick.so.6
+race:libglib-2.0.so.0
+# Qt's own threads (the QML type loader's) are not joined: the host ends
+# with _exit()
+thread:QThread::start

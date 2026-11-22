@@ -34,6 +34,8 @@
  * behind, the queue is replaced by a resync from the 1x canvases.
  */
 #include "hosthires.h"
+#include "qtfrontend.h"
+#include "hiresqt.h"
 #include "hostapi.h"
 
 #include <QFont>
@@ -59,7 +61,6 @@ static const int screenWidth = 1024, screenHeight = 600;
 static const int bteWidth = 1024;
 
 static int s = 0; /* the scale, N */
-static QGuiApplication *application = nullptr;
 
 struct Shadow {
     uint32_t address;
@@ -908,19 +909,11 @@ bool hiresStart(int scale, int argc, char **argv)
     }
     HostHeapUncounted host;
     s = scale;
-    /* the fonts need an application; the window is SDL's, so no platform
-     * of Qt's own */
-    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) {
-        qputenv("QT_QPA_PLATFORM", "offscreen");
+    /* the fonts need an application: main() makes the one there is
+     * (host/qt/qtapp.cpp); an offscreen one if it has not */
+    if (!hostQtApplication(argc, argv, true)) {
+        return false;
     }
-    static int qtArgc = 1;
-    static char *qtArgv[] = { argc > 0 ? argv[0] : (char *)"electra", nullptr };
-    /* QCoreApplication sets the locale from the environment
-     * (setlocale(LC_ALL, "")): printf would write "5,1" for the firmware
-     * and the control port. Put back what was there. */
-    std::string locale = setlocale(LC_ALL, nullptr);
-    application = new QGuiApplication(qtArgc, qtArgv);
-    setlocale(LC_ALL, locale.c_str());
     uint32_t addresses[3];
     hostHiResCanvases(addresses);
     for (int i = 0; i < 3; i++) {
@@ -982,6 +975,17 @@ bool hiresFetch(uint32_t *pixels, uint64_t *generation)
     memcpy(pixels, published.constBits(), (size_t)published.sizeInBytes());
     *generation = publishedGeneration;
     return true;
+}
+
+QImage hiresFetchImage(uint64_t *generation)
+{
+    HostHeapUncounted host;
+    std::lock_guard<std::mutex> guard(publishLock);
+    if (published.isNull() || publishedGeneration == *generation) {
+        return QImage();
+    }
+    *generation = publishedGeneration;
+    return published;
 }
 
 /* waits until the render thread has replayed everything recorded before,

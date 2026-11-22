@@ -109,11 +109,14 @@ presets are all mk2 by now.
       anti-aliased; chroma-keyed and ROP copies stay pixel-exact.
 - [x] Lua `graphics.*` custom controls at hi-res: Euclidean's and Cartesian's grids and
       buttons checked at 2× and 3× (fine); `drawArc` is now drawn as an arc.
+- [x] The fader's detail view drew the small fader at N× (`FaderDetailControl` inherited the
+      fader's `paintHiRes()`); found with the Qt window's grab (`tests/qtwindow.sim`).
 - [ ] The huge face (Helvetica on the unit) is still Liberation Sans at N×, beside Open
       Sans names; the small face's labels are a little loose (Helvetica's advances).
 - [x] Page switches with `--hires 3` took about 61 ms: now 4.0–4.2 ms (R1 render thread,
       R2 emulation fixes; 1× is 3.4–3.7 ms).
-- [ ] `wscreenshot` captures the 1× window.
+- [ ] `wscreenshot` captures the 1× window (SDL; with `--ui qt` it grabs the window as
+      shown, hi-res included: done for Q2).
 - [x] `tests/hires.sim` skips on a build without Qt (`tests/run.sh`: SKIP, and exit 77
       when every script was skipped).
 - [ ] The real Open Sans SemiCondensed face (only static faces are installed).
@@ -224,6 +227,17 @@ that closed a window could reach the window beneath (`docs/upstream-candidates.m
       ones: SysEx-heavy editors, many devices, every control type.
 - [ ] Multi-touch (the FT5x16 stand-in reports one point): planned together with a Qt 6
       Quick front end replacing SDL, `docs/qt-frontend-plan.md` (steps Q0–Q6).
+  - [x] **Q0, the spike:** `--ui qt` (SDL stays the default): a resizable Qt Quick window
+        with the screen (1× as RGB16, or the hi-res canvas without a copy), uploaded only on
+        a new frame; the mouse is finger 0, the aspect kept at any size; the one
+        `QGuiApplication` made in `main()`; `winput`/`wscreenshot`/`wpixel`/`wstats` on the
+        Qt window for tests (`QT_QPA_PLATFORM=offscreen`). Upload cost and CPU measured
+        (plan §6, "Q0 result"): software backend ≤ 3 ms a frame and ≤ 18% CPU at 3×; idle
+        4.4% (the 1× publish now copies rows and skips unchanged frames: an idle Qt window
+        cost 14% before, the SDL window 39% → 23%).
+  - [ ] Q1: parity with the SDL window (the plan's recommendation: wake the item on a
+        publish instead of polling; the software backend when Qt reports a software
+        rasteriser; measure on a real GPU by hand).
 - [ ] Tests for button long-hold and double-click.
 - [ ] Under TSan (`build-tsan`, the whole suite) two sims fail without a race report:
       `mk2api.sim` (TSan cannot follow Lua's `longjmp` on a raised error: "can't find

@@ -113,11 +113,16 @@ void hostPanelPublish(void)
 {
     std::vector<uint16_t> pixels((size_t)panelWidth * panelHeight);
     for (int y = 0; y < panelHeight; y++) {
-        for (int x = 0; x < panelWidth; x++) {
-            pixels[(size_t)y * panelWidth + x] = Hardware::screen.hostPanelPixel(x, y);
-        }
+        Hardware::screen.hostPanelRow(y, &pixels[(size_t)y * panelWidth], panelWidth);
     }
     std::lock_guard<std::mutex> guard(frameLock);
+    /* a new generation only for a picture that changed: a window uploads
+     * a frame per generation, and an idle panel would cost an upload 60
+     * times a second (docs/qt-frontend-plan.md, Q0) */
+    if (frame.size() == pixels.size()
+        && memcmp(frame.data(), pixels.data(), pixels.size() * 2) == 0) {
+        return;
+    }
     frame.swap(pixels);
     frameGeneration++;
 }

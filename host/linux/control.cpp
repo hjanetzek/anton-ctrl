@@ -24,7 +24,11 @@
  *                     press of 120 ms
  *   wscreenshot FILE -> a PNG of the whole window (window mode)
  *   wpixel X Y     -> a pixel of the composed window, RRGGBB
- *   winput ...     -> SDL events into the window as if from the user
+ *   winput ...     -> SDL events into the window as if from the user (with
+ *                     --ui qt: press/release/move X Y, click X Y [MS], Qt
+ *                     mouse events, window pixels)
+ *   wstats         -> the Qt window's frame upload statistics since the last
+ *                     call (--ui qt)
  *                     (window.cpp: click/press/release/move X Y, wheel X Y N
  *                     [fine], key/keydown/keyup NAME; logical window pixels)
  *   vmidi send CABLE HEX -> MIDI into a cable: port1 port2 ctrl din1 din2
@@ -47,6 +51,9 @@
 #include "midi.h"
 #ifdef HOST_WITH_WINDOW
 #include "window.h"
+#endif
+#ifdef HOST_WITH_QTQUICK
+#include "qtfrontend.h"
 #endif
 
 #include <arpa/inet.h>
@@ -375,6 +382,31 @@ static std::string handle(const char *command, const sockaddr_in &sender)
         }
         return "ok";
     }
+#ifdef HOST_WITH_QTQUICK
+    /* the Qt front end's window (--ui qt), when it is the open one */
+    if (qtWindowIsOpen()) {
+        if (strcmp(word, "wscreenshot") == 0) {
+            char file[1024] = "";
+            if (sscanf(command, "%*s %1023s", file) != 1) {
+                return "error: wscreenshot FILE";
+            }
+            std::string result = qtWindowScreenshot(file);
+            return result.empty() ? std::string("ok ") + file : result;
+        }
+        if (strcmp(word, "wpixel") == 0) {
+            int x = -1, y = -1;
+            sscanf(command, "%*s %d %d", &x, &y);
+            return qtWindowPixel(x, y);
+        }
+        if (strcmp(word, "winput") == 0) {
+            std::string result = qtWindowInput(command + strlen("winput"));
+            return result.empty() ? "ok" : result;
+        }
+        if (strcmp(word, "wstats") == 0) {
+            return qtWindowStats();
+        }
+    }
+#endif
 #ifdef HOST_WITH_WINDOW
     if (strcmp(word, "wscreenshot") == 0) {
         char file[1024] = "";
