@@ -185,6 +185,25 @@ that closed a window could reach the window beneath (`docs/upstream-candidates.m
       (`RepaintManager` → `paint()`, Lua paint callbacks) under a model and Lua lock, with
       frame skipping (mk2: skip if the lock isn't free within 20 ms). A firmware change to
       the core's threading.
+- [ ] **R5: MIDI not held back by a repaint (next after Q0).** A page switch is one
+      cooperative task pass (`repaintGraphics`, about 3.5 ms). Timer callbacks only run
+      between passes, so MIDI in, routing, knob CCs, the 1 ms USB flush, and the mk2
+      transport clock and `midi.at` wait up to that long. Nothing is lost: the ALSA and USB
+      queues buffer it. The internal clock's jitter (up to about 4 ms against 20.8 ms per
+      tick at 120 BPM) is the part that matters musically.
+  - [ ] **R5a: interrupt-like timers.** Run the due timer callbacks (`hostRunDueTimers`)
+        from inside long drawing operations: one hook in the host RA8876 primitives, the
+        way the MIDI interrupt preempts a repaint between chip commands on the Teensy.
+        Drive the transport clock and `midi.at` from a timer callback instead of the
+        scheduler task. Make sure no callback touches state the interrupted paint is in
+        the middle of changing (`readMidi` is ISR-safe by design; check the clock shim
+        and `midi.at`).
+  - [ ] **R5b: drop the "no MIDI reads during repaint" rule** (`System::repaintActive`
+        makes `readMidi` skip its reads, on the unit too). It exists for the chip's 90 ms
+        repaint, and mk1 fidelity is a non-goal. Check what `repaintActive` protects
+        beyond MIDI before removing it.
+  - Measure: the clock jitter (24 ppq on MIDI 1) and the in→out latency of a CC during
+    rapid page switches, before and after.
 
 ## MIDI and the web editor
 
