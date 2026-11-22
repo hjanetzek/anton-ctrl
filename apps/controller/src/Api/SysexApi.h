@@ -50,6 +50,11 @@ private:
                           const uint8_t *bytes,
                           uint8_t count);
     uint8_t getControlPort(void);
+    /* the generic provider (docs/surface-link.md 6c) */
+    void turnSurfaceKnob(uint8_t port, MemoryBlock &sysexPayload);
+    void touchSurfaceKnob(uint8_t port, MemoryBlock &sysexPayload);
+    void changeSurfaceValue(uint8_t port, MemoryBlock &sysexPayload);
+    void setSurfaceActiveValue(uint8_t port, MemoryBlock &sysexPayload);
 
     void sendPresetSlotInfo(uint8_t port, uint8_t bankNumber, uint8_t slot);
     void sendUsbHostDevices(uint8_t port);

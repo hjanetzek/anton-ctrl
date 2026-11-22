@@ -179,15 +179,19 @@ public:
     /** Takes the control's name again, after the control was renamed. */
     void syncName(void);
 
+    /** The MIDI value a turn of @p delta sends in the value's relative
+     *  mode, and the one an absolute display value sends - what a knob
+     *  turn emits (also for 14 55, docs/surface-link.md 6c). */
+    static uint16_t calculateRelativeMidiValue(int16_t delta,
+                                               const ControlValue &cv);
+    static uint16_t calculateAbsoluteMidiValue(int16_t newDisplayValue,
+                                               const ControlValue &cv);
+
 private:
     /* The control fetches its name from the display's memory into a buffer
      * that the next fetch overwrites, so the component keeps a copy of its
      * own and points Component::name at that. */
     char nameCopy[Control::MaxNameLength + 1];
-
-    uint16_t calculateRelativeMidiValue(int16_t delta, const ControlValue &cv);
-    uint16_t calculateAbsoluteMidiValue(int16_t newDisplayValue,
-                                        const ControlValue &cv);
 
 protected:
     /** The control's events for what happened (ControlEvents.h). */

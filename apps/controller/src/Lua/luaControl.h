@@ -50,6 +50,8 @@ int control_setSlot(lua_State *L);
 int control_getValueIds(lua_State *L);
 int control_getValue(lua_State *L);
 int control_getValues(lua_State *L);
+int control_getActiveValueId(lua_State *L);
+int control_setActiveValueId(lua_State *L);
 int control_print(lua_State *L);
 int control_index(lua_State *L);
 int control_newindex(lua_State *L);
@@ -90,6 +92,8 @@ static const luaL_Reg control_functions[] = {
     { "getValueIds", control_getValueIds },
     { "getValue", control_getValue },
     { "getValues", control_getValues },
+    { "getActiveValueId", control_getActiveValueId },
+    { "setActiveValueId", control_setActiveValueId },
     { "print", control_print },
     /* the mk2's (luaMk2.cpp) */
     { "setOverride", control_setOverride },

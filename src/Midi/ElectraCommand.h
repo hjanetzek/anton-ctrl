@@ -85,6 +85,14 @@ public:
          * and the selected control */
         SurfaceRow = 0x50,
         SurfaceSelection = 0x51,
+        /* the generic provider (6c): the page view (02 52), a knob turned
+         * (14 53) and touched (14 54), a value set (14 55), a value made
+         * the active one (14 56) */
+        SurfaceView = 0x52,
+        SurfaceKnob = 0x53,
+        SurfaceKnobTouch = 0x54,
+        SurfaceValue = 0x55,
+        SurfaceActiveValue = 0x56,
         File = 0x35, /* one file, by descriptor */
         Directory = 0x36, /* a directory to make or remove, by descriptor */
         AppState = 0x75, /* settings and configuration, as one thing */
@@ -167,6 +175,16 @@ public:
             return (Object::SurfaceRow);
         } else if (objectByte == 0x51) {
             return (Object::SurfaceSelection);
+        } else if (objectByte == 0x52) {
+            return (Object::SurfaceView);
+        } else if (objectByte == 0x53) {
+            return (Object::SurfaceKnob);
+        } else if (objectByte == 0x54) {
+            return (Object::SurfaceKnobTouch);
+        } else if (objectByte == 0x55) {
+            return (Object::SurfaceValue);
+        } else if (objectByte == 0x56) {
+            return (Object::SurfaceActiveValue);
         } else if (objectByte == 0x13) {
             return (Object::Command);
         } else if (objectByte == 0x70) {

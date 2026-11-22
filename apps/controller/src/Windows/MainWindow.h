@@ -359,6 +359,17 @@ public:
     uint16_t getSelectedControl(void) const override;
     void flushSurfaceEvents(void) override;
 
+    /* the generic provider (6c, MainWindowSurface.cpp) */
+    void sendPageView(uint8_t port) override;
+    void pageViewChanged(void) override;
+    bool setActiveValue(uint16_t controlId, const char *valueId) override;
+    bool stepActiveValue(uint16_t controlId, int8_t direction) override;
+    const char *getActiveValueId(uint16_t controlId) override;
+    bool changeSurfaceValue(uint16_t controlId,
+                            const char *valueId,
+                            SurfaceValueChange change,
+                            int32_t amount) override;
+
 private:
     void showDetailOfActivePotTouch(void);
     void showActiveHandle(Component *component, bool shouldBeShown);
@@ -425,6 +436,19 @@ private:
     void rowChanged(void);
     void selectionChanged(void);
     void highlightSelection(uint16_t controlId, bool on);
+    /* 7E 62 due, and when the last went (at most one per viewEventMs) */
+    bool viewEventDue;
+    uint32_t lastViewEventMs;
+    static constexpr uint32_t viewEventMs = 50;
+    /* the control and value knob potId (0-11) of the current control set
+     * turns now; false when none */
+    bool knobTarget(uint8_t potId,
+                    const Control *&control,
+                    uint8_t &valueIndex) const;
+    /* 7E 62 due when the control is on the current page */
+    void controlViewChanged(const Control &control);
+    /* the index of the value a control's knob turns now */
+    uint8_t activeValueIndex(const Control &control) const;
     uint8_t currentSnapshotBank;
 
     // Controller status

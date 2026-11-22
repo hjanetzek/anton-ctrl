@@ -12,6 +12,7 @@
 #include "Preset.h"
 #include "App.h"
 #include "SysexBlock.h"
+#include "ValueText.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -164,7 +165,8 @@ static const char *originName(Origin origin)
 }
 
 /* 7E 0D and a JSON document:
- * {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"midi"} */
+ * {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"midi",
+ *  "text":"23"} */
 void ValueEvents::send(uint16_t controlId, uint8_t valueIndex, Origin origin)
 {
     if (!preset) {
@@ -182,32 +184,34 @@ void ValueEvents::send(uint16_t controlId, uint8_t valueIndex, Origin origin)
     const uint16_t midiValue = parameterMap.getValue(message.getDeviceId(),
                                                      message.getType(),
                                                      message.getParameterNumber());
-    char json[160];
-    int length;
+    const bool set = (midiValue != MIDI_VALUE_DO_NOT_SEND);
+    char json[256];
+    char text[ControlValue::MaxLabelLength + 1];
+    char midiText[8] = "null";
 
-    if (midiValue == MIDI_VALUE_DO_NOT_SEND) {
-        length = snprintf(json,
-                          sizeof(json),
-                          "{\"controlId\":%u,\"valueId\":\"%s\",\"value\":%d,"
-                          "\"midiValue\":null,\"origin\":\"%s\"}",
-                          controlId,
-                          value.getId(),
-                          value.getDefault(),
-                          originName(origin));
-    } else {
-        length = snprintf(json,
-                          sizeof(json),
-                          "{\"controlId\":%u,\"valueId\":\"%s\",\"value\":%d,"
-                          "\"midiValue\":%u,\"origin\":\"%s\"}",
-                          controlId,
-                          value.getId(),
-                          value.translateMidiValue(midiValue),
-                          midiValue,
-                          originName(origin));
+    if (set) {
+        snprintf(midiText, sizeof(midiText), "%u", midiValue);
     }
-    if (length <= 0 || length >= (int)sizeof(json)) {
+    formatValueText(value, midiValue, text, sizeof(text));
+
+    int length = snprintf(json,
+                          sizeof(json),
+                          "{\"controlId\":%u,\"valueId\":\"%s\",\"value\":%d,"
+                          "\"midiValue\":%s,\"origin\":\"%s\",\"text\":",
+                          controlId,
+                          value.getId(),
+                          set ? value.translateMidiValue(midiValue)
+                              : value.getDefault(),
+                          midiText,
+                          originName(origin));
+
+    if (length <= 0 || length >= (int)sizeof(json)
+        || !appendJsonString(json, sizeof(json) - 1, text)) {
         return;
     }
+    length = strlen(json);
+    json[length++] = '}';
+    json[length] = '\0';
 
     uint8_t data[sizeof(json) + 7];
 

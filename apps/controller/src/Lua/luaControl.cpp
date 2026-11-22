@@ -453,6 +453,55 @@ int control_setSlot(lua_State *L)
     return (0);
 }
 
+/**
+ * @brief control:getActiveValueId()
+ *
+ * The id of the value the control's knob turns now: an envelope's or a pad's
+ * handle, which knob touch and the next/previous buttons choose, or the value
+ * of the control's first input. The mk2's.
+ */
+int control_getActiveValueId(lua_State *L)
+{
+    lua_settop(L, 1);
+
+    Control *control = getControl(L, 1);
+
+    if (!control) {
+        return (luaL_error(L, "failed: not a valid control"));
+    }
+
+    const char *valueId = luaDelegate->getActiveValueId(control->getId());
+
+    if (valueId) {
+        lua_pushstring(L, valueId);
+    } else {
+        lua_pushnil(L);
+    }
+    return (1);
+}
+
+/**
+ * @brief control:setActiveValueId(valueId)
+ *
+ * Makes a value the one the knob turns, as 14 56 does (docs/surface-link.md
+ * 6c). True when it is the active one now: false for a control not on the
+ * current page, a value it does not have, or another value of a control with
+ * a single knob value.
+ */
+int control_setActiveValueId(lua_State *L)
+{
+    lua_settop(L, 2);
+
+    Control *control = getControl(L, 1);
+    const char *valueId = luaL_checkstring(L, 2);
+
+    if (!control) {
+        return (luaL_error(L, "failed: not a valid control"));
+    }
+    lua_pushboolean(L, luaDelegate->setActiveValue(control->getId(), valueId));
+    return (1);
+}
+
 int control_getValueIds(lua_State *L)
 {
     lua_settop(L, 1);

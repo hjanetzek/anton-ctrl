@@ -29,6 +29,7 @@
 #include "Control.h"
 #include "MidiOutput.h"
 #include "ElectraCommand.h"
+#include "ReplyWriter.h"
 
 
 
@@ -847,73 +848,6 @@ inline uint16_t ParameterMap::getParameterNumber(uint32_t hash)
  * the type's name, a null midiValue for a parameter nothing has set yet, and
  * the control values listening to it (controlId, valueId, value as shown).
  */
-namespace
-{
-    /* a piece of the reply, appended to and sent when it fills */
-    class ReplyWriter
-    {
-    public:
-        explicit ReplyWriter(uint8_t newPort) : port(newPort), length(0)
-        {
-        }
-
-        void bytes(const uint8_t *data, size_t count)
-        {
-            for (size_t i = 0; i < count; i++) {
-                if (length == sizeof(buffer)) {
-                    flush();
-                }
-                buffer[length++] = data[i];
-            }
-        }
-
-        void text(const char *t)
-        {
-            bytes((const uint8_t *)t, strlen(t));
-        }
-
-        /* a JSON string: the 7-bit printable characters, quotes and
-         * backslashes escaped, anything else dropped */
-        void string(const char *t)
-        {
-            text("\"");
-            for (const char *c = t ? t : ""; *c; c++) {
-                if (*c == '"' || *c == '\\') {
-                    text("\\");
-                }
-                if ((uint8_t)*c >= 0x20 && (uint8_t)*c < 0x7F) {
-                    bytes((const uint8_t *)c, 1);
-                }
-            }
-            text("\"");
-        }
-
-        void number(long n)
-        {
-            char t[16];
-            snprintf(t, sizeof(t), "%ld", n);
-            text(t);
-        }
-
-        void flush(void)
-        {
-            if (length > 0) {
-                MidiOutput::sendSysExPartial(
-                    MidiInterface::Type::MidiUsbDev, port, buffer, length, false);
-                length = 0;
-                /* The USB device's buffers are small and a large map is tens
-                 * of kilobytes: a breather for them to drain, as the file
-                 * transfers take (sendSysExFile). */
-                delay(0);
-            }
-        }
-
-    private:
-        uint8_t port;
-        uint8_t buffer[192];
-        size_t length;
-    };
-} // namespace
 
 void ParameterMap::sendMap(uint8_t port)
 {

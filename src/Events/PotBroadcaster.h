@@ -48,6 +48,8 @@ public:
     void potTouchDown(uint8_t potId);
     void potTouchUp(uint8_t potId);
     void stopPropagation(void);
+    /** @brief Whether @p listener is registered now (hears the knobs). */
+    bool hasListener(const PotListener *listener) const;
 
 private:
     void triggerCallbacks(PotEvent &pe, plFunction function);

@@ -228,6 +228,19 @@ void MidiOutput::sendSurfaceSelection(MidiInterface::Type interface,
     sendEventBytes(interface, port, data, sizeof(data));
 }
 
+/* 7E 62 [page id]: what 02 52 answers has changed */
+void MidiOutput::sendSurfaceViewChanged(MidiInterface::Type interface,
+                                        uint8_t port,
+                                        uint8_t pageId)
+{
+    const uint8_t data[] = { 0xF0,          0x00,
+                             0x21,          0x45,
+                             EVENT_MESSAGE, SURFACE_VIEW_CHANGE,
+                             (uint8_t)(pageId & 0x7F), 0xF7 };
+
+    sendEventBytes(interface, port, data, sizeof(data));
+}
+
 void MidiOutput::sendPotTouchEvent(MidiInterface::Type interface,
                                    uint8_t port,
                                    uint8_t potId,
@@ -474,9 +487,9 @@ void MidiOutput::sendElectraInfo(MidiInterface::Type interface,
                                  const char *electraInfoSerial,
                                  uint8_t electraInfoHwRevision)
 {
-    uint8_t data[256];
+    uint8_t data[320];
     char buf[16];
-    StaticJsonDocument<256> doc;
+    StaticJsonDocument<320> doc;
 
     sprintf(buf,
             "%d.%02d",
@@ -509,6 +522,10 @@ void MidiOutput::sendElectraInfo(MidiInterface::Type interface,
     JsonObject surface = doc.createNestedObject("surface");
     surface["rows"] = true;
     surface["selection"] = true;
+    /* and the generic provider's (6c): the page view (02 52, 7E 62) and
+     * the input (14 53 - 14 56) */
+    surface["view"] = true;
+    surface["input"] = true;
     serializeJson(doc, jsonStart, sizeof(data) - 8);
     size_t jsonSize = strlen(jsonStart);
     data[jsonSize + 6] = SYSEX_END;

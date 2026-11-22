@@ -9,6 +9,8 @@
 #include "ValueEvents.h"
 #include "SurfaceOrigin.h"
 #include "App.h"
+#include "PotListener.h"
+#include "settings.h"
 
 SysexApi::SysexApi(MainDelegate &newDelegate,
                    CommandManager &newCommandManager)
@@ -65,6 +67,8 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
         } else if (object == ElectraCommand::Object::ParameterMap) {
             System::logger.write(LOG_ERROR, "SysexApi::sendParameterMap");
             parameterMap.sendMap(port);
+        } else if (object == ElectraCommand::Object::SurfaceView) {
+            delegate.sendPageView(port);
         } else {
             handled = false;
         }
@@ -116,6 +120,14 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
             } else {
                 MidiOutput::sendNack(MidiInterface::Type::MidiUsbDev, port);
             }
+        } else if (object == ElectraCommand::Object::SurfaceKnob) {
+            turnSurfaceKnob(port, sysexPayload);
+        } else if (object == ElectraCommand::Object::SurfaceKnobTouch) {
+            touchSurfaceKnob(port, sysexPayload);
+        } else if (object == ElectraCommand::Object::SurfaceValue) {
+            changeSurfaceValue(port, sysexPayload);
+        } else if (object == ElectraCommand::Object::SurfaceActiveValue) {
+            setSurfaceActiveValue(port, sysexPayload);
         } else {
             handled = false;
         }
@@ -850,4 +862,191 @@ void SysexApi::sendSurfaceReply(uint8_t port,
     sysexBlock.writeBytes(data, 7 + count);
     sysexBlock.close();
     MidiOutput::sendSysEx(MidiInterface::Type::MidiUsbDev, port, sysexBlock);
+}
+
+/* --- the generic provider (docs/surface-link.md 6c) --- */
+
+namespace
+{
+/* One step of 14 53 is the panel's knob step, a 64th of a turn: what the
+ * window's mouse wheel and the control port's "pot N 1" turn a knob by. A
+ * fine step is an eighth of it. What a step is worth is the control's
+ * business, as for the hardware: a proportional value moves its whole range
+ * in POT_SWEEP_DEGREES (about 53 steps), a stepping one (a list, a pad,
+ * a short range) one entry per POT_ENCODER_DETENT_DEGREES (8 steps). */
+constexpr int32_t surfaceKnobStepCounts = POT_COUNTS_PER_REVOLUTION / 64;
+constexpr int32_t surfaceKnobFineCounts = surfaceKnobStepCounts / 8;
+/* the most handed to the broadcaster at once: a reading of the knobs never
+ * carries more than half a turn */
+constexpr int32_t surfaceKnobChunk = POT_COUNTS_PER_REVOLUTION / 2;
+
+void readPayload(MemoryBlock &sysexPayload, char *buffer, size_t size)
+{
+    size_t length = sysexPayload.getLength();
+
+    if (length > (size - 1)) {
+        length = size - 1;
+    }
+    sysexPayload.seek(0);
+    length = sysexPayload.readBytes((uint8_t *)buffer, length);
+    buffer[length] = '\0';
+}
+
+void reply(uint8_t port, bool ok)
+{
+    if (ok) {
+        MidiOutput::sendAck(MidiInterface::Type::MidiUsbDev, port);
+    } else {
+        MidiOutput::sendNack(MidiInterface::Type::MidiUsbDev, port);
+    }
+}
+} // namespace
+
+/*
+ * 14 53 [pot] [delta lsb] [delta msb] [flags]: knob 1-12 of the current
+ * control set turned by a signed 14-bit number of steps (two's complement in
+ * 14 bits: 7F 7F is -1). flags bit 0: fine steps; bit 1: a touch begin before
+ * the turn and a touch end after it. The turn goes to the PotBroadcaster as a
+ * reading of the knob does, so everything a turn on the panel does follows.
+ */
+void SysexApi::turnSurfaceKnob(uint8_t port, MemoryBlock &sysexPayload)
+{
+    uint8_t bytes[4] = {};
+
+    sysexPayload.seek(0);
+
+    const size_t length = sysexPayload.readBytes(bytes, sizeof(bytes));
+
+    if ((length < 3) || (bytes[0] < 1) || (bytes[0] > 12)) {
+        reply(port, false);
+        return;
+    }
+
+    const uint8_t potId = bytes[0] - 1;
+    const int32_t raw = (bytes[1] & 0x7F) | ((bytes[2] & 0x7F) << 7);
+    const int32_t delta = (raw >= 0x2000) ? (raw - 0x4000) : raw;
+    const uint8_t flags = (length >= 4) ? bytes[3] : 0;
+    const bool fine = (flags & 0x01) != 0;
+    const bool withTouch = (flags & 0x02) != 0;
+    int32_t counts =
+        delta * (fine ? surfaceKnobFineCounts : surfaceKnobStepCounts);
+
+    if (withTouch) {
+        PotListener::potBroadcaster.potTouchDown(potId);
+    }
+    while (counts != 0) {
+        const int32_t chunk = (counts > surfaceKnobChunk)    ? surfaceKnobChunk
+                              : (counts < -surfaceKnobChunk) ? -surfaceKnobChunk
+                                                             : counts;
+
+        PotListener::potBroadcaster.potChange(potId, (int16_t)chunk);
+        counts -= chunk;
+    }
+    if (withTouch) {
+        PotListener::potBroadcaster.potTouchUp(potId);
+    }
+    reply(port, true);
+}
+
+/* 14 54 [pot] [0|1]: knob 1-12 touched (1) or let go (0) */
+void SysexApi::touchSurfaceKnob(uint8_t port, MemoryBlock &sysexPayload)
+{
+    uint8_t bytes[2] = {};
+
+    sysexPayload.seek(0);
+
+    const size_t length = sysexPayload.readBytes(bytes, sizeof(bytes));
+
+    if ((length < 2) || (bytes[0] < 1) || (bytes[0] > 12) || (bytes[1] > 1)) {
+        reply(port, false);
+        return;
+    }
+    if (bytes[1]) {
+        PotListener::potBroadcaster.potTouchDown(bytes[0] - 1);
+    } else {
+        PotListener::potBroadcaster.potTouchUp(bytes[0] - 1);
+    }
+    reply(port, true);
+}
+
+/*
+ * 14 55 <JSON>: {"controlId":N,"valueId":"attack","value":V},
+ * {"controlId":N,"valueId":"attack","step":n} or
+ * {"controlId":N,"valueId":"attack","default":true}. No valueId: the
+ * control's active value.
+ */
+void SysexApi::changeSurfaceValue(uint8_t port, MemoryBlock &sysexPayload)
+{
+    char payload[192];
+
+    readPayload(sysexPayload, payload, sizeof(payload));
+
+    StaticJsonDocument<256> doc;
+
+    if (deserializeJson(doc, payload) || !doc.is<JsonObject>()
+        || !doc["controlId"].is<int>()) {
+        reply(port, false);
+        return;
+    }
+
+    const int controlId = doc["controlId"].as<int>();
+    const char *valueId =
+        doc["valueId"].is<const char *>() ? doc["valueId"].as<const char *>()
+                                          : nullptr;
+    bool ok = false;
+
+    if ((controlId > 0) && (controlId < 0x4000)) {
+        if (doc["value"].is<int>()) {
+            ok = delegate.changeSurfaceValue(
+                controlId,
+                valueId,
+                MainDelegate::SurfaceValueChange::value,
+                doc["value"].as<long>());
+        } else if (doc["step"].is<int>()) {
+            ok = delegate.changeSurfaceValue(
+                controlId,
+                valueId,
+                MainDelegate::SurfaceValueChange::step,
+                doc["step"].as<long>());
+        } else if (doc["default"] == true) {
+            ok = delegate.changeSurfaceValue(
+                controlId, valueId, MainDelegate::SurfaceValueChange::reset, 0);
+        }
+    }
+    reply(port, ok);
+}
+
+/*
+ * 14 56 <JSON>: {"controlId":N,"valueId":"decay"}, or {"controlId":N,
+ * "next":true} / {"controlId":N,"prev":true}: the value the control's knob
+ * turns.
+ */
+void SysexApi::setSurfaceActiveValue(uint8_t port, MemoryBlock &sysexPayload)
+{
+    char payload[128];
+
+    readPayload(sysexPayload, payload, sizeof(payload));
+
+    StaticJsonDocument<192> doc;
+
+    if (deserializeJson(doc, payload) || !doc.is<JsonObject>()
+        || !doc["controlId"].is<int>()) {
+        reply(port, false);
+        return;
+    }
+
+    const int controlId = doc["controlId"].as<int>();
+    bool ok = false;
+
+    if ((controlId > 0) && (controlId < 0x4000)) {
+        if (doc["valueId"].is<const char *>()) {
+            ok = delegate.setActiveValue(controlId,
+                                         doc["valueId"].as<const char *>());
+        } else if (doc["next"] == true) {
+            ok = delegate.stepActiveValue(controlId, 1);
+        } else if (doc["prev"] == true) {
+            ok = delegate.stepActiveValue(controlId, -1);
+        }
+    }
+    reply(port, ok);
 }

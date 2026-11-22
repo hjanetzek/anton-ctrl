@@ -80,6 +80,11 @@ void PotBroadcaster::potTouchUp(uint8_t potId)
     triggerCallbacks(potEvent, &PotListener::onPotTouchUp);
 }
 
+bool PotBroadcaster::hasListener(const PotListener *listener) const
+{
+    return (listeners.count(const_cast<PotListener *>(listener)) > 0);
+}
+
 void PotBroadcaster::stopPropagation(void)
 {
     propagationStopped = true;

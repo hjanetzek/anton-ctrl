@@ -36,6 +36,8 @@ MainWindow::MainWindow(Model &newModel, Midi &newMidi, Config &newConfig)
       rowEventOrigin(0),
       selectionEventDue(false),
       selectionEventOrigin(0),
+      viewEventDue(false),
+      lastViewEventMs(0),
       currentSnapshotBank(0),
       inSleepMode(false),
       controlPort(USB_MIDI_PORT_CTRL),
@@ -194,6 +196,7 @@ bool MainWindow::switchPage(uint8_t pageId, uint8_t controlSetId)
                          currentControlSetId);
 
     displayPage();
+    pageViewChanged();
 
     if (prevCurrentPageId != currentPageId) {
         if (subscribedEvents & SubscribedEvents::pages) {
@@ -240,6 +243,10 @@ bool MainWindow::switchControlSet(uint8_t controlSetId)
         }
         /* a control set is entered on its upper row */
         if ((controlSetId != currentControlSetId) || (rowHalf != 0)) {
+            if (controlSetId != currentControlSetId) {
+                /* the knobs turn other controls now */
+                pageViewChanged();
+            }
             rowHalf = 0;
             currentControlSetId = controlSetId;
             rowChanged();
@@ -417,6 +424,7 @@ void MainWindow::setControlVisible(uint16_t controlId, bool shouldBeVisible)
     if (control.isValid()) {
         if (control.isVisible() != shouldBeVisible) {
             control.setVisible(shouldBeVisible);
+            controlViewChanged(control);
             if (Component *component = control.getComponent()) {
                 component->setVisible(shouldBeVisible);
 
@@ -441,6 +449,7 @@ void MainWindow::setControlName(uint16_t controlId, const char *newName)
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         control.setName(newName);
         refreshControl(control);
     }
@@ -450,6 +459,7 @@ void MainWindow::setControlColour(uint16_t controlId, uint32_t newColour)
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         control.setColour(newColour);
         refreshControl(control);
     }
@@ -476,6 +486,7 @@ void MainWindow::setControlVariant(uint16_t controlId, uint8_t newVariant)
     }
 
     control.setVariant((Control::Variant)newVariant);
+    controlViewChanged(control);
 
     if ((control.getPageId() == currentPageId) && pageView) {
         pageView->removeControl(control);
@@ -490,6 +501,7 @@ void MainWindow::setControlPot(uint16_t controlId,
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         System::logger.write(LOG_ERROR,
                              "set pot: controlSet=%d, pot=%d",
                              newControlSetId,
@@ -507,6 +519,7 @@ void MainWindow::setControlBounds(uint16_t controlId, const Rectangle &bounds)
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         control.setBounds(bounds);
         if (Component *component = control.getComponent()) {
             component->setBounds(bounds);
@@ -519,6 +532,7 @@ void MainWindow::setControlSlot(uint16_t controlId, uint8_t newSlot)
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         uint8_t newPotId = (newSlot - 1) % Preset::MaxNumPots;
         uint8_t newControlSetId = (newSlot - 1) / Preset::MaxNumPots;
         Rectangle bounds = controlSlotToBounds(newSlot);
@@ -552,6 +566,9 @@ void MainWindow::setControlSlot(uint16_t controlId,
 
     if (control.isValid()) {
         preset.moveControlToSlot(controlId, newPageId, newSlot);
+        if ((originalPageId == currentPageId) || (newPageId == currentPageId)) {
+            pageViewChanged();
+        }
 
         /* no page view yet (Lua's preset.onLoad runs before the first page
          * is built): the model is updated, and the view is made from it */
@@ -576,6 +593,7 @@ void MainWindow::setControlValueLabel(uint16_t controlId,
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         auto handleId = control.translateValueId(valueId);
         control.getValue(handleId).setLabel(text);
         refreshControl(control);
@@ -588,6 +606,7 @@ void MainWindow::setControlValueLabel(uint16_t controlId,
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
         control.getValue(handleId).setLabel(text);
         refreshControl(control);
@@ -600,6 +619,7 @@ void MainWindow::setControlValueOverlay(uint16_t controlId,
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
         auto &controlValue = control.getValue(handleId);
         controlValue.setOverlay(preset.getOverlay(newOverlayId));
@@ -613,6 +633,7 @@ void MainWindow::setControlValueMin(uint16_t controlId,
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
         auto &controlValue = control.getValue(handleId);
         controlValue.setMin(newMin);
@@ -626,6 +647,7 @@ void MainWindow::setControlValueMax(uint16_t controlId,
 {
     Control &control = preset.getControl(controlId);
     if (control.isValid()) {
+        controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
         auto &controlValue = control.getValue(handleId);
         controlValue.setMax(newMax);
@@ -643,6 +665,7 @@ void MainWindow::setControlValueRange(uint16_t controlId,
     Control &control = preset.getControl(controlId);
 
     if (control.isValid()) {
+        controlViewChanged(control);
         auto &controlValue = control.getValue(handleId);
         controlValue.setMin(newMin);
         controlValue.setMax(newMax);
@@ -1342,14 +1365,24 @@ void MainWindow::showActiveHandle(Component *component, bool shouldBeShown)
 void MainWindow::switchToNextHandle(Component *component)
 {
     if (MultiValue *en = dynamic_cast<MultiValue *>(component)) {
+        const uint8_t before = en->getActiveSegment();
+
         en->switchToNextActiveHandle();
+        if (en->getActiveSegment() != before) {
+            pageViewChanged();
+        }
     }
 }
 
 void MainWindow::switchToPreviousHandle(Component *component)
 {
     if (MultiValue *en = dynamic_cast<MultiValue *>(component)) {
+        const uint8_t before = en->getActiveSegment();
+
         en->switchToPreviousActiveHandle();
+        if (en->getActiveSegment() != before) {
+            pageViewChanged();
+        }
     }
 }
 
@@ -1538,6 +1571,16 @@ void MainWindow::flushSurfaceEvents(void)
         }
         if (L) {
             surface_onSelect(selectedControlId, selectionEventOrigin);
+        }
+    }
+    /* 7E 62: at most one per viewEventMs, and the last of a burst always */
+    if (viewEventDue && ((millis() - lastViewEventMs) >= viewEventMs)) {
+        viewEventDue = false;
+        lastViewEventMs = millis();
+        if (subscribedEvents & SubscribedEvents::controlSet) {
+            MidiOutput::sendSurfaceViewChanged(MidiInterface::Type::MidiUsbDev,
+                                               getControlPort(),
+                                               currentPageId);
         }
     }
 }

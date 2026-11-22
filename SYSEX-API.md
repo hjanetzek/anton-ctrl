@@ -21,7 +21,7 @@ flight from one that will never be answered, so silence stops its queue.
 
 | Message | What it does |
 | --- | --- |
-| `02 7F` | Electra info: firmware version, serial, hardware revision; `"surface":{"rows":true,"selection":true}` (rows and selection below) |
+| `02 7F` | Electra info: firmware version, serial, hardware revision; `"surface":{"rows":true,"selection":true,"view":true,"input":true}` (rows and selection, the page view and the input, below) |
 | `02 7C` | App info: the running application and the loaded preset |
 | `02 7E` | Runtime info: free memory |
 | `14 7E` | Reset the memory markers the free-memory figure is measured from |
@@ -159,6 +159,120 @@ cause's: the row reset of a `09 0A` page switch or the upper row of a `09 0B`
 is `01`, those of `pages.display` and `pages.setActiveControlSet` are `02`.
 A page switch always reports both (the row even when it stays the same).
 
+### The generic provider: the page view and the input
+
+The host's `docs/surface-link.md` §6c, for a surface that drives any preset
+without knowing it: it reads what the current page holds, as the firmware has
+it after the preset's Lua changed it, and turns knobs and sets values through
+the firmware's own path, so the controls' ranges, steps, overlays, relative
+messages, functions and formatters all apply. This firmware's messages; a host
+checks the info reply's `"view":true,"input":true` in `"surface"`.
+
+| Message | What it does |
+| --- | --- |
+| `02 52` | → `01 52 <JSON>`, the page view (below) |
+| `14 53 [pot] [lsb] [msb] [flags]` | Turn knob `pot` (1-12, of the current control set) by a signed number of steps: 14 bits, two's complement (`7F 7F` is -1, `78 7F` -8, `08 00` +8). `flags` bit 0: fine steps; bit 1: a touch begin before the turn and a touch end after it. → ACK; `pot` out of range or the message short → NACK |
+| `14 54 [pot] [0\|1]` | Knob `pot` touched (1) or let go (0): what a finger on the knob does (an envelope's handle shown, `7E 0A`, the Lua callbacks). → ACK; out of range → NACK |
+| `14 55 <JSON>` | Set a value (below). → ACK; no such control or value, a change it cannot take, not JSON → NACK |
+| `14 56 <JSON>` | Make a value the one the control's knob turns, its handle (below). → ACK or NACK |
+
+A **step** of `14 53` is the panel's knob step, 1/64 of a turn (128 of the
+8192 counts a turn of the decoder reports; what the emulator window's mouse
+wheel and its control port's `pot N 1` turn a knob by), a fine step an eighth
+of it. The turn goes to the knobs' broadcaster exactly as a reading of the knob
+does; what a step is worth is the control's business, as for a hand on the
+knob: a proportional value crosses its whole range in 300 degrees (about 53
+steps), a stepping one (a list, a pad, a short range) moves one entry per 45
+degrees (8 steps), a fraction is carried to the next turn (a touch end clears
+it, as on the knob). A Custom control's Lua pot callback gets the turn as from
+the knob.
+
+#### The page view — `01 52`
+
+One message, written a piece at a time as `01 41`; keys in this order:
+
+```json
+{"version":1,"projectId":"surface-view","page":{"id":1,"name":"VIEW"},
+ "controlSetId":1,"row":1,"selectedControlId":0,
+ "controls":[
+  {"id":1,"type":"adsr","variant":"default","mode":"default","name":"ENV",
+   "color":"03A598","visible":true,"controlSetId":1,"bounds":[20,28,313,146],
+   "cell":{"row":1,"column":1},"span":{"columns":2,"rows":2},
+   "inputs":[{"potId":1,"valueId":"attack"}],"activeValueId":"attack",
+   "values":[{"id":"attack","min":0,"max":127,"default":10,"value":10,
+     "midiValue":10,"text":"10",
+     "message":{"deviceId":1,"type":"cc7","parameterNumber":1}}, …]},
+  {"id":2,"type":"list", …,"values":[{"id":"value","min":0,"max":4,"default":0,
+     "value":1,"midiValue":32,"text":"Square","message":{…},
+     "items":[{"value":0,"label":"Saw"},{"value":32,"label":"Square"}, …]}]},
+  …],
+ "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},
+          {"potId":2,"controlId":null,"valueId":null}, …]}
+```
+
+- `page` the current page; `controlSetId` (1-3) and `row` (1-6, as `02 50`)
+  the active ones; `selectedControlId` as `02 51`.
+- `controls`: every control of the page, hidden ones (`"visible":false`) and
+  those of the other control sets included, in id order. `type`, `variant` and
+  `mode` are the names a preset writes; `color` RGB in hex; `controlSetId` and
+  `potId` count from 1, as in a preset. `cell` is the cell of the 6×6 grid
+  (columns 167 pixels apart from x 20, rows 90 apart from y 28) the control's
+  top left corner is in, `span` how many cells its size covers (at least 1).
+- `activeValueId`: the value the control's knob turns now - an envelope's or
+  XY pad's handle, otherwise its first input's value.
+- `values`: each value's display range, `default`, `value` as shown (its
+  default while `midiValue` is `null`), the `text` the panel shows (the
+  formatter's output, the override, the overlay item's label, or the number),
+  its message, and for a value with an overlay its `items`. A list's display
+  value is the index of an item, its `midiValue` the item's value. Values have
+  no names of their own on this model: the id is the name.
+- `knobs`: the twelve knobs of the active control set, each with the control
+  and value it turns (`null`: none). A Custom control listens to all its
+  inputs' knobs, each turning its own value; every other control to its first
+  input's.
+- Changed - a control moved, hidden, shown, renamed, recoloured, given another
+  shape, knob, overlay, range or text by Lua or SysEx, a handle switched, the
+  control set, the page or the preset switched - it is announced with
+  `7E 62 [page id]` on the event port while the control-set events are
+  subscribed (`14 79` bit 1), at most one every 50 ms and the last of a burst
+  always, for a control of the current page only. The host fetches `02 52`
+  again; `02 01` (the preset file) does not have Lua's changes.
+
+#### Setting a value — `14 55`
+
+```
+{"controlId":3,"valueId":"value","value":100}
+{"controlId":3,"valueId":"value","step":-7}
+{"controlId":3,"valueId":"value","default":true}
+```
+
+`ControlValue:setValue` as Lua has it, for any control of the preset (not only
+the current page's): a display value, clamped to the range and sent as its MIDI
+value; `step` moves it by that many of its positions (a list by items);
+`default` its default. The parameter map takes it as a knob turn on the panel
+would (`7E 0D` says `"origin":"internal"`): the MIDI goes out, the value's
+function and formatter and the Lua callbacks run, a `virtual` value goes no
+further than the map. A list's `value` is an overlay item's value (an item's
+`value` in `items`), not its index; a value no item has is refused. Without
+`valueId` the control's active value. A relative control or value takes `step`
+only (as many relative steps as its knob would send), `value` and `default` are
+refused.
+
+#### The active value — `14 56`
+
+```
+{"controlId":1,"valueId":"sustain"}
+{"controlId":1,"next":true}
+{"controlId":1,"prev":true}
+```
+
+What the knob touch and the next and previous buttons choose on the panel, for
+a control of the current page: an envelope's or XY pad's handle, which its knob
+then turns (`02 52` shows it as `activeValueId` and in `knobs`, and `7E 62`
+follows). A control with one knob value has only that one: naming it is
+ACKed, another value or `next`/`prev` NACKed. Lua has the same as
+`control:getActiveValueId()` and `control:setActiveValueId(valueId)`.
+
 ### Events and logging
 
 | Message | What it does |
@@ -242,8 +356,8 @@ go into the slot together, and the slot is never left holding one of them.
 · `7E 04` snapshot bank switched · `7E 05` preset list changed · `7E 06` page
 switched · `7E 07` control set switched · `7E 08` preset bank switched · `7E 09`
 USB host changed · `7E 0A` pot touched · `7E 0D` value changed · `7E 60` row
-changed · `7E 61` selection changed · `03` MIDI learn report · `7F 00` log
-line.
+changed · `7E 61` selection changed · `7E 62` page view changed · `03` MIDI
+learn report · `7F 00` log line.
 
 #### Value changed — `7E 0D`
 
@@ -251,12 +365,17 @@ Sent on the event port while `14 79`'s `flags2` bit 0 is set, for every
 control value whose parameter changed, whatever changed it:
 
 ```
-F0 00 21 45 7E 0D {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"internal"} F7
+F0 00 21 45 7E 0D {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"internal","text":"23"} F7
 ```
 
 - `value` as the control shows it, `midiValue` the parameter's MIDI value
   (`null` while not set).
-- `origin`: `internal` (a knob, a touch, the controller itself), `midi`
+- `text`: what the panel shows for it - the formatter's output (run for this
+  value), the override text, the overlay item's label, or the number - so a
+  host needs no formatter of its own (§6c). Last in the document, added after
+  the rest.
+- `origin`: `internal` (a knob, a touch, the controller itself, `14 53` and
+  `14 55`), `midi`
   (incoming MIDI), `lua`, `modulation`, `file` (a recalled state).
 - Rate-limited per value: at most one event every 20 ms; a change inside the
   interval goes out when it ends, with the value as it is then, so the last

@@ -408,8 +408,16 @@ rather than being masked.
 `getBounds()` / `setBounds({x, y, width, height})`,
 `setSlot(slot [, pageId])`, `setPot(controlSet, potId)`,
 `getValueIds()`, `getValue([valueId])`, `getValues()`, `repaint()`, `print()`,
+`getActiveValueId()` / `setActiveValueId(valueId)`,
 `setPaintCallback(fn)`, `setTouchCallback(fn)`, `setPotCallback(fn)`,
 `setPotTouchCallback(fn)`, `setSwitchCallback(fn)`.
+
+`getActiveValueId()` is the id of the value the control's knob turns now: an
+envelope's or XY pad's handle, which the knob touch and the next/previous
+buttons choose, or the value of its first input. `setActiveValueId(valueId)`
+makes a value the handle, as SysEx `14 56` does (SYSEX-API.md), and answers
+whether it is the active one now: false for a control not on the current page,
+a value it does not have, or another value of a control with one knob value.
 
 A control is also a table: fields a script sets on it survive to the next
 callback, so a Custom control can keep its own state on itself.

@@ -73,6 +73,8 @@
 /* the surface contract (docs/surface-link.md 6b) */
 #define SURFACE_ROW_CHANGE 0x60
 #define SURFACE_SELECTION_CHANGE 0x61
+/* the page view changed: fetch 02 52 again (docs/surface-link.md 6c) */
+#define SURFACE_VIEW_CHANGE 0x62
 #define STAGED_PROGRESS 0x2D
 #define AVAILABLE 0x7F
 
@@ -146,6 +148,9 @@ public:
                                      uint8_t port,
                                      uint16_t controlId,
                                      uint8_t origin);
+    static void sendSurfaceViewChanged(MidiInterface::Type interface,
+                                       uint8_t port,
+                                       uint8_t pageId);
     static void sendPotTouchEvent(MidiInterface::Type interface,
                                   uint8_t port,
                                   uint8_t potId,

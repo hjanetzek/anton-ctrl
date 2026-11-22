@@ -236,4 +236,47 @@ public:
     virtual void flushSurfaceEvents(void)
     {
     }
+
+    /* The generic provider (docs/surface-link.md 6c). */
+    /** @brief The page view: 01 52 and its JSON document, to @p port. */
+    virtual void sendPageView(uint8_t port)
+    {
+    }
+    /** @brief Something 01 52 shows has changed: 7E 62 is due. */
+    virtual void pageViewChanged(void)
+    {
+    }
+    /** @brief Makes a value of a control of the current page the active one
+     *  (the handle the knob turns); false when it is not one, or the control
+     *  has no handles to choose from and it is not the one it has. */
+    virtual bool setActiveValue(uint16_t controlId, const char *valueId)
+    {
+        return (false);
+    }
+    /** @brief The next (1) or previous (-1) handle, as the buttons do it;
+     *  false when the control is not a multi-value one on the current page. */
+    virtual bool stepActiveValue(uint16_t controlId, int8_t direction)
+    {
+        return (false);
+    }
+    /** @brief What 14 55 asks of a value: a display value, a number of
+     *  steps, or the default. */
+    enum class SurfaceValueChange { value, step, reset };
+    /** @brief Sets a value of any control as ControlValue:setValue does (the
+     *  MIDI goes out, the function and the callbacks run); valueId nullptr
+     *  is the control's active value. For a list, @p amount of a value
+     *  change is an overlay item's value. False when there is no such
+     *  control or value, or the change means nothing to it. */
+    virtual bool changeSurfaceValue(uint16_t controlId,
+                                    const char *valueId,
+                                    SurfaceValueChange change,
+                                    int32_t amount)
+    {
+        return (false);
+    }
+    /** @brief The id of the value a control's knob turns now, or nullptr. */
+    virtual const char *getActiveValueId(uint16_t controlId)
+    {
+        return (nullptr);
+    }
 };
