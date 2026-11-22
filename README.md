@@ -15,6 +15,23 @@ The submodule is on a local branch `electra-host`: upstream (github.com/electrao
 at 93ad374) plus small `ELECTRA_HOST` changes, one commit each (PLAN.md §3.9). They can be
 exported for upstream with `git -C firmware-mk1 format-patch 93ad374..electra-host`.
 
+### Parallel work in worktrees
+
+`electra-host` also lives in a local hub, `~/bastel/github/firmware-mk1` (a clone of
+upstream). This checkout's `.git/config` points the submodule there
+(`submodule.firmware-mk1.url`), so a worktree can clone the firmware from disk.
+
+```sh
+tools/worktree.sh add r5          # ../electra-one-r5: branch r5, firmware branch electra-host-r5
+# … work, commit; firmware commits: git -C firmware-mk1 push origin electra-host-r5
+tools/worktree.sh finish r5       # what is to merge (firmware and outer)
+tools/worktree.sh remove r5       # only when committed and pushed to the hub
+```
+
+Each worktree has its own `build/` and `tests/build/`. Give each a different control port
+for the tests (`PORT=5300 tests/run.sh`). Local-path submodule clones need
+`-c protocol.file.allow=always`, which the script passes.
+
 ## Build
 
 Needs CMake, Ninja, a C++17 compiler (GCC 14+ or Clang), GNU make (CMake asks the firmware's
