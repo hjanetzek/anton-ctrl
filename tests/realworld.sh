@@ -24,8 +24,12 @@ WORK="$HERE/build/realworld"
 # (and Send LFO) have to load without a single Lua error (the mk2 shims,
 # docs/mk2-lua-gaps.md), and their sequencers have to play on the internal
 # clock: those notes on MIDI 1 (din1) after the run control is touched.
-# KNOB: a knob and the start of what turning it must send (DrivenByMoss: a
-# relative CC on channel 16 - the DAW is not there, the controls are).
+# KNOB: a knob, optionally the cable (default port1), and the start of what
+# turning it must send (DrivenByMoss: a relative CC on channel 16 - the DAW
+# is not there, the controls are; Acid Machine: FILTER CUTOFF, CC 74 on
+# device port 2, channel 3).
+# Every project that comes with the editor's own mk2 download is also
+# converted with tools/eproj_convert.py and must match it (--compare).
 # TAP: the tempo control with a "touch" event for tap tempo (page 1, control
 # set 3, knob 7): four taps 400 ms apart must set it to about 150 BPM.
 table=(
@@ -33,6 +37,7 @@ table=(
 	"CARTESIAN 1.0|CARTESIAN 1.0 mk2.epr|leftBottom 427 527 92|43"
 	"Send LFO|||"
 	"DrivenByMoss||||1 BF 0A"
+	"Acid Machine v0.9.3.1|Acid Machine v0.9.3.1 mk2.epr|||1 port2 B2 4A"
 )
 rm -rf "$WORK"; mkdir -p "$WORK"
 found=0
@@ -47,6 +52,13 @@ for row in "${table[@]}"; do
 	else
 		epr="$DATA/$epr"
 		[ -f "$epr" ] || continue
+		if ! "$REPO/tools/eproj_convert.py" "$DATA/$p.eproj" -o "$WORK/${p// /-}-converted.epr" \
+			--compare "$epr" > "$WORK/${p// /-}-convert.out" 2>&1; then
+			failed=1
+			echo "FAIL $p: eproj_convert differs from the editor's download ($WORK/${p// /-}-convert.out)"
+		else
+			echo "PASS $p: eproj_convert matches the editor's download"
+		fi
 	fi
 	found=1
 	name=${p// /-}
@@ -63,7 +75,8 @@ for row in "${table[@]}"; do
 		done
 		sleep 3
 		result=PASS
-		grep -q "preset loaded: name='$p'" "$log" || result="FAIL (not loaded)"
+		# the firmware keeps the first 20 characters of a preset's name
+		grep -qF "preset loaded: name='${p:0:20}'" "$log" || result="FAIL (not loaded)"
 		"$REPO/tools/electra_ctl.py" --port "$PORT" screenshot "$WORK/$name-$model.png" > /dev/null \
 			|| result="FAIL (no answer)"
 		playing=""
@@ -79,8 +92,12 @@ for row in "${table[@]}"; do
 			fi
 		fi
 		if [ -n "$knob" ] && [ "$result" = PASS ]; then
-			read -r pot expected <<< "$knob"
-			printf 'wait 500\npot %s 3\nwait 300\nexpect port1 %s\n' "$pot" "$expected" \
+			read -r pot cable expected <<< "$knob"
+			case $cable in
+			port1|port2|ctrl|din1|din2|host1|host2) ;;
+			*) expected="$cable $expected"; cable=port1 ;;
+			esac
+			printf 'wait 500\npot %s 3\nwait 300\nexpect %s %s\n' "$pot" "$cable" "$expected" \
 				> "$WORK/$name-knob.sim"
 			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-knob.sim" \
 				> "$WORK/$name-$model-knob.out" 2>&1; then
