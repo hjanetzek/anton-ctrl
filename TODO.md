@@ -27,6 +27,24 @@ presets are all mk2 by now.
       no clock, so Send LFO's SYNC runs free), relaying pipes between two pinned instances,
       the mk2's pinning UI and SysEx. Full in-process pinning (one context per preset) is
       designed in `docs/mk2-lua-gaps.md` but large.
+- [ ] **A clean preset switch for sequencers.** On a switch the firmware runs `onLeave`/
+      `onExit`, then drops everything: `midi_resetPending()` discards what `midi.at` still
+      holds, so a note-off queued for a sounding note (Euclidean schedules its gate ends that
+      way) is lost and the synth hangs; `transport_reset()` disarms a running internal clock
+      without sending `Stop`. Fix: on teardown send the pending note-offs at once (drop the
+      rest), and send `Stop` to the clock outputs if the clock was running.
+- [ ] **MIDI and clock for pinned instances** (short term, before any in-process pinning):
+      the pinned instance's MIDI out reaches the outside through the main instance (or a
+      port of its own), its MIDI in gets what the main instance receives for its devices,
+      and it follows the main instance's clock (internal or external) so Send LFO's SYNC
+      and a pinned sequencer play in time.
+- [ ] **In-process pinning, step 0 (a pure refactor):** the Lua bindings find their preset
+      through a context pointer in the Lua state's extra space (`lua_getextraspace`)
+      instead of the global `luaDelegate` (~60 uses) and `parameterMap` (~26 uses), still
+      with one context. Then background contexts without UI (model, parameter map, Lua,
+      timers), then full contexts: one `PresetContext` per preset, MIDI in fanned out, MIDI
+      out merged, one foreground context with the UI. Only if pinning becomes important;
+      the process-per-pinned-preset approach covers it until then.
 - [ ] Data pipes against a real mk2: a preset hearing its own pipes, the limits (16 pipes, 32
       subscriptions, 64 queued, 31-character names), what `send`/`release` answer.
 - [ ] Overlay `setItem`, `removeItem`, `clear`.
