@@ -1,0 +1,26 @@
+# card: stress-mixed
+# A knob lifted while the page selection is open: the button under the knob
+# chooses its page and closes the selection from inside the pot touch-up
+# dispatch, deleting the listeners still to be walked (upstream-candidates
+# B18; a heap-use-after-free under ASan before the fix).
+expect log preset loaded: name='STRESS MIXED'
+expect log Page switched: page=1
+button rightBottom
+# the page selection window over the lower half
+expect pixel 91 436 101010
+# the second knob is over page 2's tile
+potTouch 2 1
+wait 100
+potTouch 2 0
+expect log Page switched: page=2
+expect pixel 91 436 000000
+# and again, from page 2 to page 3, and with a turn in between
+button rightBottom
+expect pixel 91 436 101010
+potTouch 3 1
+pot 3 1
+wait 100
+potTouch 3 0
+expect log Page switched: page=3
+expect pixel 91 436 000000
+expect reply ping = .
