@@ -362,7 +362,8 @@ DrivenByMoss. The emulator side:
 - [x] **The active row settable from outside** (the firmware's row: §6b).
 - [x] **The selected slot shown** (a frame drawn by the firmware, also at hi-res).
 - [x] **Reporting back** (`7E 60`/`7E 61` with their origin, `surface.onRowChange`/`onSelect`).
-- [ ] §6b end to end with the DrivenByMoss provider and a surface (the DrivenByMoss side).
+- [x] §6b end to end with the DrivenByMoss provider and a surface: passed 2026-11-22 (JAM
+      simulator → dbm_host_alsa → the emulator; `docs/surface-link.md` §6b).
 - [x] **Parameter map dump `02 41`:** answered (`01 41` and JSON: every parameter, its MIDI
       value or null, the control values bound to it), written in pieces; `electraone
       parameter-map list` prints it (240 parameters, 49 KB for stress-mixed through ALSA).
