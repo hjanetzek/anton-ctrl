@@ -137,7 +137,7 @@ nothing beyond the standard API. It could also be the provider side of the gener
 
 ## 6b. The contract for rows and selection (agreed with the DrivenByMoss side)
 
-Status: proposed 2026-11-22 to the DrivenByMoss session ("dbm-surface-link"), not built yet.
+Status: agreed 2026-11-22 with the DrivenByMoss session ("dbm-surface-link"), not built yet.
 The emulator implements it in the firmware (`electra-host`), so the host's compact panel,
 the row marker and the lit row button follow the firmware's state instead of host-only
 state.
@@ -162,6 +162,15 @@ new. `09 0B [set]` (switch control set) still works and selects the upper row of
   provider that already subscribes to `7E 06`/`7E 07` gets them without a new flag.
 - A page switch resets the row to the upper row of the page's default control set, and the
   selection to none; both are reported.
+- `14 51` with an id that is not a control on the current page (or not a control at all):
+  NACK, the selection unchanged. A hidden control of the current page: ACK, selected, but
+  no highlight is drawn while it is hidden.
+- A row or selection change caused as a side effect (`09 0B`, a page switch, the reset)
+  carries the origin of what caused it: `09 0B`/`09 0A` over SysEx → 1, `pages.display`
+  or `pages.setActiveControlSet` from Lua → 2, a button, key or touch on the device → 0.
+- Confirmed by the DrivenByMoss side (2026-11-22): 1-based rows, the reset on page switch,
+  the SysEx form gated by `"surface"` in the info reply; they ignore origin-1 events to
+  avoid echo loops.
 - **Capability:** the info reply (`02 7F` → `01 7F`) gains
   `"surface": {"rows": true, "selection": true}` on the emulator. A real Electra
   doesn't have the key; it NACKs `09 50`/`14 51`/`02 50`/`02 51` (unknown object), and its
