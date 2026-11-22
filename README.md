@@ -225,6 +225,8 @@ tests/run.sh                        # every tests/*.sim on a fresh card: PASS/FA
 ELECTRA=build-asan/electra tests/run.sh
 tests/alsa.sh                       # over the real ALSA sequencer, with electraone-cli
 tests/realworld.sh                  # community presets in data/ (skipped without them)
+tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
+                                    # (ALSA; tests/tools/seqtiming.c stamps each event)
 EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running
 ```
 

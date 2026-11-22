@@ -300,6 +300,11 @@ void hostMidiPoll(HostMidiSink sink)
         }
         attachments.clear();
     }
+    hostMidiPollOutput(sink);
+}
+
+void hostMidiPollOutput(HostMidiSink sink)
+{
     for (int slot = 0; slot < 2; slot++) {
         uint32_t packets[256];
         size_t n;

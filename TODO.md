@@ -190,25 +190,58 @@ that closed a window could reach the window beneath (`docs/upstream-candidates.m
       (`RepaintManager` → `paint()`, Lua paint callbacks) under a model and Lua lock, with
       frame skipping (mk2: skip if the lock isn't free within 20 ms). A firmware change to
       the core's threading.
-- [ ] **R5: MIDI not held back by a repaint (next after Q0).** A page switch is one
-      cooperative task pass (`repaintGraphics`, about 3.5 ms). Timer callbacks only run
-      between passes, so MIDI in, routing, knob CCs, the 1 ms USB flush, and the mk2
-      transport clock and `midi.at` wait up to that long. Nothing is lost: the ALSA and USB
-      queues buffer it. The internal clock's jitter (up to about 4 ms against 20.8 ms per
-      tick at 120 BPM) is the part that matters musically.
-  - [ ] **R5a: interrupt-like timers.** Run the due timer callbacks (`hostRunDueTimers`)
-        from inside long drawing operations: one hook in the host RA8876 primitives, the
-        way the MIDI interrupt preempts a repaint between chip commands on the Teensy.
-        Drive the transport clock and `midi.at` from a timer callback instead of the
-        scheduler task. Make sure no callback touches state the interrupted paint is in
-        the middle of changing (`readMidi` is ISR-safe by design; check the clock shim
-        and `midi.at`).
-  - [ ] **R5b: drop the "no MIDI reads during repaint" rule** (`System::repaintActive`
-        makes `readMidi` skip its reads, on the unit too). It exists for the chip's 90 ms
-        repaint, and mk1 fidelity is a non-goal. Check what `repaintActive` protects
-        beyond MIDI before removing it.
-  - Measure: the clock jitter (24 ppq on MIDI 1) and the in→out latency of a CC during
-    rapid page switches, before and after.
+- [x] **R5: MIDI not held back by a repaint.** A page switch is one cooperative task pass
+      (`repaintGraphics`, about 3.5 ms on stress-max). Timer callbacks used to run only
+      between passes, so MIDI in, routing, knob CCs, the USB output, and the mk2 transport
+      clock and `midi.at` waited up to that long. Measured with `tests/timing.sh`
+      (`tests/tools/seqtiming.c` stamps each ALSA event as it arrives; stress-max, 10 s
+      each; switches by SysEx 09 0A on CTRL):
+
+      | | before | after |
+      | --- | --- | --- |
+      | internal clock, 120 BPM to MIDI 1, max deviation from the grid: no switches | 0.77 ms | 0.17 ms |
+      | the same, a page switch every 40 ms / 10 ms | 1.66 / 1.98 ms | 0.57 / 0.62 ms |
+      | CC Port 1 → router → MIDI 1, p99 (max): no switches | 0.52 (0.54) ms | 0.49 (0.87) ms |
+      | the same, a switch every 40 ms / 10 ms | 1.88 (2.72) / 2.27 (2.98) ms | 0.72 (0.93) / 0.76 (1.07) ms |
+      | Euclidean 1.2 (data/, `midi.at` lookahead) notes on MIDI 1, max off the 126 ms grid: none / 40 / 10 ms | 3.7 / 1.2 / 2.7 ms | 0.38 / 0.43 / 0.80 ms |
+
+      `tests/timing.sh` checks clock jitter ≤ 1 ms and CC p99 ≤ 1.5 ms during switches
+      (ASan: 4 / 5 ms; TSan is too slow for any bound, no race reports).
+  - [x] **R5a: interrupt-like timers.** `hostPreemptPoint()` (host/bsp/hostcore.cpp),
+        called at the start of every host RA8876 operation (`RA8876::hook`, bulk memory
+        writes), runs the due timers, checked at most every 50 µs; not the spinner (255,
+        it paints). The firmware sees it as `System::displayBusy()`. The host's USB/DIN
+        output is a 250 µs timer of its own (`hostAddTimer`, `midiPollOutput`; the USB
+        device's partial packet still at most every 1 ms). The transport clock's pulses and
+        `midi.at` moved to `timerMidiClock` (250 µs, `runMidiClock`): no Lua there; the
+        clock counts the `onClock` callbacks it owes and `transport_run` (the 1 ms task)
+        runs them in order with start/stop/continue; `midi.at` now keeps the bytes the send
+        function would send (`MidiOutput::hold`, arguments checked at call time) and
+        `midi_sendDue` sends them with `MidiOutput::sendNow` (never the outgoing queue; a
+        full DIN line keeps the rest for the next tick). Audit: `readMidi` (router, L2,
+        status-bar flags, LinkInbox) touches nothing a paint changes; SysEx is the
+        exception (below); no callback enters Lua. Also found: a SysEx packet that
+        completes no message ended the tick's USB reads, so the 3-packet page-switch
+        command held back what followed it by 1–1.5 ms; up to 16 such packets a tick now
+        (`MidiBase::pending`, `usb_midi_available`).
+  - [x] **R5b: drop the "no MIDI reads during repaint" rule.** `System::repaintActive`
+        protected the SysEx pool: it is in the display's memory, written through the
+        display's registers (`VideoRam::writeRamData` switches the memory mode and cursor
+        the drawing has set up), and a CTRL SysEx may also start an upload or write a
+        file. Nothing else read it (the link app's refuse/defer paths in
+        `SysexHandler`/`SysexHandlerCtrl` were the same rule). Now `readMidi` reads
+        everything always; a SysEx chunk arriving while `System::displayBusy()` (a repaint
+        pass, or the timers preempting a display operation) is kept in main memory
+        (`SysexCallbacks.cpp`, 16 KB) and handed to the handlers on the next tick with the
+        display free; reads pause while less than 4 KB is free, so nothing is lost. The
+        handlers' refusal/deferral code is gone; `repaintActive` stays as part of
+        `displayBusy()`.
+  - [ ] Open: notes a script sends from a Lua callback (`transport.onClock`, a `timer`)
+        still wait for the pass; only `midi.at` lookahead (as Euclidean does) is on time.
+        The status-bar activity flags set by the interrupt during a status-bar paint can
+        be cleared by it (a missed blink, as on the unit). The non-drawing part of a page
+        switch (`MainWindow::displayPage`, building the page) has no preemption point; no
+        gap over 0.7 ms between two timer runs was seen during switches on stress-max.
 
 ## MIDI and the web editor
 

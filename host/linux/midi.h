@@ -20,5 +20,8 @@ void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t len
                            const char *source);
 /* the firmware's output, on the firmware thread (the idle handler) */
 void midiPoll(void);
+/* only the output, from a timer (main.cpp: every 250 us, so a repaint does
+ * not hold it back) */
+void midiPollOutput(void);
 /* port number of a cable name: port1 port2 ctrl din1 din2 host1 host2, or -1 */
 int midiPortByName(const char *name);

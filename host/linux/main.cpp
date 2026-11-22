@@ -105,6 +105,11 @@ static void onSignal(int)
 static void runFirmware(void)
 {
     hostSetFirmwareThread();
+    /* what the firmware sent goes out, also from inside a repaint (TODO.md
+     * R5a): every 250 us, as the DIN lines and the USB host sockets send at
+     * once on the unit; the USB device port's partly filled packet at the
+     * start of each frame, every millisecond (hostMidiPollOutput) */
+    hostAddTimer(midiPollOutput, 250);
     fprintf(stderr, "host: initialise\n");
     initialise();
     fprintf(stderr, "host: main loop\n");

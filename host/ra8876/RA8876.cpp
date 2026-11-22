@@ -42,6 +42,7 @@
  * rasteriser is not documented to the pixel; this is close, not exact.
  */
 #include "RA8876.h"
+#include "hostapi.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -214,6 +215,9 @@ uint32_t RA8876::getForegroundColor(void)
 
 void RA8876::hook(HostDrawOp &op)
 {
+    /* between two chip commands: where the MIDI interrupt preempts a
+     * repaint on the unit (hostcore.cpp, TODO.md R5a) */
+    hostPreemptPoint();
     op.clipX = activeWindowX;
     op.clipY = activeWindowY;
     op.clipW = activeWindowWidth;
@@ -1285,7 +1289,9 @@ void RA8876::armMemoryWrite(void)
 void RA8876::writeData(const uint8_t *p_src, size_t length)
 {
     if (p_src && length) {
-        if (hostDrawHook) {
+        if (!hostDrawHook) {
+            hostPreemptPoint();
+        } else {
             HostDrawOp op = {};
             op.kind = HostDrawOp::MemoryWrite;
             op.canvas = canvasAddress;

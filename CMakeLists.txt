@@ -111,7 +111,7 @@ file(GLOB HOST_BOARD_SOURCES CONFIGURE_DEPENDS
 # through --wrap at the link (each is "void name(void)")
 set(HOST_TASKS readPots readButtons readPotTouch readLCDTouch processMidi sendMidi
 	processSysex repaintGraphics refreshMidiIndicators userTask runScheduled runTimer
-	scanUSBHost collectGarbage monitorFreeMemory readMidi readCtrlMidi spinnerTick)
+	scanUSBHost collectGarbage monitorFreeMemory readMidi readCtrlMidi spinnerTick runMidiClock)
 set(HOST_TASKS_INC "")
 set(HOST_TASK_WRAPS)
 foreach(TASK IN LISTS HOST_TASKS)

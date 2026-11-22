@@ -523,6 +523,10 @@ has. So:
 - Long tasks (a full page repaint takes 90 ms on the chip, much less here) delay the ISR, as a
   masked section would. The USB rings buffer in the meantime, as the USB stack does.
   `System::repaintActive` already makes `readMidi` skip its reads during a repaint.
+  *(Since R5, TODO.md: the due timers also run from inside the display operations of
+  the host RA8876, rate-limited, as the ISR preempts a repaint between chip commands;
+  `readMidi` reads through a repaint, and only a SysEx waits, kept in main memory, for
+  the display to be free.)*
 - The 6 µs `readCtrlMidi` rate during a CTRL upload becomes "drain the CTRL ring each time".
 - **The interrupt lock:** with everything on one thread, `__disable_irq` only has to keep the
   ALSA/SDL threads out of the rings. The rings get their own mutex, and `__disable_irq` can be

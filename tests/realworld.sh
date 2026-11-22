@@ -13,7 +13,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 ELECTRA=${ELECTRA:-$REPO/build/electra}
 PORT=${PORT:-5104}
-DATA="$REPO/data"
+DATA=${DATA:-"$REPO/data"}   # e.g. another checkout's, from a worktree
 WORK=${WORK:-"$HERE/build/realworld"}
 
 # NAME|EPR|RUN: the project, its mk2 preset (empty: made from the project with
