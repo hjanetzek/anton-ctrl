@@ -38,8 +38,11 @@ presets are all mk2 by now.
       port of its own), its MIDI in gets what the main instance receives for its devices,
       and it follows the main instance's clock (internal or external) so Send LFO's SYNC
       and a pinned sequencer play in time.
-- [ ] **Several sequencer presets running at once:** options and steps S0–S4 (contexts, a
-      cooperative sequencer thread) in `docs/architecture.md`; the item below is S0.
+- [ ] **Several sequencer presets running at once:** `docs/architecture.md`. Direction: a
+      sequencer runtime on its own thread with the few existing sequencer presets ported to it
+      (option E, steps E0–E3; check each preset's licence before committing a port). The
+      multi-context path (B/C, S0–S4; the item below is S0) only if unmodified presets must
+      run in the background.
 - [ ] **In-process pinning, step 0 (a pure refactor):** the Lua bindings find their preset
       through a context pointer in the Lua state's extra space (`lua_getextraspace`)
       instead of the global `luaDelegate` (~60 uses) and `parameterMap` (~26 uses), still

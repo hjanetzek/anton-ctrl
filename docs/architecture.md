@@ -125,6 +125,48 @@ firmware thread.
 - A "running presets" list (which slots are running, which is shown, stop/start), as UI
   and SysEx, generalising the mk2's pinning.
 
+### E. A sequencer runtime, with the existing sequencer presets ported to it
+
+The owner's direction (2026-11-23): since there are only a few sequencer presets, port them
+to an architecture made for running several at once, instead of making the firmware run any
+number of unmodified presets (B/C).
+
+- **The split.** Each sequencer preset becomes two parts:
+  1. the **sequencer part**: the pattern logic that runs per clock pulse (step advance, note
+     generation, gate lengths, modulation), as a script in a shared **sequencer runtime** on
+     the sequencer thread;
+  2. the **UI part**: the preset's controls and pages, an ordinary preset on the firmware
+     thread, which needs to run only while it is shown.
+
+  They are connected by parameters (the UI part's controls write the sequencer's
+  parameters) and by state coming back for display (step position, the pattern grid), e.g.
+  through pipes or a small shared-state table the UI part reads when it paints.
+- **The runtime.** One Lua state per sequencer, all on the sequencer thread (or one state with
+  a sandboxed environment per sequencer), with a narrow API made for this:
+  - clock callbacks from one shared transport (pulse, start, stop, continue, position);
+  - timed note and MIDI output (`midi.at`-like, sample-accurate against the clock);
+  - its parameters (declared by the script, with ranges and defaults, persisted);
+  - pipes in and out (modulation from Send LFO and friends);
+  - no UI calls at all.
+
+  The firmware's single-preset globals stay as they are: the runtime does not use them. The
+  UI part is an ordinary preset, so nothing in the firmware has to become multi-context.
+- **What it gives:** several sequencers playing in sync while any preset is on screen; timing
+  independent of repaints and of the foreground's Lua; a shared transport by construction;
+  switching presets never stops a pattern (the sequencer part keeps running; its UI part is
+  just not shown). A "running sequencers" list (start, stop, show) on top.
+- **The porting work:** per preset, separating its pattern logic from its UI code, by hand
+  (Euclidean, Cartesian, Acid Machine, and any others found). The scripts are large
+  (Euclidean and Cartesian about 230 KB of Lua each, much of it UI), so the split is real
+  work, but bounded and testable: the ported version must produce the same MIDI as the
+  original for the same settings (a regression check per preset against the original
+  running in the emulator today).
+- **Licensing:** the community presets are third-party. Ported versions are derived work:
+  keep them local, or offer them to their authors, unless their licence allows
+  redistribution. Check each preset's licence before committing a port.
+- **Compatibility:** the original presets keep working as they do today (one at a time); the
+  ported ones are an addition, not a replacement.
+
 ### D. Native sequencer engine
 
 Replace Lua sequencers by a C++ engine with presets as parameter sets. Not considered: the
@@ -133,18 +175,31 @@ whole point is to run the community presets as they are.
 ## 4. Recommendation and steps
 
 Short term: A, finishing what's there (MIDI and clock for pinned instances, the clean preset
-switch). It makes one or two background sequencers usable now.
+switch). It makes one or two background sequencers usable now, with unmodified presets.
 
-Medium term, if several running sequencers become a goal: C, built in steps that each stand on
-their own and are testable with the existing suites (realworld, gallery, sims):
+Then E, given the owner's direction to port the few existing sequencers: it avoids the broad
+multi-context restructuring of the firmware (B/C), keeps the original presets working, and
+puts the sequencers where their timing is best. B/C (steps S0–S4 below) stay the path for
+running arbitrary unmodified presets in the background, if that is wanted later.
+
+Steps for E:
+
+| Step | Change | Done when |
+| --- | --- | --- |
+| E0 | The sequencer runtime: a thread, one shared transport, Lua states with the narrow API (clock, timed MIDI out, parameters, pipes), started and stopped from the control port | a small test sequencer script plays in time while the foreground preset repaints and runs Lua; timing.sh bounds hold for it |
+| E1 | The UI link: a preset's controls bound to a runtime sequencer's parameters; state for display coming back (step position, grid) | a fixture preset (UI part) drives a fixture sequencer and shows its step |
+| E2 | Port the first sequencer (Euclidean: its pattern logic into the runtime, its UI as a preset) | the same MIDI as the original for the same settings; it keeps playing after switching to another preset |
+| E3 | Port the others (Cartesian, Acid Machine, …); a running-sequencers list (UI, SysEx, control port) | several sequencers in sync, switching presets freely |
+
+Steps for B/C (only if unmodified presets must run in the background):
 
 | Step | Change | Done when |
 | --- | --- | --- |
 | S0 | Bindings reach their preset through a context pointer in the Lua state's extra space; still one context. A pure refactor | all suites pass unchanged |
 | S1 | Contexts as objects: model, parameter map, Lua state, timers, schedule, pipes per context; still one at a time | a preset switch destroys one context and creates another; suites pass |
-| S2 | Background contexts without UI, on the firmware thread; a preset switch can keep the old context running instead of destroying it | Euclidean keeps playing after switching to another preset (realworld check) |
-| S3 | The sequencer thread: background contexts move to it; one shared transport; MIDI fan-out and merge by queues | two sequencers play in sync while the foreground preset repaints and runs Lua; timing.sh bounds hold for background presets |
-| S4 | The foreground question (migrate, or run all preset Lua on the sequencer thread); a running-presets list (UI, SysEx, control port) | users can start, stop and show running presets |
+| S2 | Background contexts without UI, on the firmware thread; a preset switch can keep the old context running | Euclidean keeps playing after switching to another preset |
+| S3 | The sequencer thread: background contexts move to it; one shared transport; MIDI fan-out and merge by queues | two sequencers in sync while the foreground repaints |
+| S4 | The foreground question; a running-presets list | users can start, stop and show running presets |
 
 Open questions:
 - How the mk2 decides what keeps running (only pinned? a limit?), for parity of the UI.
