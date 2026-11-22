@@ -65,8 +65,9 @@ send ctrl F0 00 21 45 08 0D 'persist({ a = 1, b = { 2, 3 }, s = "x" }) local t =
 expect ctrl F0 00 21 45 7F 00 ~ recall=true13xnil
 send ctrl F0 00 21 45 08 0D 'persistJson(json.encode({ k = 5 })) local d = json.decode(recallJson()) print("json=" .. d.k .. "," .. tostring(pcall(json.decode, "{nope")))' F7
 expect ctrl F0 00 21 45 7F 00 ~ json=5,false
-send ctrl F0 00 21 45 08 0D 'local ok = pcall(pipe.acquire, "x") pipe.send(nil, 1) print("stubs=" .. tostring(ok) .. tostring(dmx.isAvailable()) .. osc.getDeviceCount() .. tostring(midici.isConnected()) .. tostring(pipe.anything()))' F7
-expect ctrl F0 00 21 45 7F 00 ~ stubs=falsefalse0falsenil
+# (pipe is real now: tests/pipes.sim)
+send ctrl F0 00 21 45 08 0D 'print("stubs=" .. tostring(dmx.isAvailable()) .. osc.getDeviceCount() .. tostring(midici.isConnected()) .. tostring(dmx.anything()) .. tostring(pipe.isAvailable()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ stubs=false0falseniltrue
 send ctrl F0 00 21 45 08 0D 'print("type=" .. controls.get(1):getType() .. tostring(DOWN == 1 and MOVE == 2 and UP == 3 and CLICK == 5 and DOUBLECLICK == 6 and ALL_INTERFACES == 3))' F7
 expect ctrl F0 00 21 45 7F 00 ~ type=fadertrue
 # --- lookups (mk2 reference): controls/groups/devices/overlays.get raise for

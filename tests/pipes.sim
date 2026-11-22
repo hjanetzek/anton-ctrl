@@ -1,0 +1,79 @@
+# card: tests/fixtures/pipes/receiver.epr
+# Data pipes (luaPipe.cpp, docs/mk2-lua-gaps.md "Data pipes"): acquire,
+# send, release, subscribe, unsubscribe within the running preset (bank 1
+# slot 1), the host's side of them (pipe send/watch/list), the bounded
+# queues, no Lua re-entry, and a preset switch dropping them.
+expect log App initialisation completed
+wait 500
+pipe watch on
+# --- nothing connected: no error, nothing heard ---
+send ctrl F0 00 21 45 08 0D 'local h = pipe.acquire("solo") print("solo=" .. tostring(pipe.isAvailable()) .. "," .. tostring(math.type(h)) .. "," .. tostring(pipe.send(h, 0.5)) .. "," .. tostring(listen(6, 12, "nothing")))' F7
+expect ctrl F0 00 21 45 7F 00 ~ solo=true,integer,true,true
+# the sample still goes out to the host
+expect pipe 1 1 solo 0.5 0.5
+# the same name again is the same pipe; a released or unknown handle sends nothing
+send ctrl F0 00 21 45 08 0D 'local a = pipe.acquire("solo") local b = pipe.acquire("other") print("handles=" .. tostring(a == pipe.acquire("solo")) .. tostring(a ~= b) .. tostring(pipe.release(b)) .. tostring(pipe.release(b)) .. tostring(pipe.send(b, 1)) .. tostring(pipe.send(nil, 1)) .. tostring(pipe.send("x", 1)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ handles=truetruetruefalsefalsefalsefalse
+# bad arguments raise
+send ctrl F0 00 21 45 08 0D 'local e1 = pcall(pipe.acquire, "") local e2 = pcall(pipe.acquire, string.rep("x", 32)) local e3 = pcall(pipe.subscribe, 7, 1, "x", print) local e4 = pcall(pipe.subscribe, 1, 13, "x", print) local e5 = pcall(pipe.subscribe, 1, 1, "x", 5) local e6 = pcall(pipe.send, pipe.acquire("solo"), "loud") print("raises=" .. tostring(e1) .. tostring(e2) .. tostring(e3) .. tostring(e4) .. tostring(e5) .. tostring(e6))' F7
+expect ctrl F0 00 21 45 7F 00 ~ raises=falsefalsefalsefalsefalsefalse
+# 16 pipes at most
+send ctrl F0 00 21 45 08 0D 'local n = 0 for i = 1, 20 do if pcall(pipe.acquire, "p" .. i) then n = n + 1 end end local ok, message = pcall(pipe.acquire, "p99") print("pipes=" .. n .. "," .. tostring(message):match("no free data pipe")) for i = 1, 20 do pipe.release(pipe.acquire("p" .. i)) end' F7
+expect ctrl F0 00 21 45 7F 00 ~ pipes=15,no free data pipe
+# --- a preset's own pipe: heard on a later pass, in order, with the time ---
+send ctrl F0 00 21 45 08 0D 'listen(1, 1, "own") local h = pipe.acquire("own") local before = schedule.now() for i = 1, 3 do pipe.send(h, i / 4) end ownSent = before print("same=" .. report("own"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ same=0 -
+wait 100
+send ctrl F0 00 21 45 08 0D 'local h = heard.own print("own=" .. report("own") .. "," .. string.format("%.2f,%.2f,%.2f", h.values[1], h.values[2], h.values[3]) .. "," .. tostring(h.time >= ownSent - 1 and h.time <= schedule.now()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ own=3 0.75,0.25,0.50,0.75,true
+# subscribing again to the same pipe replaces the function
+send ctrl F0 00 21 45 08 0D 'replaced = 0 pipe.subscribe(1, 1, "own", function(v) replaced = replaced + 1 end) pipe.send(pipe.acquire("own"), 1)' F7
+wait 100
+send ctrl F0 00 21 45 08 0D 'print("replace=" .. replaced .. "," .. report("own"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ replace=1,3 0.75
+# unsubscribed: no more; a second time says so
+send ctrl F0 00 21 45 08 0D 'local a = pipe.unsubscribe(1, 1, "own") local b = pipe.unsubscribe(1, 1, "own") pipe.send(pipe.acquire("own"), 1) print("unsub=" .. tostring(a) .. tostring(b) .. tostring(pipe.unsubscribe(9, 99, "own")))' F7
+expect ctrl F0 00 21 45 7F 00 ~ unsub=truefalsefalse
+wait 100
+send ctrl F0 00 21 45 08 0D 'print("after=" .. replaced)' F7
+expect ctrl F0 00 21 45 7F 00 ~ after=1
+# --- the queue is bounded: 100 sent at once, the newest 64 heard ---
+send ctrl F0 00 21 45 08 0D 'listen(1, 1, "burst") local h = pipe.acquire("burst") for i = 1, 100 do pipe.send(h, i) end' F7
+wait 200
+send ctrl F0 00 21 45 08 0D 'print("burst=" .. report("burst") .. "," .. heard.burst.values[1])' F7
+expect ctrl F0 00 21 45 7F 00 ~ burst=64 100.00,37
+expect reply pipe list = subscription 1 1 burst queued 0 delivered 64 dropped 36
+# --- no re-entry: a function sending to its own pipe is heard on the next pass ---
+send ctrl F0 00 21 45 08 0D 'inside, reentered, echoes = false, false, 0 local h = pipe.acquire("echo") pipe.subscribe(1, 1, "echo", function(v) if inside then reentered = true end inside = true echoes = echoes + 1 if v < 20 then pipe.send(h, v + 1) end inside = false end) pipe.send(h, 1)' F7
+wait 300
+send ctrl F0 00 21 45 08 0D 'print("echo=" .. echoes .. "," .. tostring(reentered))' F7
+expect ctrl F0 00 21 45 7F 00 ~ echo=20,false
+# a function that raises is logged, and the others go on
+send ctrl F0 00 21 45 08 0D 'pipe.subscribe(1, 1, "bad", function(v) error("pipe fixture error") end) pipe.send(pipe.acquire("bad"), 1)' F7
+expect log pipe subscription: error: .*pipe fixture error
+# --- from the host: as if the preset in bank 2 slot 3 had sent it ---
+send ctrl F0 00 21 45 08 0D 'listen(2, 3, "ext") listen(2, 3, "with space", "spaced") print("listening")' F7
+expect ctrl F0 00 21 45 7F 00 ~ listening
+pipe send 2 3 ext 0.25
+pipe send 2 3 ext -1
+pipe send 2 3 with%20space 0.5
+pipe send 2 4 ext 9
+expect reply pipe send 7 1 ext 1 = error
+expect reply pipe send 2 3 = error
+wait 100
+send ctrl F0 00 21 45 08 0D 'print("ext=" .. report("ext") .. "," .. report("spaced"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ ext=2 -1.00,1 0.50
+# out to the host: the samples of the preset's pipes, watched
+send ctrl F0 00 21 45 08 0D 'local h = pipe.acquire("out") pipe.send(h, -0.5) pipe.send(h, 0.125)' F7
+expect pipe 1 1 out 0.125 0.125
+expect reply pipe list = pipe [0-9]+ out sent 2
+# --- a preset switch drops the old preset's pipes and subscriptions ---
+load tests/fixtures/pipes/sender.epr 2
+expect log preset loaded: name='PIPE SENDER'
+wait 500
+expect reply pipe list = ^owner 1 2
+expect pipe 1 2 ramp 0 1
+expect reply pipe list = pipe [0-9]+ ramp sent
+send ctrl F0 00 21 45 08 0D 'print("subs=" .. tostring(pipe.unsubscribe(2, 3, "ext")))' F7
+expect ctrl F0 00 21 45 7F 00 ~ subs=false
+pipe watch off

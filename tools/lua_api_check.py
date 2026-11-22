@@ -70,6 +70,8 @@ GLOBAL_CALL = re.compile(r'(?<![.:\w])([A-Za-z_][A-Za-z0-9_]*)\s*\(')
 
 REG = re.compile(r'\{\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*,\s*[A-Za-z_][A-Za-z0-9_:]*\s*\}')
 CALL = re.compile(r'(?<!function )\b([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+# a module function passed to pcall: pcall(pipe.subscribe, ...)
+PCALL = re.compile(r'\bpcall\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*[,)]')
 METHOD = re.compile(r':([A-Za-z_][A-Za-z0-9_]*)\s*\(')
 DEF = re.compile(r'function\s+[A-Za-z_][A-Za-z0-9_.]*[:.]([A-Za-z_][A-Za-z0-9_]*)\s*\(')
 COMMENT = re.compile(r'--\[(=*)\[.*?\]\1\]|--[^\n]*', re.S)
@@ -89,8 +91,8 @@ def registered(firmware):
             with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
                 text = f.read()
             lazy.update(n for _, n in LAZY.findall(text))
-            if os.path.splitext(name)[0] == "luaMk2":
-                # the mk2 shims: whole modules in one file, by table name
+            if os.path.splitext(name)[0] in ("luaMk2", "luaPipe"):
+                # the mk2 shims (and luaPipe.cpp): whole modules in one file, by table name
                 for table, body in REG_TABLE.findall(text):
                     if table in MK2_MODULES:
                         modules.setdefault(table, set()).update(REG.findall(body))
@@ -147,7 +149,7 @@ def check(path, modules, objects, lazy=(), stubs=()):
     def count(key):
         missing[key] = missing.get(key, 0) + 1
 
-    for mod, fn in CALL.findall(code):
+    for mod, fn in CALL.findall(code) + PCALL.findall(code):
         if re.match(r"on[A-Z]", fn):
             continue        # a callback the script defines (and may call itself)
         if mod in stubs:

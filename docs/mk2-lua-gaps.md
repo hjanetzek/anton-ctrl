@@ -27,6 +27,7 @@ branch before this grouping is tagged `electra-host-before-mk2-group`. Errors ar
 | 5 | `persist`, `recall`, `persistJson`, `recallJson` (one file per slot, `ctrlv2/pNNN.json`); `json.encode`/`decode`; `pipe`, `dmx`, `osc`, `midici` stubs | done | `ad59c87` |
 | 5 | found on the way: `Control:getType()`, the touch constants `DOWN` 1, `MOVE` 2, `UP` 3, `timer.onTick(ticks)` | done | `ad59c87` |
 | host | control port: 64 KB datagrams, an error when longer | done | outer repo |
+| pipes | real data pipes: `pipe.acquire/send/release/subscribe/unsubscribe/isAvailable` (`luaPipe.cpp`); pinned presets as instances of their own (`--pin`), the host's `pipe` commands ([Data pipes](#data-pipes)) | done | `electra-host-pipes`, outer `pipes` |
 
 Lua errors after each step:
 
@@ -46,8 +47,8 @@ Lua errors after each step:
 **Send LFO:** a Mini project (no mk2 layout), so the editor's mk2 download has no controls,
 which is what stopped `onReady`. Made with `tools/eproj_convert.py` (the Mini layout scaled
 onto the mk2 screen), it loads with no Lua error and runs: the scope animates and the status
-reads "LFO running". What it needs next: real data pipes (`pipe.acquire/send`, the stub
-raises, so it only draws and sends CC), and a native Mini layout.
+reads "LFO running". Its pipe is real now ([Data pipes](#data-pipes)): pinned
+(`--pin`), it modulates Euclidean on screen. What it still lacks is a native Mini layout.
 
 **Now (2026-11-21, `tests/realworld.sh`):** Cartesian 1.0 and Euclidean 1.2 load with no Lua
 error, under `--model mk1` and `--model mk2` (the shims only add names). Their Lua-painted
@@ -140,8 +141,7 @@ capitals that a script uses but neither defines nor finds registered:
 
 | Call | Uses |
 | --- | --- |
-| `pipe.release (stub)` | 1 |
-| `pipe.send (stub)` | 1 |
+| (none since the data pipes; before: `pipe.release (stub)`, `pipe.send (stub)`) | |
 
 - (Done in batch 2: control events and their constants, `b89dbec`; after it the check finds
   nothing for Cartesian or Euclidean.) `EVENT_SOURCE_TOUCH`, `EVENT_TYPE_BEGIN`,
@@ -149,7 +149,8 @@ capitals that a script uses but neither defines nor finds registered:
   "actions": [{ "type": "lua", "function": ... }] }]`). The mk1 firmware does not read
   `events` at all, so Euclidean's tap tempo and Cartesian's touch actions never run. A
   feature to add, not just constants (TODO.md).
-- `pipe.*`: the stub (TODO.md: real data pipes).
+- `pipe.*`: real now ([Data pipes](#data-pipes)). The check also reads `pcall(module.fn, …)`
+  now, which is how Euclidean calls `pipe.subscribe`/`unsubscribe` (missed before).
 - Found by the constant check and added (`ALL_INTERFACES` 3, `CLICK` 5, `DOUBLECLICK` 6, the
   firmware's own touch event numbers): Send LFO's interface table and Euclidean's custom
   buttons, which compared `event.type` with nil before.
@@ -168,7 +169,7 @@ capitals that a script uses but neither defines nor finds registered:
 | Module | Used by | What the mk2 has (as scripts use it) | mk1 | Shim idea |
 | --- | --- | --- | --- | --- |
 | `snapshots` | Euclidean, Cartesian | `save`, `load`, `remove`, `move`, `isUsed`, `getBankCount`, `getSlotCount` (assumed signatures: bank/slot addressed) | no Lua module. The firmware has snapshots (SysEx API, `Snapshots.cpp`, the snapshots window) | a Lua module on top of the firmware's `Snapshots` class: the same database the window uses |
-| `pipe` | Send LFO | `acquire`, `send`, `release`: data pipes between presets/modules (undocumented) | none ("Not implemented" in LUA-API.md) | stubs that do nothing and return failure, so scripts take their fallback |
+| `pipe` | Send LFO, Euclidean | `acquire`, `send`, `release`, `subscribe`, `unsubscribe`: data pipes between presets (undocumented) | none ("Not implemented" in LUA-API.md) | done: [Data pipes](#data-pipes) |
 | `dmx`, `osc`, `midici` | (none of ours yet) | documented (osc: mk3 only) | none | stubs: `isAvailable`/`isConnected` false, `getDeviceCount` 0 |
 | persist/recall globals | Send LFO (`recallJson`) | `persist(table)`, `recall(table)`, `persistJson()`, `recallJson()`: one file per preset slot (overview only) | none; `parameterMap.keep/recall/forget` is a different thing (the map's state) | a file per slot on the card (`ctrlv2/pNNN.dat`), JSON via the firmware's ArduinoJson |
 
@@ -235,6 +236,161 @@ ones are shimmed. The static list above is the better worklist.
 
 Each shim is active only with `--model mk2` (or always, if it can't change mk1 behaviour,
 i.e. it only adds names), and gets a line in a test sim.
+
+## Data pipes
+
+Done 2026-11-23 (firmware `electra-host-pipes`, outer `pipes`). The mk2 reference names
+data pipes but documents nothing: luaext.html lists "data pipe subscriptions" among the
+callbacks that run on the application thread, its pipes page answers with the landing page,
+and the Send LFO page only says the LFO sends "its output to a DataPipe". Everything below is
+**assumed** from the two presets that use them, unless marked otherwise.
+
+### What the scripts say
+
+**Send LFO** (the sender):
+- `local ok, channel = pcall(pipe.acquire, name)`, and on failure `info.setText("No free data
+  pipe")`: `acquire` takes a name and gives something to send to; it raises when no pipe is
+  free, so there is a limited number of them.
+- The name comes from a text box (default `"output"`, persisted with `persistJson`). A new name
+  is `pipe.release(output)` first, then `acquire` again.
+- `pipe.send(output, v)` once a tick, every 20 ms: one number, -1..1 (the LFO's value after
+  amplitude and offset). The header: "Every sample goes to a named data pipe, for other
+  presets to follow".
+- `preset.onExit` does not release the pipe: the firmware drops it with the preset.
+
+**Euclidean 1.2** (the receiver, "MOD SRC"):
+- `pcall(pipe.subscribe, bank, slot, name, function(v) onModPipeValue(idx, v) end)` for the
+  names `lfo1` … `lfo5`, "broadcast by another preset on this same controller (Cascades, say -
+  five LFOs …)". `bank` and `slot` are MOD BANK (a list "Bank 1" … "Bank 6") and MOD SLOT
+  ("Slot 1" … "Slot 12"), plus one: **a pipe is addressed by the sender's preset slot and
+  its name**, 1-based.
+- `pcall(pipe.unsubscribe, bank, slot, name)` before subscribing elsewhere: "re-subscribing
+  under a DIFFERENT name/bank/slot does not replace an old subscription, only an identical one
+  does (pipe.subscribe's own "re-subscribing replaces" rule)".
+- "The pipe itself carries a plain 32-bit float (pipe.send has no 7-bit MIDI limit …)"; the
+  -1..1 range is these presets' convention, not the pipe's.
+- "pipe.subscribe has no 'the sender went away' signal of its own": the sender may stop at any
+  time ("its preset unloaded", "its preset switched out", "nothing actually broadcasting under
+  the bank/slot/LFO picked here"), so Euclidean decays to centre after 300 ms without a value.
+  Nothing tells a subscriber anything but samples.
+- The function gets the value per sample ("an LFO can call pipe.send up to ~50 times a
+  second", so `onModPipeValue` only stores it), and stamps its own arrival with
+  `schedule.now()`: it uses no time argument.
+
+### The API as implemented (`apps/controller/src/Lua/luaPipe.cpp`)
+
+| Call | Does | Errors |
+| --- | --- | --- |
+| `pipe.acquire(name)` | a pipe of the running preset: an integer handle. The same name again gives the same handle | raises: not a string, empty, over 31 characters, all 16 in use ("no free data pipe") |
+| `pipe.send(handle, value)` | one sample: `value` as a 32-bit float, stamped with the time; `true`. Nobody listening is not an error | raises when `value` is not a number; `false` for a handle that is not acquired (released, nil, anything else) |
+| `pipe.release(handle)` | the pipe is gone; `true`, or `false` if it was not acquired | none |
+| `pipe.subscribe(bank, slot, name, f)` | `f(value, time)` for every sample sent on the pipe `name` of the preset in bank 1-6, slot 1-12; `true`. The same bank, slot and name again replaces `f` (what is queued stays) | raises: bank or slot out of range, bad name, `f` not a function, all 32 in use |
+| `pipe.unsubscribe(bank, slot, name)` | ends that subscription; `true`, or `false` if there was none | none (a bad bank or slot is `false`) |
+| `pipe.isAvailable()` | `true` | none |
+
+- **Within the running preset:** a preset hears its own pipes (bank and slot are its own).
+  Whether the mk2 does is unknown; nothing forbids it.
+- **`time`** (an extension: no script reads one) is when the sample was sent, in milliseconds
+  on the receiver's `schedule.now()` clock, with a fraction; from another instance it is
+  converted through `CLOCK_MONOTONIC`, so it means the same.
+- **Delivery:** `send` only queues. Each subscription has a queue of 64 samples; when it is full
+  the oldest goes (counted, `pipe list` shows it). The functions run from the 1 ms scheduler
+  task (`Controller::runScheduled`, after the transport callbacks), as the internal clock's
+  callbacks do since R5: never inside `send`, never inside a paint. At most 256 calls a pass,
+  starting at a different subscription each pass. A subscription is given only the samples
+  queued when its turn came, so a function that sends to a pipe it hears is called again on
+  the next pass, not recursively; and a pass is not entered while one runs (a function that
+  waits in `delay()`). A function that raises is logged (`pipe subscription: error: …`, at
+  most every 2 s) and stays subscribed.
+- **A preset's end** (a switch, a reload of its Lua) drops all its pipes and subscriptions
+  (`pipe_reset`, before the state closes); the next preset starts with none.
+- **Nothing connected:** sending on a pipe nobody hears, subscribing to a slot nobody sends
+  from, unsubscribing twice: no error, nothing called.
+
+### Where pipes connect: the design decision
+
+Euclidean subscribes to "another preset on this same controller", and the sender has to be
+running while Euclidean is on screen: on the mk2 that is a pinned preset, kept in memory and
+running in the background. The mk1 firmware holds exactly one preset, and not by accident:
+the Lua state (`L`), the preset model (`luaPreset`, `Presets::preset`), the parameter map,
+the scheduler (`schedule.*`), the timer task, the transport's clock and callbacks, the MIDI
+callbacks, the control callbacks' registry and the display's string and bitmap pools are
+all single globals, cleared by every preset switch. Options:
+
+- **(a) pipes within the running preset, and between it and the host.** Done: it is the base
+  of the rest. The host side is the control port (below), also the start of the embedding API
+  in TODO.md ("High-resolution timing and modulation").
+- **(b) a "background preset": a second Lua state running a pinned preset's script without
+  its UI.** In process, not without the restructuring below: Send LFO's `onReady` needs its
+  own controls (`controls.get(7)`, the scope, before `openPipe`), its values arrive through
+  its own parameter map (`setRate`, `setWave`, … from the map's Lua processing), and it uses
+  `timer`, `schedule`, `transport`, `persist` and `info`. A Lua state alone runs none of
+  that.
+- **(c) full pinning in process.** The globals above become one context per preset (a
+  `PresetContext` with its `lua_State`, `Preset`, `ParameterMap`, scheduler, timer, transport
+  state and callback registry), with the one on screen bound to the windows and the others
+  headless; MIDI in fans out to every context, MIDI out merges; the pools are shared and
+  reset only when no context uses them. Large: it touches almost every Lua binding and the
+  preset loading.
+
+**Chosen: (b) as a separate instance.** `--pin SLOT[:PORT]` starts this program again,
+headless and without ALSA, on the same card, booted into SLOT (`--boot-slot`, its own EEPROM
+file `CARD.pinSLOT.eeprom`), sending its pipes to this instance's control port
+(`--pipe-peer`), log in `CARD.pinSLOT.log`. The pinned preset runs complete and unchanged
+(its controls, map, timer, persisted settings), and its pipes arrive here as if sent in this
+process: a subscription to bank 1 slot 2 hears a preset pinned in slot 2. With a PORT the
+link goes both ways (the pinned instance's control port, a peer of this one). The instance
+ends with this one (`SIGTERM`, and `PR_SET_PDEATHSIG` if this one dies). No firmware
+restructuring; the cost is a process per pinned preset.
+
+What the pinned instance does not do (yet):
+- **MIDI:** none. Its MIDI out (Send LFO's CC output) goes nowhere, and it hears no MIDI, so
+  no clock: Send LFO's SYNC runs free. Fix: forward this instance's MIDI in (or the clock) to
+  it, and merge its MIDI out into this one's ports.
+- **Relaying:** samples from outside are not passed on, so two pinned presets hear the one on
+  screen but not each other (no loops either). A relay needs a hop count or a source id.
+- **The same slot on screen and pinned** runs twice; both send.
+- **UI:** pinning is a command-line option; the mk2's pinning (its menu, its SysEx, NACKed
+  here, TODO.md) is not modelled. Its screen is drawn unseen.
+
+### The host's side (control port, `host/linux/control.cpp`)
+
+| Command | Does |
+| --- | --- |
+| `pipe list` | the running preset's slot (`owner BANK SLOT`), samples received from outside, function errors; each pipe (`pipe HANDLE NAME sent N`); each subscription (`subscription BANK SLOT NAME queued N delivered N dropped N`) |
+| `pipe send BANK SLOT NAME VALUE` | a sample into the subscriptions, as if the preset in that slot had sent it; `ok` |
+| `pipe sample BANK SLOT NAME VALUE [TIME]` | the same, with no reply: what a peer sends. TIME: when it was sent, `CLOCK_MONOTONIC` in microseconds |
+| `pipe watch on\|off` | every sample the running preset sends comes to the sender of this as a datagram `pipe sample BANK SLOT NAME VALUE TIME` |
+| `pipe peer PORT` | the same to the control port PORT on 127.0.0.1 (`--pipe-peer PORT`) |
+
+NAME carries `%XX` for a space, a control character, `%` and bytes above 127. VALUE is
+printed with 9 significant digits, so a float goes over unchanged. `tools/electra_sim.py`
+collects the datagrams: `expect pipe BANK SLOT NAME [MIN MAX]`.
+
+### Tests
+
+- `tests/pipes.sim` (fixtures `tests/fixtures/pipes/receiver.*`, `sender.*`): acquire, send,
+  release and their errors, 16 pipes, a preset's own pipe (deferred, in order, with the time),
+  re-subscribing, unsubscribing, a burst of 100 into a queue of 64, a function sending to its
+  own pipe (20 passes, no re-entry), a function that raises, samples from the host and to it,
+  and a preset switch dropping everything.
+- `tests/pipes.sh`: the fixtures with the sender pinned (`--pin 2:PORT+1`): its ramp reaches
+  the receiver's subscription steadily (about 50 samples a second, each 0.01 on, the time
+  within 100 ms of now), the receiver's pipe reaches a subscription in the pinned preset, and
+  the pinned instance ends with the other.
+- `tests/realworld.sh`, "pipes": Send LFO pinned in slot 2 with its pipe named `lfo1` (typed
+  into its text box over the pinned instance's control port), Euclidean on screen with MOD
+  SLOT 2. Euclidean's `modRawValues[1]` swings the LFO's full -1..1 within 1.5 s, and its
+  `applyModulation` turns that into channel 1's velocity offset (depth 50). No Lua error in
+  either instance.
+
+### Still open
+
+- Check against a real mk2: whether a preset hears its own pipes, the limits (16, 32, 64, 31
+  characters), what `send` and `release` return, whether `acquire` of a name in use raises.
+- The pinned instance's MIDI and clock; relaying between pinned instances (above).
+- The embedding API (TODO.md): the host side has samples with a time now; a stream with a
+  finer clock and the parameter values is the rest.
 
 ## Host issue found on the way
 
