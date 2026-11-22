@@ -81,6 +81,10 @@ public:
         Location = 0x34, /* a directory, by descriptor */
         /* the parameter map: every parameter with its value (02 41) */
         ParameterMap = 0x41,
+        /* the surface contract (docs/surface-link.md 6b): the active row
+         * and the selected control */
+        SurfaceRow = 0x50,
+        SurfaceSelection = 0x51,
         File = 0x35, /* one file, by descriptor */
         Directory = 0x36, /* a directory to make or remove, by descriptor */
         AppState = 0x75, /* settings and configuration, as one thing */
@@ -159,6 +163,10 @@ public:
             return (Object::UsbHostList);
         } else if (objectByte == 0x41) {
             return (Object::ParameterMap);
+        } else if (objectByte == 0x50) {
+            return (Object::SurfaceRow);
+        } else if (objectByte == 0x51) {
+            return (Object::SurfaceSelection);
         } else if (objectByte == 0x13) {
             return (Object::Command);
         } else if (objectByte == 0x70) {

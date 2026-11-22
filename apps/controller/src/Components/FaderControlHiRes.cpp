@@ -217,6 +217,12 @@ bool FaderControl::paintHiRes(Graphics &g, HiResGraphics &hires)
     if (getActive()) {
         hires.fillRect(0, height - 2, width, 2, 0x4228);
     }
+    if (getSelected()) {
+        hires.fillRect(0, 0, width, 2, selectedColour);
+        hires.fillRect(0, height - 2, width, 2, selectedColour);
+        hires.fillRect(0, 0, 2, height, selectedColour);
+        hires.fillRect(width - 2, 0, 2, height, selectedColour);
+    }
 
     return (true);
 }

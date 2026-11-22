@@ -230,6 +230,8 @@ void Controller::handleElectraSysex(uint8_t port, const SysexBlock &sysexBlock)
 void Controller::runScheduled(void)
 {
     valueEvents.flush(millis());
+    /* the row and selection events, after the 7E 07 that went with them */
+    delegate.flushSurfaceEvents();
     schedule_run(L, millis());
     /* the Lua callbacks the mk2's internal clock owes; its pulses and the
      * midi.at() sends go out from a timer (runMidiClock) */

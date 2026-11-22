@@ -23,6 +23,7 @@
 #include "Preset.h"
 #include "MainDelegate.h"
 #include "luaPreset.h"
+#include "SurfaceOrigin.h"
 
 extern Preset *luaPreset;
 extern MainDelegate *luaDelegate;
@@ -112,6 +113,8 @@ int pages_display(lua_State *L)
         controlSetId = luaLE_checkControlSetId(L, 2) - 1;
     }
 
+    /* the row and selection reset it causes are Lua's (surface contract) */
+    SurfaceOrigin::Scope origin(SurfaceOrigin::lua);
     luaDelegate->switchPage(pageId, controlSetId);
     return (0);
 }
@@ -121,6 +124,7 @@ int pages_setActiveControlSet(lua_State *L)
     lua_settop(L, 1);
     int controlSetId = luaLE_checkControlSetId(L, 1);
     controlSetId--;
+    SurfaceOrigin::Scope origin(SurfaceOrigin::lua);
     luaDelegate->switchControlSet(controlSetId);
     return (0);
 }

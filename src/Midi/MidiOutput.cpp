@@ -185,6 +185,49 @@ void MidiOutput::sendControlSetSwitched(MidiInterface::Type interface,
     sendMessage(interface, port, message);
 }
 
+static void sendEventBytes(MidiInterface::Type interface,
+                           uint8_t port,
+                           const uint8_t *data,
+                           size_t length)
+{
+    SysexBlock sysexBlock = SysexBlock(App::get()->sysexPool.openMemoryBlock());
+    sysexBlock.writeBytes(data, length);
+    sysexBlock.close();
+
+    MidiMessage message(sysexBlock);
+    MidiOutput::sendMessage(interface, port, message);
+}
+
+void MidiOutput::sendSurfaceRow(MidiInterface::Type interface,
+                                uint8_t port,
+                                uint8_t row,
+                                uint8_t origin)
+{
+    const uint8_t data[] = { 0xF0, 0x00, 0x21, 0x45, EVENT_MESSAGE, SURFACE_ROW_CHANGE,
+                             (uint8_t)(row & 0x7F), (uint8_t)(origin & 0x7F), 0xF7 };
+
+    sendEventBytes(interface, port, data, sizeof(data));
+}
+
+void MidiOutput::sendSurfaceSelection(MidiInterface::Type interface,
+                                      uint8_t port,
+                                      uint16_t controlId,
+                                      uint8_t origin)
+{
+    const uint8_t data[] = { 0xF0,
+                             0x00,
+                             0x21,
+                             0x45,
+                             EVENT_MESSAGE,
+                             SURFACE_SELECTION_CHANGE,
+                             (uint8_t)(controlId & 0x7F),
+                             (uint8_t)((controlId >> 7) & 0x7F),
+                             (uint8_t)(origin & 0x7F),
+                             0xF7 };
+
+    sendEventBytes(interface, port, data, sizeof(data));
+}
+
 void MidiOutput::sendPotTouchEvent(MidiInterface::Type interface,
                                    uint8_t port,
                                    uint8_t potId,
@@ -431,9 +474,9 @@ void MidiOutput::sendElectraInfo(MidiInterface::Type interface,
                                  const char *electraInfoSerial,
                                  uint8_t electraInfoHwRevision)
 {
-    uint8_t data[128];
+    uint8_t data[256];
     char buf[16];
-    StaticJsonDocument<128> doc;
+    StaticJsonDocument<256> doc;
 
     sprintf(buf,
             "%d.%02d",
@@ -460,7 +503,13 @@ void MidiOutput::sendElectraInfo(MidiInterface::Type interface,
         doc["modelNum"] = 2;
     }
 #endif
-    serializeJson(doc, jsonStart, 120);
+    /* the surface contract (docs/surface-link.md 6b): rows and a
+     * selection over SysEx (09 50, 14 51), Lua (surface.*) and events
+     * (7E 60, 7E 61); a host checks for it before using them */
+    JsonObject surface = doc.createNestedObject("surface");
+    surface["rows"] = true;
+    surface["selection"] = true;
+    serializeJson(doc, jsonStart, sizeof(data) - 8);
     size_t jsonSize = strlen(jsonStart);
     data[jsonSize + 6] = SYSEX_END;
 

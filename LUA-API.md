@@ -250,6 +250,34 @@ the page, and paging back to it lands on the held set. A lock taken before the
 preset is on the screen, as in `preset.onLoad()`, holds the set the page opens
 on. It lasts until unlocked or the preset is loaded again.
 
+### `surface` — `apps/controller/src/Lua/luaSurface.cpp`
+
+The surface contract (the host's `docs/surface-link.md` §6b): the active row
+and the selected control, which a surface (a controller driving this one's
+pages) follows. This firmware's module, not the mk2's.
+
+| Function | |
+| --- | --- |
+| `setRow(r)` | row 1-6: control set (r - 1) / 2 + 1, its upper half (pots 1-6) for odd r, the lower (pots 7-12) for even r. `true`, or `false` when out of range or the page holds another control set |
+| `getRow()` | the active row, 1-6 |
+| `select(id)` | selects a control of the current page (0: none) and frames it; `true`, or `false` when it is not one (the selection is then unchanged). A hidden control is selected without a frame |
+| `getSelected()` | the selected control's id, 0 for none |
+| `onRowChange(r, origin)` | defined by a script: called after each change of the row |
+| `onSelect(id, origin)` | the same for the selection |
+
+`origin`: 0 the device itself (buttons, keys, touch), 1 SysEx, 2 Lua. A page
+switch resets the row to the upper row of the set the page opens on and the
+selection to none; a control-set switch selects its upper row. These carry
+the origin of what caused them (`pages.display` and `pages.setActiveControlSet`
+are Lua's).
+
+```lua
+function surface.onRowChange(row, origin)
+    print("row " .. row .. (origin == 2 and " (mine)" or ""))
+end
+surface.setRow(4)
+```
+
 ### `controls` — `apps/controller/src/Lua/luaControl.cpp`
 
 `get(controlId)`, `print()`.

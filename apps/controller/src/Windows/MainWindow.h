@@ -352,6 +352,13 @@ public:
 
     void initialiseEmpty(void) override;
 
+    /* the surface contract (docs/surface-link.md 6b) */
+    bool setRow(uint8_t row) override;
+    uint8_t getRow(void) const override;
+    bool selectControl(uint16_t controlId) override;
+    uint16_t getSelectedControl(void) const override;
+    void flushSurfaceEvents(void) override;
+
 private:
     void showDetailOfActivePotTouch(void);
     void showActiveHandle(Component *component, bool shouldBeShown);
@@ -407,6 +414,17 @@ private:
     // Current state
     uint8_t currentPageId;
     uint8_t currentControlSetId;
+    /* the surface: the half of the control set (0 upper, pots 1-6; 1 lower,
+     * pots 7-12), the selected control, and the events due */
+    uint8_t rowHalf;
+    uint16_t selectedControlId;
+    bool rowEventDue;
+    uint8_t rowEventOrigin;
+    bool selectionEventDue;
+    uint8_t selectionEventOrigin;
+    void rowChanged(void);
+    void selectionChanged(void);
+    void highlightSelection(uint16_t controlId, bool on);
     uint8_t currentSnapshotBank;
 
     // Controller status

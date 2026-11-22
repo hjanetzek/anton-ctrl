@@ -206,4 +206,34 @@ public:
     virtual bool isDetailOnTheLeft(void) const = 0;
 
     virtual void initialiseEmpty(void) = 0;
+
+    /* The surface contract (docs/surface-link.md 6b): the active row - 1 to
+     * 6, the control set and its upper or lower half - and the selected
+     * control, with their events. The origin of a change is
+     * SurfaceOrigin::current(). Defaults for a delegate without them. */
+    /** @brief Sets the active row (1-6); false when out of range or the page
+     *  holds another control set. */
+    virtual bool setRow(uint8_t row)
+    {
+        return (false);
+    }
+    virtual uint8_t getRow(void) const
+    {
+        return (1);
+    }
+    /** @brief Selects a control of the current page (0: none); false when it
+     *  is not one, and the selection is then unchanged. */
+    virtual bool selectControl(uint16_t controlId)
+    {
+        return (false);
+    }
+    virtual uint16_t getSelectedControl(void) const
+    {
+        return (0);
+    }
+    /** @brief The row and selection events due (sent after the 7E 07 of
+     *  the change that caused them). */
+    virtual void flushSurfaceEvents(void)
+    {
+    }
 };

@@ -145,6 +145,16 @@ public:
     bool getActive(void) const;
 
     /**
+     * @brief The surface selection's highlight (docs/surface-link.md 6b): a
+     * frame around the control, drawn over what it paints.
+     */
+    void setSelected(bool shouldBeSelected);
+    bool getSelected(void) const;
+
+    /** @brief The selection frame's colour, RGB565. */
+    static constexpr uint32_t selectedColour = 0x351F;
+
+    /**
      * @brief A factory method for creating ControlComponent objects
      * 
      * @param control a Control object to be assigned to the ControlComponent
@@ -279,5 +289,6 @@ protected:
     struct {
         bool useAltBackground : 1;
         bool active : 1;
+        bool selected : 1;
     };
 };

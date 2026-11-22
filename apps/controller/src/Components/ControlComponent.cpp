@@ -52,7 +52,8 @@ ControlComponent::ControlComponent(const Control &controlToAssign,
     : control(controlToAssign),
       delegate(newDelegate),
       useAltBackground(false),
-      active(false)
+      active(false),
+      selected(false)
 {
     nameCopy[0] = '\0';
     setName(nameCopy);
@@ -63,6 +64,12 @@ void ControlComponent::paint(Graphics &g)
     if (active) {
         g.setColour(0x4228);
         g.fillRect(0, getHeight() - 2, getWidth(), 2);
+    }
+    if (selected) {
+        /* two pixels inside the control's bounds, which is all it may draw */
+        g.setColour(selectedColour);
+        g.drawRect(0, 0, getWidth(), getHeight());
+        g.drawRect(1, 1, getWidth() - 2, getHeight() - 2);
     }
 }
 
@@ -396,6 +403,19 @@ void ControlComponent::setActive(bool shouldBeActive)
 bool ControlComponent::getActive(void) const
 {
     return (active);
+}
+
+void ControlComponent::setSelected(bool shouldBeSelected)
+{
+    if (selected != shouldBeSelected) {
+        selected = shouldBeSelected;
+        repaint();
+    }
+}
+
+bool ControlComponent::getSelected(void) const
+{
+    return (selected);
 }
 
 ControlComponent *

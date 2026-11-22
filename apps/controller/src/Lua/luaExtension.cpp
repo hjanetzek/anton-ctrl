@@ -19,6 +19,7 @@
 * along with this program.
 */
 
+#include "luaSurface.h"
 #include "luaExtension.h"
 #include "luaMk2.h"
 #include "luaLazyGlobals.h"
@@ -128,6 +129,7 @@ static const LuaLazyGlobal controllerGlobals[] = {
     LuaLazyGlobal::module("recallJson", luaopen_recallJson),
     LuaLazyGlobal::module("schedule", luaopen_schedule),
     LuaLazyGlobal::module("snapshots", luaopen_snapshots),
+    LuaLazyGlobal::module("surface", luaopen_surface),
 };
 
 void loadLuaLibs(void)

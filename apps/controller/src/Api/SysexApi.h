@@ -45,6 +45,10 @@ private:
     void setCurrentSnapshotBank(uint8_t port, uint8_t bankNumber);
     void setControlPort(uint8_t port, uint8_t newControlPort);
     void subscribeEvents(uint8_t port, uint8_t newEvents, const MemoryBlock &payload);
+    void sendSurfaceReply(uint8_t port,
+                          ElectraCommand::Object object,
+                          const uint8_t *bytes,
+                          uint8_t count);
     uint8_t getControlPort(void);
 
     void sendPresetSlotInfo(uint8_t port, uint8_t bankNumber, uint8_t slot);

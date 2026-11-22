@@ -70,6 +70,9 @@
 #define POT_TOUCH 0x0A
 /* a control value changed (14 79's second flags byte, bit 0) */
 #define VALUE_CHANGE 0x0D
+/* the surface contract (docs/surface-link.md 6b) */
+#define SURFACE_ROW_CHANGE 0x60
+#define SURFACE_SELECTION_CHANGE 0x61
 #define STAGED_PROGRESS 0x2D
 #define AVAILABLE 0x7F
 
@@ -133,6 +136,16 @@ public:
     static void sendControlSetSwitched(MidiInterface::Type interface,
                                        uint8_t port,
                                        uint8_t controlSetId);
+    /** 7E 60 [row] [origin]: the active row changed (surface contract) */
+    static void sendSurfaceRow(MidiInterface::Type interface,
+                               uint8_t port,
+                               uint8_t row,
+                               uint8_t origin);
+    /** 7E 61 [id lsb] [id msb] [origin]: the selection changed */
+    static void sendSurfaceSelection(MidiInterface::Type interface,
+                                     uint8_t port,
+                                     uint16_t controlId,
+                                     uint8_t origin);
     static void sendPotTouchEvent(MidiInterface::Type interface,
                                   uint8_t port,
                                   uint8_t potId,

@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include "SurfaceOrigin.h"
+#include "luaSurface.h"
 #include "luaMk2.h"
 #include "Profile.h"
 #include "CommandManager.h"
@@ -28,6 +30,12 @@ MainWindow::MainWindow(Model &newModel, Midi &newMidi, Config &newConfig)
       commandManager(nullptr),
       currentPageId(0),
       currentControlSetId(0),
+      rowHalf(0),
+      selectedControlId(0),
+      rowEventDue(false),
+      rowEventOrigin(0),
+      selectionEventDue(false),
+      selectionEventOrigin(0),
       currentSnapshotBank(0),
       inSleepMode(false),
       controlPort(USB_MIDI_PORT_CTRL),
@@ -169,6 +177,13 @@ bool MainWindow::switchPage(uint8_t pageId, uint8_t controlSetId)
     currentPageId = pageId;
     currentControlSetId = controlSetId;
 
+    /* The surface: the upper row of the set the page opens on, and nothing
+     * selected - both reported, with the origin of what switched the page. */
+    rowHalf = 0;
+    selectedControlId = 0;
+    rowChanged();
+    selectionChanged();
+
     if (page.isValid()) {
         page.setCurrentControlSetId(controlSetId);
     }
@@ -222,6 +237,12 @@ bool MainWindow::switchControlSet(uint8_t controlSetId)
     if (0 <= controlSetId && controlSetId <= 2) {
         if (pageView) {
             pageView->setControlSet(controlSetId);
+        }
+        /* a control set is entered on its upper row */
+        if ((controlSetId != currentControlSetId) || (rowHalf != 0)) {
+            rowHalf = 0;
+            currentControlSetId = controlSetId;
+            rowChanged();
         }
         currentControlSetId = controlSetId;
 
@@ -1402,4 +1423,121 @@ void MainWindow::initialiseEmpty(void)
     switchPage(1, 0);
     setInfoText("");
     presets.setCurrentBankNumber(0);
+}
+
+/* --- the surface contract (docs/surface-link.md 6b) --- */
+
+void MainWindow::rowChanged(void)
+{
+    rowEventDue = true;
+    rowEventOrigin = SurfaceOrigin::current();
+}
+
+void MainWindow::selectionChanged(void)
+{
+    selectionEventDue = true;
+    selectionEventOrigin = SurfaceOrigin::current();
+}
+
+uint8_t MainWindow::getRow(void) const
+{
+    return ((uint8_t)(currentControlSetId * 2 + rowHalf + 1));
+}
+
+/* Row r: control set (r - 1) / 2, the upper half for odd r. A change of
+ * set goes as switching the set does, 7E 07 included, and is refused where
+ * the page holds its set. */
+bool MainWindow::setRow(uint8_t row)
+{
+    if ((row < 1) || (row > 6)) {
+        return (false);
+    }
+
+    const uint8_t controlSetId = (row - 1) / 2;
+    const uint8_t half = (row - 1) % 2;
+
+    if (controlSetId != currentControlSetId) {
+        if (!switchControlSet(controlSetId)) {
+            return (false);
+        }
+        if (subscribedEvents & SubscribedEvents::controlSet) {
+            MidiOutput::sendControlSetSwitched(
+                MidiInterface::Type::MidiUsbDev, getControlPort(), controlSetId);
+        }
+    }
+    if (half != rowHalf) {
+        rowHalf = half;
+        rowChanged();
+    }
+    return (true);
+}
+
+uint16_t MainWindow::getSelectedControl(void) const
+{
+    return (selectedControlId);
+}
+
+void MainWindow::highlightSelection(uint16_t controlId, bool on)
+{
+    if (controlId == 0) {
+        return;
+    }
+
+    const Control &control = preset.getControl(controlId);
+
+    if (control.isValid()) {
+        if (auto cc = dynamic_cast<ControlComponent *>(control.getComponent())) {
+            cc->setSelected(on);
+        }
+    }
+}
+
+/* A control of the current page, or none (0). A hidden one is selected and
+ * shows no highlight while it is hidden: its component is not drawn. */
+bool MainWindow::selectControl(uint16_t controlId)
+{
+    if (controlId != 0) {
+        const Control &control = preset.getControl(controlId);
+
+        if (!control.isValid() || (control.getPageId() != currentPageId)) {
+            return (false);
+        }
+    }
+    if (controlId != selectedControlId) {
+        highlightSelection(selectedControlId, false);
+        selectedControlId = controlId;
+        highlightSelection(selectedControlId, true);
+        selectionChanged();
+    }
+    return (true);
+}
+
+/* After the 7E 07 of the change that caused them: run every millisecond
+ * (Controller::runScheduled), so the API's own 7E 07 has gone out first. */
+void MainWindow::flushSurfaceEvents(void)
+{
+    if (rowEventDue) {
+        rowEventDue = false;
+        if (subscribedEvents & SubscribedEvents::controlSet) {
+            MidiOutput::sendSurfaceRow(MidiInterface::Type::MidiUsbDev,
+                                       getControlPort(),
+                                       getRow(),
+                                       rowEventOrigin);
+        }
+        if (L) {
+            surface_onRowChange(getRow(), rowEventOrigin);
+        }
+    }
+    if (selectionEventDue) {
+        selectionEventDue = false;
+        if (subscribedEvents & SubscribedEvents::controlSet) {
+            MidiOutput::sendSurfaceSelection(MidiInterface::Type::MidiUsbDev,
+                                             getControlPort(),
+                                             selectedControlId,
+                                             selectionEventOrigin);
+        }
+        if (L) {
+            surface_onSelect(selectedControlId, selectionEventOrigin);
+        }
+    }
 }

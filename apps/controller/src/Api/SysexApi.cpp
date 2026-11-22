@@ -7,6 +7,8 @@
 #include "ScreenCapture.h"
 #include "ParameterMap.h"
 #include "ValueEvents.h"
+#include "SurfaceOrigin.h"
+#include "App.h"
 
 SysexApi::SysexApi(MainDelegate &newDelegate,
                    CommandManager &newCommandManager)
@@ -34,6 +36,10 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
      * the end of these chains is said "no" to. */
     bool handled = true;
 
+    /* What a message does - the row and selection resets a page switch
+     * causes among it - is of SysEx origin (docs/surface-link.md 6b). */
+    SurfaceOrigin::Scope origin(SurfaceOrigin::sysex);
+
     if (cmd.isFileRequest()) {
         if (object == ElectraCommand::Object::SnapshotList) {
             sendSnapshotList(port, sysexPayload);
@@ -49,6 +55,13 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
             sendPresetSlotInfo(port, cmd.getByte1(), cmd.getByte2());
         } else if (object == ElectraCommand::Object::UsbHostList) {
             sendUsbHostDevices(port);
+        } else if (object == ElectraCommand::Object::SurfaceRow) {
+            const uint8_t reply[] = { delegate.getRow() };
+            sendSurfaceReply(port, ElectraCommand::Object::SurfaceRow, reply, 1);
+        } else if (object == ElectraCommand::Object::SurfaceSelection) {
+            const uint16_t id = delegate.getSelectedControl();
+            const uint8_t reply[] = { (uint8_t)(id & 0x7F), (uint8_t)((id >> 7) & 0x7F) };
+            sendSurfaceReply(port, ElectraCommand::Object::SurfaceSelection, reply, 2);
         } else if (object == ElectraCommand::Object::ParameterMap) {
             System::logger.write(LOG_ERROR, "SysexApi::sendParameterMap");
             parameterMap.sendMap(port);
@@ -68,6 +81,12 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
             switchPage(port, cmd.getByte1());
         } else if (object == ElectraCommand::Object::ControlSet) {
             switchControlSet(port, cmd.getByte1());
+        } else if (object == ElectraCommand::Object::SurfaceRow) {
+            if (delegate.setRow(cmd.getByte1())) {
+                MidiOutput::sendAck(MidiInterface::Type::MidiUsbDev, port);
+            } else {
+                MidiOutput::sendNack(MidiInterface::Type::MidiUsbDev, port);
+            }
         } else {
             handled = false;
         }
@@ -89,6 +108,14 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
             updateControlValueLabel(port, controlId, handleId, sysexPayload);
         } else if (object == ElectraCommand::Object::StatusBar) {
             setBottomBarText(port, sysexPayload);
+        } else if (object == ElectraCommand::Object::SurfaceSelection) {
+            const uint16_t controlId = cmd.getByte1() | cmd.getByte2() << 7;
+
+            if (delegate.selectControl(controlId)) {
+                MidiOutput::sendAck(MidiInterface::Type::MidiUsbDev, port);
+            } else {
+                MidiOutput::sendNack(MidiInterface::Type::MidiUsbDev, port);
+            }
         } else {
             handled = false;
         }
@@ -804,4 +831,23 @@ void SysexApi::takeScreenshot(uint8_t port)
     }
 
     MidiOutput::sendAck(MidiInterface::Type::MidiUsbDev, port);
+}
+
+/* 01 50 [row], 01 51 [id lsb] [id msb]: the surface's state (6b) */
+void SysexApi::sendSurfaceReply(uint8_t port,
+                                ElectraCommand::Object object,
+                                const uint8_t *bytes,
+                                uint8_t count)
+{
+    uint8_t data[10] = { 0xF0, 0x00, 0x21, 0x45, FILE_UPLOAD, (uint8_t)object };
+
+    for (uint8_t i = 0; i < count; i++) {
+        data[6 + i] = bytes[i];
+    }
+    data[6 + count] = 0xF7;
+
+    SysexBlock sysexBlock = SysexBlock(App::get()->sysexPool.openMemoryBlock());
+    sysexBlock.writeBytes(data, 7 + count);
+    sysexBlock.close();
+    MidiOutput::sendSysEx(MidiInterface::Type::MidiUsbDev, port, sysexBlock);
 }

@@ -21,7 +21,7 @@ flight from one that will never be answered, so silence stops its queue.
 
 | Message | What it does |
 | --- | --- |
-| `02 7F` | Electra info: firmware version, serial, hardware revision |
+| `02 7F` | Electra info: firmware version, serial, hardware revision; `"surface":{"rows":true,"selection":true}` (rows and selection below) |
 | `02 7C` | App info: the running application and the loaded preset |
 | `02 7E` | Runtime info: free memory |
 | `14 7E` | Reset the memory markers the free-memory figure is measured from |
@@ -126,6 +126,39 @@ It is refused when the name is not one the instrument has, or the number is
 outside what the command takes. Every name, and the three other ways of asking
 for one, are in COMMANDS.md.
 
+### The surface: rows and a selection
+
+The host's `docs/surface-link.md` §6b, agreed with the DrivenByMoss side: the
+active row and a selected control, which a surface driving this controller's
+pages follows. This firmware's messages; a host checks the info reply's
+`"surface":{"rows":true,"selection":true}` before using them.
+
+| Message | What it does |
+| --- | --- |
+| `09 50 [r]` | Set the active row, r 1-6 → ACK; out of range (or a page that holds another control set) → NACK |
+| `02 50` | → `01 50 [r]`, the active row |
+| `14 51 [id lsb] [id msb]` | Select a control of the current page, 0 for none → ACK, and the control is framed; not a control of the current page → NACK, the selection unchanged. A hidden control is selected without a frame |
+| `02 51` | → `01 51 [id lsb] [id msb]`, the selection (0 0: none) |
+
+Row r is control set (r - 1) / 2 (as `09 0B` counts), its upper half (pots
+1-6) for odd r and its lower half (pots 7-12) for even r. `09 0B [set]`
+selects the set's upper row. A page switch resets the row to the upper row of
+the set the page opens on, and the selection to none.
+
+Events, on the event port while the control-set events are subscribed
+(`14 79` bit 1), after the `7E 07` of a set change that went with them:
+
+| Event | |
+| --- | --- |
+| `7E 60 [r] [origin]` | the active row changed |
+| `7E 61 [id lsb] [id msb] [origin]` | the selection changed |
+
+`origin`: `00` the device itself (a button, a key, a touch, the host's
+compact-panel row buttons), `01` SysEx, `02` Lua. A side effect carries its
+cause's: the row reset of a `09 0A` page switch or the upper row of a `09 0B`
+is `01`, those of `pages.display` and `pages.setActiveControlSet` are `02`.
+A page switch always reports both (the row even when it stays the same).
+
 ### Events and logging
 
 | Message | What it does |
@@ -208,8 +241,9 @@ go into the slot together, and the slot is never left holding one of them.
 `7E 01` ACK · `7E 00` NACK · `7E 02` preset switched · `7E 03` snapshot changed
 · `7E 04` snapshot bank switched · `7E 05` preset list changed · `7E 06` page
 switched · `7E 07` control set switched · `7E 08` preset bank switched · `7E 09`
-USB host changed · `7E 0A` pot touched · `7E 0D` value changed · `03` MIDI
-learn report · `7F 00` log line.
+USB host changed · `7E 0A` pot touched · `7E 0D` value changed · `7E 60` row
+changed · `7E 61` selection changed · `03` MIDI learn report · `7F 00` log
+line.
 
 #### Value changed — `7E 0D`
 
