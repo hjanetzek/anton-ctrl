@@ -243,6 +243,41 @@ that closed a window could reach the window beneath (`docs/upstream-candidates.m
         switch (`MainWindow::displayPage`, building the page) has no preemption point; no
         gap over 0.7 ms between two timer runs was seen during switches on stress-max.
 
+## High-resolution timing and modulation (for embedding in another application)
+
+Goal: modulation presets (LFOs, envelopes, Send LFO-style scripts, data pipes) can produce
+high-resolution output when this project is embedded in a host application. Fine in time
+(well below 1 ms, high PPQN) and in value (beyond 7 bits), not limited by MIDI or by the
+1 ms Lua tick. Today (after R5): a 250 µs clock timer, preemption every 50 µs, jitter
+about 0.17 ms idle and 0.6 ms during page switches. So 96 PPQN is safe at 120 BPM, 192
+works when idle, and beyond about 384 PPQN the timer itself is too coarse. Lua
+callbacks run from the 1 ms task and wait for the end of a paint.
+
+- [ ] **R6: a finer clock.** The clock timer at 100 µs (or finer) and preemption every
+      25 µs. Measure CPU and jitter. Target: 384 PPQN within 10% of a tick at 120 BPM,
+      also during page switches (`tests/timing.sh` with a PPQN parameter).
+- [ ] **High-rate modulation without Lua in the hot path.** Data pipes for real
+      (`pipe.acquire/send/release` and subscriptions; see the mk2 Lua API section) with
+      timestamped samples, and a native modulation path (`parameterMap.modulate` driven
+      from a timer, or a small built-in LFO/envelope engine fed by the preset or Lua
+      parameters), so a modulation runs at the timer rate while Lua only sets it up.
+      Decide how Lua-defined shapes run fast enough: precomputed tables, or a Lua
+      callback per block of samples rather than per sample.
+- [ ] **Resolution on the way out.** MIDI caps it: 7-bit CC, 14-bit CC/NRPN, and DIN at
+      31,250 baud, about 1,000 three-byte messages a second, shared. Rate-limit and
+      coalesce per parameter for MIDI (latest value wins), while keeping the full rate and
+      resolution internally.
+- [ ] **An integration API for the host application** (with the frame and event socket
+      below, or in process as a library): modulation and parameter values as
+      timestamped float or 14-bit+ streams at the full internal rate, plus the clock
+      (position, tempo, PPQN), subscribed per parameter or pipe. MIDI stays one output
+      among others. Define the transport (UNIX socket or shared memory, or in process as
+      a library with callbacks) and the time base (host monotonic clock, sample-accurate
+      for audio hosts?).
+- [ ] Lua timing: `timer.setPeriod` below 10 ms (the mk1 range is 10..60000) and
+      `transport.onClock` at higher PPQN, only as far as Lua can keep up. Measure the Lua
+      callback cost and document the safe rates.
+
 ## MIDI and the web editor
 
 - [ ] `--virmidi` (an snd-virmidi rawmidi device, with real flow control), only if Chromium
@@ -293,3 +328,5 @@ that closed a window could reach the window beneath (`docs/upstream-candidates.m
 
 - [ ] A frame and event socket for another front end (QML, PySide6, a tablet). Qt is
       available on the targets.
+      It also carries the high-resolution modulation and clock streams (see "High-resolution
+      timing and modulation").
