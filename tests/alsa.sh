@@ -106,6 +106,30 @@ assert any('\\\"origin\\\":\\\"internal\\\"' in v for v in values), t
 assert any('\\\"value\\\":64' in v and 'midi' in v for v in values), t
 \""
 
+# the generic provider (docs/surface-link.md 6c) from an external client:
+# the page view (02 52 -> 01 52), whole and parseable, with knob 1 driving
+# control 1; then knob 1 turned 8 steps (14 53): the ACK, and the value
+# change (still subscribed from events-subscribe) with its text
+check surface-view bash -c "'$SEQ' $client:2 -F00021450252F7 16 1500 > '$WORK/surface-view.hex' && python3 -c \"
+import json
+t = open('$WORK/surface-view.hex').read()
+m = [l for l in t.splitlines() if l.startswith('F0 00 21 45 01 52')][0]
+b = bytes(int(x, 16) for x in m.split())
+d = json.loads(b[6:-1].decode())
+k = d['knobs'][0]
+assert k['potId'] == 1 and k['controlId'] == 1, k
+c = [c for c in d['controls'] if c['id'] == 1][0]
+assert c['inputs'][0]['potId'] == 1 and c['values'][0]['message']['parameterNumber'] == 7, c
+print(len(d['controls']), 'controls,', len(b), 'bytes')
+\""
+check surface-knob bash -c "'$SEQ' $client:2 -F0002145145301080000F7 16 800 > '$WORK/surface-knob.hex' && python3 -c \"
+t = open('$WORK/surface-knob.hex').read().splitlines()
+assert any(l.startswith('F0 00 21 45 7E 01') for l in t), t
+v = [bytes(int(x, 16) for x in l.split()[6:-1]).decode() for l in t if l.startswith('F0 00 21 45 7E 0D')]
+assert any('\\\"controlId\\\":1,' in e and '\\\"text\\\":' in e for e in v), t
+print(v)
+\""
+
 # a preset and its script into bank 1 slot 7 with the cli (one SysEx
 # message each, which RtMidi's ALSA backend sends as one event: at most
 # 16 KB), then switch to it

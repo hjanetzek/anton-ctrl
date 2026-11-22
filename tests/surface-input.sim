@@ -1,0 +1,167 @@
+# card: tests/fixtures/surface/surface-view.epr
+# The generic provider's input (docs/surface-link.md 6c): a knob turned
+# (14 53 [pot] [delta lsb] [delta msb] [flags], a signed 14-bit number of
+# the panel's knob steps, 1/64 of a turn; flags bit 0 fine, an eighth of a
+# step; bit 1 with a touch around it) and touched (14 54 [pot] [0|1]), a
+# value set (14 55 <JSON>: value, step or default) and the active value
+# (14 56 <JSON>: a value id, next or prev). A turn goes the way a reading
+# of the knob does; the value change comes back as 7E 0D with its text.
+# The fixture is surface-view.sim's.
+expect log App initialisation completed
+wait 500
+# the value changes (14 79 second byte, bit 0), the control-set events
+# (7E 62) and the knob touches (7E 0A)
+send ctrl F0 00 21 45 14 79 0A 01 F7
+expect ctrl F0 00 21 45 7E 01
+# knob 9, CUTOFF (CC 6, formatted "Cut N", from 64): 8 steps up, a
+# proportional value's full range being 300 degrees (53 steps)
+send ctrl F0 00 21 45 14 53 09 08 00 00 F7
+expect ctrl F0 00 21 45 7E 01
+expect port1 B0 06 53
+expect ctrl F0 00 21 45 7E 0D ~ {"controlId":3,"valueId":"value","value":83,"midiValue":83,"origin":"internal","text":"Cut 83"}
+# 4 steps down (7C 7F: -4 in 14 bits)
+wait 50
+send ctrl F0 00 21 45 14 53 09 7C 7F 00 F7
+expect ctrl F0 00 21 45 7E 01
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":3,"valueId":"value","value":74,
+# fine: 8 fine steps are one step (the fraction of the last turn carried)
+wait 50
+send ctrl F0 00 21 45 14 53 09 08 00 01 F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":3,"valueId":"value","value":75,
+# with a touch around it: the touch events, the knob's control named
+wait 50
+send ctrl F0 00 21 45 14 53 09 08 00 02 F7
+expect ctrl F0 00 21 45 7E 0A 08 03 00 01 F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":3,"valueId":"value","value":94,
+expect ctrl F0 00 21 45 7E 0A 08 03 00 00 F7
+# out of range, or too short: NACK
+send ctrl F0 00 21 45 14 53 00 01 00 00 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 53 0D 01 00 00 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 53 09 01 F7
+expect ctrl F0 00 21 45 7E 00
+# a list (knob 3, WAVE, CC 5) steps an item a detent, 45 degrees (8 steps):
+# its overlay items' values go out, the label is the text
+send ctrl F0 00 21 45 14 53 03 08 00 00 F7
+expect port1 B0 05 20
+expect ctrl F0 00 21 45 7E 0D ~ {"controlId":2,"valueId":"value","value":1,"midiValue":32,"origin":"internal","text":"Square"}
+wait 50
+send ctrl F0 00 21 45 14 53 03 08 00 00 F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":2,"valueId":"value","value":2,"midiValue":64,"origin":"internal","text":"Tri"
+wait 50
+send ctrl F0 00 21 45 14 53 03 78 7F 00 F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":2,"valueId":"value","value":1,"midiValue":32,"origin":"internal","text":"Square"
+# the envelope (knob 1, ENV): its knob turns the active value, attack first
+wait 50
+send ctrl F0 00 21 45 14 53 01 08 00 00 F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":1,"valueId":"attack","value":29,
+# sustain made the active one (ACK, 7E 62), then the knob turns sustain
+send ctrl F0 00 21 45 14 56 '{"controlId":1,"valueId":"sustain"}' F7
+expect ctrl F0 00 21 45 7E 01
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "activeValueId":"sustain"
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"sustain"}
+send ctrl F0 00 21 45 14 53 01 08 00 00 F7
+expect port1 B0 03 31
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":1,"valueId":"sustain","value":49,
+# next and prev, as the buttons do with the knob touched; Lua reads it
+send ctrl F0 00 21 45 14 56 '{"controlId":1,"next":true}' F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 08 0D 'handleOf(1)' F7
+expect log lua: ACTIVE release
+send ctrl F0 00 21 45 14 56 '{"controlId":1,"prev":true}' F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 08 0D 'handleOf(1)' F7
+expect log lua: ACTIVE sustain
+# and sets it: control:setActiveValueId(), the same as 14 56
+send ctrl F0 00 21 45 08 0D 'setHandle(1, "decay")' F7
+expect log lua: SET true
+send ctrl F0 00 21 45 08 0D 'setHandle(1, "nope")' F7
+expect log lua: SET false
+send ctrl F0 00 21 45 14 53 01 08 00 00 F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":1,"valueId":"decay","value":39,
+# a value it does not have, a single-value control's other value, next on
+# a single-value control, an unknown control, not JSON: NACK
+send ctrl F0 00 21 45 14 56 '{"controlId":1,"valueId":"nope"}' F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 56 '{"controlId":3,"valueId":"value"}' F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 14 56 '{"controlId":3,"next":true}' F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 56 '{"controlId":99,"valueId":"value"}' F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 56 'nope' F7
+expect ctrl F0 00 21 45 7E 00
+# the Custom control's three knobs each turn their own value, through its
+# Lua pot callback (knob 5: b, from 5)
+send ctrl F0 00 21 45 14 53 05 08 00 00 F7
+expect log lua: GRID b 6
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":4,"valueId":"b","value":6,"midiValue":6,"origin":"lua","text":"6"
+send ctrl F0 00 21 45 14 53 06 70 7F 00 F7
+expect log lua: GRID c 2
+# a virtual value with a Lua function (knob 10, VIRT, from 50): no MIDI,
+# the function runs
+send ctrl F0 00 21 45 14 53 0A 08 00 00 F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":5,"valueId":"value","value":65,
+expect log lua: VIRT 65
+# 14 54: the touch alone
+send ctrl F0 00 21 45 14 54 01 01 F7
+expect ctrl F0 00 21 45 7E 01
+expect ctrl F0 00 21 45 7E 0A 00 01 00 01 F7
+send ctrl F0 00 21 45 14 54 01 00 F7
+expect ctrl F0 00 21 45 7E 0A 00 01 00 00 F7
+send ctrl F0 00 21 45 14 54 0D 01 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 54 01 02 F7
+expect ctrl F0 00 21 45 7E 00
+# 14 55: a display value, clamped; steps; the default
+send ctrl F0 00 21 45 14 55 '{"controlId":3,"valueId":"value","value":100}' F7
+expect ctrl F0 00 21 45 7E 01
+expect port1 B0 06 64
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":3,"valueId":"value","value":100,"midiValue":100,"origin":"internal","text":"Cut 100"
+wait 50
+send ctrl F0 00 21 45 14 55 '{"controlId":3,"valueId":"value","value":500}' F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":3,"valueId":"value","value":127,
+wait 50
+send ctrl F0 00 21 45 14 55 '{"controlId":3,"valueId":"value","step":-7}' F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":3,"valueId":"value","value":120,
+wait 50
+send ctrl F0 00 21 45 14 55 '{"controlId":3,"valueId":"value","default":true}' F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":3,"valueId":"value","value":64,"midiValue":64,"origin":"internal","text":"Cut 64"
+# a list by an item's value, and by steps; no valueId: the active value
+wait 50
+send ctrl F0 00 21 45 14 55 '{"controlId":2,"value":96}' F7
+expect port1 B0 05 60
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":2,"valueId":"value","value":3,"midiValue":96,"origin":"internal","text":"Sine"
+wait 50
+send ctrl F0 00 21 45 14 55 '{"controlId":2,"step":-3}' F7
+expect ctrl F0 00 21 45 7E 0D ~ "controlId":2,"valueId":"value","value":0,"midiValue":0,"origin":"internal","text":"Saw"
+# an envelope's value by id, of a control on another page too
+send ctrl F0 00 21 45 14 55 '{"controlId":1,"valueId":"release","value":5}' F7
+expect port1 B0 04 05
+send ctrl F0 00 21 45 14 55 '{"controlId":9,"value":77}' F7
+expect port1 B0 28 4D
+# a virtual value: its function runs
+send ctrl F0 00 21 45 14 55 '{"controlId":5,"value":33}' F7
+expect log lua: VIRT 33
+# a relative control takes steps only
+send ctrl F0 00 21 45 14 55 '{"controlId":7,"step":1}' F7
+expect ctrl F0 00 21 45 7E 01
+expect port1 B0 08 01
+send ctrl F0 00 21 45 14 55 '{"controlId":7,"value":3}' F7
+expect ctrl F0 00 21 45 7E 00
+# NACK: not an item's value, an unknown value, an unknown control, no
+# change asked for, not JSON
+send ctrl F0 00 21 45 14 55 '{"controlId":2,"value":63}' F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 55 '{"controlId":3,"valueId":"nope","value":3}' F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 55 '{"controlId":99,"value":3}' F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 55 '{"controlId":3}' F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 14 55 'nope' F7
+expect ctrl F0 00 21 45 7E 00

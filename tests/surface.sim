@@ -9,7 +9,7 @@
 expect log App initialisation completed
 wait 500
 send ctrl F0 00 21 45 02 7F F7
-expect ctrl F0 00 21 45 01 7F ~ "surface":{"rows":true,"selection":true}
+expect ctrl F0 00 21 45 01 7F ~ "surface":{"rows":true,"selection":true,"view":true,"input":true}
 # the row at start: 1, nothing selected
 send ctrl F0 00 21 45 02 50 F7
 expect ctrl F0 00 21 45 01 50 01 F7

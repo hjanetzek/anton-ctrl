@@ -1,0 +1,100 @@
+# card: tests/fixtures/surface/surface-view.epr
+# The generic provider's page view (docs/surface-link.md 6c): 02 52 ->
+# 01 52 and a JSON document of the current page as the firmware has it,
+# Lua's changes included, and 7E 62 [page id] when it changes (with the
+# control-set events, 14 79 bit 1; at most one per 50 ms). The fixture:
+# an ADSR spanning two cells and two rows (1), a list with an overlay (2),
+# a fader with a Lua formatter (3), a Custom control on three knobs (4),
+# a virtual value with a Lua function (5), a fader the script moves and
+# hides (6), a relative control (7), one in control set 2 (8) and one on
+# page 2 (9).
+expect log App initialisation completed
+wait 500
+send ctrl F0 00 21 45 02 7F F7
+expect ctrl F0 00 21 45 01 7F ~ "surface":{"rows":true,"selection":true,"view":true,"input":true}
+# the page, its control set and row, the selection
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"version":1,"projectId":"surface-view","page":{"id":1,"name":"VIEW"},"controlSetId":1,"row":1,"selectedControlId":0,"controls":[{"id":1,
+# an envelope: its cell and span from the bounds, one knob, its handle,
+# every value with its range, value and text
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"id":1,"type":"adsr","variant":"default","mode":"default","name":"ENV","color":"03A598","visible":true,"controlSetId":1,"bounds":[20,28,313,146],"cell":{"row":1,"column":1},"span":{"columns":2,"rows":2},"inputs":[{"potId":1,"valueId":"attack"}],"activeValueId":"attack","values":[{"id":"attack","min":0,"max":127,"default":10,"value":10,"midiValue":10,"text":"10","message":{"deviceId":1,"type":"cc7","parameterNumber":1}},{"id":"decay","min":0,"max":127,"default":20,"value":20,"midiValue":20,"text":"20",
+# a list: the item shown, and the overlay's items with their values
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"id":2,"type":"list","variant":"default","mode":"default","name":"WAVE","color":"F49500","visible":true,"controlSetId":1,"bounds":[354,28,146,56],"cell":{"row":1,"column":3},"span":{"columns":1,"rows":1},"inputs":[{"potId":3,"valueId":"value"}],"activeValueId":"value","values":[{"id":"value","min":0,"max":4,"default":0,"value":0,"midiValue":0,"text":"Saw","message":{"deviceId":1,"type":"cc7","parameterNumber":5},"items":[{"value":0,"label":"Saw"},{"value":32,"label":"Square"},{"value":64,"label":"Tri"},{"value":96,"label":"Sine"}]}]}
+# the formatter's text
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"CUTOFF","color":"529DEC","visible":true,"controlSetId":1,"bounds":[354,118,146,56],"cell":{"row":2,"column":3},"span":{"columns":1,"rows":1},"inputs":[{"potId":9,"valueId":"value"}],"activeValueId":"value","values":[{"id":"value","min":0,"max":127,"default":64,"value":64,"midiValue":64,"text":"Cut 64",
+# a Custom control on three knobs, its values virtual
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"id":4,"type":"custom","variant":"default","mode":"default","name":"GRID","color":"FFFFFF","visible":true,"controlSetId":1,"bounds":[521,28,480,56],"cell":{"row":1,"column":4},"span":{"columns":3,"rows":1},"inputs":[{"potId":4,"valueId":"a"},{"potId":5,"valueId":"b"},{"potId":6,"valueId":"c"}],"activeValueId":"a","values":[{"id":"value",
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"id":"b","min":0,"max":10,"default":5,"value":5,"midiValue":5,"text":"5","message":{"deviceId":1,"type":"virtual","parameterNumber":12}}
+# another control set's control is listed, with its set
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"id":8,"type":"fader","variant":"default","mode":"bipolar","name":"SET2","color":"F49500","visible":true,"controlSetId":2,"bounds":[20,208,146,56],"cell":{"row":3,"column":1}
+send ctrl F0 00 21 45 02 52 F7
+expect no ctrl F0 00 21 45 01 52 ~ "name":"PAGE2"
+expect ctrl F0 00 21 45 01 52
+# the encoder map of set 1: what each knob turns (null: nothing)
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},{"potId":2,"controlId":null,"valueId":null},{"potId":3,"controlId":2,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"a"},{"potId":5,"controlId":4,"valueId":"b"},{"potId":6,"controlId":4,"valueId":"c"},{"potId":7,"controlId":null,"valueId":null},{"potId":8,"controlId":null,"valueId":null},{"potId":9,"controlId":3,"valueId":"value"},{"potId":10,"controlId":5,"valueId":"value"},{"potId":11,"controlId":6,"valueId":"value"},{"potId":12,"controlId":7,"valueId":"value"}]}
+# not subscribed: a change sends no 7E 62
+send ctrl F0 00 21 45 08 0D 'controls.get(6):setColor(0x00FF00)' F7
+expect ctrl F0 00 21 45 7E 01
+expect no ctrl F0 00 21 45 7E 62
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"SPARE","color":"00FF00"
+# subscribed to the control-set events: 7E 62 [page] after a Lua change
+send ctrl F0 00 21 45 14 79 02 F7
+expect ctrl F0 00 21 45 7E 01
+wait 100
+send ctrl F0 00 21 45 08 0D 'hideSpare()' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"SPARE","color":"00FF00","visible":false,
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"potId":11,"controlId":null,"valueId":null}
+# moved to slot 8 (row 2, column 2; knob 8) and shown again
+wait 100
+send ctrl F0 00 21 45 08 0D 'moveSpare()' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"SPARE","color":"00FF00","visible":true,"controlSetId":1,"bounds":[187,118,146,56],"cell":{"row":2,"column":2},"span":{"columns":1,"rows":1},"inputs":[{"potId":8,"valueId":"value"}]
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"potId":8,"controlId":6,"valueId":"value"},{"potId":9,
+# renamed twenty times in one go: one event, perhaps two, not twenty
+wait 100
+send ctrl F0 00 21 45 08 0D 'for i = 1, 20 do controls.get(6):setName("N" .. i) end' F7
+wait 300
+expect count ctrl 1 2 F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"N20"
+# a change to a control of another page is none of this page's
+wait 100
+send ctrl F0 00 21 45 08 0D 'controls.get(9):setName("ELSEWHERE")' F7
+expect ctrl F0 00 21 45 7E 01
+expect no ctrl F0 00 21 45 7E 62
+# a control set switch: the knobs turn set 2 now
+send ctrl F0 00 21 45 09 0B 01 F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "controlSetId":2,"row":3,
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":8,"valueId":"value"},{"potId":2,"controlId":null,"valueId":null}
+# a page switch: 7E 62 [2], and the view is page 2's (in the set it was
+# left in)
+wait 100
+send ctrl F0 00 21 45 09 0A 01 F7
+expect ctrl F0 00 21 45 7E 62 02 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "page":{"id":2,"name":"OTHER"},"controlSetId":2,"row":3,"selectedControlId":0,"controls":[{"id":9,"type":"fader","variant":"default","mode":"bipolar","name":"ELSEWHERE",
+send ctrl F0 00 21 45 02 52 F7
+expect no ctrl F0 00 21 45 01 52 ~ "name":"ENV"
+expect ctrl F0 00 21 45 01 52
+# a preset switch (the same slot again): 7E 62 [1], the file's view again
+wait 100
+send ctrl F0 00 21 45 09 08 00 00 F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"SPARE","color":"F45C51","visible":true,"controlSetId":1,"bounds":[688,118,146,56]

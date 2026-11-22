@@ -207,8 +207,60 @@ new. `09 0B [set]` (switch control set) still works and selects the upper row of
 
 ## 6c. Proposal: a generic provider for any preset (emulator extensions)
 
-Status: proposed 2026-11-22 to the DrivenByMoss side, not built. Target: the mk2 emulator
-(`--model mk2`); these are emulator extensions, possible upstream proposals later.
+Status: proposed 2026-11-22 to the DrivenByMoss side; implemented in the emulator on
+2026-11-22 (firmware `cc83c56` on `electra-host`, with B19 `3c7bb09`, the reference: `firmware-mk1/SYSEX-API.md`
+"The generic provider"). Target: the mk2 emulator (`--model mk2`); these are emulator
+extensions, possible upstream proposals later.
+
+**As implemented** (the exact bytes and shapes are in SYSEX-API.md):
+- `02 52` → `01 52 {"version":1,"projectId","page":{"id","name"},"controlSetId","row",
+  "selectedControlId","controls":[…],"knobs":[…]}`. Per control: `id`, `type`, `variant`,
+  `mode`, `name`, `color` (hex), `visible`, `controlSetId` (1-3), `bounds`, `cell`
+  `{row,column}` and `span` `{columns,rows}` on the mk2 grid, `inputs` `[{potId,valueId}]`,
+  `activeValueId`, `values`. Per value: `id`, `min`, `max`, `default`, `value`, `midiValue`
+  (null if unset), `text`, `message` `{deviceId,type,parameterNumber}`, and `items`
+  `[{value,label}]` for a value with an overlay. `knobs`: the 12 knobs of the active set,
+  `{potId,controlId,valueId}` (nulls for none). Every control of the page, hidden ones and
+  other sets' included.
+- `7E 62 [page id]` (1-based, as `02 52`'s `page.id`) on the event port with the
+  control-set events (`14 79` bit 1), at most one per 50 ms, the last always sent; for a
+  change to a control of the current page (Lua or SysEx: setVisible, setName, setColor,
+  setVariant, setPot, setBounds, setSlot, value labels, overlays, ranges), a handle switch
+  (`14 56`, `setActiveValueId`, the next/previous buttons), a control set switch, a page
+  switch and a preset switch.
+- `14 53 [pot] [lsb] [msb] [flags]`: one step is the panel's knob step, 1/64 of a turn (128
+  of 8192 decoder counts; the window's wheel notch, the control port's `pot N 1`), a fine
+  step 1/8 of that; the counts go to the PotBroadcaster as a knob reading does. What a step
+  is worth is the control's: a proportional value crosses its range in 300° (~53 steps), a
+  stepping one (list, pad, short range) moves one entry per 45° (8 steps).
+- `14 54 [pot] [0|1]`, `14 55 {"controlId","valueId","value"|"step"|"default"}`,
+  `14 56 {"controlId","valueId"|"next"|"prev"}`: as proposed; ACK/NACK.
+- `7E 0D` gains `"text"`, after `"origin"` (the last key).
+- Lua `control:getActiveValueId()` / `control:setActiveValueId(valueId)` (returns whether it
+  is active now), on the same code as `14 56`.
+- `"surface":{…,"view":true,"input":true}` in the info reply.
+
+**Deviations and readings:**
+- Values have no label or name on this model (a preset's value has only its `id`): the
+  `id` is the name ("attack"); `text` is what is shown.
+- A list's `value` in `14 55` is an overlay item's value (as `items` and `midiValue` carry
+  it), not its index; `02 52`'s and `7E 0D`'s `value` stays the display value, which for a
+  list is the index. A value no item has is NACKed.
+- `14 55` without `valueId` sets the active value. It works for a control of any page;
+  `14 56` only for one of the current page (the handle belongs to the component on screen).
+  A control with one knob value: naming that value is ACKed, any other or `next`/`prev`
+  NACKed.
+- A relative value or control takes `step` only (`value`/`default` NACKed); a relative
+  control with an absolute message sends what its knob sends (±1, or the steps when
+  accelerated).
+- `7E 0D`'s origin for `14 53`/`14 55` is `internal`, as for a knob on the panel; a Custom
+  control's own Lua `setValue` reports `lua`.
+- Touch-wrapped turns (`flags` bit 1): the touch end clears the fraction carried between
+  turns, as lifting a finger does; to step a list a detent at a time with wrapped turns,
+  send 8 steps, or hold the touch with `14 54` around a gesture.
+- `cell`/`span` come from the bounds on the mk2 grid (top-left corner, size rounded to
+  cells); a control's knob is its first input's, as the firmware assigns it (an envelope
+  spanning two cells still has one knob).
 
 **How the firmware maps knobs (verified in the code).**
 - A control's component is assigned exactly one knob: the first entry of its `inputs`

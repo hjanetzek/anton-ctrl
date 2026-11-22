@@ -291,6 +291,12 @@ callbacks run from the 1 ms task and wait for the end of a paint.
 
 ## Fidelity and tests
 
+- [x] The RAM model miscounted the USB MIDI packets (taken on one thread, given back on
+      another): every packet the firmware sent stayed counted, every one received was taken
+      off. A few kilobytes of reply (`02 41`, `02 52`) and the next preset was "too large";
+      a big upload made room that was not there. The packets are the Teensy's static pool,
+      now uncounted (`host/bsp/usb/usb_host.c`). Honest, the 400 KB preset of `alsa.sh`'s
+      unpaced upload is refused as too large, which showed B19 under ASan.
 - [ ] RAM model heap factor 3/4 is assumed. With mk2 as the target, decide whether to model
       the mk2's memory instead (or `--ram-model unlimited` by default).
 - [ ] More presets from the wish list (`docs/fidelity-findings.md` §5), then mk2-specific
@@ -371,9 +377,16 @@ DrivenByMoss. The emulator side:
 - [ ] `02 41` writes its reply in one go: 0.8 ms for stress-mixed's 49 KB on the host
       (`tasks`: processSysex's longest run), but on a unit the USB link sets the pace
       (a few hundred ms for 49 KB). Send it in steps from a task if that matters there.
-- [ ] Optional: live UI state over SysEx (names, colours, visibility and overrides after Lua
-      changed them): a fetch of the current page's controls as they are, not as the file
-      has them.
+- [x] **The generic provider, `docs/surface-link.md` §6c:** the page view `02 52` → `01 52`
+      (every control of the page as the firmware has it after Lua: cell and span on the
+      mk2 grid, inputs, the active value, values with range, value, MIDI value, text and
+      overlay items; the encoder map of the active set), `7E 62 [page]` when it changes
+      (coalesced to 50 ms), `14 53` knob turns through the PotBroadcaster (steps of 1/64
+      turn, fine 1/8 of that, touch-wrapped), `14 54` knob touch, `14 55` set a value
+      (value, step, default), `14 56` the active value (handle), `"text"` in `7E 0D`, Lua
+      `control:getActiveValueId()`/`setActiveValueId()`. `tests/surface-view.sim`,
+      `tests/surface-view-grid.sim`, `tests/surface-input.sim`, `tests/alsa.sh`.
+- [ ] §6c with the DrivenByMoss generic provider (the DrivenByMoss side).
 - [ ] Later (goal 2): the emulator itself as a provider: the current page's 36 slots
       exported through the control port or the event socket, so any preset can be played
       from a JAM.

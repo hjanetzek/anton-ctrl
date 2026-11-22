@@ -51,9 +51,18 @@ static usb_packet_t *pop(struct queue *q)
     return p;
 }
 
+/* The Teensy's packets come from a static pool (usb_mem.c), not the heap,
+ * so the RAM model must not count them: one is taken on one thread and
+ * given back on another (a reply is queued by the firmware and drained by
+ * the host's poll, a received one the other way round), and counted, every
+ * packet of a large reply stayed in the model's heap for good - after a
+ * 02 41 or 02 52 of a few kilobytes the next preset was "too large". */
+void *__real_calloc(size_t n, size_t size);
+void __real_free(void *p);
+
 usb_packet_t *usb_malloc(void)
 {
-    usb_packet_t *p = (usb_packet_t *)calloc(1, sizeof(usb_packet_t));
+    usb_packet_t *p = (usb_packet_t *)__real_calloc(1, sizeof(usb_packet_t));
     return p;
 }
 
@@ -64,7 +73,7 @@ usb_packet_t *usb_malloc_tx(void)
 
 void usb_free(usb_packet_t *p)
 {
-    free(p);
+    __real_free(p);
 }
 
 void usb_init(uint8_t keyboardEnabled, uint8_t mouseEnabled, uint8_t keymediaEnabled)

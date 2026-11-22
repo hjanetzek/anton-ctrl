@@ -1,6 +1,7 @@
 # The value-change event (7E 0D, firmware-mk1/SYSEX-API.md): subscribed with
 # 14 79's second flags byte, bit 0; one event per changed value - control
-# id, value id, value as shown, MIDI value, origin - whatever changed it,
+# id, value id, value as shown, MIDI value, origin, the text shown (the
+# formatter's, "S" and the value) - whatever changed it,
 # rate-limited to one every 20 ms per value with the last change always
 # sent. On the compat preset: CC7 is control 1.
 expect log App initialisation completed
@@ -15,13 +16,13 @@ expect ctrl F0 00 21 45 7E 01
 expect log subscribeEvents: value changes=1
 # a knob
 pot 1 3
-expect ctrl F0 00 21 45 7E 0D ~ "origin":"internal"}
+expect ctrl F0 00 21 45 7E 0D ~ "origin":"internal","text":"
 # incoming MIDI: 51
 send port1 B0 07 33
-expect ctrl F0 00 21 45 7E 0D ~ {"controlId":1,"valueId":"value","value":51,"midiValue":51,"origin":"midi"}
+expect ctrl F0 00 21 45 7E 0D ~ {"controlId":1,"valueId":"value","value":51,"midiValue":51,"origin":"midi","text":"S51"}
 # Lua: 99
 send ctrl F0 00 21 45 08 0D 'controls.get(1):getValue():setValue(99)' F7
-expect ctrl F0 00 21 45 7E 0D ~ "value":99,"midiValue":99,"origin":"lua"}
+expect ctrl F0 00 21 45 7E 0D ~ "value":99,"midiValue":99,"origin":"lua","text":"S99"}
 # a sweep: 20 changes in a few milliseconds come out as a handful of
 # events, the last one with the final value
 wait 300
@@ -47,7 +48,7 @@ send port1 B0 07 11
 send port1 B0 07 12
 send port1 B0 07 13
 wait 300
-expect ctrl F0 00 21 45 7E 0D ~ "value":19,"midiValue":19,"origin":"midi"}
+expect ctrl F0 00 21 45 7E 0D ~ "value":19,"midiValue":19,"origin":"midi","text":"S19"}
 expect count ctrl 1 8 F0 00 21 45 7E 0D
 # a mk2 host's one-byte subscription leaves the value changes on
 send ctrl F0 00 21 45 14 79 01 F7

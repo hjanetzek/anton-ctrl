@@ -118,6 +118,10 @@ as before. The rows are muxed by the host, not the firmware:
 - Whatever else changes the row follows: a page switch or `09 0B` (the upper row), a touch
   on another set's control, Lua `surface.setRow`, SysEx `09 50` from a host.
 - A selected control (`14 51`, `surface.select`) is framed by the firmware.
+- A host can drive any preset without knowing it (§6c): `02 52` answers the current page as
+  the firmware has it (controls, cells, values with their text, what each knob turns),
+  `7E 62` says it changed; `14 53` turns a knob, `14 54` touches it, `14 55` sets a value,
+  `14 56` picks an envelope's handle (`firmware-mk1/SYSEX-API.md`).
 - Keys: 1–6 (and Q–Y) the encoders, F1–F3 the upper row of set 1–3, Shift+F1–F3 the lower
   row, F4–F6 the right buttons, arrows turn the selected encoder.
 
