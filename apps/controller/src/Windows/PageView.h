@@ -62,6 +62,8 @@ public:
     void resized(void) override;
 
 private:
+    /** @brief How the active control set is shown: the setup's, or the host's. */
+    ActiveControlSetType controlSetType(void) const;
     void addControls(const Controls &controls);
     void addGroups(const Groups &groups);
     void addBottomBar(const char *presetName, const char *pageName);

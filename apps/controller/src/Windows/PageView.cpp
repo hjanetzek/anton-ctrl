@@ -21,6 +21,26 @@
 
 #include "PageView.h"
 
+#ifdef ELECTRA_HOST
+int hostActiveControlSetType(void);
+#endif
+
+/* How the active control set is shown (setup.cfg's activeControlSetType).
+ * The host build may impose one: its front end marks the active row itself
+ * and turns the dimming off (--rows marker|button). Only the dimming of the
+ * controls outside the set; the dimming behind a window (dimAll) stays. */
+ActiveControlSetType PageView::controlSetType(void) const
+{
+#ifdef ELECTRA_HOST
+    const int imposed = hostActiveControlSetType();
+
+    if (imposed >= 0) {
+        return ((ActiveControlSetType)imposed);
+    }
+#endif
+    return (uiFeatures.activeControlSetType);
+}
+
 PageView::PageView(Preset *preset,
                    MainDelegate &newDelegate,
                    UiApi &newUiApi,
@@ -126,11 +146,11 @@ void PageView::reassignComponent(const Control &control)
         c->releasePot();
 
         if (control.getControlSetId() != controlSetId) {
-            if (uiFeatures.activeControlSetType == ActiveControlSetType::dim) {
+            if (controlSetType() == ActiveControlSetType::dim) {
                 c->setDimmed(true);
             }
         } else {
-            if (uiFeatures.activeControlSetType == ActiveControlSetType::dim) {
+            if (controlSetType() == ActiveControlSetType::dim) {
                 c->setDimmed(false);
             }
             usedPots[originalPotId] = false;
@@ -198,14 +218,14 @@ void PageView::paint(Graphics &g)
         return;
     }
 
-    if (uiFeatures.activeControlSetType == ActiveControlSetType::bars) {
+    if (controlSetType() == ActiveControlSetType::bars) {
         g.setColour(0x7BCF);
         g.fillRect(4, 12 + controlSetId * 180, 3, 166);
         g.fillRect(1014, 12 + controlSetId * 180, 3, 166);
         g.setColour(Colours565::black);
         g.fillRect(6, 14 + controlSetId * 180, 2, 162);
         g.fillRect(1014, 14 + controlSetId * 180, 1, 162);
-    } else if (uiFeatures.activeControlSetType
+    } else if (controlSetType()
                == ActiveControlSetType::background) {
         g.setColour(LookAndFeel::altBackgroundColour);
         g.fillRect(10, 12 + controlSetId * 180, 1003, 168);
@@ -262,7 +282,7 @@ void PageView::configureGroup(GroupControl *g,
     uint16_t bottomY = controlSetId * 177 + 177 + 0;
     uint16_t groupBottomY = g->getY() + g->getHeight();
 
-    if (uiFeatures.activeControlSetType == ActiveControlSetType::dim) {
+    if (controlSetType() == ActiveControlSetType::dim) {
         if (((topY >= g->getY()) && (topY <= groupBottomY))
             || ((topY <= g->getY()) && (bottomY >= groupBottomY))
             || ((topY <= g->getY()) && (bottomY >= g->getY()))) {
@@ -270,7 +290,7 @@ void PageView::configureGroup(GroupControl *g,
         } else {
             g->setDimmed(true);
         }
-    } else if (uiFeatures.activeControlSetType
+    } else if (controlSetType()
                == ActiveControlSetType::background) {
         if (model->isControlSetIndicatorVisible() && (topY < g->getY())
             && (g->getY() < bottomY)) {
@@ -284,18 +304,18 @@ void PageView::configureGroup(GroupControl *g,
 void PageView::configureControl(ControlComponent *cc, const Control &control)
 {
     if (control.getControlSetId() == controlSetId) {
-        if (uiFeatures.activeControlSetType == ActiveControlSetType::dim) {
+        if (controlSetType() == ActiveControlSetType::dim) {
             cc->setDimmed(false);
-        } else if (uiFeatures.activeControlSetType
+        } else if (controlSetType()
                    == ActiveControlSetType::background) {
             /* The highlight is the indicator in this mode, and a control
              * paints its own share of it. */
             cc->setUseAltBackground(model->isControlSetIndicatorVisible());
         }
     } else {
-        if (uiFeatures.activeControlSetType == ActiveControlSetType::dim) {
+        if (controlSetType() == ActiveControlSetType::dim) {
             cc->setDimmed(true);
-        } else if (uiFeatures.activeControlSetType
+        } else if (controlSetType()
                    == ActiveControlSetType::background) {
             cc->setUseAltBackground(false);
         }
