@@ -35,8 +35,10 @@ for the tests (`PORT=5300 tests/run.sh`). Local-path submodule clones need
 ## Build
 
 Needs CMake, Ninja, a C++17 compiler (GCC 14+ or Clang), GNU make (CMake asks the firmware's
-Makefile for its source lists), zlib, SDL2 (optional: without it the build is headless only),
-Qt 6 Gui (optional: the hi-res display, `--hires`; `-DHIRES=OFF` leaves it out) and Python 3.
+Makefile for its source lists), zlib, Qt 6 Gui, Quick and Qml (optional: the window and the
+hi-res display, `--hires`; without Qt 6, or with `-DHIRES=OFF`, the build is headless only
+and window mode says so; `-DQTQUICK=OFF` leaves out the window alone), ALSA (optional: the
+sequencer client) and Python 3. SDL2 is no longer used.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -72,8 +74,10 @@ build/electra --headless --card /tmp/card
 build/electra --card /tmp/card --hires 2 # the window with the hi-res display
 ```
 
-The window (SDL2): the screen with 12 knobs in two rows under it and the 6 buttons at its
-sides.
+The window (the Qt Quick front end, `host/qt`; docs/qt-frontend-plan.md): the screen with
+12 knobs in two rows under it and the 6 buttons at its sides, in a window that can be resized
+to any size, the panel keeping its aspect. `--scale F` sizes it (1304 × 870 × F; with
+`--hires N`, N; never larger than the desktop).
 
 | Input | Does |
 | --- | --- |
@@ -86,24 +90,19 @@ sides.
 | Shift with wheel, arrows or drag | fine steps (1/8) |
 | `F1` `F2` `F3` | left top, middle, bottom button (control sets 1, 2, 3) |
 | `F4` `F5` `F6` | right top (request patches), middle (snapshots), bottom (pages) |
-| `F12` | `window-N.png` |
+| `F12` | `window-N.png` (in the working directory, or `$ELECTRA_SCREENSHOT_DIR`) |
 | `Ctrl+Q` or closing the window | quit |
 
-**The Qt Quick front end** (`--ui qt`, a Qt 6 Quick build; steps Q0–Q1 of
-`docs/qt-frontend-plan.md`): the same panel, mouse and keys as the SDL window (the table
-above), in a window that can be resized to any size, the panel keeping its aspect. `--scale
-F` sizes it (1304 × 870 × F; with `--hires N`, N; never larger than the desktop). Without a
-display, `QT_QPA_PLATFORM=offscreen` runs it, and the control port's `winput` (as the SDL
-window's: `press|release|move X Y [fine]`, `click X Y [MS]`, `wheel X Y N [fine]`,
-`key|keydown|keyup NAME`, plus `resize W H`; X Y in the panel's logical pixels),
+Without a display, `QT_QPA_PLATFORM=offscreen` runs it, and the control port's `winput`
+(`press|release|move X Y [fine]`, `click X Y [MS]`, `wheel X Y N [fine]`,
+`key|keydown|keyup NAME`, `resize W H`; X Y in the panel's logical pixels),
 `wscreenshot FILE`, `wpixel X Y` and `wstats` (frames and upload times since the last call)
-drive it. Where OpenGL is a software rasteriser (llvmpipe), Qt's software scene graph is
-used instead; `QT_QUICK_BACKEND` overrides that.
+drive it (the `# window` sims). Where OpenGL is a software rasteriser (llvmpipe), Qt's
+software scene graph is used instead; `QT_QUICK_BACKEND` overrides that. `--ui qt` is
+still accepted (it is the only window now; `--ui sdl` is refused).
 
 ```sh
-build/electra --card /tmp/card --ui qt
-build/electra --card /tmp/card --ui qt --hires 2
-build/electra --card /tmp/card --ui qt --panel compact
+build/electra --card /tmp/card --panel compact
 ```
 
 **The compact panel** (`--panel compact`): one row of 6 encoders under the screen, 6 row

@@ -18,7 +18,7 @@
  * - Buttons: GPIOA bit 29, active low, for the button at the multiplexer's
  *   address (0 to 5).
  *
- * Events come in through a queue from any thread (the SDL window) and are
+ * Events come in through a queue from any thread (the window) and are
  * applied on the firmware thread (hostInputPoll), so the firmware's state
  * is only touched there; the control port runs on the firmware thread and
  * calls the same functions.

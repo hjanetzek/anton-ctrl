@@ -1,10 +1,17 @@
 # window
-# The SDL window (PLAN.md 6, phase 4) on SDL's dummy video driver: input
-# through real SDL events (winput), the composed window checked by pixel.
-# Knob 1 sits at 225,700 in the window, the left middle button at 30..110,
-# 312..368; the screen at 140,40.
+# options: --scale 1
+# env: ELECTRA_SCREENSHOT_DIR=tests/build
+# The window (the Qt Quick front end, docs/qt-frontend-plan.md) on Qt's
+# offscreen platform: input through real Qt events (winput), the composed
+# window checked by pixel, in the panel's logical coordinates (knob 1 at
+# 225,700, the left middle button at 30..110, 312..368, the screen at
+# 140,40): the screen, the keyboard (F12 included),
+# the wheel and a knob drag, the touch through the window's scaling, and a
+# window resized to another shape, where every point stays where the panel
+# shows it.
 expect log App initialisation completed
 expect log preset loaded: name='COMPAT TEST'
+wait 800
 # the screen in the window: the CC7 fader body (40,60 on the panel)
 expect reply wpixel 180 100 = 4A494A
 # the wheel over knob 1, 10 clicks: CC7 to 23, as "pot 1 10"
@@ -12,7 +19,6 @@ winput wheel 225 700 10
 expect log emitValueChange: display=23, midi=23
 expect pixel 40 60 FFFFFF
 expect reply wpixel 180 100 = FFFFFF
-# the knob is drawn touched (a blue ring) while the turn lasts
 wait 400
 # a click on the left middle button: control set 2
 winput click 70 340 150
@@ -20,9 +26,12 @@ expect pixel 60 60 101410
 # F1 (left top button): set 1 again
 winput key F1
 expect pixel 200 60 4A1818
-# key 1 held: knob 1 touched, its ring drawn (225 + 39, 700)
+# key 1 held: knob 1 touched, its ring drawn (radius 36-39 around 225,700)
 winput keydown 1
-expect reply wpixel 264 700 = 30A0FF
+expect reply wpixel 262 700 = 30A0FF
+# F12: a PNG of the window, window-1.png (in ELECTRA_SCREENSHOT_DIR)
+winput key F12
+expect log window: tests/build/window-1.png
 # arrow up with the knob selected: one step more
 winput key Up
 winput keyup 1
@@ -31,9 +40,42 @@ expect log emitValueChange: display=2[45]
 wait 400
 winput wheel 225 700 8 1
 expect log emitValueChange: display=2[67]
+# a drag on knob 2 (396,700): pressed is touched, 40 pixels up is ten
+# quarter steps clockwise (CC14, from 0)
+winput press 396 700
+expect reply wpixel 433 700 = 30A0FF
+winput move 396 680
+winput move 396 660
+winput release 396 660
+expect log emitValueChange: display=[1-9]
 # a long press on the screen over the CC7 fader: the detail view
 winput press 232 107
 wait 800
 winput release 232 107
 expect pixel 500 300 4A494A
+expect reply wpixel 640 340 = 4A494A
 wscreenshot tests/build/window.png
+# a touch outside the detail closes it
+winput click 652 50 100
+wait 800
+expect reply wpixel 640 340 = 000000
+# a tall narrow window: the panel shrinks, centred; the same logical points
+winput resize 652 1200
+wait 500
+expect reply wpixel 180 100 = FFFFFF
+winput press 232 107
+wait 800
+winput release 232 107
+expect pixel 500 300 4A494A
+expect reply wpixel 640 340 = 4A494A
+winput click 652 50 100
+wait 800
+# a wide window, larger than the panel
+winput resize 2400 900
+wait 500
+winput click 70 340 150
+expect pixel 60 60 101410
+winput key F1
+expect pixel 200 60 4A1818
+# uploads happen on a new frame only: frames and uploads are counted
+expect reply wstats = ^frames [0-9]+ uploads [0-9]+

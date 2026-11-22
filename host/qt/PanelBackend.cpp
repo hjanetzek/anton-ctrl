@@ -144,7 +144,7 @@ void PanelBackend::buttonPress(int button, bool down)
     }
 }
 
-/* the SDL window's key map (host/linux/window.cpp) */
+/* the key map (README's key table; the SDL window's, which it replaced) */
 bool PanelBackend::key(int key, int modifiers, bool down, bool autoRepeat)
 {
     const bool fine = modifiers & Qt::ShiftModifier;

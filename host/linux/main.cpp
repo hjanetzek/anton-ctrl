@@ -15,9 +15,6 @@
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
 #endif
-#ifdef HOST_WITH_WINDOW
-#include "window.h"
-#endif
 #ifdef HOST_WITH_HIRES
 #include "qtfrontend.h"
 #endif
@@ -41,15 +38,15 @@ static void usage(const char *program)
             "  --eeprom FILE              the EEPROM (default DIR.eeprom next to the card)\n"
             "  --headless                 no window (the firmware on the main thread)\n"
             "  --scale F                  the window's size, times 1304 x 870 (default 1)\n"
-            "  --ui sdl|qt                the window: SDL (the default) or the Qt Quick front\n"
-            "                             end (a Qt 6 Quick build)\n"
-            "  --panel normal|compact     the Qt window's panel: 12 knobs (the default), or 6\n"
+            "  --ui qt                    the window: the Qt Quick front end (the only one;\n"
+            "                             accepted for compatibility; needs a Qt 6 Quick build)\n"
+            "  --panel normal|compact     the window's panel: 12 knobs (the default), or 6\n"
             "                             encoders and 6 row buttons, the rows muxed by the host\n"
             "                             (also headless: the control port's row buttons)\n"
             "  --rows dim|marker|button|marker,button\n"
             "                             how the active row shows: the firmware's dimming (the\n"
             "                             default; compact: marker,button), a marker beside the\n"
-            "                             screen row, the row's button lit (Qt window)\n"
+            "                             screen row, the row's button lit (window)\n"
             "  --port N                   UDP control port on 127.0.0.1 (default 5000, 0: none)\n"
             "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n"
             "  --no-alsa                  no ALSA sequencer client (the virtual cables only)\n"
@@ -161,7 +158,7 @@ int main(int argc, char **argv)
     bool through = false;
     double scale = 0;
     int hires = 0;
-    std::string ui = "sdl";
+    std::string ui = "qt";
     std::string panel = "normal";
     std::string rows;
     struct Load {
@@ -214,7 +211,12 @@ int main(int argc, char **argv)
             }
         } else if (option == "--ui") {
             ui = value();
-            if (ui != "sdl" && ui != "qt") {
+            if (ui == "sdl") {
+                fprintf(stderr, "%s: the SDL window is gone: the window is the Qt one "
+                        "(--ui qt, the default)\n", argv[0]);
+                return 2;
+            }
+            if (ui != "qt") {
                 usage(argv[0]);
                 return 2;
             }
@@ -306,12 +308,9 @@ int main(int argc, char **argv)
     signal(SIGTERM, onSignal);
     signal(SIGPIPE, SIG_IGN);
 
-    bool qtWindow = !headless && ui == "qt";
+    /* the window is the Qt Quick front end's */
+    bool qtWindow = !headless;
     const bool compact = panel == "compact";
-    if (compact && !headless && !qtWindow) {
-        fprintf(stderr, "%s: --panel compact is the Qt window's (--ui qt) or headless\n", argv[0]);
-        return 2;
-    }
     if (rows.empty()) {
         rows = compact ? "marker,button" : "dim";
     }
@@ -325,7 +324,8 @@ int main(int argc, char **argv)
     panelMuxEnable(compact);
 #ifndef HOST_WITH_QTQUICK
     if (qtWindow) {
-        fprintf(stderr, "host: built without Qt 6 Quick: no --ui qt\n");
+        fprintf(stderr, "host: built without Qt 6 Quick: no window; run with --headless "
+                "(or build with Qt 6 Quick, README \"Build\")\n");
         return 2;
     }
 #endif
@@ -373,7 +373,7 @@ int main(int argc, char **argv)
         /* the Qt event loop on the main thread, the firmware on its own */
         hostSetNoFirmwareThreadYet();
         windowAttached = true;
-        /* as the SDL window: as large as a hi-res frame shows */
+        /* as large as a hi-res frame shows */
         QtFrontendOptions frontend;
         frontend.scale = scale > 0 ? scale : (hires > 1 ? hires : 1.0);
         frontend.compact = compact;
@@ -384,32 +384,6 @@ int main(int argc, char **argv)
             return 1;
         }
     } else
-#endif
-#ifdef HOST_WITH_WINDOW
-    if (!headless) {
-        /* SDL on the main thread, the firmware on its own (the MDT port's
-         * model); they meet in the input queue and the published frame */
-        hostSetNoFirmwareThreadYet();
-        if (scale == 0) {
-            /* a hi-res window as large as it shows (windowOpen keeps it on
-             * the desktop) */
-            scale = hires > 1 ? hires : 1.0;
-        }
-        if (!windowOpen(scale)) {
-            fprintf(stderr, "host: no window, use --headless\n");
-            return 1;
-        }
-        windowAttached = true;
-        std::thread firmware(runFirmware);
-        windowRun();
-        quitRequested = true;
-        firmware.join();
-        windowClose();
-    } else
-#else
-    if (!headless) {
-        fprintf(stderr, "host: built without SDL2: headless\n");
-    }
 #endif
     {
         runFirmware();

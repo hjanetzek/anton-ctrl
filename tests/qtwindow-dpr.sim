@@ -1,4 +1,4 @@
-# qt
+# window
 # options: --scale 1
 # env: QT_SCALE_FACTOR=2
 # The Qt Quick front end at a device pixel ratio of 2 (QT_SCALE_FACTOR on

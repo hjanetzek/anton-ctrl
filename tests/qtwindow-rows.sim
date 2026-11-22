@@ -1,4 +1,4 @@
-# qt
+# window
 # options: --rows marker,button --scale 1
 # card: tests/fixtures/gallery/gallery-grid.epr
 # The normal panel with --rows marker,button: no dimming of the other

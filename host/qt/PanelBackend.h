@@ -1,9 +1,8 @@
 /*
  * PanelBackend.h - the panel around the screen in the Qt Quick front end
  * (docs/qt-frontend-plan.md §3, Q1): what QML shows of the knobs, buttons
- * and the touch (from hostPanelState(), as the SDL window reads it) and
- * the slots QML's input calls (into the host's input queue, as the SDL
- * window's). One instance, a QML singleton.
+ * and the touch (from hostPanelState()) and the slots QML's input calls
+ * (into the host's input queue). One instance, a QML singleton.
  */
 #pragma once
 

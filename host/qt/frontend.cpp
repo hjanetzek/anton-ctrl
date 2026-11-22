@@ -2,8 +2,8 @@
  * frontend.cpp - the Qt Quick front end (docs/qt-frontend-plan.md, Q0-Q1):
  * Main.qml (compiled in, module Electra) with the panel - ScreenItem, the
  * knobs and buttons (PanelBackend) - the event loop on the main thread and
- * the firmware on its own, as the SDL window runs them. Selected with
- * --ui qt; the SDL window stays the default.
+ * the firmware on its own. The window of the host (the SDL window it
+ * replaced is gone since Q3); --headless runs without it.
  *
  * The window wakes when there is something new to show: the firmware
  * thread's publish (60 times a second at most) and the hi-res renderer's
@@ -12,11 +12,10 @@
  *
  * The control port's window commands (firmware thread) are handed to the
  * GUI thread and waited for, with a timeout. Coordinates are the panel's
- * logical pixels (1304 x 870), as the SDL window's: winput posts Qt mouse,
+ * logical pixels (1304 x 870): winput posts Qt mouse,
  * wheel and key events to the window where that point is shown, at any
  * window size; wscreenshot and wpixel read QQuickWindow::grabWindow() -
- * the window as shown, hi-res included. Shaped for Q2, where they replace
- * the SDL ones.
+ * the window as shown, hi-res included.
  */
 #include "qtfrontend.h"
 
@@ -40,6 +39,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QTimer>
+#include <stdlib.h>
 #include <QWheelEvent>
 #include <atomic>
 #include <chrono>
@@ -137,8 +137,7 @@ bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void))
         options.compact ? PanelBackend::compactHeight : PanelBackend::logicalHeight;
     preferSoftwareOnSoftwareGl();
 
-    /* not larger than the desktop (a hi-res window asks for N times), as
-     * the SDL window */
+    /* not larger than the desktop (a hi-res window asks for N times) */
     if (QScreen *screen = QGuiApplication::primaryScreen()) {
         QRect usable = screen->availableGeometry();
         if (usable.width() > 0 && usable.height() > 0
@@ -164,10 +163,15 @@ bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void))
     }
     panel = window->findChild<QQuickItem *>("panel");
     QObject::connect(PanelBackend::instance(), &PanelBackend::screenshotRequested, [] {
-        char file[64];
-        snprintf(file, sizeof file, "window-%d.png", ++screenshots);
+        /* in the working directory, or in ELECTRA_SCREENSHOT_DIR */
+        char file[1024];
+        const char *dir = getenv("ELECTRA_SCREENSHOT_DIR");
+        snprintf(file, sizeof file, "%s%swindow-%d.png", dir ? dir : "", dir ? "/" : "",
+                 ++screenshots);
         if (window && window->grabWindow().save(file, "PNG")) {
-            fprintf(stderr, "window: %s\n", file);
+            /* stderr, and the firmware log (a script waits for it) */
+            std::string line = std::string("window: ") + file;
+            hostLogHost(line.c_str());
         }
     });
     fprintf(stderr,
@@ -276,7 +280,8 @@ static void postKey(QEvent::Type type, int key, Qt::KeyboardModifiers modifiers,
     }
 }
 
-/* a key by name, as SDL names them or Qt does ("F1", "Up", "1", "Q") */
+/* a key by name, as Qt names them ("F1", "Up", "1", "Q"; SDL's names
+ * "up", "return" … too, which older scripts use) */
 static int keyByName(const char *name, QString &text)
 {
     QString n = QString::fromLatin1(name);
@@ -306,7 +311,7 @@ static int keyByName(const char *name, QString &text)
  * winput click X Y [MS] | press X Y | release X Y | move X Y [fine]
  *        | wheel X Y N [fine] | key NAME | keydown NAME | keyup NAME
  *        | resize W H
- * X Y: the panel's logical pixels (as the SDL window's winput); fine holds
+ * X Y: the panel's logical pixels; fine holds
  * Shift; W H: the window's size in window pixels.
  */
 std::string qtWindowInput(const char *arguments)

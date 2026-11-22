@@ -983,18 +983,6 @@ void hiresPublish(void)
     enqueue(std::move(c));
 }
 
-bool hiresFetch(uint32_t *pixels, uint64_t *generation)
-{
-    HostHeapUncounted host;
-    std::lock_guard<std::mutex> guard(publishLock);
-    if (published.isNull() || publishedGeneration == *generation) {
-        return false;
-    }
-    memcpy(pixels, published.constBits(), (size_t)published.sizeInBytes());
-    *generation = publishedGeneration;
-    return true;
-}
-
 QImage hiresFetchImage(uint64_t *generation)
 {
     HostHeapUncounted host;

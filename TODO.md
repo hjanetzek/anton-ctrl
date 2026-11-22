@@ -110,20 +110,16 @@ presets are all mk2 by now.
 - [x] Lua `graphics.*` custom controls at hi-res: Euclidean's and Cartesian's grids and
       buttons checked at 2× and 3× (fine); `drawArc` is now drawn as an arc.
 - [x] The fader's detail view drew the small fader at N× (`FaderDetailControl` inherited the
-      fader's `paintHiRes()`); found with the Qt window's grab (`tests/qtwindow.sim`).
+      fader's `paintHiRes()`); found with the Qt window's grab (`tests/window.sim`).
 - [ ] The huge face (Helvetica on the unit) is still Liberation Sans at N×, beside Open
       Sans names; the small face's labels are a little loose (Helvetica's advances).
 - [x] Page switches with `--hires 3` took about 61 ms: now 4.0–4.2 ms (R1 render thread,
       R2 emulation fixes; 1× is 3.4–3.7 ms).
-- [ ] `wscreenshot` captures the 1× window (SDL; with `--ui qt` it grabs the window as
-      shown, hi-res included: done for Q2).
+- [x] `wscreenshot` captures the 1× window: it grabs the Qt window as shown, hi-res
+      included (Q2; the SDL window is gone).
 - [x] `tests/hires.sim` skips on a build without Qt (`tests/run.sh`: SKIP, and exit 77
       when every script was skipped).
 - [ ] The real Open Sans SemiCondensed face (only static faces are installed).
-- [x] The window is not resizable: the Qt window (`--ui qt`, Q1) is, at any size and pixel
-      ratio, with touch, knobs and buttons mapped through the panel's scaling
-      (`tests/qtwindow.sim`, `tests/qtwindow-dpr.sim`). The SDL window stays fixed until it
-      goes (Q3).
 
 ## Widget gallery (`tools/make_gallery.py`, `tests/gallery.sim`)
 
@@ -321,6 +317,18 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         key/keydown/keyup, resize), as the SDL window's.
   - [ ] Q1 by hand: the window on a desktop and on a hi-DPI screen; real-GPU numbers
         (`wstats`, `top`).
+  - [x] **Q2, test parity:** every window test runs on the Qt window, Qt's offscreen
+        platform: `# window` in a sim means it (`# qt` still read); `tests/window.sim` is the
+        former SDL test on Qt (screen pixels, wheel, buttons by click and key, knob touch
+        ring, arrows, fine wheel, a knob drag, the long touch's detail, F12's
+        `window-N.png` with `ELECTRA_SCREENSHOT_DIR`, two resizes, `wstats`), with
+        `tests/qtwindow-compact.sim`, `-rows`, `-dpr`; plain, ASan and TSan (suppressions)
+        pass.
+  - [x] **Q3, SDL dropped:** `host/linux/window.cpp/.h` removed (and `hiresFetch`, its
+        copy of the hi-res frame), no SDL2 in CMake; the Qt window is the window (`--ui qt`
+        accepted, `--ui sdl` refused with a message); without Qt 6 Quick the build is
+        headless only and window mode exits with "built without Qt 6 Quick: no window"
+        (window sims SKIP).
   - [x] **The compact panel** (`--panel compact`): 6 encoders, 6 row buttons beside the
         mk2 grid's screen rows, the 3 right buttons; the rows muxed by the host
         (`host/linux/panelmux.cpp`: a row's set by its left button, the half kept by the

@@ -28,7 +28,8 @@ answers, and the same rendering as far as the display emulation is exact.
 In scope:
 
 - **An SDL2 window** at 1024×600 (scalable): the screen with touch, the 12 knobs with knob
-  touch, and the 6 buttons.
+  touch, and the 6 buttons. (Since 2026-11-23 the window is the Qt Quick front end, `host/qt`,
+  and SDL is gone: docs/qt-frontend-plan.md Q3. The SDL notes below are history.)
 - **A headless mode** with a UDP control port, PNG screenshots, a page walker and `*.sim`
   regression scripts.
 - **MIDI over the ALSA sequencer:**
@@ -197,7 +198,7 @@ the method, not layers 2–3.
  host/storage    SdFat v2 subset on a directory                                    ← lib/SdFat
  host/input      FT5x16, BU21072, ADC/pots, buttons from injected events           ← lib/FT5x16, BU21072, ADC, i2c_t3
  host/usbhost    USBHost_t36 MIDIDevice on ALSA clients                            ← lib/USBHost_t36
- host/linux      main loop, SDL window, ALSA client, control port, screenshots
+ host/linux      main loop, ALSA client, control port, screenshots (the window: host/qt)
 ```
 
 **Threads.** The firmware runs on the **main thread**: `initialise()`, then a loop that calls
@@ -398,7 +399,8 @@ its own code makes the events:
   `pot N STEPS`, `potTouch N 0|1`, `button NAME [down|up]` (without: a 120 ms press);
   `logsearch REGEX` (for `expect log`, which no longer reads only the last 200 lines); in
   window mode `wscreenshot FILE`, `wpixel X Y` and `winput click|press|release|move|wheel|key|
-  keydown|keyup ...` (real SDL events, for tests on SDL's dummy video driver).
+  keydown|keyup ...` (real SDL events, for tests on SDL's dummy video driver; since Q3 Qt
+  events into the Qt window, on Qt's offscreen platform).
 
 ### 3.5 MIDI: ALSA sequencer ports
 
@@ -835,7 +837,7 @@ electra-one/
 │   ├── storage/                SdFat.h subset (SdFs, FsFile) on POSIX
 │   ├── input/                  FT5x16.h, BU21072.h, ADC.h, pot/button injection
 │   ├── usbhost/                USBHost_t36.h (MIDIDevice), from the MDT port
-│   └── linux/                  main.cpp (options, main loop), control.cpp (UDP); later alsamidi.cpp, window.cpp (SDL2), screenshot.cpp (PNG, zlib)
+│   └── linux/                  main.cpp (options, main loop), control.cpp (UDP); later alsamidi.cpp, window.cpp (SDL2; replaced by host/qt), screenshot.cpp (PNG, zlib)
 ├── tools/
 │   ├── electra_ctl.py          one control-port command (like mdtctl.py)
 │   ├── electra_walk.py         every page of the loaded preset: screenshots, contact sheet
@@ -854,8 +856,9 @@ electra-one/
 
 Build output goes to `build/` (ignored). The binary is `build/electra`.
 
-Dependencies: CMake, Ninja, a C++17 compiler, SDL2, ALSA (libasound), zlib, and Python 3 for
-the tools (stdlib only); optional Qt 6 Gui for the hi-res display, and PySide6 with numpy for
+Dependencies: CMake, Ninja, a C++17 compiler, ALSA (libasound), zlib, and Python 3 for
+the tools (stdlib only); optional Qt 6 Gui, Quick and Qml for the window and the hi-res
+display (SDL2 was the window until Q3), and PySide6 with numpy for
 `tools/hires_compare.py`.
 
 ## 5. Tooling

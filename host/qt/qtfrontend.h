@@ -1,6 +1,6 @@
 /*
  * qtfrontend.h - the Qt side of the host (docs/qt-frontend-plan.md, Q0):
- * the one QGuiApplication, and the Qt Quick front end (--ui qt). Plain
+ * the one QGuiApplication, and the Qt Quick front end (the window). Plain
  * C++: main.cpp and control.cpp include it without Qt.
  */
 #pragma once
@@ -8,8 +8,8 @@
 #include <string>
 
 /* the application, on the calling thread (main()), before the firmware
- * thread starts: offscreen for the hi-res display alone (headless, or
- * beside the SDL window), the desktop's platform for the Qt front end
+ * thread starts: offscreen for the hi-res display alone (headless), the
+ * desktop's platform for the window
  * (QT_QPA_PLATFORM overrides both). The C locale is kept. Built with
  * Qt 6 Gui (host/qt/qtapp.cpp). */
 bool hostQtApplication(int argc, char **argv, bool offscreen);
@@ -31,9 +31,9 @@ bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void));
  * publish); one queued look at a time */
 void qtFrontendWake(void);
 
-/* for the control port (firmware thread), shaped for Q2's winput,
- * wscreenshot and wpixel; X Y are the panel's logical pixels (1304 x 870),
- * as the SDL window's. Return an error text, or "" when done. */
+/* for the control port (firmware thread): winput, wscreenshot and wpixel;
+ * X Y are the panel's logical pixels (1304 x 870). Return an error text,
+ * or "" when done. */
 bool qtWindowIsOpen(void);
 std::string qtWindowScreenshot(const char *file);
 std::string qtWindowInput(const char *arguments);

@@ -162,8 +162,8 @@ is the target, so that's allowed).
 | --- | --- | --- |
 | Q0 | **Spike** (a day, done 2026-11-22: see Q0 result below): `QGuiApplication` moved to the main thread, a `QQuickWindow` with `ScreenItem` showing the 1× and hi-res frames, mouse = finger 0. Measure the frame upload cost at 1× and 3× (only on change). | the screen shows and responds to mouse touch; firmware and hi-res behave as before; the upload cost is noted |
 | Q1 | **Parity with the SDL window** (done 2026-11-22, see Q1 result): the panel in QML (knobs, buttons, rings, selection dot), the keyboard map, F12, `--scale`, **resizable** (ticks the TODO item), touch and knob mapping at any size and DPR | by hand: everything in the README's key table works at several window sizes, and on a hi-DPI screen |
-| Q2 | **Test parity:** `winput`, `wscreenshot` and `wpixel` on Qt; the offscreen platform in `tests/run.sh` (`# window` scripts) | `tests/window.sim` passes on the Qt front end, also under ASan (with suppressions for Qt if needed) |
-| Q3 | **Drop SDL:** remove `host/linux/window.cpp`'s SDL code, the `SDL2` CMake option and its docs; keep only the Qt front end | the build has no SDL dependency, and every sim and alsa.sh passes |
+| Q2 | **Test parity** (done 2026-11-23, see Q2 and Q3 result): `winput`, `wscreenshot` and `wpixel` on Qt; the offscreen platform in `tests/run.sh` (`# window` scripts) | `tests/window.sim` passes on the Qt front end, also under ASan (with suppressions for Qt if needed) |
+| Q3 | **Drop SDL** (done 2026-11-23): remove `host/linux/window.cpp`'s SDL code, the `SDL2` CMake option and its docs; keep only the Qt front end | the build has no SDL dependency, and every sim and alsa.sh passes |
 | Q4 | **Multi-touch, firmware side:** five fingers in `hostinput.cpp`, the FT5x16 report with ids, the control-port commands, plus the investigation of §4.2 and any firmware change it calls for | `tests/multitouch.sim` (headless) passes: two points reach the driver with their ids, and a two-point gesture reaches its consumer |
 | Q5 | **Multi-touch, front end:** touchscreen points → slots; mouse pinned fingers and pinch mode; rings for every finger; `winput touch` | `multitouch.sim`'s window part passes; by hand on a touchscreen: two fingers on the screen, and finger plus knob |
 | Q6 | **Optional:** the frame/event socket (§3.11) on the same backend interfaces, and a small PySide6 client as a proof | a PySide6 window shows the screen and sends touches |
@@ -259,7 +259,7 @@ canvas did not change in pixels. Dirty-rectangle uploads are not needed at these
   window grab, Ctrl+Q), `--scale` (never larger than the desktop, as SDL).
 - **Resizable** at any size and device pixel ratio: everything maps through the panel item's
   transform, so touch, knobs and buttons stay where they are shown
-  (`tests/qtwindow.sim` resizes to tall and to wide shapes; `tests/qtwindow-dpr.sim` runs at
+  (`tests/qtwindow.sim`, now `tests/window.sim`, resizes to tall and to wide shapes; `tests/qtwindow-dpr.sim` runs at
   `QT_SCALE_FACTOR=2`).
 - **Q0's recommendations:** the window wakes on the firmware's publish and on the hi-res
   renderer's (`hiresSetPublishCallback`), a queued call with at most one waiting, instead of
@@ -267,7 +267,7 @@ canvas did not change in pixels. Dirty-rectangle uploads are not needed at these
   where OpenGL is a software rasteriser (checked once with an offscreen GL context before the
   window exists), Qt's software scene graph is used: on Xvfb at 3× while switching pages,
   20% CPU instead of 146%.
-- **Tests:** `winput` on the Qt window takes the panel's logical pixels, as SDL's
+- **Tests:** `winput` on the Qt window takes the panel's logical pixels, as SDL's did
   (`press|release|move X Y [fine]`, `click X Y [MS]`, `wheel X Y N [fine]`,
   `key|keydown|keyup NAME` with SDL's or Qt's key names, `resize W H`); `wpixel X Y` is
   logical too. `tests/qtwindow.sim` is `tests/window.sim` step by step plus a knob drag and
@@ -293,6 +293,33 @@ the dimming behind windows is `dimAll` and stays) and marks the active row in QM
 the bezel and a thin frame (the normal panel: the set's two rows), and/or the row's (set's)
 button lit. Tests: `tests/qtwindow-compact.sim` (encoder turns checked by the CC the grid
 preset gives each cell), `tests/qtwindow-rows.sim`.
+
+### Q2 and Q3 result (2026-11-23)
+
+**Q2, test parity:** `tests/run.sh` runs a `# window` script (and a `# qt` one, the older
+marker) on the Qt window, `QT_QPA_PLATFORM=offscreen`, with the script's `# env:`.
+`tests/window.sim` is the former SDL test on the Qt window, merged with `qtwindow.sim`: the
+screen by `wpixel`, the wheel, a button by click and by key, knob touch and its ring, the
+arrows, fine wheel steps, a knob drag, the long touch's detail and closing it, F12
+(`window-N.png`, written to `$ELECTRA_SCREENSHOT_DIR` when set and announced in the firmware
+log), `wscreenshot`, two resizes and `wstats`. With `qtwindow-compact.sim`, `-rows.sim` and
+`-dpr.sim` every window sim passes plain, under ASan, and under TSan with
+`tests/tsan.supp` (no race reports).
+
+**Q3, SDL dropped:**
+- Removed: `host/linux/window.cpp` and `window.h` (the SDL window, its `winput`,
+  `wscreenshot`, `wpixel`), the SDL2 lookup and `HOST_WITH_WINDOW` in CMake, `hiresFetch()`
+  (the hi-res frame copied for SDL; the Qt window takes `hiresFetchImage()`), the SDL branch
+  of `main.cpp` and `control.cpp`, and the SDL run in `tests/run.sh`.
+- Kept, and used by the Qt window: the panel state (`hostPanelState`), the 1× publish and
+  fetch (`hostPanelPublish`/`hostPanelFetch`), the input queue, `panelmux`; nothing else
+  used SDL (checked: the host's sources, the tools, the tests).
+- The window is the Qt one by default; `--ui qt` is still accepted, `--ui sdl` is refused
+  with a message. `--panel compact` needs no `--ui` any more.
+- Without Qt 6 Quick (or without Qt 6 at all) the build is headless only: CMake says so, and
+  window mode exits with "built without Qt 6 Quick: no window; run with --headless"; the
+  window sims SKIP. The window commands answer "no window" when headless.
+- The SDL-specific numbers above (Q0's table) are history.
 
 ### 6a. Decoupling rendering from processing (alongside Q0–Q2)
 

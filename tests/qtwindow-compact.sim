@@ -1,4 +1,4 @@
-# qt
+# window
 # options: --panel compact --scale 1
 # card: tests/fixtures/gallery/gallery-grid.epr
 # The compact panel (--panel compact, docs/qt-frontend-plan.md): 6 encoders

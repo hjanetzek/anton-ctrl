@@ -1,7 +1,7 @@
 // Main.qml - the Qt Quick front end (docs/qt-frontend-plan.md, Q1): the
 // panel at its logical size - the screen, 12 knobs in two rows under it, 6
-// buttons at its sides (1304 x 870, as the SDL window, host/linux/window.cpp,
-// lays it out), or the compact panel (--panel compact, 1304 x 790): one row
+// buttons at its sides (1304 x 870, the layout of the SDL window it
+// replaced), or the compact panel (--panel compact, 1304 x 790): one row
 // of 6 encoders, 6 row buttons on the left beside the screen rows of the
 // mk2's 6 x 6 grid, the 3 right buttons. Scaled with its aspect kept into
 // a resizable window; input in the panel's logical pixels, whatever the

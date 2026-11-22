@@ -1,8 +1,7 @@
 /*
  * hiresqt.h - the hi-res display's frame for a Qt consumer (the Qt Quick
  * front end, host/qt): the published canvas itself, implicitly shared,
- * with no copy - where hiresFetch() (hosthires.h) copies 4 N^2 bytes a
- * pixel into the caller's buffer.
+ * with no copy.
  */
 #pragma once
 

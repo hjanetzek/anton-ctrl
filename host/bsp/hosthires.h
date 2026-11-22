@@ -113,9 +113,8 @@ bool hiresStart(int scale, int argc, char **argv);
 int hiresScale(void);
 /* firmware thread: a copy of the panel's shadow for the window */
 void hiresPublish(void);
-/* any thread: the newest published copy, 0xFFRRGGBB (SDL's ARGB8888),
- * (1024 N) x (600 N); false when there is none newer than *generation */
-bool hiresFetch(uint32_t *pixels, uint64_t *generation);
+/* the newest published copy, for the window: hiresFetchImage()
+ * (hires/hiresqt.h) */
 /* firmware thread: a PNG of the panel's shadow, once everything recorded
  * before has been rendered */
 bool hiresScreenshot(const char *file);
