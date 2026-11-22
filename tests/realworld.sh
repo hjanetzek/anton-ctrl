@@ -136,5 +136,57 @@ for row in "${table[@]}"; do
 		echo "$result $p --model $model ($errors Lua errors logged$playing; $log)"
 	done
 done
+
+# Data pipes (docs/mk2-lua-gaps.md "Data pipes"): Send LFO pinned in slot 2
+# (--pin, an instance of its own) with its pipe named lfo1, Euclidean on
+# screen in slot 1 with MOD SLOT 2: Euclidean's subscription to bank 1 slot
+# 2 "lfo1" hears the LFO (a full swing within 1.5 s, inside -1..1), and its
+# modulation turns that into channel 1's velocity offset.
+if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "$WORK/Send-LFO.epr" ]; then
+	card="$WORK/pipes"
+	"$REPO/tools/eproj_extract.py" "$DATA/Euclidean 1.2.eproj" --epr "$DATA/Euclidean 1.2 mk2.epr" \
+		--card "$card" > /dev/null 2>&1
+	"$REPO/tools/eproj_extract.py" "$DATA/Send LFO.eproj" --epr "$WORK/Send-LFO.epr" \
+		--card "$card" --slot 2 > /dev/null 2>&1
+	pinned=$((PORT + 1))
+	log="$WORK/pipes.log"
+	"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --model mk2 --pin "2:$pinned" \
+		> "$log" 2>&1 &
+	pid=$!
+	for p in "$PORT" "$pinned"; do
+		for _ in $(seq 100); do
+			"$REPO/tools/electra_ctl.py" --port "$p" --timeout 0.2 ping > /dev/null 2>&1 && break
+			sleep 0.1
+		done
+	done
+	result=PASS
+	lua() { echo "send ctrl F0 00 21 45 08 0D '$1' F7"; }
+	printf '%s\n' "expect log preset loaded: name='Send LFO'" "wait 1000" \
+		"$(lua 'controls.get(20):setOverride("lfo1") print("named")')" \
+		"expect ctrl F0 00 21 45 7F 00 ~ named" "wait 2500" \
+		"expect reply pipe list = pipe [0-9]+ lfo1 sent" > "$WORK/pipes-lfo.sim"
+	"$REPO/tools/electra_sim.py" --port "$pinned" "$WORK/pipes-lfo.sim" > "$WORK/pipes-lfo.out" 2>&1 \
+		|| result="FAIL (Send LFO pinned: no pipe lfo1, $WORK/pipes-lfo.out)"
+	printf '%s\n' "expect log preset loaded: name='Euclidean 1.2'" "wait 500" \
+		"$(lua 'controls.get(129):getValue():setValue(1) resubscribeMod() print("sub=" .. tostring(modSubBank) .. "," .. tostring(modSubSlot))')" \
+		"expect ctrl F0 00 21 45 7F 00 ~ sub=1,2" \
+		"$(lua 'lo, hi = 1, -1 probe = schedule.every(20, function() local v = modRawValues[1] if v < lo then lo = v end if v > hi then hi = v end end) print("probing")')" \
+		"expect ctrl F0 00 21 45 7F 00 ~ probing" "wait 1500" \
+		"$(lua 'schedule.cancel(probe) local ch = channels[1] ch.modDest = MOD_DEST_VELOCITY ch.modDepth = 50 ch.modLfoIndex = 1 applyModulation() local want = math.floor(math.max(-1, math.min(1, modRawValues[1])) * 50 + 0.5) print("lfo=" .. tostring(hi - lo > 1) .. "," .. tostring(lo >= -1 and hi <= 1) .. "," .. tostring(ch.modVelocityOffset == want) .. string.format(" %.2f %.2f %d", lo, hi, ch.modVelocityOffset))')" \
+		"expect ctrl F0 00 21 45 7F 00 ~ lfo=true,true,true" > "$WORK/pipes-euclidean.sim"
+	if [ "$result" = PASS ] && ! "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/pipes-euclidean.sim" \
+		> "$WORK/pipes-euclidean.out" 2>&1; then
+		result="FAIL (Euclidean heard no LFO: $(grep -o 'lfo=[^ ]* [-0-9. ]*' "$log" | tail -1), $WORK/pipes-euclidean.out)"
+	fi
+	"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+	wait $pid || result="FAIL (exit $?)"
+	errors=$(cat "$log" "$card.pin2.log" | grep -c ' lua .*error\| lua .*attempt to')
+	if [ "$errors" -gt 0 ] && [ "$result" = PASS ]; then
+		result="FAIL ($errors Lua errors)"
+	fi
+	[ "$result" = PASS ] || failed=1
+	echo "$result pipes: Send LFO pinned in slot 2 modulates Euclidean ($errors Lua errors logged;" \
+		"$(grep -o 'lfo=[^ ]* [-0-9. ]*' "$log" | tail -1); $log)"
+fi
 [ $found -eq 1 ] || { echo "SKIP realworld: no presets in data/"; exit 77; }
 exit $failed

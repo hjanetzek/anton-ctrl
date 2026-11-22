@@ -17,8 +17,18 @@ presets are all mk2 by now.
       `onReady` was not blocked by `controls.get` but by an empty preset: it is a Mini
       project, its mk2 download has no controls. With `tools/eproj_convert.py` it runs with
       no Lua error.
-- [ ] Data pipes (`pipe.acquire/send/release`, subscriptions), real, not the stub: Send LFO
-      feeding Euclidean's modulation.
+- [x] Data pipes (`pipe.acquire/send/release/subscribe/unsubscribe`), real: inferred from
+      Send LFO and Euclidean (`docs/mk2-lua-gaps.md`, "Data pipes"). Addressed by the
+      sender's preset slot and a name; queued (64 per subscription), the functions run from
+      the 1 ms scheduler task. A pinned preset runs as an instance of its own (`--pin
+      SLOT[:PORT]`): Send LFO pinned in slot 2 modulates Euclidean on screen
+      (`tests/realworld.sh`); `tests/pipes.sim`, `tests/pipes.sh`.
+- [ ] Pinned presets, the rest: the pinned instance's MIDI (its output goes nowhere, it gets
+      no clock, so Send LFO's SYNC runs free), relaying pipes between two pinned instances,
+      the mk2's pinning UI and SysEx. Full in-process pinning (one context per preset) is
+      designed in `docs/mk2-lua-gaps.md` but large.
+- [ ] Data pipes against a real mk2: a preset hearing its own pipes, the limits (16 pipes, 32
+      subscriptions, 64 queued, 31-character names), what `send`/`release` answer.
 - [ ] Overlay `setItem`, `removeItem`, `clear`.
 - [x] Drop the leftover mk1-only gates: the shims never had any; `--model` now defaults to
       mk2 and `--model mk1` only changes what is reported (info reply, `controller.getModel`).
@@ -252,9 +262,9 @@ callbacks run from the 1 ms task and wait for the end of a paint.
 - [ ] **R6: a finer clock.** The clock timer at 100 µs (or finer) and preemption every
       25 µs. Measure CPU and jitter. Target: 384 PPQN within 10% of a tick at 120 BPM,
       also during page switches (`tests/timing.sh` with a PPQN parameter).
-- [ ] **High-rate modulation without Lua in the hot path.** Data pipes for real
-      (`pipe.acquire/send/release` and subscriptions; see the mk2 Lua API section) with
-      timestamped samples, and a native modulation path (`parameterMap.modulate` driven
+- [ ] **High-rate modulation without Lua in the hot path.** Data pipes are real (with
+      timestamped samples, and on the control port: `pipe watch`, `pipe send`; see the mk2
+      Lua API section); still to do: a native modulation path (`parameterMap.modulate` driven
       from a timer, or a small built-in LFO/envelope engine fed by the preset or Lua
       parameters), so a modulation runs at the timer rate while Lua only sets it up.
       Decide how Lua-defined shapes run fast enough: precomputed tables, or a Lua
@@ -345,8 +355,9 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         when the firmware shows one).
 - [ ] Tests for button long-hold and double-click.
 - [ ] Under TSan (`build-tsan`, the whole suite) two sims fail without a race report:
-      `mk2api.sim` (TSan cannot follow Lua's `longjmp` on a raised error: "can't find
-      longjmp buf", then a CHECK failure) and `window.sim` (slower: the knob is still
+      `mk2api.sim` and `pipes.sim` (TSan cannot follow Lua's `longjmp` on a raised error:
+      "can't find longjmp buf", then a CHECK failure, at the first `pcall` that catches one;
+      `pipes.sim` without its raising lines and `tests/pipes.sh` pass with no report) and `window.sim` (slower: the knob is still
       touched when the button click comes, so it is read as a handle switch). The hi-res
       sims, `gallery.sim` and `screens-stress.sim` pass under TSan with `--hires 2`/`3`.
 - [ ] The zeroing allocator now looks unnecessary (sanitizers are clean without it). Turn it

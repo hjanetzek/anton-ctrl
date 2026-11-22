@@ -21,6 +21,10 @@ Lines ("#" starts a comment):
     expect count CABLE MIN MAX HEX [~ TEXT]
                                   between MIN and MAX such messages arrived
                                   until now (all of them taken)
+    expect pipe BANK SLOT NAME [MIN MAX]
+                                  a data pipe sample came ("pipe watch on":
+                                  "pipe sample ..." datagrams), its value
+                                  between MIN and MAX; all such are taken
     expect screenshot NAME [TOL]  the panel matches tests/fixtures/screens/NAME.png,
                                   each channel within TOL (default 0), leaving
                                   out the status line's MIDI activity labels and
@@ -65,6 +69,7 @@ class Control:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.settimeout(2.0)
         self.midi = []  # (cable, [bytes]) the firmware sent, not matched yet
+        self.pipes = []  # (bank, slot, name, value) pipe samples, not matched yet
 
     def send(self, command):
         self.sock.sendto(command.encode(), self.address)
@@ -75,6 +80,10 @@ class Control:
                 words = text.split()
                 data = [int(w, 16) for w in words[2:] if w != "..."]
                 self.midi.append((words[1], data))
+                continue
+            if text.startswith("pipe sample "):
+                words = text.split()
+                self.pipes.append((int(words[2]), int(words[3]), words[4], float(words[5])))
                 continue
             return text
 
@@ -128,6 +137,16 @@ def check(control, words, line):
         control.send("ping")
         found = find_midi(control, words[2], words, line, consume=False)
         return None if found is None else "it arrived"
+    if kind == "pipe":
+        bank, slot, name = int(words[2]), int(words[3]), words[4]
+        low = float(words[5]) if len(words) > 5 else float("-inf")
+        high = float(words[6]) if len(words) > 6 else float("inf")
+        control.send("ping")
+        matching = [p for p in control.pipes if p[:3] == (bank, slot, name)]
+        control.pipes = [p for p in control.pipes if p[:3] != (bank, slot, name)]
+        if any(low <= p[3] <= high for p in matching):
+            return None
+        return "%d samples: %s" % (len(matching), " ".join("%g" % p[3] for p in matching[-5:]))
     if kind == "pixel":
         x, y, want = int(words[2]), int(words[3]), words[4]
         tol = int(words[5]) if len(words) > 5 else 0

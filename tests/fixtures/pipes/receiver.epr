@@ -1,0 +1,59 @@
+{
+ "version": 3,
+ "name": "PIPE RECEIVER",
+ "projectId": "pipes-receiver",
+ "pages": [
+  {
+   "id": 1,
+   "name": "PIPES"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "GENERIC",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "LEVEL",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

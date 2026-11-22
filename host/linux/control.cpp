@@ -46,6 +46,17 @@
  *   vmidi send host1[:CABLE] HEX -> MIDI from the device (cable 1-16);
  *                     what the firmware sends to it comes back as
  *                     "vmidi host1[:CABLE] HEX"
+ *   pipe list      -> the firmware's data pipes and subscriptions
+ *   pipe send BANK SLOT NAME VALUE -> a sample into the firmware's
+ *                     subscriptions, as if the preset in that slot (bank
+ *                     1-6, slot 1-12) had sent it
+ *   pipe sample BANK SLOT NAME VALUE [TIME] -> the same with no reply (what
+ *                     a peer sends; TIME: CLOCK_MONOTONIC microseconds)
+ *   pipe watch on|off -> every sample the preset sends comes to this sender
+ *                     as a datagram "pipe sample BANK SLOT NAME VALUE TIME"
+ *   pipe peer PORT -> the same to the control port PORT on 127.0.0.1 (a
+ *                     second instance; --pipe-peer)
+ *                     (NAME: %XX for a space, a control character or %)
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -59,6 +70,7 @@
 #endif
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +110,155 @@ void controlVmidiOut(int port, int cable, const uint8_t *message, size_t length)
         text += " ...";
     }
     sendto(controlSocket, text.data(), text.size(), 0, (sockaddr *)&vmidiTarget, sizeof vmidiTarget);
+}
+
+/* --- data pipes (docs/mk2-lua-gaps.md: data pipes) --- */
+
+/* the firmware's (apps/controller/src/Lua/luaPipe.h) */
+void pipe_fromOutside(uint8_t bank, uint8_t slot, const char *name, float value, uint32_t timeUs);
+size_t pipe_describe(char *buffer, size_t size);
+extern "C" uint32_t micros(void);
+
+static bool pipeWatch = false;
+static sockaddr_in pipeWatchTarget;
+static std::vector<sockaddr_in> pipePeers;
+/* what samples go out from when there is no control port (a pinned
+ * instance started with --port 0) */
+static int pipeOutSocket = -1;
+
+static uint64_t monotonicMicros(void)
+{
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+void controlAddPipePeer(unsigned port)
+{
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    for (const sockaddr_in &peer : pipePeers) {
+        if (peer.sin_port == address.sin_port) {
+            return;
+        }
+    }
+    pipePeers.push_back(address);
+}
+
+/* a sample the running preset sent (pipe.send, firmware thread): to the
+ * watcher and the peers; nothing is allocated */
+void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint32_t timeUs)
+{
+    if (!pipeWatch && pipePeers.empty()) {
+        return;
+    }
+    int out = controlSocket;
+    if (out < 0) {
+        if (pipeOutSocket < 0) {
+            pipeOutSocket = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        }
+        out = pipeOutSocket;
+    }
+    if (out < 0) {
+        return;
+    }
+    char escaped[3 * 32 + 1];
+    size_t e = 0;
+    for (const char *p = name; *p && e + 4 < sizeof escaped; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c <= ' ' || c == '%' || c >= 0x7F) {
+            e += snprintf(escaped + e, sizeof escaped - e, "%%%02X", c);
+        } else {
+            escaped[e++] = (char)c;
+        }
+    }
+    escaped[e] = '\0';
+    /* when it was sent, on CLOCK_MONOTONIC: the same clock in every
+     * instance on this machine */
+    const uint64_t time = monotonicMicros() - (uint32_t)(micros() - timeUs);
+    char text[192];
+    int n = snprintf(text, sizeof text, "pipe sample %u %u %s %.9g %llu", bank, slot, escaped,
+                     (double)value, (unsigned long long)time);
+    if (n <= 0 || (size_t)n >= sizeof text) {
+        return;
+    }
+    if (pipeWatch && controlSocket >= 0) {
+        sendto(controlSocket, text, (size_t)n, 0, (sockaddr *)&pipeWatchTarget,
+               sizeof pipeWatchTarget);
+    }
+    for (const sockaddr_in &peer : pipePeers) {
+        sendto(out, text, (size_t)n, 0, (const sockaddr *)&peer, sizeof peer);
+    }
+}
+
+static bool unescapeName(const char *in, char *out, size_t size)
+{
+    size_t o = 0;
+    for (const char *p = in; *p; p++) {
+        if (o + 1 >= size) {
+            return false;
+        }
+        unsigned value;
+        if (*p == '%' && sscanf(p + 1, "%2x", &value) == 1 && isxdigit((unsigned char)p[1])
+            && isxdigit((unsigned char)p[2])) {
+            out[o++] = (char)value;
+            p += 2;
+        } else {
+            out[o++] = *p;
+        }
+    }
+    out[o] = '\0';
+    return o > 0;
+}
+
+/* "" for "pipe sample": no reply */
+static std::string pipeCommand(const char *arguments, const sockaddr_in &sender)
+{
+    char verb[16] = "";
+    int consumed = 0;
+    sscanf(arguments, "%15s %n", verb, &consumed);
+    const char *rest = arguments + consumed;
+    if (strcmp(verb, "list") == 0) {
+        char text[8192];
+        pipe_describe(text, sizeof text);
+        return text;
+    }
+    if (strcmp(verb, "send") == 0 || strcmp(verb, "sample") == 0) {
+        const bool quiet = verb[1] == 'a';
+        unsigned bank = 0, slot = 0;
+        char raw[128] = "", name[32];
+        double value = 0;
+        unsigned long long time = 0;
+        int got = sscanf(rest, "%u %u %127s %lf %llu", &bank, &slot, raw, &value, &time);
+        if (got < 4 || bank < 1 || bank > 6 || slot < 1 || slot > 12
+            || !unescapeName(raw, name, sizeof name)) {
+            return quiet ? "" : "error: pipe send BANK(1-6) SLOT(1-12) NAME VALUE";
+        }
+        uint32_t timeUs = micros();
+        if (got == 5) {
+            const uint64_t now = monotonicMicros();
+            const uint64_t age = now > time ? now - time : 0;
+            timeUs -= (uint32_t)(age < 60000000 ? age : 60000000);
+        }
+        pipe_fromOutside((uint8_t)bank, (uint8_t)slot, name, (float)value, timeUs);
+        return quiet ? "" : "ok";
+    }
+    if (strcmp(verb, "watch") == 0) {
+        pipeWatch = strncmp(rest, "on", 2) == 0;
+        pipeWatchTarget = sender;
+        return "ok";
+    }
+    if (strcmp(verb, "peer") == 0) {
+        int port = atoi(rest);
+        if (port <= 0 || port > 65535) {
+            return "error: pipe peer PORT";
+        }
+        controlAddPipePeer((unsigned)port);
+        return "ok";
+    }
+    return "error: pipe list | send BANK SLOT NAME VALUE | watch on|off | peer PORT";
 }
 
 static std::string vmidiCommand(const char *arguments, const sockaddr_in &sender)
@@ -453,6 +614,9 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     if (strcmp(word, "vmidi") == 0) {
         return vmidiCommand(command + strlen("vmidi"), sender);
     }
+    if (strcmp(word, "pipe") == 0) {
+        return pipeCommand(command + strlen("pipe"), sender);
+    }
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;
         return "bye";
@@ -487,6 +651,9 @@ void controlPoll(void)
             buffer[--length] = '\0';
         }
         std::string reply = handle(buffer, sender);
+        if (reply.empty()) {
+            continue; /* a one-way datagram (pipe sample) */
+        }
         sendto(controlSocket, reply.data(), reply.size(), 0, (sockaddr *)&sender, senderLength);
     }
 }
