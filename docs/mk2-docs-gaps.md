@@ -53,7 +53,7 @@ and the byte breakdown are taken over the header line.
 | # | Gap | Status | Evidence |
 | --- | --- | --- | --- |
 | B1 | **Pinning UI:** PIN PRESET in the page selection and the preset menu, the pinned icon in the preset selection, `isPinned` in `02 04`/`02 08`. **Done (P1):** both buttons (blue with an outline while pinned), the icon (`PresetButton`), `current`/`hasLua`/`isPinned` in `02 04` and `isPinned` in `02 08`, an upload into the slot ends its pin, `togglePinPreset` (ours) for `08 13`, buttons and Lua | **implemented** | UG p32-34, p71-73; SX p19-21; `tests/pinning.sim` |
-| B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **partial**: the file and its SysEx (P3) | UG p68-70; PERF; SX p15-17, p29 |
+| B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **partial**: the file and its SysEx (P3); the page with simple references, Toggle Performance, the orange bar (P4); macros: P5; the swipe and the PERFORMANCE button: P6 | UG p68-70; PERF; SX p15-17, p29; `tests/performance-file.sim`, `tests/performance.sim` |
 | B3 | **Swipe gestures:** down from the right (main menu), centre (performance), left (preset menu); up (bottom menu with page buttons) | **missing** | UG p6-7, p30, p70, p74; no swipe handling in `apps/controller/src/Windows` [V] |
 | B4 | **Main menu** (PRESETS, PAGES, DEVICES, SNAPSHOTS, CAPTURES, PATCH REQUEST, ROUTER, USB HOST, SETTINGS, REBOOT, SLEEP) | **missing** | UG p30-31 (screenshot) |
 | B5 | **Preset menu contents:** the mk2 has SEND CONTROLS, SET DEFAULTS (explicit defaults only), SET ALL DEFAULTS, RANDOMIZE, PIN PRESET; ours SEND VALUES, REQUEST, DEFAULTS, RESTART | **differs** | UG p71-72 (screenshot); `PresetFunctions.cpp:114`, `COMMANDS.md` "The FUNCTIONS window" |
@@ -62,7 +62,7 @@ and the byte breakdown are taken over the header line.
 | B8 | **Settings screens** (Interface, Preset Banks, Remote Knobs, MIDI Control, Buttons with Alt mode, System Info) and the options behind them that the config file lacks: control set mode Global/Local/Custom (we have `activeControlSetType`), pot-touch selections, double-tap and long-touch actions, brightness, Alt mode, default-layout switch | **missing** (UI); **partial** (config) | UG p51-67; `Config/Config.cpp`, `Config/UiFeatures.h` |
 | B9 | **Remote Knobs** (36 CC slots mapped to the 6×6 grid of every page and the performance page, inbound routing, outbound echo) | **missing** | UG p54-60 |
 | B10 | **Captures** (record/play one SysEx message per slot, 12 × 36 per project) and their SysEx `02 30/31`, `05/04/06 32`, `14 33`, `7E 31` | **missing** (NACKed) | UG p40-42; SX p24-26, p32-35, p38-39, p50 |
-| B11 | **Commands** the UG names: Toggle Performance, Toggle Alt Mode (UG p62, p66, p70); a pin command is not named anywhere | **missing** | `COMMANDS.md` list |
+| B11 | **Commands** the UG names: Toggle Performance (done, P4: `togglePerformance`), Toggle Alt Mode (UG p62, p66, p70); a pin command is not named anywhere (ours: `togglePinPreset`, P1) | **partial** | `COMMANDS.md` list |
 
 ### C. Nice to have
 
@@ -362,7 +362,7 @@ Summarised here; the plan is `docs/pinning-performance-plan.md`.
 | Buttons: commands per button, Alt mode, default layout switch (p65-66) | `hardware.buttons` (`primary`, `knobTouch`) | partial (no Alt mode, B11) |
 | System info (p66-67) | `02 7F`, `02 7E` | partial (no screen) |
 | Reboot with held keys, Sleep, wake with [RIGHT-BOTTOM] (p18-19, p49-50) | `reboot`, `sleep` commands | partial (C5) |
-| Performance page (p68-70) | none | **missing** (B2) |
+| Performance page (p68-70) | simple references (P4); macros P5 | **partial** (B2) |
 | Preset menu (p71-74) | FUNCTIONS window with other actions | **differs** (B5) |
 | Preset user functions, `close`, blue buttons, knob touch (p73-74) | yes | implemented |
 | Web editor, account, firmware update (p75-162) | the web editor works against the emulator over ALSA (README) | out of scope |

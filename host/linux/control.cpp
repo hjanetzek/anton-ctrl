@@ -62,6 +62,8 @@
  *                     memory, a pinned one too (its print() to the log)
  *   contexts       -> the presets in memory, a line each: "context BANK SLOT
  *                     [foreground] [pinned] [suspended] NAME"
+ *   performance    -> Toggle Performance: the preset's performance page, or back
+ *                     to its page (an error when it has none)
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -595,6 +597,9 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     }
     if (strcmp(word, "contexts") == 0) {
         return hostDescribeContexts();
+    }
+    if (strcmp(word, "performance") == 0) {
+        return hostTogglePerformance() ? "ok" : "error: performance: the preset has none";
     }
     if (strcmp(word, "lua") == 0) {
         int slot = 0, consumed = 0;

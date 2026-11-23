@@ -7,7 +7,17 @@ question 3: sounding notes released and a running clock **stopped** at suspensio
 outputs, no callback - and continued at resume, `Continue`; followers would otherwise hang on a
 clock whose pulses stopped; the default cap of suspended presets is 4, `--max-suspended`).
 P3 done (the file: `ctrlv2/pNNN.prf` rather than `performance.json` in a slot folder, as
-this model keeps flat files per slot; `05 11` removes it, ours; `tests/performance-file.sim`). It refines step S4 of
+this model keeps flat files per slot; `05 11` removes it, ours; `tests/performance-file.sim`).
+P4 done, with these decisions [I]: a simple reference is **not a clone**: the page builds a
+component of its own for the preset's control itself (one control, one value, its function run
+once, its MIDI sent once), placed in the reference's cell and kept there (bounds, visibility and
+pot assignments Lua gives the original apply to its model and come back with its page); a
+control referenced twice is shown at its first reference; only a control's first knob is
+assigned on the page; name and colour follow the original (question 8); while the page is shown
+`currentPageId` stays the preset page it came from - `pages.getActive()`, `02 52`, `7E 06` and
+`pages.onChange` speak of that page, the toggle sends no `7E 06` (question 9); switching page or
+preset leaves it. Toggle Performance: the `togglePerformance` command, the control port's
+`performance` (`tests/performance.sim`). It refines step S4 of
 `docs/per-preset-contexts.md` (S0-S2 done) and adds the performance page. Sources: the official
 v4.0 documentation in `data/` (page references as in `docs/mk2-docs-gaps.md`: **UG** user
 guide, **SX** `API-SysEx.pdf`, **FT** `API-FileTransfer.pdf`, **LX** `API-LuaExtension.pdf`,

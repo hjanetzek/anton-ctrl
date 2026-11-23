@@ -68,6 +68,12 @@ bool hostRunLua(int slot, const char *text)
     return (true);
 }
 
+bool hostTogglePerformance(void)
+{
+    MainDelegate *delegate = foregroundContext().delegate;
+    return (delegate && delegate->togglePerformance());
+}
+
 std::string hostDescribeContexts(void)
 {
     PresetContexts &contexts = presetContexts();

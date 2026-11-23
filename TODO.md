@@ -35,8 +35,10 @@ presets are all mk2 by now.
 - [ ] **Performance mode** (`docs/pinning-performance-plan.md` P3-P5): P3 done - the
       performance file per slot (`ctrlv2/pNNN.prf`), `01 11` (checked, NACK when not a
       performance), `02 11`, `05 11` (ours), Transfer type `performance`, read again on a
-      change and by `08 08` (`tests/performance-file.sim`, `tests/alsa.sh`). P4 (the page)
-      and P5 (macros) open.
+      change and by `08 08` (`tests/performance-file.sim`, `tests/alsa.sh`). P4 done: the
+      page with simple references, Toggle Performance (`togglePerformance`, the control
+      port's `performance`), the orange bar (`tests/performance.sim`). P5 (macros) open;
+      the swipe and the PERFORMANCE button are P6.
 - [x] Pinned presets, the rest: the mk2's pinning UI (`docs/pinning-performance-plan.md`
       P1): PIN PRESET in the page selection and the preset menu, the icon in the preset
       selection, `isPinned` in `02 04`/`02 08`, an upload ending the pin, `togglePinPreset`

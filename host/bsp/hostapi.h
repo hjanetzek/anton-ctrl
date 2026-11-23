@@ -159,6 +159,9 @@ std::string hostDescribeContexts(void);
  * 08 0D runs it in the foreground's (a test aid: a pinned preset has no
  * other way in); false when no preset of that slot is in memory */
 bool hostRunLua(int slot, const char *text);
+/* Toggle Performance (the togglePerformance command): false when the preset
+ * on screen has no performance */
+bool hostTogglePerformance(void);
 
 /* the dimming of the controls outside the active control set
  * (uiFeatures.activeControlSetType in setup.cfg): -1 as configured,

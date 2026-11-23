@@ -191,6 +191,7 @@ tools/electra_ctl.py pipe send 1 2 lfo1 0.5   # a sample, as if the preset in ba
 tools/electra_ctl.py pin 2          # slot 2 pinned: running in the background (unpin 2)
 tools/electra_ctl.py contexts       # the presets in memory: bank, slot, foreground, pinned, suspended
 tools/electra_ctl.py lua 2 'print(x)'   # Lua in the state of slot 2's preset (a pinned one too)
+tools/electra_ctl.py performance    # Toggle Performance: the preset's performance page, or back
 tools/electra_ctl.py quit
 ```
 

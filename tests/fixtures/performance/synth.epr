@@ -1,0 +1,172 @@
+{
+ "version": 3,
+ "name": "PERF SYNTH",
+ "projectId": "performance-synth",
+ "pages": [
+  {
+   "id": 1,
+   "name": "MAIN"
+  },
+  {
+   "id": 2,
+   "name": "ENV"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "SYNTH",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "CUTOFF",
+   "color": "F45C51",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 74,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onCutoff"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "fader",
+   "name": "RESO",
+   "color": "529DEC",
+   "bounds": [
+    188,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 71,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "fader",
+   "name": "ATTACK",
+   "color": "03A598",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 73,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "fader",
+   "name": "DECAY",
+   "color": "C44795",
+   "bounds": [
+    188,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 75,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,69 @@
+# options: --load tests/fixtures/performance/synth.epr --slot 1
+# The performance page with simple references (docs/pinning-performance-
+# plan.md P4; UG p68-70, JSON-PerformanceFormat): Toggle Performance (the
+# control port's "performance", 08 13 togglePerformance) shows the preset's
+# extra page - an orange bottom bar titled Performance, ATTACK (page 2) in
+# control set 1 pot 1, DECAY in pot 6, CUTOFF in set 2 pot 3, a group - and
+# back to the last page. A reference is the preset's control: its value,
+# MIDI and function are one, both ways; its cell does not follow Lua.
+expect log App initialisation completed
+expect log preset loaded: name='PERF SYNTH'
+# no performance yet: nothing to toggle
+expect reply performance = ^error
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":3},{"controlSetId":1,"potId":6,"controlId":4},{"controlSetId":2,"potId":3,"controlId":1}],"groups":[{"name":"PERFORMANCE GROUP","bounds":[14,6,993,16],"color":"FF8000","variant":"highlighted"}]}' F7
+expect ctrl F0 00 21 45 7E 01
+expect log performance: loaded: 3 references, 1 groups
+expect screenshot performance-main 2
+# shown: the bottom bar orange
+expect reply performance = ^ok
+expect log performance: shown
+expect pixel 300 578 8C4908 6
+expect screenshot performance-page 2
+# ATTACK's reference on knob 1 (set 1): the preset's ATTACK moves, its MIDI
+# goes out
+pot 1 10
+expect port1 B0 49 17
+send ctrl F0 00 21 45 08 0D 'print("ATTACK=" .. controls.get(3):getValue():getValue())' F7
+expect ctrl F0 00 21 45 7F 00 ~ ATTACK=23
+# MIDI in for CUTOFF: the reference shows it, its function runs once
+send ctrl F0 00 21 45 08 0D 'c0 = calls print("c0")' F7
+expect ctrl F0 00 21 45 7F 00 ~ c0
+send port1 B0 4A 40
+wait 500
+send ctrl F0 00 21 45 08 0D 'print("CUTOFF=" .. controls.get(1):getValue():getValue() .. " calls+" .. (calls - c0))' F7
+expect ctrl F0 00 21 45 7F 00 ~ CUTOFF=64 calls+1
+# CUTOFF's knob is set 2 pot 3 here
+send ctrl F0 00 21 45 09 0B 01 F7
+wait 300
+pot 3 -5
+expect port1 B0 4A
+expect screenshot performance-page-set2 2
+# Lua moves and hides the original: the reference keeps its cell
+send ctrl F0 00 21 45 09 0B 00 F7
+wait 300
+send ctrl F0 00 21 45 08 0D 'controls.get(3):setBounds({ 500, 300, 100, 40 }) controls.get(3):setVisible(false) controls.get(4):setName("DECAY 2") print("moved")' F7
+expect ctrl F0 00 21 45 7F 00 ~ moved
+wait 300
+expect screenshot performance-page-fixed 2
+# back (08 13 togglePerformance): the page it came from, the bar grey
+send ctrl F0 00 21 45 08 13 '{"command":"togglePerformance"}' F7
+expect ctrl F0 00 21 45 7E 01
+expect log performance: left, back to the page
+expect pixel 300 578 212021 6
+# the original ATTACK, on page 2, has the value set through the reference
+send ctrl F0 00 21 45 09 0A 01 F7
+wait 300
+send ctrl F0 00 21 45 08 0D 'controls.get(3):setVisible(true) print("shown")' F7
+expect ctrl F0 00 21 45 7F 00 ~ shown
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ "parameterNumber":73,"midiValue":23
+# its knob there (set 1 pot 1) and the performance page agree: shown again
+pot 1 2
+expect port1 B0 49
+expect reply performance = ^ok
+send ctrl F0 00 21 45 08 0D 'print("ATTACK now=" .. controls.get(3):getValue():getValue())' F7
+expect ctrl F0 00 21 45 7F 00 ~ ATTACK now=
+# a page switch leaves the performance page
+send ctrl F0 00 21 45 09 0A 00 F7
+wait 300
+expect pixel 300 578 212021 6
