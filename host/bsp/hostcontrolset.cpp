@@ -9,10 +9,10 @@
 #include "hostapi.h"
 #include "Delegates/MainDelegate.h"
 #include "Model/SurfaceOrigin.h"
+#include "luaContext.h"
 
 #include <atomic>
 
-extern MainDelegate *luaDelegate;
 
 static std::atomic<int> currentControlSet{ -1 };
 static std::atomic<int> currentPage{ -1 };
@@ -22,7 +22,10 @@ static std::atomic<int> requestedRow{ 0 };
 
 void hostControlSetPoll(void)
 {
-    if (!luaDelegate) {
+    /* the surface's mirror: the foreground's */
+    MainDelegate *delegate = foregroundContext().delegate;
+
+    if (!delegate) {
         return;
     }
     /* a row a front end asked for (a compact panel's row button): the
@@ -30,12 +33,12 @@ void hostControlSetPoll(void)
      * this poll came (it runs in delay() too) */
     if (int row = requestedRow.exchange(0)) {
         SurfaceOrigin::Scope origin(SurfaceOrigin::device);
-        luaDelegate->setRow((uint8_t)row);
+        delegate->setRow((uint8_t)row);
     }
-    currentControlSet = luaDelegate->getCurrentControlSetId();
-    currentPage = luaDelegate->getCurrentPageId();
-    currentRow = luaDelegate->getRow();
-    currentSelection = luaDelegate->getSelectedControl();
+    currentControlSet = delegate->getCurrentControlSetId();
+    currentPage = delegate->getCurrentPageId();
+    currentRow = delegate->getRow();
+    currentSelection = delegate->getSelectedControl();
 }
 
 int hostCurrentRow(void)

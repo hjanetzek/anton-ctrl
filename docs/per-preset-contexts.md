@@ -1,6 +1,7 @@
 # Per-preset contexts: design and effort
 
-Status: analysis only (2026-11-23), nothing built. The goal: data pipes between presets in **one
+Status (2026-11-23): **S0 done** (firmware `8112e68`; §9, "Status by step" at the end); S1 and
+S2 in progress. Below, the analysis as written before building. The goal: data pipes between presets in **one
 process**, with several presets in memory as on the mk2 ("each preset slot has its own Lua
 state"; a pinned preset "keeps its own parameter map and Lua state"), replacing the second
 process per pinned preset (`--pin`, being dropped). This is option B of `docs/architecture.md`
@@ -592,3 +593,26 @@ appearing in B's registry as subscriptions with a "remote" sink) and runtime →
 runtime could then hear Send LFO pinned in a B context. If both are built, S3 is redundant:
 E's thread is where timing-critical work goes, and B's background contexts stay on the
 firmware thread.
+
+---
+
+## Status by step
+
+### S0 (done, firmware `8112e68`)
+
+- `src/Lua/luaContext.h`: `PresetContext` (`L`, `preset`, `delegate`, `entered`) and `ctx(L)`
+  from the extra space, written by `initLua(context)` before any binding runs;
+  `foregroundContext()` the one context.
+- The globals `L`, `luaDelegate`, `luaPreset`, `luaPresets` are deleted (a forgotten use does
+  not compile). Bindings: `ctx(L).delegate`, `ctx(L).preset`. C → Lua entries take the state or
+  the context; dispatchers name the foreground's.
+- **Deviation:** the back-pointer chosen in §4.2: a `Control` knows its `Preset`
+  (`Control::getPreset`, set by `Controls::add`), a `Preset` its context (`Preset::context`), so
+  a value's formatter/function and a Custom control's callbacks run in their own preset's state
+  with no caller passing a context. `ParameterMap::context` likewise.
+- `luaLE_getModuleFunction` without a state is gone. Its callers relied on it leaving the module
+  table on the stack (the L overload removes it); they now use `luaLE_pushModuleFunction`, which
+  keeps the old stack effect.
+- Evidence: 30 sims, realworld (14), pipes.sh, alsa, plain and ASan (alsa once failed a staged
+  upload by a cli timeout under load, passed on the rerun).
+
