@@ -1,7 +1,7 @@
 # Per-preset contexts: design and effort
 
-Status (2026-11-23): **S0 done** (firmware `8112e68`; §9, "Status by step" at the end); S1 and
-S2 in progress. Below, the analysis as written before building. The goal: data pipes between presets in **one
+Status (2026-11-23): **S0 and S1 done** (firmware `8112e68`, `1ea77d6`; "Status by step" at the
+end); S2 in progress. Below, the analysis as written before building. The goal: data pipes between presets in **one
 process**, with several presets in memory as on the mk2 ("each preset slot has its own Lua
 state"; a pinned preset "keeps its own parameter map and Lua state"), replacing the second
 process per pinned preset (`--pin`, being dropped). This is option B of `docs/architecture.md`
@@ -614,5 +614,38 @@ firmware thread.
   table on the stack (the L overload removes it); they now use `luaLE_pushModuleFunction`, which
   keeps the old stack effect.
 - Evidence: 30 sims, realworld (14), pipes.sh, alsa, plain and ASan (alsa once failed a staged
-  upload by a cli timeout under load, passed on the rerun).
+  upload by a cli timeout under load, passed on the rerun); from a clean checkout too.
+
+### S1 (done, firmware `1ea77d6`)
+
+- `Model/PresetContexts.{h,cpp}`: `create(bank, slot)` (a new `Preset`, `ParameterMap`,
+  `ContextState`), `destroy`, `foreground()`, `setForeground()` with `onCreate` (each map's
+  sandbox and change hook, `ControllerApp`) and `onForeground` (rebinds `MainWindow::preset`,
+  `Midi`, `MidiLearn`, `valueEvents`). `Presets::loadPreset` tears the old context down
+  (`reset()`), then `renewContext()` makes a new one, brings it forward and frees the old.
+- The global `parameterMap` is gone: bindings `ctx(L).map`, `Midi` its preset's, `Control`
+  and `ControlValue` `mapOf(control)`, components the control's, the screen, `02 41`, `02 52`,
+  the surface and snapshots `foregroundMap()`.
+- Per context now: Lua state, preset, map, timer (its own scheduler task, found through a
+  table: no `_TASK_LTS_POINTER`; `lastTick`), transport (`luaTransportState.h`: clock, source,
+  pulses; the clock interrupt walks the armed contexts), `midi.at` hold and held messages
+  (tagged with the context; `midi_resetPending(context)` sends its note-offs and drops its
+  rest only; `getPending` counts its own), SysexBlocks, schedule and note triggers, control
+  callbacks and the `Control` cache (`ContextState::callbacks`), control events (keyed by
+  preset and id), pipes and subscriptions (one registry, tagged: per-context limits 16/32,
+  delivery into the subscriber's state, a per-context re-entry guard, `pipe_reset(context)`
+  its own only), lifecycle `entered`.
+- Traps fixed: the `InstanceCallback` static of the map task (one 25 ms task runs the pass of
+  every enabled map), the map's windows (one shared list; components are repainted only for
+  the foreground's map), `ComponentTable`/`CustomValueIds` cleared by owner (`CustomValueIds`
+  has an arena per preset), the display pools reset only when no other context is alive.
+- Deviations: `pipe_setOwner` is gone (a pipe's slot is its context's `bank`/`slot`); a new
+  context's timer starts at the default 500 ms period (it used to inherit the previous
+  preset's). Not yet (S2): the map pass is still enabled/disabled by `PageView`, MIDI input
+  and its Lua callbacks (`MidiInputCallback` pointers), `schedule_onMidiMessage`,
+  `transport_noteClock`, the 1 ms ticks and GC go to the foreground only, the delegate is
+  `MainWindow` for every context.
+- Evidence: 30 sims, realworld (14), alsa, pipes.sh, plain and ASan; TSan clean on
+  clean-switch, model, events, surface-view (pipes.sim stops at TSan's known limit, Lua's
+  `longjmp` on a raised error, as mk2api.sim does: TODO.md).
 
