@@ -1,0 +1,49 @@
+# card: stress-mixed
+# A clean preset switch for sequencers: what midi.at holds when the preset
+# ends - a switch, a reload of its script - is dropped except its note-offs
+# (a note-off, or a note-on with velocity 0), which go out at once; a
+# running internal clock gets a Stop on its outputs. On stress-mixed (compat.lua
+# there leaves midi.* as the module), slot 2 is compat.
+expect log App initialisation completed
+wait 500
+# a note sounding with its end queued 3 s ahead, a second one ended by a
+# note-on with velocity 0, a CC and a note-on queued too, and the internal
+# clock running to Port 1
+send ctrl F0 00 21 45 08 0D 'midi.sendNoteOn(PORT_1, 1, 60, 100) midi.sendNoteOn(PORT_1, 2, 62, 90) midi.at(schedule.now() + 3000) midi.sendNoteOff(PORT_1, 1, 60, 0) midi.sendNoteOn(PORT_1, 2, 62, 0) midi.sendControlChange(PORT_1, 1, 20, 7) midi.sendNoteOn(PORT_1, 1, 64, 100) midi.at() transport.setClockOutputs({ { interface = USB_DEV, port = PORT_1 } }) transport.enableClock() transport.setTempo(150) transport.startClock() print("pending=" .. midi.getPending())' F7
+expect ctrl F0 00 21 45 7F 00 ~ pending=4
+expect port1 90 3C 64
+expect port1 FA
+expect port1 F8
+# switched to slot 2 mid-note: the two note-offs at once, the Stop
+send ctrl F0 00 21 45 09 08 00 01 F7
+expect log preset loaded: name='COMPAT TEST'
+expect port1 80 3C 00
+expect port1 91 3E 00
+expect port1 FC
+# what else was held is gone: not even when its time comes, and no clock
+wait 3200
+expect no port1 B0 14
+expect no port1 90 40
+expect count port1 0 0 80 3C
+wait 100
+expect count port1 0 2 F8
+wait 300
+expect count port1 0 0 F8
+# a reload of the script (01 0C, the running preset's Lua): the same
+send ctrl F0 00 21 45 09 08 00 00 F7
+expect log preset loaded: name='STRESS MIXED'
+wait 300
+send ctrl F0 00 21 45 08 0D 'midi.sendNoteOn(PORT_1, 1, 67, 100) midi.at(schedule.now() + 3000) midi.sendNoteOff(PORT_1, 1, 67, 0) midi.at() transport.setClockOutputs({ { interface = USB_DEV, port = PORT_1 } }) transport.enableClock() transport.startClock() print("held=" .. midi.getPending())' F7
+expect ctrl F0 00 21 45 7F 00 ~ held=1
+expect port1 FA
+send ctrl F0 00 21 45 01 0C 'print("reloaded")' F7
+expect ctrl F0 00 21 45 7F 00 ~ reloaded
+expect port1 80 43 00
+expect port1 FC
+# a clock stopped by the script itself gets no second Stop
+send ctrl F0 00 21 45 08 0D 'transport.setClockOutputs({ { interface = USB_DEV, port = PORT_1 } }) transport.enableClock() transport.startClock() transport.stopClock()' F7
+expect port1 FC
+send ctrl F0 00 21 45 09 08 00 01 F7
+expect log preset loaded: name='COMPAT TEST'
+wait 300
+expect count port1 0 0 FC

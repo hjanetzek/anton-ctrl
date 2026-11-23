@@ -91,6 +91,15 @@ Euclidean 1.2 and Cartesian 1.0 expect of it (their comments say a lot):
 10. `midi.at` is as documented, but held sends are released by the 1 ms scheduler task, so
     they can come up to a main-loop pass late. The documented quantisation past 4.6 hours of
     uptime is not modelled.
+11. **The preset's end** (a switch, a reload of its script, a refused load), after its
+    `onLeave`/`onExit`: what `midi.at` still holds is dropped, except the note-offs (a note-off,
+    or a note-on with velocity 0), which go out at once on their ports, so a note whose end was
+    queued does not hang; and a running internal clock sends `Stop` to its outputs (without
+    `transport.onStop`, the state is going). A clock the script stopped itself gets no second
+    `Stop`. Assumed: what the mk2 does with held messages on a switch is not documented.
+    `tests/clean-switch.sim`; `tests/realworld.sh` switches Euclidean away mid-note (it ends
+    its notes in `onExit` itself as well). A note ended by `schedule.after()` is not covered:
+    the switch drops the callback (Cartesian, TODO.md).
 
 ## Sources
 
@@ -306,6 +315,14 @@ and the Send LFO page only says the LFO sends "its output to a DataPipe". Everyt
   (`pipe_reset`, before the state closes); the next preset starts with none.
 - **Nothing connected:** sending on a pipe nobody hears, subscribing to a slot nobody sends
   from, unsubscribing twice: no error, nothing called.
+
+How the mk2 most likely implements them, inferred from its docs and the scripts (details in
+docs/architecture.md §1.5): the mk2 is multi-context (a Lua state and parameter map per preset
+slot, pinned presets in memory), so pipes are in-process: a static pool of pipe slots holding
+the latest value plus a sequence number, delivered on change by the application thread into
+the subscriber preset's own Lua state. Euclidean's comments suggest latest-value semantics
+rather than queues; ours queue up to 64 samples, a superset. Switching to latest-value
+delivery is cheap if mk2 parity matters.
 
 ### Where pipes connect: the design decision
 

@@ -23,7 +23,9 @@ WORK=${WORK:-"$HERE/build/realworld"}
 # (Euclidean: channel 11, Cartesian: SEQ A on channel 3) - empty for none. Euclidean and Cartesian
 # (and Send LFO) have to load without a single Lua error (the mk2 shims,
 # docs/mk2-lua-gaps.md), and their sequencers have to play on the internal
-# clock: those notes on MIDI 1 (din1) after the run control is touched.
+# clock: those notes on MIDI 1 (din1) after the run control is touched;
+# Euclidean switched away mid-note at the end, every sounding note must be
+# ended (tests/tools/switch_notes.py).
 # KNOB: a knob, optionally the cable (default port1), and the start of what
 # turning it must send (DrivenByMoss: a relative CC on channel 16 - the DAW
 # is not there, the controls are; Acid Machine: FILTER CUTOFF, CC 74 on
@@ -124,6 +126,18 @@ for row in "${table[@]}"; do
 				playing="$playing, tap tempo"
 			else
 				result="FAIL (tap tempo: $(grep -o 'tap=[a-z]* [0-9]*' "$WORK/$name-$model-tap.out" | head -1))"
+			fi
+		fi
+		# a clean preset switch: Euclidean, still playing, switched away
+		# mid-note - every sounding note gets its note-off, a clock its Stop.
+		# Not Cartesian: it ends notes with schedule.after(), which a switch
+		# drops, and its onExit misses some (TODO.md)
+		if [ "$p" = "Euclidean 1.2" ] && [ "$result" = PASS ]; then
+			if "$REPO/tests/tools/switch_notes.py" --port "$PORT" --play 500 \
+				> "$WORK/$name-$model-switch.out" 2>&1; then
+				playing="$playing, switched away clean"
+			else
+				result="FAIL (switched away: $(tail -1 "$WORK/$name-$model-switch.out"))"
 			fi
 		fi
 		"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1

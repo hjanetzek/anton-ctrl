@@ -27,17 +27,22 @@ presets are all mk2 by now.
       no clock, so Send LFO's SYNC runs free), relaying pipes between two pinned instances,
       the mk2's pinning UI and SysEx. Full in-process pinning (one context per preset) is
       designed in `docs/mk2-lua-gaps.md` but large.
-- [ ] **A clean preset switch for sequencers.** On a switch the firmware runs `onLeave`/
+- [x] **A clean preset switch for sequencers.** On a switch the firmware runs `onLeave`/
       `onExit`, then drops everything: `midi_resetPending()` discards what `midi.at` still
       holds, so a note-off queued for a sounding note (Euclidean schedules its gate ends that
       way) is lost and the synth hangs; `transport_reset()` disarms a running internal clock
       without sending `Stop`. Fix: on teardown send the pending note-offs at once (drop the
-      rest), and send `Stop` to the clock outputs if the clock was running.
-- [ ] **MIDI and clock for pinned instances** (short term, before any in-process pinning):
-      the pinned instance's MIDI out reaches the outside through the main instance (or a
-      port of its own), its MIDI in gets what the main instance receives for its devices,
-      and it follows the main instance's clock (internal or external) so Send LFO's SYNC
-      and a pinned sequencer play in time.
+      rest), and send `Stop` to the clock outputs if the clock was running. Done, also on a
+      Lua reload and a refused load (firmware `7906dc7`): `tests/clean-switch.sim`;
+      realworld.sh switches Euclidean away mid-note (it also ends its notes in `onExit`
+      itself, so there it passed before too).
+- [ ] Cartesian switched away mid-note can leave a note hanging (realworld.sh after the tap
+      test, `--model mk1`: note 48 on channel 1, its off 30 ms after the switch). It ends notes
+      with `schedule.after()`, which a switch drops, and its `onExit` `silence()` misses that
+      one (muted sequencer, ratchet hit?). The preset's, not `midi.at`'s; look at it with the
+      E runtime, or give a teardown a way to run pending note-off callbacks.
+- [ ] ~~**MIDI and clock for pinned instances**~~ dropped 2026-11-23: the direction is a
+      sequencer runtime, docs/architecture.md option E.
 - [ ] **Several sequencer presets running at once:** `docs/architecture.md`. Direction: a
       sequencer runtime on its own thread with the few existing sequencer presets ported to it
       (option E, steps E0–E3; check each preset's licence before committing a port). The
