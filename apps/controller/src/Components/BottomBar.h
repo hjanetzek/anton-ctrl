@@ -53,6 +53,8 @@ public:
     void setInfoText(const char *newText);
     void setRamPercentage(uint8_t newPercentage);
     void update(const char *newPresetName, const char *newPageName);
+    /* the performance page: an orange bar (UG p70) */
+    void setPerformance(bool shouldBePerformance);
 
 private:
     char presetName[maxPresetNameLength + 1];
@@ -60,4 +62,5 @@ private:
     char infoText[maxInfoTextLength + 1];
 
     MeterHorizontal *ramIndicator;
+    bool performance = false;
 };

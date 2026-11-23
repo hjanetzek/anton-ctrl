@@ -46,7 +46,8 @@ PageView::PageView(Preset *preset,
                    UiApi &newUiApi,
                    const UiFeatures &newUiFeatures,
                    uint8_t newPageId,
-                   uint8_t activeControlSetId)
+                   uint8_t activeControlSetId,
+                   Performance *newPerformance)
     : model(preset),
       delegate(newDelegate),
       uiApi(newUiApi),
@@ -55,12 +56,19 @@ PageView::PageView(Preset *preset,
       controlSetId(activeControlSetId),
       bottomBar(nullptr),
       usedPots{ false, false, false, false, false, false,
-                false, false, false, false, false, false }
+                false, false, false, false, false, false },
+      performance(newPerformance)
 {
     setName("PageView");
-    addGroups(model->groups);
-    addControls(model->controls);
-    addBottomBar(model->getName(), model->getPage(pageId).getName());
+    if (performance) {
+        addPerformance();
+        addBottomBar(model->getName(), "Performance");
+        bottomBar->setPerformance(true);
+    } else {
+        addGroups(model->groups);
+        addControls(model->controls);
+        addBottomBar(model->getName(), model->getPage(pageId).getName());
+    }
     setBounds(0, 0, 1024, 575);
     assignAllPots();
     foregroundMap().enable();
@@ -68,6 +76,14 @@ PageView::PageView(Preset *preset,
 
 PageView::~PageView(void)
 {
+    if (performance) {
+        for (const auto &entry : performanceEntries) {
+            delegate.removeComponentFromControl(entry.controlId);
+        }
+        getWindow()->resetActiveTouch();
+        foregroundMap().disable();
+        return;
+    }
     for (const auto &control : model->controls) {
         if (control.getPageId() == pageId) {
             delegate.removeComponentFromControl(control.getId());
@@ -87,6 +103,17 @@ void PageView::setControlSet(uint8_t newControlSetId)
     controlSetId = newControlSetId;
 
     resetUsedPots();
+
+    if (performance) {
+        for (const auto &entry : performanceEntries) {
+            const Control &control = model->getControl(entry.controlId);
+            if (auto cc = dynamic_cast<ControlComponent *>(control.getComponent())) {
+                configurePerformanceControl(cc, entry);
+            }
+        }
+        repaint();
+        return;
+    }
 
     for (const auto &control : model->controls) {
         if (control.getPageId() == pageId) {
@@ -138,6 +165,10 @@ void PageView::onPotTouchUp(const PotEvent &potEvent)
 
 void PageView::reassignComponent(const Control &control)
 {
+    if (performance) {
+        keepLayout(control);
+        return;
+    }
     Component *c = control.getComponent();
 
     if (c) {
@@ -180,6 +211,21 @@ void PageView::setRamPercentage(uint8_t newPercentage)
 
 void PageView::addControl(const Control &control)
 {
+    if (performance) {
+        /* only a reference has a component here (a variant changed: rebuilt
+         * in its cell) */
+        const PerformanceEntry *entry = entryOf(control.getId());
+        if (!entry) {
+            return;
+        }
+        ControlComponent *cc = ControlComponent::createControlComponent(control, delegate);
+        if (cc) {
+            addChildComponent(cc);
+            delegate.assignComponentToControl(control.getId(), cc);
+            configurePerformanceControl(cc, *entry);
+        }
+        return;
+    }
     ControlComponent *cc =
         ControlComponent::createControlComponent(control, delegate);
 
@@ -193,6 +239,10 @@ void PageView::addControl(const Control &control)
 
 void PageView::moveControl(const Control &control)
 {
+    if (performance) {
+        keepLayout(control);
+        return;
+    }
     if (Component *component = control.getComponent()) {
         component->clear();
         component->setBounds(control.getBounds());
@@ -203,6 +253,9 @@ void PageView::moveControl(const Control &control)
 
 void PageView::removeControl(const Control &control)
 {
+    if (performance && !entryOf(control.getId())) {
+        return;
+    }
     if (Component *component = control.getComponent()) {
         component->clear();
         delegate.removeComponentFromControl(control.getId());
@@ -354,5 +407,107 @@ void PageView::resetUsedPots(void)
 {
     for (uint8_t i = 0; i < NR_OF_HW_POTS; i++) {
         usedPots[i] = false;
+    }
+}
+
+/*--------------------------------------------------------------------------*/
+/* The performance page (docs/pinning-performance-plan.md P4): the preset's
+ * controls a performance references, each with a component of its own
+ * built for this page and put in the reference's cell (control set and
+ * pot). The control is the preset's: the value, its function, formatter and
+ * MIDI are the one control's, so both pages show the same value and nothing
+ * runs twice. A control referenced twice is shown at its first reference. */
+
+const PageView::PerformanceEntry *PageView::entryOf(uint16_t controlId) const
+{
+    for (const auto &entry : performanceEntries) {
+        if (entry.controlId == controlId) {
+            return (&entry);
+        }
+    }
+    return (nullptr);
+}
+
+void PageView::addPerformance(void)
+{
+    performanceGroups.reserve(performance->groups.size());
+    for (const auto &g : performance->groups) {
+        performanceGroups.emplace_back(0,
+                                       0,
+                                       Rectangle(g.bounds[0], g.bounds[1], g.bounds[2], g.bounds[3]),
+                                       g.name.c_str(),
+                                       g.colour,
+                                       g.highlighted ? Group::Variant::Highlighted
+                                                     : Group::Variant::Default);
+    }
+    for (const auto &group : performanceGroups) {
+        if (GroupControl *g = new GroupControl(group)) {
+            configureGroup(g, group);
+            addAndMakeVisible(g);
+        }
+    }
+
+    for (const auto &reference : performance->references) {
+        if (reference.isMulti()) {
+            continue;
+        }
+        const Control &control = model->getControl(reference.controlId);
+        if (!control.isValid()) {
+            System::logger.write(LOG_ERROR,
+                                 "performance: no control %d in the preset: skipped",
+                                 reference.controlId);
+            continue;
+        }
+        if (entryOf(reference.controlId)) {
+            System::logger.write(LOG_ERROR,
+                                 "performance: control %d referenced twice: the first kept",
+                                 reference.controlId);
+            continue;
+        }
+        /* the cell of the slot, as a control placed by slot */
+        Rectangle bounds = controlSlotToBounds(reference.slot());
+        bounds.setX(bounds.getX() + 6);
+        bounds.setY(bounds.getY() + 22);
+        bounds.setWidth(bounds.getWidth() - 12);
+
+        performanceEntries.push_back({ reference.controlId,
+                                       (uint8_t)(reference.controlSetId - 1),
+                                       (uint8_t)(reference.potId - 1),
+                                       bounds });
+        addControl(control);
+    }
+}
+
+void PageView::configurePerformanceControl(ControlComponent *cc, const PerformanceEntry &entry)
+{
+    const Control &control = cc->getControl();
+    const bool active = (entry.controlSetId == controlSetId);
+
+    cc->setBounds(entry.bounds);
+    cc->setVisible(true);
+    if (controlSetType() == ActiveControlSetType::dim) {
+        cc->setDimmed(!active);
+    } else if (controlSetType() == ActiveControlSetType::background) {
+        cc->setUseAltBackground(active && model->isControlSetIndicatorVisible());
+    }
+    cc->releasePot();
+    if (active && !control.values.empty()) {
+        cc->assignPot(entry.potId, control.values[0].getPotSteps());
+        usedPots[entry.potId] = true;
+    }
+}
+
+void PageView::keepLayout(const Control &control)
+{
+    if (!performance) {
+        return;
+    }
+    const PerformanceEntry *entry = entryOf(control.getId());
+    if (!entry) {
+        return;
+    }
+    if (auto cc = dynamic_cast<ControlComponent *>(control.getComponent())) {
+        configurePerformanceControl(cc, *entry);
+        repaint();
     }
 }

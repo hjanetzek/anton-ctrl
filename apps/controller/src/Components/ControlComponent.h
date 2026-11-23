@@ -35,6 +35,11 @@
 class ControlComponent : virtual public Component
 {
 public:
+    /** @brief The control it shows. */
+    const Control &getControl(void) const
+    {
+        return (control);
+    }
     /**
      * @brief Construct a new Control Component object
      *

@@ -35,6 +35,10 @@
 #include "MainDelegate.h"
 #include "UiApi.h"
 #include "UiFeatures.h"
+#include "Performance.h"
+#include "Model/Group.h"
+
+#include <vector>
 
 class PageView : public Component
 {
@@ -44,7 +48,8 @@ public:
              UiApi &uiApi,
              const UiFeatures &newUiFeatures,
              uint8_t newPageId,
-             uint8_t activeControlSetId = 0);
+             uint8_t activeControlSetId = 0,
+             Performance *newPerformance = nullptr);
     virtual ~PageView();
 
     void setControlSet(uint8_t newControlSetId);
@@ -61,7 +66,28 @@ public:
     void paint(Graphics &g) override;
     void resized(void) override;
 
+    /** The performance page (a Performance given): its references keep the
+     *  cell the file gives them, whatever the original control's bounds,
+     *  visibility or pot become (UG p69, "Fixed layout"). Called after
+     *  anything changed a control's component. */
+    void keepLayout(const Control &control);
+    bool isPerformance(void) const
+    {
+        return (performance != nullptr);
+    }
+
 private:
+    /* a simple reference shown on the performance page */
+    struct PerformanceEntry {
+        uint16_t controlId;
+        uint8_t controlSetId; /* 0-based */
+        uint8_t potId;        /* 0-based */
+        Rectangle bounds;
+    };
+    const PerformanceEntry *entryOf(uint16_t controlId) const;
+    void addPerformance(void);
+    void configurePerformanceControl(ControlComponent *cc, const PerformanceEntry &entry);
+
     /** @brief How the active control set is shown: the setup's, or the host's. */
     ActiveControlSetType controlSetType(void) const;
     void addControls(const Controls &controls);
@@ -80,4 +106,9 @@ private:
     uint8_t controlSetId;
     BottomBar *bottomBar;
     bool usedPots[NR_OF_HW_POTS];
+
+    Performance *performance;
+    std::vector<PerformanceEntry> performanceEntries;
+    /* the performance's groups, as the preset's Groups (no id, no page) */
+    std::vector<Group> performanceGroups;
 };

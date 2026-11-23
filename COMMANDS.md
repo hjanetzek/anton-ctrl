@@ -56,6 +56,7 @@ in `CommandManager.cpp`; nothing else.
 | `sendCurrent` | Send all values | — |
 | `setAllDefaultValues` | Set all default values | — |
 | `runUserFunction` | Run a preset function | `function, 1 to 12` |
+| `togglePerformance` | Toggle performance: the preset's performance page in place of the page shown (an orange bottom bar titled Performance), or back to that page. Refused (false) when the preset has no performance (UG p62, p70) | — |
 | `togglePinPreset` | Pin preset: the preset on screen pinned (kept running in the background after a switch), or unpinned. This firmware's name; the mk2's docs name no command for the PIN PRESET button | — |
 | `switchSnapshotBank` | Switch snapshot bank | `bank, 1 to 12` |
 | `loadSnapshot` | Load snapshot | `snapshot, 1 to 36` |

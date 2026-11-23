@@ -44,7 +44,8 @@ BottomBar::BottomBar(const char *newPresetName, const char *newPageName)
 
 void BottomBar::paint(Graphics &g)
 {
-    g.setColour(0x2104);
+    /* orange on the performance page (UG p70), as the PERFORMANCE button */
+    g.setColour(performance ? Colours888::toRGB565(0x8C4A0E) : 0x2104);
     g.fillRoundRect(0, 0, getWidth(), getHeight(), 10);
     g.system().printText(
         0, 4, presetName, TextStyle::mediumTransparent, 500, TextAlign::right);
@@ -80,6 +81,12 @@ void BottomBar::setInfoText(const char *newText)
 void BottomBar::setRamPercentage(uint8_t newPercentage)
 {
     ramIndicator->setValue(newPercentage);
+}
+
+void BottomBar::setPerformance(bool shouldBePerformance)
+{
+    performance = shouldBePerformance;
+    repaint();
 }
 
 void BottomBar::update(const char *newPresetName, const char *newPageName)

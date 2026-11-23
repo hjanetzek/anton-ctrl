@@ -179,6 +179,8 @@ bool MainWindow::switchPage(uint8_t pageId, uint8_t controlSetId)
     uint8_t prevCurrentPageId = currentPageId;
     currentPageId = pageId;
     currentControlSetId = controlSetId;
+    /* a page asked for: the performance page is left */
+    performanceShown = false;
 
     /* The surface: the upper row of the set the page opens on, and nothing
      * selected - both reported, with the origin of what switched the page. */
@@ -307,6 +309,53 @@ void MainWindow::closePresetSelection(void)
     presetSelectionWindow = nullptr;
 }
 
+Performance *MainWindow::foregroundPerformance(void) const
+{
+    PresetContext *context = preset ? preset->context : nullptr;
+
+    if (!context || !context->state || !context->state->performance.isPresent()) {
+        return (nullptr);
+    }
+    return (&context->state->performance);
+}
+
+/*
+ * Toggle Performance (UG p70): the preset's performance page in place of the
+ * page shown, or back to that page. The control set stays. While it is
+ * shown, currentPageId is still the preset page (pages.getActive(), 02 52
+ * and the page events speak of it [I]); no 7E 06 is sent for the toggle.
+ */
+bool MainWindow::togglePerformance(void)
+{
+    if (!performanceShown && !foregroundPerformance()) {
+        return (false);
+    }
+    closeAllWindows();
+    performanceShown = !performanceShown;
+    System::logger.write(LOG_INFO,
+                         "performance: %s",
+                         performanceShown ? "shown" : "left, back to the page");
+    displayPage();
+    pageViewChanged();
+    return (true);
+}
+
+/* the performance read again: the page shown follows (left when there is
+ * no longer one) */
+void MainWindow::performanceChanged(void)
+{
+    if (!performanceShown) {
+        return;
+    }
+    if (!foregroundPerformance()) {
+        performanceShown = false;
+    }
+    if (pageView) {
+        displayPage();
+        pageViewChanged();
+    }
+}
+
 void MainWindow::presetPinChanged(void)
 {
     if (pageSelectionWindow) {
@@ -398,6 +447,9 @@ void MainWindow::refreshControl(const Control &control)
 
     if (ControlComponent *cc = dynamic_cast<ControlComponent *>(c)) {
         cc->syncComponentProperties();
+        if (pageView) {
+            pageView->keepLayout(control);
+        }
         cc->repaint();
     }
 }
@@ -454,6 +506,9 @@ void MainWindow::setControlVisible(uint16_t controlId, bool shouldBeVisible)
                         component->releasePot();
                     }
                 }
+                if (pageView) {
+                    pageView->keepLayout(control);
+                }
             }
         }
     }
@@ -502,7 +557,7 @@ void MainWindow::setControlVariant(uint16_t controlId, uint8_t newVariant)
     control.setVariant((Control::Variant)newVariant);
     controlViewChanged(control);
 
-    if ((control.getPageId() == currentPageId) && pageView) {
+    if (pageView && (performanceShown || (control.getPageId() == currentPageId))) {
         pageView->removeControl(control);
         pageView->addControl(control);
         pageView->repaint();
@@ -537,6 +592,9 @@ void MainWindow::setControlBounds(uint16_t controlId, const Rectangle &bounds)
         control.setBounds(bounds);
         if (Component *component = control.getComponent()) {
             component->setBounds(bounds);
+            if (pageView) {
+                pageView->keepLayout(control);
+            }
             repaintPage();
         }
     }
@@ -566,6 +624,7 @@ void MainWindow::setControlSlot(uint16_t controlId, uint8_t newSlot)
 
             if (pageView) {
                 pageView->reassignComponent(control);
+                pageView->keepLayout(control);
             }
         }
     }
@@ -587,6 +646,11 @@ void MainWindow::setControlSlot(uint16_t controlId,
         /* no page view yet (Lua's preset->onLoad runs before the first page
          * is built): the model is updated, and the view is made from it */
         if (!pageView) {
+            return;
+        }
+        /* the performance page keeps its references where they are */
+        if (performanceShown) {
+            pageView->keepLayout(control);
             return;
         }
         if (newPageId != originalPageId) {
@@ -1339,12 +1403,15 @@ void MainWindow::displayPage(void)
         delete pageView;
     }
 
+    Performance *performance = performanceShown ? foregroundPerformance() : nullptr;
+
     pageView = new PageView(preset,
                             *this,
                             uiApi,
                             setup.uiFeatures,
                             currentPageId,
-                            currentControlSetId);
+                            currentControlSetId,
+                            performance);
         replaceOwnedContent(pageView);
     setRamPercentage(getUsedMemory());
     setInfoText(model.info.getText());

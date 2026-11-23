@@ -41,6 +41,12 @@ public:
     void openPresetSelection(void) override;
     void closePresetSelection(void) override;
     void presetPinChanged(void) override;
+    bool togglePerformance(void) override;
+    void performanceChanged(void) override;
+    bool isPerformanceShown(void) const
+    {
+        return (performanceShown);
+    }
     void openPageSelection(void) override;
     void closePageSelection(void) override;
     void openUsbHostPorts(void) override;
@@ -423,6 +429,10 @@ private:
 
     // Window content
     PageView *pageView;
+    /* the performance page is shown in place of currentPageId, which keeps
+     * the preset page to return to */
+    bool performanceShown = false;
+    Performance *foregroundPerformance(void) const;
 
     // Sub-windows
     PageSelectionWindow *pageSelectionWindow;

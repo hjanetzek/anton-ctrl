@@ -329,6 +329,12 @@ bool CommandManager::togglePinPreset([[maybe_unused]] int16_t parameter)
     return (done);
 }
 
+/* Toggle Performance (UG p62, p70): the preset's performance page, or back */
+bool CommandManager::togglePerformance([[maybe_unused]] int16_t parameter)
+{
+    return (delegate.togglePerformance());
+}
+
 bool CommandManager::setAllDefaultValues([[maybe_unused]] int16_t parameter)
 {
     delegate.setAllDefaultValues();
