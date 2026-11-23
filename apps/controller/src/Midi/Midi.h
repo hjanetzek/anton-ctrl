@@ -66,6 +66,8 @@ public:
      *  there is one in every value of every preset - does not keep two
      *  bytes of scratch for it. */
     void sendMessage(const Message &message, uint16_t midiValue);
+    /** The interface the static send functions below use. */
+    static MidiInterface::Type outInterface;
     void sendTemplatedSysex(const Device &device,
                             uint16_t parameterNumber,
                             const uint8_t *data,
@@ -74,6 +76,7 @@ public:
     void requestAllPatches(void);
 
 private:
+    void sendMessageOnce(const Message &message, uint16_t midiValue);
     uint8_t transformMessage(uint16_t parameterNumber,
                              const Device &device,
                              const uint8_t *data,

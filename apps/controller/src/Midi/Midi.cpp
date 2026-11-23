@@ -10,6 +10,34 @@
 
 CircularBuffer<PatchRequest, 32> patchRequests;
 
+/* The interface a device's messages go out on: all of them, unless the
+ * preset's device lists "interfaces" (sendMessage, sendTemplatedSysex). */
+MidiInterface::Type Midi::outInterface = MidiInterface::Type::MidiAll;
+
+namespace
+{
+    /* For as long as it lives, the static send functions use one of the
+     * device's interfaces. */
+    template <typename F>
+    void forEachInterface(const Device &device, MidiInterface::Type &out, F send)
+    {
+        const uint8_t mask = device.getInterfaceMask();
+
+        if ((mask == 0) || (mask == Device::AllInterfaces)) {
+            out = MidiInterface::Type::MidiAll;
+            send();
+            return;
+        }
+        for (uint8_t i = 0; i < 3; i++) {
+            if (mask & (1 << i)) {
+                out = (MidiInterface::Type)i;
+                send();
+            }
+        }
+        out = MidiInterface::Type::MidiAll;
+    }
+} // namespace
+
 /** Constructor
  *
  */
@@ -21,6 +49,16 @@ Midi::Midi(const Preset &preset) : model(&preset)
  *
  */
 void Midi::sendMessage(const Message &message, uint16_t midiValue)
+{
+    const Device &device = model->getDevice(message.getDeviceId());
+
+    if (!device.isValid()) {
+        return;
+    }
+    forEachInterface(device, outInterface, [&]() { sendMessageOnce(message, midiValue); });
+}
+
+void Midi::sendMessageOnce(const Message &message, uint16_t midiValue)
 {
     /* A reference, not a copy. A Device carries every SysEx template of the
      * preset, so copying one here cost a heap allocation per template on
@@ -125,7 +163,8 @@ void Midi::sendTemplatedSysex(const Device &device,
         sysexBlock.writeBytes(sysexData, sysexDataLength);
         sysexBlock.close();
 
-        sendSysEx(device.getPort(), sysexBlock);
+        forEachInterface(
+            device, outInterface, [&]() { sendSysEx(device.getPort(), sysexBlock); });
     } else {
         System::logger.write(
             LOG_ERROR,
@@ -756,7 +795,7 @@ void Midi::sendControlChange(uint8_t port,
                              uint8_t value)
 {
     MidiOutput::sendControlChange(
-        MidiInterface::Type::MidiAll, port, channel, parameterNumber, value);
+        outInterface, port, channel, parameterNumber, value);
 }
 
 void Midi::sendControlChange14Bit(uint8_t port,
@@ -765,7 +804,7 @@ void Midi::sendControlChange14Bit(uint8_t port,
                                   uint16_t midiValue,
                                   bool lsbFirst)
 {
-    MidiOutput::sendControlChange14Bit(MidiInterface::Type::MidiAll,
+    MidiOutput::sendControlChange14Bit(outInterface,
                                        port,
                                        channel,
                                        parameterNumber,
@@ -780,7 +819,7 @@ void Midi::sendNrpn(uint8_t port,
                     bool lsbFirst,
                     bool resetRpn)
 {
-    MidiOutput::sendNrpn(MidiInterface::Type::MidiAll,
+    MidiOutput::sendNrpn(outInterface,
                          port,
                          channel,
                          parameterNumber,
@@ -794,7 +833,7 @@ void Midi::sendRpn(uint8_t port,
                    uint16_t parameterNumber,
                    uint16_t midiValue)
 {
-    MidiOutput::sendRpn(MidiInterface::Type::MidiAll,
+    MidiOutput::sendRpn(outInterface,
                         port,
                         channel,
                         parameterNumber,
@@ -806,7 +845,7 @@ void Midi::sendProgramChange(uint8_t port,
                              uint8_t programNumber)
 {
     MidiOutput::sendProgramChange(
-        MidiInterface::Type::MidiAll, port, channel, programNumber);
+        outInterface, port, channel, programNumber);
 }
 
 void Midi::sendNoteOn(uint8_t port,
@@ -815,7 +854,7 @@ void Midi::sendNoteOn(uint8_t port,
                       uint8_t velocity)
 {
     MidiOutput::sendNoteOn(
-        MidiInterface::Type::MidiAll, port, channel, noteNumber, velocity);
+        outInterface, port, channel, noteNumber, velocity);
 }
 
 void Midi::sendNoteOff(uint8_t port,
@@ -824,33 +863,33 @@ void Midi::sendNoteOff(uint8_t port,
                        uint8_t velocity)
 {
     MidiOutput::sendNoteOff(
-        MidiInterface::Type::MidiAll, port, channel, noteNumber, velocity);
+        outInterface, port, channel, noteNumber, velocity);
 }
 
 void Midi::sendStart(uint8_t port)
 {
-    MidiOutput::sendStart(MidiInterface::Type::MidiAll, port);
+    MidiOutput::sendStart(outInterface, port);
 }
 
 void Midi::sendStop(uint8_t port)
 {
-    MidiOutput::sendStop(MidiInterface::Type::MidiAll, port);
+    MidiOutput::sendStop(outInterface, port);
 }
 
 void Midi::sendTuneRequest(uint8_t port)
 {
-    MidiOutput::sendTuneRequest(MidiInterface::Type::MidiAll, port);
+    MidiOutput::sendTuneRequest(outInterface, port);
 }
 
 void Midi::sendSysEx(uint8_t port, uint8_t *sysexData, uint16_t sysexDataLength)
 {
     MidiOutput::sendSysEx(
-        MidiInterface::Type::MidiAll, port, sysexData, sysexDataLength);
+        outInterface, port, sysexData, sysexDataLength);
 }
 
 void Midi::sendSysEx(uint8_t port, SysexBlock &sysexBlock)
 {
-    MidiOutput::sendSysEx(MidiInterface::Type::MidiAll, port, sysexBlock);
+    MidiOutput::sendSysEx(outInterface, port, sysexBlock);
 }
 
 void Midi::sendAfterTouchChannel(uint8_t port,
@@ -858,7 +897,7 @@ void Midi::sendAfterTouchChannel(uint8_t port,
                                  uint8_t pressure)
 {
     MidiOutput::sendAfterTouchChannel(
-        MidiInterface::Type::MidiAll, port, channel, pressure);
+        outInterface, port, channel, pressure);
 }
 
 void Midi::sendAfterTouchPoly(uint8_t port,
@@ -867,16 +906,16 @@ void Midi::sendAfterTouchPoly(uint8_t port,
                               uint8_t value)
 {
     MidiOutput::sendAfterTouchPoly(
-        MidiInterface::Type::MidiAll, port, channel, noteNumber, value);
+        outInterface, port, channel, noteNumber, value);
 }
 
 void Midi::sendPitchBend(uint8_t port, uint8_t channel, uint16_t value)
 {
     MidiOutput::sendPitchBend(
-        MidiInterface::Type::MidiAll, port, channel, value);
+        outInterface, port, channel, value);
 }
 
 void Midi::sendSongPosition(uint8_t port, uint16_t beats)
 {
-    MidiOutput::sendSongPosition(MidiInterface::Type::MidiAll, port, beats);
+    MidiOutput::sendSongPosition(outInterface, port, beats);
 }

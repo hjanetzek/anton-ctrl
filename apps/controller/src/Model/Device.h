@@ -67,6 +67,20 @@ public:
     static constexpr Template noTemplate = { 0, 0 };
 
     bool isValid(void) const;
+
+    /** The interfaces the device's messages go out on, a bit per
+     *  MidiInterface::Type (MidiIo 0, MidiUsbDev 1, MidiUsbHost 2): the
+     *  preset's "interfaces" (e.g. ["midiUsbDev"]). 0 or all three: every
+     *  interface, as without it. */
+    static constexpr uint8_t AllInterfaces = 0x07;
+    void setInterfaceMask(uint8_t mask)
+    {
+        interfaceMask = mask & AllInterfaces;
+    }
+    uint8_t getInterfaceMask(void) const
+    {
+        return (interfaceMask);
+    }
     uint8_t getId(void) const;
     void setName(const char *newName);
     const char *getName(void) const;
@@ -126,6 +140,7 @@ private:
     struct {
         uint8_t id : 6;
     };
+    uint8_t interfaceMask = 0;
     char name[MaxNameLength + 1];
 
     /* The ids the preset wrote, and the template each names. A message

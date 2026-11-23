@@ -651,6 +651,7 @@ bool Preset::parseDevices(File &file)
     filter["channel"] = true;
     filter["name"] = true;
     filter["rate"] = true;
+    filter["interfaces"] = true;
 
     uint8_t numDevices = 0;
 
@@ -973,7 +974,40 @@ Device Preset::parseDevice(JsonObject jDevice)
         rate);
 #endif /* DEBUG */
 
-    return (Device(id, name, port, channel, rate));
+    Device device(id, name, port, channel, rate);
+
+    /* "interfaces": ["midiIo", "midiUsbDev", "midiUsbHost"], in the mk2's
+     * presets (Cartesian's SEQ OUT: ["midiUsbDev"]); not in the v4.0
+     * preset format. Without it, or with an unknown name only: all. */
+    JsonArray jInterfaces = jDevice["interfaces"].as<JsonArray>();
+    uint8_t mask = 0;
+
+    for (JsonVariant jInterface : jInterfaces) {
+        const char *interfaceName = jInterface.as<const char *>();
+
+        if (!interfaceName) {
+            continue;
+        } else if (!strcmp(interfaceName, "midiIo")) {
+            mask |= 1 << (uint8_t)MidiInterface::Type::MidiIo;
+        } else if (!strcmp(interfaceName, "midiUsbDev")) {
+            mask |= 1 << (uint8_t)MidiInterface::Type::MidiUsbDev;
+        } else if (!strcmp(interfaceName, "midiUsbHost")) {
+            mask |= 1 << (uint8_t)MidiInterface::Type::MidiUsbHost;
+        } else {
+            System::logger.write(LOG_ERROR,
+                                 "parseDevice: device %d: unknown interface '%s'",
+                                 id,
+                                 interfaceName);
+        }
+    }
+    device.setInterfaceMask(mask);
+    if (mask != 0) {
+        System::logger.write(LOG_INFO,
+                             "parseDevice: device %d: interfaces 0x%02x",
+                             id,
+                             mask);
+    }
+    return (device);
 }
 
 /** Parse array of Patches within a file
