@@ -27,7 +27,7 @@ branch before this grouping is tagged `electra-host-before-mk2-group`. Errors ar
 | 5 | `persist`, `recall`, `persistJson`, `recallJson` (one file per slot, `ctrlv2/pNNN.json`); `json.encode`/`decode`; `pipe`, `dmx`, `osc`, `midici` stubs | done | `ad59c87` |
 | 5 | found on the way: `Control:getType()`, the touch constants `DOWN` 1, `MOVE` 2, `UP` 3, `timer.onTick(ticks)` | done | `ad59c87` |
 | host | control port: 64 KB datagrams, an error when longer | done | outer repo |
-| pipes | real data pipes: `pipe.acquire/send/release/subscribe/unsubscribe/isAvailable` (`luaPipe.cpp`); pinned presets as instances of their own (`--pin`), the host's `pipe` commands ([Data pipes](#data-pipes)) | done | `electra-host-pipes`, outer `pipes` |
+| pipes | real data pipes: `pipe.acquire/send/release/subscribe/unsubscribe/isAvailable` (`luaPipe.cpp`); pinned presets in this one process (`--pin SLOT`, per-preset contexts), the host's `pipe` commands ([Data pipes](#data-pipes)) | done | `electra-host-pipes`, outer `pipes`; in-process: per-preset contexts S2 |
 
 Lua errors after each step:
 
@@ -48,7 +48,7 @@ Lua errors after each step:
 which is what stopped `onReady`. Made with `tools/eproj_convert.py` (the Mini layout scaled
 onto the mk2 screen), it loads with no Lua error and runs: the scope animates and the status
 reads "LFO running". Its pipe is real now ([Data pipes](#data-pipes)): pinned
-(`--pin`), it modulates Euclidean on screen. What it still lacks is a native Mini layout.
+(`--pin`, in this process), it modulates Euclidean on screen and follows an incoming clock. What it still lacks is a native Mini layout.
 
 **Now (2026-11-21, `tests/realworld.sh`):** Cartesian 1.0 and Euclidean 1.2 load with no Lua
 error, under `--model mk1` and `--model mk2` (the shims only add names). Their Lua-painted
@@ -75,8 +75,10 @@ Euclidean 1.2 and Cartesian 1.0 expect of it (their comments say a lot):
 4. The internal callbacks run from the scheduler task (every millisecond), after the call that
    caused them, not inside it. Euclidean says the Stop "can cascade straight back … not
    necessarily synchronously", and guards for both.
-5. The internal callbacks, like the incoming ones, run only while `transport.enable()` is in
-   force. Both presets call it.
+5. The callbacks, internal and incoming, run whether or not `transport.enable()` was called
+   (the mk2's behaviour; `enable`/`disable` are kept and only recorded). Both presets call it
+   anyway; Send LFO, which follows an external clock with SYNC on, never does. Every preset in
+   memory gets the incoming clock (a pinned one too).
 6. `setClockOutputs({ { interface, port }, … })` replaces the list; there are no outputs by
    default. Interface 3 (Cartesian's `IFACE_ALL`, the mk1's `MidiAll`) means all
    interfaces. Ports are `PORT_1` 0 and `PORT_2` 1.
@@ -350,35 +352,40 @@ all single globals, cleared by every preset switch. Options:
   reset only when no context uses them. Large: it touches almost every Lua binding and the
   preset loading.
 
-**Chosen: (b) as a separate instance.** `--pin SLOT[:PORT]` starts this program again,
-headless and without ALSA, on the same card, booted into SLOT (`--boot-slot`, its own EEPROM
-file `CARD.pinSLOT.eeprom`), sending its pipes to this instance's control port
-(`--pipe-peer`), log in `CARD.pinSLOT.log`. The pinned preset runs complete and unchanged
-(its controls, map, timer, persisted settings), and its pipes arrive here as if sent in this
-process: a subscription to bank 1 slot 2 hears a preset pinned in slot 2. With a PORT the
-link goes both ways (the pinned instance's control port, a peer of this one). The instance
-ends with this one (`SIGTERM`, and `PR_SET_PDEATHSIG` if this one dies). No firmware
-restructuring; the cost is a process per pinned preset.
+**Chosen first: (b) as a separate instance** (`--pin SLOT[:PORT]` started this program again
+per pinned preset, its pipes relayed over the control ports; it had no MIDI and no clock).
+**Replaced 2026-11-23 by (c), full pinning in process:** `docs/per-preset-contexts.md` S0-S2.
+Each preset in memory is a context with its own Lua state, preset, parameter map, timer,
+schedule, transport, `midi.at` hold, pipes and callbacks; the one on screen has the window,
+the others a delegate without a screen (`BackgroundDelegate`: their changes to their own
+controls, groups, page and info text stay in their model). `--pin SLOT` (and the control
+port's `pin SLOT`) loads SLOT's preset into a context of its own once the firmware has
+started; it keeps running while other presets are shown.
 
-What the pinned instance does not do (yet):
-- **MIDI:** none. Its MIDI out (Send LFO's CC output) goes nowhere, and it hears no MIDI, so
-  no clock: Send LFO's SYNC runs free. Fix: forward this instance's MIDI in (or the clock) to
-  it, and merge its MIDI out into this one's ports.
-- **Relaying:** samples from outside are not passed on, so two pinned presets hear the one on
-  screen but not each other (no loops either). A relay needs a hop count or a source id.
-- **The same slot on screen and pinned** runs twice; both send.
-- **UI:** pinning is a command-line option; the mk2's pinning (its menu, its SysEx, NACKed
-  here, TODO.md) is not modelled. Its screen is drawn unseen.
+What that gives (and the separate instance did not):
+- **MIDI:** every context hears MIDI in (its map, `midi.onX`, `transport.onX`, note
+  triggers), the foreground first; what each sends goes out of this one's ports, each its own
+  preset's devices. Send LFO's SYNC follows the clock (`tests/realworld.sh`).
+- **Pipes:** one registry for every context, keyed by the sender's bank and slot and the name,
+  the 64-sample queue per subscription kept; two pinned presets hear each other.
+- **Lifecycle:** switching to a pinned preset's slot brings it forward as it was (`onEnter`,
+  no reload); switching away sends it back (`onLeave`, kept running); `unpin` ends it
+  (`onExit`, the clean-switch teardown). At most 8 presets in memory.
+- **The same slot on screen and pinned** is one context: no second copy.
+- **Still open:** the mk2's pinning UI and SysEx (NACKed here, TODO.md; S4); pinning is a
+  command-line option and a control-port command.
 
 ### The host's side (control port, `host/linux/control.cpp`)
 
 | Command | Does |
 | --- | --- |
-| `pipe list` | the running preset's slot (`owner BANK SLOT`), samples received from outside, function errors; each pipe (`pipe HANDLE NAME sent N`); each subscription (`subscription BANK SLOT NAME queued N delivered N dropped N`) |
+| `pipe list` | the foreground preset's slot (`owner BANK SLOT`), samples received from outside, function errors; each pipe (`pipe HANDLE NAME sent N`); each subscription (`subscription BANK SLOT NAME queued N delivered N dropped N`) |
 | `pipe send BANK SLOT NAME VALUE` | a sample into the subscriptions, as if the preset in that slot had sent it; `ok` |
-| `pipe sample BANK SLOT NAME VALUE [TIME]` | the same, with no reply: what a peer sends. TIME: when it was sent, `CLOCK_MONOTONIC` in microseconds |
-| `pipe watch on\|off` | every sample the running preset sends comes to the sender of this as a datagram `pipe sample BANK SLOT NAME VALUE TIME` |
-| `pipe peer PORT` | the same to the control port PORT on 127.0.0.1 (`--pipe-peer PORT`) |
+| `pipe sample BANK SLOT NAME VALUE [TIME]` | the same, with no reply. TIME: when it was sent, `CLOCK_MONOTONIC` in microseconds |
+| `pipe watch on\|off` | every sample a preset sends comes to the sender of this as a datagram `pipe sample BANK SLOT NAME VALUE TIME` |
+| `pin SLOT`, `unpin SLOT` | SLOT (1-72) pinned (loaded in the background) or unpinned (it ends unless on screen) |
+| `contexts` | the presets in memory: `context BANK SLOT [foreground] [pinned] NAME` |
+| `lua SLOT TEXT` | Lua run in the state of SLOT's preset in memory (a pinned one too), as SysEx `08 0D` does in the foreground's |
 
 NAME carries `%XX` for a space, a control character, `%` and bytes above 127. VALUE is
 printed with 9 significant digits, so a float goes over unchanged. `tools/electra_sim.py`
@@ -391,21 +398,25 @@ collects the datagrams: `expect pipe BANK SLOT NAME [MIN MAX]`.
   re-subscribing, unsubscribing, a burst of 100 into a queue of 64, a function sending to its
   own pipe (20 passes, no re-entry), a function that raises, samples from the host and to it,
   and a preset switch dropping everything.
-- `tests/pipes.sh`: the fixtures with the sender pinned (`--pin 2:PORT+1`): its ramp reaches
-  the receiver's subscription steadily (about 50 samples a second, each 0.01 on, the time
-  within 100 ms of now), the receiver's pipe reaches a subscription in the pinned preset, and
-  the pinned instance ends with the other.
+- `tests/pipes.sh`: the fixtures with the sender pinned (`--pin 2`, one process): its ramp
+  reaches the receiver's subscription steadily (about 50 samples a second, each 0.01 on, the
+  time within 100 ms of now), and the receiver's pipe reaches a subscription in the pinned
+  preset (set up with the control port's `lua 2 ...`).
+- `tests/contexts.sim`: two contexts, MIDI in to both, a background timer and clock running
+  across switches, pipes both ways, the background's changes kept out of the screen, `02 52`,
+  `02 41`, `7E 62` and `7E 0D`, onEnter/onLeave/onExit, unpin and pin at run time.
 - `tests/realworld.sh`, "pipes": Send LFO pinned in slot 2 with its pipe named `lfo1` (typed
-  into its text box over the pinned instance's control port), Euclidean on screen with MOD
-  SLOT 2. Euclidean's `modRawValues[1]` swings the LFO's full -1..1 within 1.5 s, and its
-  `applyModulation` turns that into channel 1's velocity offset (depth 50). No Lua error in
-  either instance.
+  into its text box with `lua 2 ...`), Euclidean on screen with MOD SLOT 2. Euclidean's
+  `modRawValues[1]` swings the LFO's full -1..1 within 1.5 s, and its `applyModulation` turns
+  that into channel 1's velocity offset (depth 50). Then Send LFO, SYNC on, follows a clock
+  sent into Port 1 at 125 BPM (`getBpm`, its `transport.onClock` without
+  `transport.enable()`). No Lua error.
 
 ### Still open
 
 - Check against a real mk2: whether a preset hears its own pipes, the limits (16, 32, 64, 31
   characters), what `send` and `release` return, whether `acquire` of a name in use raises.
-- The pinned instance's MIDI and clock; relaying between pinned instances (above).
+- The mk2's pinning UI and SysEx (per-preset contexts S4).
 - The embedding API (TODO.md): the host side has samples with a time now; a stream with a
   finer clock and the parameter values is the rest.
 

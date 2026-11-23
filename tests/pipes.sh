@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# pipes.sh - data pipes between a preset on screen and a pinned one
-# (--pin SLOT:PORT, host/linux/pinned.h; docs/mk2-lua-gaps.md "Data pipes").
+# pipes.sh - data pipes between a preset on screen and a pinned one, in
+# one process (--pin SLOT; docs/per-preset-contexts.md, docs/mk2-lua-gaps.md
+# "Data pipes").
 #
 # The card: tests/fixtures/pipes/receiver in slot 1 (the one on screen),
-# sender in slot 2 (pinned: an instance of its own, headless). Checked:
-# the sender's ramp reaches the receiver's subscription to bank 1 slot 2
-# "ramp", in order and with a sensible time; the receiver's own pipe
-# reaches a subscription in the pinned preset (both ways); the pinned
-# instance ends with the one that started it.
+# sender in slot 2 (pinned: a context of its own in the background).
+# Checked: the sender's ramp reaches the receiver's subscription to bank 1
+# slot 2 "ramp", in order and with a sensible time; the receiver's own pipe
+# reaches a subscription in the pinned preset (both ways; the control
+# port's "lua 2 ..." runs in the pinned preset's state).
 #
-#   PORT=5502 tests/pipes.sh      (uses PORT and PORT+1)
+#   PORT=5502 tests/pipes.sh
 #   ELECTRA=build-asan/electra tests/pipes.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 ELECTRA=${ELECTRA:-$REPO/build/electra}
 PORT=${PORT:-5106}
-PINNED=$((PORT + 1))
 WORK=${WORK:-"$HERE/build/pipes-pinned"}
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:abort_on_error=1}
 cd "$REPO"
@@ -26,7 +26,7 @@ card="$WORK/card"
 python3 -I "$REPO/tools/load_preset.py" tests/fixtures/pipes/sender.epr --card "$card" --slot 2 \
 	> /dev/null 2>&1 || { echo "FAIL pipes.sh: cannot load the sender"; exit 1; }
 
-"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --pin "2:$PINNED" \
+"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --pin 2 \
 	> "$WORK/main.log" 2>&1 &
 pid=$!
 up() {
@@ -39,8 +39,6 @@ up() {
 failed=0
 fail() { echo "FAIL pipes.sh: $*"; failed=1; }
 up "$PORT" || fail "the instance does not answer"
-up "$PINNED" || fail "the pinned instance does not answer (port $PINNED)"
-child=$(sed -n 's/^host: slot 2 pinned (pid \([0-9]*\),.*/\1/p' "$WORK/main.log" | head -1)
 
 sim() {
 	local name=$1 port=$2
@@ -52,11 +50,11 @@ sim() {
 lua() { echo "send ctrl F0 00 21 45 08 0D '$1' F7"; }
 
 if [ $failed -eq 0 ]; then
-	sim pinned-setup "$PINNED" \
-		"expect log preset loaded: name='PIPE SENDER'" \
-		"expect reply pipe list = ^owner 1 2" \
-		"$(lua 'back = {} pipe.subscribe(1, 1, "back", function(v, t) back[rawlen(back) + 1] = v end) print("subscribed")')" \
-		"expect ctrl F0 00 21 45 7F 00 ~ subscribed"
+	sim pinned-setup "$PORT" \
+		"expect log pin: slot 2 pinned: name='PIPE SENDER'" \
+		"expect reply contexts = context 1 2 pinned PIPE SENDER" \
+		"lua 2 back = {} pipe.subscribe(1, 1, \"back\", function(v, t) back[rawlen(back) + 1] = v end) print(\"subscribed\")" \
+		"expect log lua: subscribed"
 	sim main "$PORT" \
 		"expect log preset loaded: name='PIPE RECEIVER'" \
 		"expect reply pipe list = ^owner 1 1" \
@@ -67,26 +65,17 @@ if [ $failed -eq 0 ]; then
 		"expect ctrl F0 00 21 45 7F 00 ~ ramp=true,true,true" \
 		"$(lua 'local h = pipe.acquire("back") for i = 1, 3 do pipe.send(h, i) end print("sent")')" \
 		"expect ctrl F0 00 21 45 7F 00 ~ sent"
-	sim pinned-check "$PINNED" \
+	sim pinned-check "$PORT" \
 		"wait 200" \
-		"$(lua 'print("back=" .. rawlen(back) .. "," .. table.concat(back, ","))')" \
-		"expect ctrl F0 00 21 45 7F 00 ~ back=3,1.0,2.0,3.0"
+		"lua 2 print(\"back=\" .. rawlen(back) .. \",\" .. table.concat(back, \",\"))" \
+		"expect log lua: back=3,1.0,2.0,3.0"
 fi
 
 "$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid || fail "exit $?"
-if [ -n "$child" ]; then
-	for _ in $(seq 50); do
-		kill -0 "$child" 2> /dev/null || break
-		sleep 0.1
-	done
-	kill -0 "$child" 2> /dev/null && { fail "the pinned instance $child is still running"; kill "$child"; }
-else
-	fail "no pinned instance in $WORK/main.log"
-fi
-errors=$(cat "$WORK/main.log" "$card.pin2.log" 2> /dev/null | grep -c ' lua .*error\| lua .*attempt to')
+errors=$(grep -c ' lua .*error\| lua .*attempt to' "$WORK/main.log")
 [ "$errors" -eq 0 ] || fail "$errors Lua errors logged"
-grep -q 'ERROR: \(Address\|Thread\|Undefined\)Sanitizer\|runtime error' "$WORK/main.log" "$card.pin2.log" \
+grep -q 'ERROR: \(Address\|Thread\|Undefined\)Sanitizer\|runtime error' "$WORK/main.log" \
 	&& fail "a sanitizer report"
 [ $failed -eq 0 ] && echo "PASS pipes.sh (a pinned preset's pipe on screen, both ways; $WORK)"
 exit $failed

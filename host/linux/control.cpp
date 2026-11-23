@@ -50,13 +50,18 @@
  *   pipe send BANK SLOT NAME VALUE -> a sample into the firmware's
  *                     subscriptions, as if the preset in that slot (bank
  *                     1-6, slot 1-12) had sent it
- *   pipe sample BANK SLOT NAME VALUE [TIME] -> the same with no reply (what
- *                     a peer sends; TIME: CLOCK_MONOTONIC microseconds)
+ *   pipe sample BANK SLOT NAME VALUE [TIME] -> the same with no reply
+ *                     (TIME: CLOCK_MONOTONIC microseconds)
  *   pipe watch on|off -> every sample the preset sends comes to this sender
  *                     as a datagram "pipe sample BANK SLOT NAME VALUE TIME"
- *   pipe peer PORT -> the same to the control port PORT on 127.0.0.1 (a
- *                     second instance; --pipe-peer)
  *                     (NAME: %XX for a space, a control character or %)
+ *   pin SLOT       -> the preset in SLOT (1-72) pinned: loaded in the
+ *                     background, running while another is shown
+ *   unpin SLOT     -> unpinned (one in the background ends)
+ *   lua SLOT TEXT  -> Lua run in the state of the preset of SLOT (1-72) in
+ *                     memory, a pinned one too (its print() to the log)
+ *   contexts       -> the presets in memory, a line each: "context BANK SLOT
+ *                     [foreground] [pinned] NAME"
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -121,10 +126,6 @@ extern "C" uint32_t micros(void);
 
 static bool pipeWatch = false;
 static sockaddr_in pipeWatchTarget;
-static std::vector<sockaddr_in> pipePeers;
-/* what samples go out from when there is no control port (a pinned
- * instance started with --port 0) */
-static int pipeOutSocket = -1;
 
 static uint64_t monotonicMicros(void)
 {
@@ -133,35 +134,11 @@ static uint64_t monotonicMicros(void)
     return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 
-void controlAddPipePeer(unsigned port)
-{
-    sockaddr_in address = {};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    for (const sockaddr_in &peer : pipePeers) {
-        if (peer.sin_port == address.sin_port) {
-            return;
-        }
-    }
-    pipePeers.push_back(address);
-}
-
-/* a sample the running preset sent (pipe.send, firmware thread): to the
- * watcher and the peers; nothing is allocated */
+/* a sample a preset sent (pipe.send, firmware thread): to the watcher;
+ * nothing is allocated */
 void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint32_t timeUs)
 {
-    if (!pipeWatch && pipePeers.empty()) {
-        return;
-    }
-    int out = controlSocket;
-    if (out < 0) {
-        if (pipeOutSocket < 0) {
-            pipeOutSocket = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-        }
-        out = pipeOutSocket;
-    }
-    if (out < 0) {
+    if (!pipeWatch || controlSocket < 0) {
         return;
     }
     char escaped[3 * 32 + 1];
@@ -184,13 +161,8 @@ void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint
     if (n <= 0 || (size_t)n >= sizeof text) {
         return;
     }
-    if (pipeWatch && controlSocket >= 0) {
-        sendto(controlSocket, text, (size_t)n, 0, (sockaddr *)&pipeWatchTarget,
-               sizeof pipeWatchTarget);
-    }
-    for (const sockaddr_in &peer : pipePeers) {
-        sendto(out, text, (size_t)n, 0, (const sockaddr *)&peer, sizeof peer);
-    }
+    sendto(controlSocket, text, (size_t)n, 0, (sockaddr *)&pipeWatchTarget,
+           sizeof pipeWatchTarget);
 }
 
 static bool unescapeName(const char *in, char *out, size_t size)
@@ -250,15 +222,7 @@ static std::string pipeCommand(const char *arguments, const sockaddr_in &sender)
         pipeWatchTarget = sender;
         return "ok";
     }
-    if (strcmp(verb, "peer") == 0) {
-        int port = atoi(rest);
-        if (port <= 0 || port > 65535) {
-            return "error: pipe peer PORT";
-        }
-        controlAddPipePeer((unsigned)port);
-        return "ok";
-    }
-    return "error: pipe list | send BANK SLOT NAME VALUE | watch on|off | peer PORT";
+    return "error: pipe list | send BANK SLOT NAME VALUE | watch on|off";
 }
 
 static std::string vmidiCommand(const char *arguments, const sockaddr_in &sender)
@@ -616,6 +580,31 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     }
     if (strcmp(word, "pipe") == 0) {
         return pipeCommand(command + strlen("pipe"), sender);
+    }
+    if (strcmp(word, "pin") == 0 || strcmp(word, "unpin") == 0) {
+        int slot = 0;
+        if (sscanf(command, "%*s %d", &slot) != 1 || slot < 1 || slot > 72) {
+            return std::string("error: ") + word + " SLOT (1-72)";
+        }
+        bool pin = strcmp(word, "pin") == 0;
+        if (!(pin ? hostPin(slot) : hostUnpin(slot))) {
+            return std::string("error: ") + word + " " + std::to_string(slot)
+                   + (pin ? ": an empty slot, or too many presets in memory" : ": not pinned");
+        }
+        return "ok";
+    }
+    if (strcmp(word, "contexts") == 0) {
+        return hostDescribeContexts();
+    }
+    if (strcmp(word, "lua") == 0) {
+        int slot = 0, consumed = 0;
+        if (sscanf(command, "%*s %d %n", &slot, &consumed) < 1 || consumed == 0) {
+            return "error: lua SLOT TEXT";
+        }
+        if (!hostRunLua(slot, command + consumed)) {
+            return "error: lua: no preset of slot " + std::to_string(slot) + " in memory";
+        }
+        return "ok";
     }
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;

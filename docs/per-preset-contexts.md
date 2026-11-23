@@ -1,7 +1,7 @@
 # Per-preset contexts: design and effort
 
-Status (2026-11-23): **S0 and S1 done** (firmware `8112e68`, `1ea77d6`; "Status by step" at the
-end); S2 in progress. Below, the analysis as written before building. The goal: data pipes between presets in **one
+Status (2026-11-23): **S0, S1 and S2 done** (firmware `8112e68`, `1ea77d6`, `feb3ac3`;
+"Status by step" at the end); S3, S4 open. Below, the analysis as written before building. The goal: data pipes between presets in **one
 process**, with several presets in memory as on the mk2 ("each preset slot has its own Lua
 state"; a pinned preset "keeps its own parameter map and Lua state"), replacing the second
 process per pinned preset (`--pin`, being dropped). This is option B of `docs/architecture.md`
@@ -649,3 +649,54 @@ firmware thread.
   clean-switch, model, events, surface-view (pipes.sim stops at TSan's known limit, Lua's
   `longjmp` on a raised error, as mk2api.sim does: TODO.md).
 
+### S2 (done, firmware `feb3ac3`)
+
+- Background contexts: `PresetContexts::create` gives a new context a `BackgroundDelegate`
+  (`Delegates/BackgroundDelegate.{h,cpp}`, the 104 `MainDelegate` methods: screen-only ones do
+  nothing, the model ones change its own preset - control name, colour, visibility, bounds,
+  value labels, ranges, groups, page, info text, port, subscribed events). `setForeground`
+  hands the window's page, control set, info text, port and events to the old context's
+  background delegate and swaps the delegates; `MainWindow::switchPreset` restores a resumed
+  preset's page, set and info text.
+- Pinning: `Presets::pin(presetId)`/`unpin` (the hooks `PresetContexts::pin`/`unpin`, set by
+  `ControllerApp` after the boot's preset is loaded). Host: `--pin SLOT` (queued, applied at
+  the first poll after the hooks exist), the control port's `pin SLOT`, `unpin SLOT`,
+  `contexts` and `lua SLOT TEXT` (a pinned preset has no other way in for tests).
+  `Presets::MaxContexts` = 8.
+- Lifecycle (§7.2): switching to a pinned slot resumes it (`onLeave` of the one leaving,
+  which ends unless pinned; `onEnter`; no reload); switching away from a pinned preset loads
+  the new one into a fresh context and keeps the pinned one (`onLeave`, its map left
+  enabled); `unpin` ends it (`onExit`, the clean-switch teardown) unless it is on screen.
+- MIDI in: the `MidiInputCallback` pointers are installed once (`installMidiDispatch`) to
+  dispatchers that walk the contexts, foreground first, calling each one's `midi.onX` (a
+  bitmask per context of what its script defines); `schedule_onMidiMessage` (note triggers)
+  likewise; every map hears it. Transport: `transport_onMidi(context, ...)` per context;
+  the callbacks run without `transport.enable()` (mk2 behaviour: `enable`/`disable` only
+  recorded), the internal clock's too.
+- MIDI out: from any context through the same ports; a value change's message goes out
+  inside `Midi::PresetScope` (the owner's preset's devices). Value events (`7E 0D`) only for
+  the foreground's controls.
+- Ticks: `runScheduled` runs schedule and transport for every context, `pipe_run` once (one
+  registry); GC over every state.
+- Note-tracking safety net (`luaMidi.cpp`): every Lua send passes the hold hook, which keeps
+  per context the notes on (interface, port, channel, note); a context's teardown sends
+  note-offs for the ones left (`midi_releaseSounding`), after `midi_resetPending`.
+  `tests/clean-switch.sim`: a note whose off was scheduled with `schedule.after` is ended at
+  the switch.
+- Removed: `host/linux/pinned.{cpp,h}`, `--boot-slot`, `--pipe-peer`, the `pipe peer`
+  command and the peer link.
+- Deviations: the mk1's preset-size check (62000 bytes free) is skipped when another preset
+  is in memory (the RAM model has no figure for several; mk2 behaviour is the target). The
+  pool reset policy of S1 stands (reset only when no other context is alive). `lua SLOT
+  TEXT` is new (not in the plan). The surface and `02 52` mirror the foreground only; a
+  background preset's changes reach the screen when it comes forward.
+- Tests: `tests/contexts.sim` (AYE on screen, BEE pinned: BEE's timer and internal clock run
+  in the background and are heard over pipes, CC in reaches both maps and scripts, one `7E 0D`
+  only, AYE's pipe reaches BEE, BEE's rename and info text stay out of `02 52`/`02 41`/`7E
+  62`, switch to BEE (onEnter only, its renamed control and page shown, counts kept), back
+  (onLeave), external clock without `transport.enable()`, unpin (onExit), pin at run time);
+  `tests/pipes.sh` and the realworld "pipes" block in one process (Send LFO pinned
+  modulates Euclidean and follows a 125 BPM clock).
+- Evidence: see the commit; 31 sims, realworld, alsa, pipes.sh, plain and ASan; TSan clean on
+  contexts, clean-switch, model, events, surface-view, sysex, valueevents, surface-input,
+  usbhost and pipes.sh.

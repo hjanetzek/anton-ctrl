@@ -24,8 +24,8 @@ WORK=${WORK:-"$HERE/build/realworld"}
 # (and Send LFO) have to load without a single Lua error (the mk2 shims,
 # docs/mk2-lua-gaps.md), and their sequencers have to play on the internal
 # clock: those notes on MIDI 1 (din1) after the run control is touched;
-# Euclidean switched away mid-note at the end, every sounding note must be
-# ended (tests/tools/switch_notes.py).
+# switched away mid-note at the end, every sounding note must be ended
+# (tests/tools/switch_notes.py).
 # KNOB: a knob, optionally the cable (default port1), and the start of what
 # turning it must send (DrivenByMoss: a relative CC on channel 16 - the DAW
 # is not there, the controls are; Acid Machine: FILTER CUTOFF, CC 74 on
@@ -128,11 +128,12 @@ for row in "${table[@]}"; do
 				result="FAIL (tap tempo: $(grep -o 'tap=[a-z]* [0-9]*' "$WORK/$name-$model-tap.out" | head -1))"
 			fi
 		fi
-		# a clean preset switch: Euclidean, still playing, switched away
-		# mid-note - every sounding note gets its note-off, a clock its Stop.
-		# Not Cartesian: it ends notes with schedule.after(), which a switch
-		# drops, and its onExit misses some (TODO.md)
-		if [ "$p" = "Euclidean 1.2" ] && [ "$result" = PASS ]; then
+		# a clean preset switch: the sequencer, still playing, switched away
+		# mid-note - every sounding note gets its note-off, a clock its Stop
+		# (Cartesian ends its notes with schedule.after(), which the switch
+		# drops: the context's end sends the note-offs of what it left
+		# sounding)
+		if [ -n "$run" ] && [ "$result" = PASS ]; then
 			if "$REPO/tests/tools/switch_notes.py" --port "$PORT" --play 500 \
 				> "$WORK/$name-$model-switch.out" 2>&1; then
 				playing="$playing, switched away clean"
@@ -151,36 +152,36 @@ for row in "${table[@]}"; do
 	done
 done
 
-# Data pipes (docs/mk2-lua-gaps.md "Data pipes"): Send LFO pinned in slot 2
-# (--pin, an instance of its own) with its pipe named lfo1, Euclidean on
-# screen in slot 1 with MOD SLOT 2: Euclidean's subscription to bank 1 slot
-# 2 "lfo1" hears the LFO (a full swing within 1.5 s, inside -1..1), and its
-# modulation turns that into channel 1's velocity offset.
+# Data pipes (docs/mk2-lua-gaps.md "Data pipes"), in one process: Send LFO
+# pinned in slot 2 (--pin 2, a preset context of its own in the background;
+# the control port's "lua 2 ..." runs in it) with its pipe named lfo1,
+# Euclidean on screen in slot 1 with MOD SLOT 2: Euclidean's subscription to
+# bank 1 slot 2 "lfo1" hears the LFO (a full swing within 1.5 s, inside
+# -1..1), and its modulation turns that into channel 1's velocity offset.
+# Then the clock: Send LFO, SYNC on, follows an external clock sent into
+# Port 1 at 125 BPM; its transport.onClock runs without transport.enable()
+# (which it never calls), and getBpm says 125.
 if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "$WORK/Send-LFO.epr" ]; then
 	card="$WORK/pipes"
 	"$REPO/tools/eproj_extract.py" "$DATA/Euclidean 1.2.eproj" --epr "$DATA/Euclidean 1.2 mk2.epr" \
 		--card "$card" > /dev/null 2>&1
 	"$REPO/tools/eproj_extract.py" "$DATA/Send LFO.eproj" --epr "$WORK/Send-LFO.epr" \
 		--card "$card" --slot 2 > /dev/null 2>&1
-	pinned=$((PORT + 1))
 	log="$WORK/pipes.log"
-	"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --model mk2 --pin "2:$pinned" \
+	"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --model mk2 --pin 2 \
 		> "$log" 2>&1 &
 	pid=$!
-	for p in "$PORT" "$pinned"; do
-		for _ in $(seq 100); do
-			"$REPO/tools/electra_ctl.py" --port "$p" --timeout 0.2 ping > /dev/null 2>&1 && break
-			sleep 0.1
-		done
+	for _ in $(seq 100); do
+		"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+		sleep 0.1
 	done
 	result=PASS
 	lua() { echo "send ctrl F0 00 21 45 08 0D '$1' F7"; }
-	printf '%s\n' "expect log preset loaded: name='Send LFO'" "wait 1000" \
-		"$(lua 'controls.get(20):setOverride("lfo1") print("named")')" \
-		"expect ctrl F0 00 21 45 7F 00 ~ named" "wait 2500" \
-		"expect reply pipe list = pipe [0-9]+ lfo1 sent" > "$WORK/pipes-lfo.sim"
-	"$REPO/tools/electra_sim.py" --port "$pinned" "$WORK/pipes-lfo.sim" > "$WORK/pipes-lfo.out" 2>&1 \
-		|| result="FAIL (Send LFO pinned: no pipe lfo1, $WORK/pipes-lfo.out)"
+	printf '%s\n' "expect log pin: slot 2 pinned: name='Send LFO'" "wait 1000" \
+		'lua 2 controls.get(20):setOverride("lfo1") print("named")' \
+		"expect log lua: named" "wait 2500" > "$WORK/pipes-lfo.sim"
+	"$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/pipes-lfo.sim" > "$WORK/pipes-lfo.out" 2>&1 \
+		|| result="FAIL (Send LFO pinned: not named, $WORK/pipes-lfo.out)"
 	printf '%s\n' "expect log preset loaded: name='Euclidean 1.2'" "wait 500" \
 		"$(lua 'controls.get(129):getValue():setValue(1) resubscribeMod() print("sub=" .. tostring(modSubBank) .. "," .. tostring(modSubSlot))')" \
 		"expect ctrl F0 00 21 45 7F 00 ~ sub=1,2" \
@@ -192,15 +193,27 @@ if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "
 		> "$WORK/pipes-euclidean.out" 2>&1; then
 		result="FAIL (Euclidean heard no LFO: $(grep -o 'lfo=[^ ]* [-0-9. ]*' "$log" | tail -1), $WORK/pipes-euclidean.out)"
 	fi
+	{
+		echo 'lua 2 local f = transport.onClock pulses = 0 transport.onClock = function(m) pulses = pulses + 1 f(m) end controls.get(10):getValue():setValue(1) print("sync on")'
+		echo "expect log lua: sync on"
+		for _ in $(seq 75); do echo "send port1 F8"; echo "wait 20"; done
+		echo 'lua 2 local b = transport.getBpm() or 0 print("sync=" .. tostring(pulses >= 60) .. "," .. tostring(math.abs(b - 125) < 6) .. string.format(" %d %.1f", pulses, b))'
+		echo "expect log lua: sync=true,true"
+	} > "$WORK/pipes-sync.sim"
+	if [ "$result" = PASS ] && ! "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/pipes-sync.sim" \
+		> "$WORK/pipes-sync.out" 2>&1; then
+		result="FAIL (Send LFO pinned did not follow the clock: $(grep -o 'sync=[^ ]* [0-9. ]*' "$log" | tail -1), $WORK/pipes-sync.out)"
+	fi
 	"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 	wait $pid || result="FAIL (exit $?)"
-	errors=$(cat "$log" "$card.pin2.log" | grep -c ' lua .*error\| lua .*attempt to')
+	errors=$(grep -c ' lua .*error\| lua .*attempt to' "$log")
 	if [ "$errors" -gt 0 ] && [ "$result" = PASS ]; then
 		result="FAIL ($errors Lua errors)"
 	fi
 	[ "$result" = PASS ] || failed=1
-	echo "$result pipes: Send LFO pinned in slot 2 modulates Euclidean ($errors Lua errors logged;" \
-		"$(grep -o 'lfo=[^ ]* [-0-9. ]*' "$log" | tail -1); $log)"
+	echo "$result pipes: Send LFO pinned in slot 2 modulates Euclidean, follows the clock, one" \
+		"process ($errors Lua errors logged; $(grep -o 'lfo=[^ ]* [-0-9. ]*' "$log" | tail -1);" \
+		"$(grep -o 'sync=[^ ]* [0-9. ]*' "$log" | tail -1); $log)"
 fi
 [ $found -eq 1 ] || { echo "SKIP realworld: no presets in data/"; exit 77; }
 exit $failed

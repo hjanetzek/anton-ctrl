@@ -12,7 +12,6 @@
 #include "load.h"
 #include "midi.h"
 #include "panelmux.h"
-#include "pinned.h"
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
 #endif
@@ -66,13 +65,10 @@ static void usage(const char *program)
             "  --lua FILE                 the script of the --load before it\n"
             "  --hires N                  a hi-res display at N x (2-4) beside the exact one:\n"
             "                             in the window and \"screenshot FILE hires\" (Qt 6 build)\n"
-            "  --boot-slot N              the slot the firmware boots into (1-72)\n"
-            "  --pipe-peer PORT           the data pipes' samples also to the control port PORT\n"
-            "                             (another instance; repeatable)\n"
-            "  --pin SLOT[:PORT]          a pinned preset: SLOT runs in the background, in an\n"
-            "                             instance of its own (headless, control port PORT, none\n"
-            "                             by default), its data pipes reaching this one\n"
-            "                             (repeatable; log in CARD.pinSLOT.log)\n",
+            "  --pin SLOT                 a pinned preset (1-72, repeatable): loaded in the\n"
+            "                             background once the firmware has started, running\n"
+            "                             while another preset is shown (the control port's\n"
+            "                             \"pin SLOT\" does the same at any time)\n",
             program);
 }
 
@@ -85,9 +81,6 @@ static uint64_t nowMicros(void)
 
 static bool windowAttached = false;
 
-/* --pin: started once the firmware has initialised the card */
-static std::string pinCard, pinModel;
-static unsigned pinPort = 0;
 
 static void firmwareIdle(void)
 {
@@ -131,10 +124,6 @@ static void runFirmware(void)
     hostAddTimer(midiPollOutput, 250);
     fprintf(stderr, "host: initialise\n");
     initialise();
-    if (pinnedAny()) {
-        HostHeapUncounted host;
-        pinnedStart(pinCard, pinModel, pinPort);
-    }
     fprintf(stderr, "host: main loop\n");
 
     loopStats.mainLoopSinceMs = (uint32_t)(nowMicros() / 1000);
@@ -183,7 +172,6 @@ int main(int argc, char **argv)
         std::string lua;
     };
     std::vector<Load> loads;
-    int bootSlot = 0;
 
     for (int i = 1; i < argc; i++) {
         std::string option = argv[i];
@@ -204,7 +192,6 @@ int main(int argc, char **argv)
             usbHost = value();
         } else if (option == "--model") {
             std::string model = value();
-            pinModel = model;
             if (model == "mk1") {
                 hostSetControllerModel(1);
             } else if (model == "mk2") {
@@ -274,24 +261,13 @@ int main(int argc, char **argv)
                 usage(argv[0]);
                 return 2;
             }
-        } else if (option == "--boot-slot") {
-            bootSlot = atoi(value());
-            if (bootSlot < 1 || bootSlot > 72) {
-                fprintf(stderr, "%s: --boot-slot is 1-72\n", argv[0]);
-                return 2;
-            }
-        } else if (option == "--pipe-peer") {
-            int peer = atoi(value());
-            if (peer <= 0 || peer > 65535) {
-                usage(argv[0]);
-                return 2;
-            }
-            controlAddPipePeer((unsigned)peer);
         } else if (option == "--pin") {
-            if (!pinnedAdd(value())) {
-                fprintf(stderr, "%s: --pin SLOT[:PORT], SLOT 1-72\n", argv[0]);
+            int slot = atoi(value());
+            if (slot < 1 || slot > 72) {
+                fprintf(stderr, "%s: --pin SLOT, SLOT 1-72\n", argv[0]);
                 return 2;
             }
+            hostRequestPin(slot);
         } else if (option == "--port") {
             port = (unsigned)atoi(value());
         } else if (option == "--ram-model") {
@@ -335,20 +311,6 @@ int main(int argc, char **argv)
         }
         fprintf(stderr, "host: loaded %s into slot %d\n", loads[i].file.c_str(), loads[i].slot);
     }
-    if (bootSlot > 0 && !hostWriteBootSlot(eeprom, bootSlot)) {
-        fprintf(stderr, "%s: --boot-slot: cannot write %s\n", argv[0], eeprom.c_str());
-        return 2;
-    }
-    if (pinnedAny()) {
-        if (port == 0) {
-            fprintf(stderr, "%s: --pin needs a control port (the pinned presets send to it)\n",
-                    argv[0]);
-            return 2;
-        }
-        pinCard = card;
-        pinPort = port;
-    }
-
     hostCardSetRoot(card.c_str());
     hostEepromSetFile(eeprom.c_str());
     hostSetRamModel(ramModel);
@@ -440,7 +402,6 @@ int main(int argc, char **argv)
 
     fprintf(stderr, "host: quit after %llu main loop passes\n",
             (unsigned long long)loopStats.passes);
-    pinnedStop();
     controlClose();
 #ifdef HOST_WITH_HIRES
     hiresStop();

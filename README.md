@@ -150,13 +150,14 @@ The control port: `button row1`…`row6 [down|up]` the row buttons, `row` the ac
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
 - `--load FILE [--slot N] [--lua FILE]`: a preset into a slot before the boot, repeatable
   (see "Loading presets").
-- `--pin SLOT[:PORT]`: a pinned preset (repeatable): SLOT runs in the background in an
-  instance of its own (this program, headless, no ALSA, same card, booted into SLOT, its
-  control port PORT or none, its log in `CARD.pinSLOT.log`), and its data pipes reach the
-  preset on screen (`pipe.subscribe(bank, slot, name, f)`); with PORT both ways. It ends with
-  this one. `docs/mk2-lua-gaps.md`, "Data pipes".
-- `--pipe-peer PORT`: the data pipes' samples also to the control port PORT (another
-  instance; what `--pin` gives the pinned one). `--boot-slot N`: the slot to boot into.
+- `--pin SLOT`: a pinned preset (1-72, repeatable), as on the mk2: once the firmware has
+  started, SLOT's preset is loaded into a context of its own (Lua state, parameter map) and
+  keeps running in the background while another preset is shown - its timer, schedule,
+  clock, MIDI in and out, and its data pipes both ways (`pipe.subscribe(bank, slot, name,
+  f)`). Switching to its slot brings it forward as it was (`onEnter`); switching away again
+  sends it back (`onLeave`); unpinned it ends (`onExit`). At most 8 presets in memory. The
+  control port's `pin SLOT`/`unpin SLOT` do the same at run time.
+  `docs/per-preset-contexts.md`, `docs/mk2-lua-gaps.md` "Data pipes".
 - `--model mk1|mk2`: what the info reply (`01 7F`) and Lua's `controller.getModel()` report
   (default mk2, the target since 2026-11-21). `mk1` changes only that: the mk2 Lua API and
   everything else stay.
@@ -180,6 +181,9 @@ tools/electra_ctl.py touch 92 67 800    # a touch of 800 ms at 92, 67
 tools/electra_ctl.py button rightBottom # leftTop ... rightBottom, [down|up]
 tools/electra_ctl.py pipe list      # the data pipes and subscriptions of the running preset
 tools/electra_ctl.py pipe send 1 2 lfo1 0.5   # a sample, as if the preset in bank 1 slot 2 sent it
+tools/electra_ctl.py pin 2          # slot 2 pinned: running in the background (unpin 2)
+tools/electra_ctl.py contexts       # the presets in memory: bank, slot, foreground, pinned
+tools/electra_ctl.py lua 2 'print(x)'   # Lua in the state of slot 2's preset (a pinned one too)
 tools/electra_ctl.py quit
 ```
 
@@ -265,7 +269,7 @@ tests/run.sh                        # every tests/*.sim on a fresh card: PASS/FA
 ELECTRA=build-asan/electra tests/run.sh
 tests/alsa.sh                       # over the real ALSA sequencer, with electraone-cli
 tests/realworld.sh                  # community presets in data/ (skipped without them)
-tests/pipes.sh                      # data pipes from a pinned preset (--pin), two instances
+tests/pipes.sh                      # data pipes from a pinned preset (--pin), one process
 tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
                                     # (ALSA; tests/tools/seqtiming.c stamps each event)
 EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running

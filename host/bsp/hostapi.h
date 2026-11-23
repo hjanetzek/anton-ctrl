@@ -142,6 +142,21 @@ int hostCurrentRow(void);
 int hostSelectedControl(void);
 void hostRequestRow(int row);
 
+/* pinned presets (docs/per-preset-contexts.md): a slot (1-72) loaded in the
+ * background as a context of its own, kept running across preset switches.
+ * hostRequestPin: at the firmware's first poll after it has started
+ * (--pin); hostPin and hostUnpin: now, on the firmware thread (the control
+ * port), false when refused; hostDescribeContexts: one line per preset in
+ * memory, "context BANK SLOT [foreground] [pinned] NAME" */
+void hostRequestPin(int slot);
+bool hostPin(int slot);
+bool hostUnpin(int slot);
+std::string hostDescribeContexts(void);
+/* Lua run in the state of the preset in memory from SLOT (1-72), as SysEx
+ * 08 0D runs it in the foreground's (a test aid: a pinned preset has no
+ * other way in); false when no preset of that slot is in memory */
+bool hostRunLua(int slot, const char *text);
+
 /* the dimming of the controls outside the active control set
  * (uiFeatures.activeControlSetType in setup.cfg): -1 as configured,
  * otherwise the type the host imposes (0 none, 1 dim, 2 bars, 3

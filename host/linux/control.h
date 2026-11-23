@@ -30,9 +30,6 @@ extern LoopStats loopStats;
  * datagram "vmidi CABLE HEX" (firmware thread) */
 void controlVmidiOut(int port, int cable, const uint8_t *message, size_t length);
 
-/* data pipes: the firmware's samples also go to the control port PORT on
- * 127.0.0.1 as "pipe sample ..." (another instance; --pipe-peer) */
-void controlAddPipePeer(unsigned port);
 
 /* set by "quit" */
 extern std::atomic<bool> quitRequested;

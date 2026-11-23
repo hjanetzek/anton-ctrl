@@ -40,6 +40,17 @@ send ctrl F0 00 21 45 01 0C 'print("reloaded")' F7
 expect ctrl F0 00 21 45 7F 00 ~ reloaded
 expect port1 80 43 00
 expect port1 FC
+# a note ended with schedule.after(), which a switch drops: the safety net
+# sends its note-off at the end (the notes a context's script left sounding)
+send ctrl F0 00 21 45 09 08 00 00 F7
+wait 300
+send ctrl F0 00 21 45 08 0D 'midi.sendNoteOn(PORT_1, 3, 70, 90) schedule.after(3000, function() midi.sendNoteOff(PORT_1, 3, 70, 0) end) print("afternote")' F7
+expect ctrl F0 00 21 45 7F 00 ~ afternote
+expect port1 92 46 5A
+send ctrl F0 00 21 45 09 08 00 01 F7
+expect port1 82 46 00
+send ctrl F0 00 21 45 09 08 00 00 F7
+wait 300
 # a clock stopped by the script itself gets no second Stop
 send ctrl F0 00 21 45 08 0D 'transport.setClockOutputs({ { interface = USB_DEV, port = PORT_1 } }) transport.enableClock() transport.startClock() transport.stopClock()' F7
 expect port1 FC

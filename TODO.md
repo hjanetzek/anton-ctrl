@@ -20,13 +20,12 @@ presets are all mk2 by now.
 - [x] Data pipes (`pipe.acquire/send/release/subscribe/unsubscribe`), real: inferred from
       Send LFO and Euclidean (`docs/mk2-lua-gaps.md`, "Data pipes"). Addressed by the
       sender's preset slot and a name; queued (64 per subscription), the functions run from
-      the 1 ms scheduler task. A pinned preset runs as an instance of its own (`--pin
-      SLOT[:PORT]`): Send LFO pinned in slot 2 modulates Euclidean on screen
-      (`tests/realworld.sh`); `tests/pipes.sim`, `tests/pipes.sh`.
-- [ ] Pinned presets, the rest: the pinned instance's MIDI (its output goes nowhere, it gets
-      no clock, so Send LFO's SYNC runs free), relaying pipes between two pinned instances,
-      the mk2's pinning UI and SysEx. Full in-process pinning (one context per preset) is
-      designed in `docs/mk2-lua-gaps.md` but large.
+      the 1 ms scheduler task. A pinned preset runs in this process, a context of its own
+      (`--pin SLOT`, per-preset contexts S2): Send LFO pinned in slot 2 modulates Euclidean
+      on screen and follows the clock (`tests/realworld.sh`); `tests/pipes.sim`,
+      `tests/pipes.sh`, `tests/contexts.sim`.
+- [ ] Pinned presets, the rest: the mk2's pinning UI and SysEx (per-preset contexts S4). The
+      MIDI, the clock and pipes between pinned presets came with S2 (in process).
 - [x] **A clean preset switch for sequencers.** On a switch the firmware runs `onLeave`/
       `onExit`, then drops everything: `midi_resetPending()` discards what `midi.at` still
       holds, so a note-off queued for a sounding note (Euclidean schedules its gate ends that
@@ -36,14 +35,17 @@ presets are all mk2 by now.
       Lua reload and a refused load (firmware `7906dc7`): `tests/clean-switch.sim`;
       realworld.sh switches Euclidean away mid-note (it also ends its notes in `onExit`
       itself, so there it passed before too).
-- [ ] Cartesian switched away mid-note can leave a note hanging (realworld.sh after the tap
+- [x] Cartesian switched away mid-note can leave a note hanging (fixed by S2's safety net:
+      a context's end sends note-offs for the notes its script left sounding; realworld.sh
+      now switches Cartesian away mid-note too) (realworld.sh after the tap
       test, `--model mk1`: note 48 on channel 1, its off 30 ms after the switch). It ends notes
       with `schedule.after()`, which a switch drops, and its `onExit` `silence()` misses that
       one (muted sequencer, ratchet hit?). The preset's, not `midi.at`'s; look at it with the
       E runtime, or give a teardown a way to run pending note-off callbacks.
 - [ ] ~~**MIDI and clock for pinned instances**~~ dropped 2026-11-23: the direction is a
       sequencer runtime, docs/architecture.md option E.
-- [ ] **Per-preset contexts, with pipes on top (the direction since 2026-11-23):**
+- [ ] **Per-preset contexts, with pipes on top (the direction since 2026-11-23):** S0, S1,
+      S2 done (status in the doc); S4 open.
       `docs/per-preset-contexts.md` steps S0 (the context pointer in the Lua state's extra
       space; the globals `L`, `luaDelegate`, `luaPreset` gone), S1 (contexts as objects, one
       at a time), S2 (background contexts in one process: MIDI fan-out, pipes across

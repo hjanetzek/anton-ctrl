@@ -1,7 +1,9 @@
 # Architecture: one preset at a time, and how several could run
 
-Status: findings and design ideas (2026-11-23). Nothing here is built beyond what
-"Today" describes. Related: `docs/mk2-lua-gaps.md` ("Data pipes", the pinned-preset design),
+Status: findings and design ideas (2026-11-23); option B is built since (S0-S2 of
+`docs/per-preset-contexts.md`): several presets in memory in one process, each a context, the
+one on screen bound to the window, pinned ones running in the background. §1 is the firmware
+as it was before (§1.4 updated); §1a is what S2 changed. Related: `docs/mk2-lua-gaps.md` ("Data pipes", the pinned-preset design),
 `docs/qt-frontend-plan.md` §6a (rendering vs processing), PLAN.md §3.7 (the cooperative
 loop), `TODO.md`.
 
@@ -48,13 +50,35 @@ So a sequencer preset stops when another preset is selected. Two side effects (b
 `TODO.md` "A clean preset switch"): a note-off queued with `midi.at` for a sounding note is
 lost (stuck notes), and clock followers get no `Stop`.
 
-### 1.4 Pinned presets today: a process each
+### 1.4 Pinned presets: a process each (until S2)
 
-The mk2 keeps "pinned" presets running in the background. Here `--pin SLOT[:PORT]` starts a
-second, headless emulator process booted into that slot; its pipe samples reach the main
-instance over the control port (`host/linux/pinned.cpp`). Full isolation for free and no
-firmware restructuring, but: no MIDI or clock in the pinned instance yet (being added), pipes
-over UDP, one process per pinned preset, no shared view.
+The mk2 keeps "pinned" presets running in the background. Until S2, `--pin SLOT[:PORT]`
+started a second, headless emulator process booted into that slot, its pipe samples
+reaching the main instance over the control port (`host/linux/pinned.cpp`): no MIDI or clock
+in the pinned instance, pipes over UDP, a process per pinned preset. Removed with S2
+(`pinned.cpp`, `--boot-slot`, `--pipe-peer`, the peer link); see §1a.
+
+### 1a. Since S2: contexts in one process
+
+- `PresetContext` (`src/Lua/luaContext.h`, found from a Lua state by `ctx(L)`): the Lua
+  state, `Preset`, `ParameterMap`, delegate, timer, transport, `midi.at` hold; the
+  controller's part (`Model/ContextState.h`): the background delegate, the MIDI callbacks
+  defined, control callbacks, schedule, note triggers. `Model/PresetContexts` owns them:
+  the foreground and the rest (at most 8, `Presets::MaxContexts`).
+- The foreground's delegate is `MainWindow`; the others have a `BackgroundDelegate`: their
+  changes to their own controls, groups, page and info text stay in their model, nothing
+  reaches the screen, `02 41`, `02 52` or the surface and value events (`7E 62`, `7E 0D`).
+  When a pinned preset comes forward, the window takes its page, control set and info text.
+- Fanned out, foreground first: MIDI in (each map, `midi.onX`, `transport.onX`, note
+  triggers), the 1 ms ticks (schedule, transport), the timers (a task each), the map pass (one
+  25 ms task over every enabled map), GC. MIDI out from any context goes out of the same
+  ports (`Midi::PresetScope`: its own preset's devices). Pipes: one registry, keyed by bank,
+  slot and name.
+- Lifecycle: `Presets::pin`/`unpin` (`--pin SLOT`, the control port's `pin`/`unpin`); a
+  switch to a pinned slot resumes it (`onEnter`), a switch away from it keeps it
+  (`onLeave`); unpinned it ends (`onExit`, the clean-switch teardown, then note-offs for the
+  notes its script left sounding). The mk1's preset-size check applies only when no other
+  preset is in memory.
 
 ### 1.5 How the mk2 most likely does pipes (inferred)
 
@@ -199,8 +223,8 @@ whole point is to run the community presets as they are.
 
 The owner chose **option B: per-preset contexts**, with data pipes built on top of them, in
 one process. Option E (the sequencer runtime, E0 started and stopped) and the
-process-per-pinned-preset approach (`--pin`) are dropped; `--pin`, `pinned.cpp` and the
-peer link are removed when S2 lands. The detailed analysis, inventory and step plan are in
+process-per-pinned-preset approach (`--pin`) are dropped; `pinned.cpp` and the peer link
+are removed with S2 (done; `--pin SLOT` now pins in process, §1a). The detailed analysis, inventory and step plan are in
 `docs/per-preset-contexts.md`; the steps S0–S2 (and S4 for the pinning UI) are the work. The
 recommendation below is history.
 
