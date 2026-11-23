@@ -45,7 +45,7 @@ and the byte breakdown are taken over the header line.
 | A1 | **Loaded presets stay in memory, suspended.** The mk2 loads and initialises a preset the first time it is used; switching back "does not reinitialize" it; unselected presets are suspended (no MIDI, timers, callbacks or pipes) unless pinned. We destroy every unpinned preset on a switch (`onLeave`, `onExit`) and reload it from scratch on return | **differs** | UG p32, p72-73; LX p6 ("switching back to it later will not re-initialize it"); ours `docs/per-preset-contexts.md` §7.2, `Presets.cpp:270-296` |
 | A2 | **`preset.onExit` on a switch.** LX: onExit "is not called when user switches to another preset". We call it on every switch away from an unpinned preset (Euclidean's and Cartesian's `onExit` silence their sequencers there) | **differs** | LX p64; `LUA-API.md:193-215` |
 | A3 | **`transport.onClock` without `transport.enable()`.** LX: the callbacks run "once the transport is enabled" and not "until it is enabled again"; the transport "is disabled by default". We run them regardless (assumption 5 in `docs/mk2-lua-gaps.md`), which Send LFO relies on (it never calls `enable`) | **differs** (deliberately; newer firmware assumed) | LX p72-73; `docs/mk2-lua-gaps.md` §"Assumptions", item 5 |
-| A4 | **Device `interfaces`** (`"interfaces":["midiUsbDev"]` on Cartesian's SEQ OUT device) is not parsed; its notes go out on every interface of the port | **missing** | `data/CARTESIAN 1.0 mk2.epr`; not in PF; no `"interfaces"` in `firmware-mk1/apps` [V]; meaning inferred [I] |
+| A4 | **Device `interfaces`** (`"interfaces":["midiUsbDev"]` on Cartesian's SEQ OUT device). **Done:** parsed (`Preset::parseDevice`: `midiIo`, `midiUsbDev`, `midiUsbHost`; none or all three: every interface, as before); a device's messages (controls, SysEx templates) go out on those interfaces only (`Midi::sendMessage`). Lua sends name their interface themselves; no `Device:getInterfaces` in LX, none added | **implemented** | `data/CARTESIAN 1.0 mk2.epr`; not in PF; `tests/interfaces.sim`, `tests/realworld.sh` |
 | A5 | **Persisted data, device overrides and performance as slot files** (`data.json`, `devices.json`, `performance.json`) and their SysEx (`02/01 12`, `02/01 0F`, `02/01 11`). `persist`/`recall` work, but into our own file (`ctrlv2/pNNN.json`), which no host can read or write | **missing** | SX p12-17, p28-29; FT p3; `SYSEX-API.md` "Not answered" |
 
 ### B. User-visible, no preset breaks without it
@@ -288,7 +288,7 @@ carry. Their keys were listed from the files [V].
 | `targetDevice` (`mk2`, `mini`) | mk2 .epr files | ignored; Mini projects via `tools/eproj_convert.py` | partial (TODO: Mini) |
 | Page `defaultControlSetId` | PF p7 | parsed (`Model/Page.cpp`) | implemented |
 | Device `rate` (10..1000 ms) | PF p8 | parsed (`Preset.cpp:963`) | implemented |
-| Device `interfaces` | Cartesian mk2 .epr | not parsed | **missing** (A4) |
+| Device `interfaces` | Cartesian mk2 .epr | parsed, honoured when sending | implemented (A4) |
 | Overlay text and 48×18 XBM bitmaps | PF p8-10 | parsed | implemented |
 | Group `variant` (`default`, `highlighted`) | PF p12, PERF p9 | parsed | implemented |
 | Control types `fader`, `list`, `pad`, `vfader`, `adsr`, `adr`, `dx7envelope`; also `ar`, `ahdsr`, `adssr` (UG p24), mk2 `custom`, `relative`, `xypad`, `textBox` | PF p14-15; UG p21-26; .epr files | all parsed and drawn (`Model/Control.cpp:270-300`) | implemented (UG's "FOUR STAGE" envelope is presumably `dx7envelope` [I]) |

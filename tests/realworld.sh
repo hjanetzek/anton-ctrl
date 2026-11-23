@@ -141,6 +141,16 @@ for row in "${table[@]}"; do
 				result="FAIL (switched away: $(tail -1 "$WORK/$name-$model-switch.out"))"
 			fi
 		fi
+		# Cartesian's SEQ OUT device lists "interfaces": ["midiUsbDev"]
+		# (docs/mk2-docs-gaps.md A4): parsed, its messages to the USB device
+		# port only (tests/interfaces.sim checks the sending)
+		if [ "$p" = "CARTESIAN 1.0" ] && [ "$result" = PASS ]; then
+			if grep -q 'parseDevice: device 1: interfaces 0x02' "$log"; then
+				playing="$playing, SEQ OUT on USB only"
+			else
+				result="FAIL (SEQ OUT's interfaces not parsed)"
+			fi
+		fi
 		"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
 		wait $pid || result="FAIL (exit $?)"
 		errors=$(grep -c ' lua .*error\| lua .*attempt to' "$log")

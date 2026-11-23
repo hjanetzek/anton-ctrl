@@ -1,0 +1,150 @@
+{
+ "version": 3,
+ "name": "INTERFACES",
+ "projectId": "interfaces-test",
+ "pages": [
+  {
+   "id": 1,
+   "name": "IFACES"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "USB ONLY",
+   "port": 1,
+   "channel": 1,
+   "interfaces": [
+    "midiUsbDev"
+   ]
+  },
+  {
+   "id": 2,
+   "name": "DIN HOST",
+   "port": 1,
+   "channel": 2,
+   "interfaces": [
+    "midiIo",
+    "midiUsbHost"
+   ]
+  },
+  {
+   "id": 3,
+   "name": "ALL",
+   "port": 1,
+   "channel": 3
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "USB ONLY",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 20,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "fader",
+   "name": "DIN HOST",
+   "color": "529DEC",
+   "bounds": [
+    190,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 2,
+      "type": "cc7",
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "fader",
+   "name": "ALL",
+   "color": "529DEC",
+   "bounds": [
+    360,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 3,
+      "type": "cc7",
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

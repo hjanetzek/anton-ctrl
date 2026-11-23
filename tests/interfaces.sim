@@ -1,0 +1,28 @@
+# options: --load tests/fixtures/interfaces/interfaces.epr --slot 1
+# A device's "interfaces" (docs/mk2-docs-gaps.md A4; Cartesian's SEQ OUT
+# device has ["midiUsbDev"]): its controls' messages go out on those
+# interfaces only. Device 1: USB device only; device 2: MIDI IO and the
+# USB host; device 3: none listed, every interface.
+expect log App initialisation completed
+expect log preset loaded: name='INTERFACES'
+expect log parseDevice: device 1: interfaces 0x02
+expect log parseDevice: device 2: interfaces 0x05
+vmidi attach host1 TESTSYNTH 1234 5678
+expect log Assigning new MIDI1 device to midiBus 0: TESTSYNTH
+# device 1: the USB device port only
+pot 1 10
+expect port1 B0 14 17
+wait 300
+expect no din1 B0 14
+expect no host1 B0 14
+# device 2: DIN and the USB host, not the USB device port
+pot 2 10
+expect din1 B1 15 17
+expect host1 B1 15 17
+wait 300
+expect no port1 B1 15
+# device 3: everywhere
+pot 3 10
+expect port1 B2 16 17
+expect din1 B2 16 17
+expect host1 B2 16 17

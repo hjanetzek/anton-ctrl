@@ -89,6 +89,9 @@ presets are all mk2 by now.
       MESSAGE and LOGIC buttons in the editor's SVG).~~ Not a gap: MESSAGE (id 19) and LOGIC
       (id 270) are Custom controls drawn by Lua; the editor's SVG shows only a placeholder
       (`docs/mk2-docs-gaps.md` §6).
+- [x] A device's `"interfaces"` (mk2 presets: Cartesian's SEQ OUT `["midiUsbDev"]`, not in
+      the v4.0 preset format) parsed and honoured: its messages go out on those interfaces
+      only (`docs/mk2-docs-gaps.md` A4; `tests/interfaces.sim`).
 - [ ] mk2 SysEx parts the mk1 firmware NACKs (`firmware-mk1/SYSEX-API.md`, PLAN.md §1):
       captures, the Lua debugger, device overrides, performance, persisted Lua data files,
       snapshot bank names, pinned presets, the parameter map dump, and the file API
