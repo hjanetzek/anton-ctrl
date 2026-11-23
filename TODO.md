@@ -469,11 +469,12 @@ DrivenByMoss. The emulator side:
       zynthian-ui fork): presets generated from zynthian's controller model for any engine,
       relative CC turns → `zctrl.nudge`, values and zynthian's texts back via `14 55`/`14 0E`,
       page ↔ controller screen sync, active-chain following, CUIA buttons.
-- [ ] **Chains as groups** (`docs/zynthian-integration.md` §2.4, the target): each zynthian
-      chain a group on the Electra (what is a preset bank today), its processors the group's
-      slots as contexts (foreground + suspended), sync of active chain/processor/screen both
-      ways; firmware: host-defined groups beside the card banks, a preset cache instead of
-      `pNNN` slots, contexts keyed by group, later group-wide macros.
+- [ ] **Chains as groups** (`docs/zynthian-integration.md` §2.4, decided 2026-11-24): mk2 mode
+      vs DAW mode (zynthian first); a group = the whole chain (MIDI processors, engine, audio
+      FX, mixer strip) plus Electra sequencers and modulation sources (pinned by default),
+      learnable onto any chain parameter; the chain model lives in zynthian. Steps Z1-Z5 in
+      §2.4.4: Z1 firmware DAW mode, Z2 driver (processors), Z3 mixer + sources, Z4 learn and
+      zynthian modulation bindings, Z5 group-wide macros.
 - [ ] L2: the sequencer loop: automation playback shown on the Electra, recording the Electra's
       moves (zynseq's record path to check), zynseq clock to the Electra's sequencer presets.
 - [ ] L3: the emulator on the zynthian device, optionally shown in zynthian's Qt UI via the frame

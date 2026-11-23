@@ -152,14 +152,90 @@ list) and delivers it when missing; it follows and drives the active chain and p
 above; turns stay relative CCs → `zctrl.nudge` (§2.2), mapped through the foreground preset's
 knob map (`02 52` gives the encoder map).
 
-**Open questions for the owner.**
-1. Groups beside the card's banks (a GROUPS/BANKS switch in the preset selection), or groups
-   replacing the banks while a zynthian is connected?
-2. Slot 1 as the chain's strip and macros page, or processors only?
-3. How many chains keep live contexts: only the active chain's processors (plus pinned), or
-   the last few chains?
-4. Should the group table also come from a snapshot when no zynthian is connected (an Electra
-   "set" file that recreates the groups offline)?
+**Decisions (the owner, 2026-11-24).**
+1. **Two modes.** The Electra runs either in **mk2 mode** (the card's banks, standalone, as
+   now) or in **DAW mode**, where a host defines the groups; zynthian is the first host. In DAW
+   mode the groups replace the banks in the preset selection; the card's slots are untouched
+   and come back in mk2 mode.
+2. **A group is the whole chain:** its MIDI processors, the sound engine, the audio effects,
+   the mixer strip, **plus Electra sequencers and Electra modulation sources** (Electra-native
+   presets such as Euclidean, Cartesian, Send LFO) placed in that chain. Every parameter of the
+   chain can be driven by those sources through **MIDI learn**.
+3. **Sources are pinned by default.** A sequencer or modulation source keeps running when the
+   group changes; processor presets are suspended and evicted as usual.
+4. **The chain model lives in zynthian.** No Electra-side "set" file: which sources belong to a
+   chain, their state and every learn binding are part of zynthian's chain state and
+   snapshots. The Electra holds only a cache.
+
+#### 2.4.1 Group contents
+
+| Slot kind | Preset | Context |
+| --- | --- | --- |
+| MIDI processor (arpeggiator, chord, …) | generated from its zctrls | suspended when not in front |
+| sound engine | generated from its zctrls (or the LV2 converter's) | suspended |
+| audio effect, one slot each | generated | suspended |
+| mixer strip (level, balance, mute, solo, sends) | generated from the mixer processor's zctrls | suspended |
+| Electra sequencer | an Electra-native preset (Euclidean, Cartesian, …) | **pinned** |
+| Electra modulation source | an Electra-native preset (Send LFO, envelopes, …) | **pinned** |
+
+The processors come in chain order; sources follow (or wherever the user adds them). The
+16-context limit bounds the number of pinned sources across all chains; adding one beyond it
+fails with a clear message (raise the limit if it bites).
+
+#### 2.4.2 Sources and learn
+
+**What a source puts out.** A sequencer plays notes; a modulation source a stream of values.
+Both reach zynthian as MIDI from the Electra (its Port 2, kept routed to the chains while the
+driver owns Port 1 and CTRL, §3):
+- **notes** on the chain's MIDI channel (the driver sets the source preset's device channel,
+  `Device:setChannel`, when the source is added to a chain, so a source follows its chain);
+- **value lanes** as 14-bit NRPN on a per-source address: each source output (an LFO, a
+  sequencer's CC lane, a macro) gets a number from the driver when it's added, e.g. a range
+  reserved for sources so it can't collide with the processors' own NRPN addresses
+  (`docs/lv2-to-electra.md` §5.3). Inside the Electra a source's lanes can also run over pipes
+  (as Send LFO → Euclidean does today); the MIDI lane is what reaches zynthian.
+
+**Learn, chain-wide.** Learning binds a source output to any zctrl of the chain, from either
+side:
+- on zynthian: zynthian's MIDI learn on a parameter, then move (or tap) the source output;
+- on the Electra: long-press a parameter in a processor preset → "learn" → pick a source output
+  from a list the driver shows (or move it).
+
+The binding is stored in **zynthian** (decision 4): the chain's MIDI-learn table, saved in the
+ZS3 and snapshot like any chain binding.
+
+**Set or modulate.** Zynthian's learned CCs set a parameter absolutely; an LFO should rather
+move it *around* its base value with a depth. So zynthian gets a small extension, **modulation
+bindings**: (source address → zctrl, depth, mode `set` | `modulate`, optional curve), applied as
+base + depth × source without overwriting the stored base (like the Electra's own performance
+macros' `modulate`, P5). The base stays editable from both UIs; the depth is editable on the
+Electra (the parameter's learn page) and in zynthian. Stored in the chain state.
+
+**Sequencer notes** go to the chain's synth through zynthian's router as now (Port 2 routed to
+the chain, channel set by the driver); a sequencer's CC lanes are value lanes as above, so they
+can be learned like any modulation source and recorded by zynseq (§3) if wanted.
+
+#### 2.4.3 What zynthian stores
+
+Per chain, in its state (saved in the ZS3 and snapshot):
+- the Electra sources of the chain: preset reference (the Electra-native preset, by content
+  hash or name), its state (the values and its Lua `persist` data, fetched from the Electra on
+  save: `02 12` persisted data, `02 41`), pinned flag, its NRPN address range;
+- the modulation bindings and learned bindings;
+- nothing about processor presets beyond their cache key (they are regenerated from zctrls).
+
+On snapshot load the driver rebuilds the groups, delivers missing presets, loads the sources
+(pinned) with their saved state, and re-applies the channels.
+
+#### 2.4.4 Steps (proposal)
+
+| Step | What | Where |
+| --- | --- | --- |
+| Z1 | DAW mode in the firmware: host-defined groups replacing the banks (table, switch, event), a group-aware preset selection, a preset cache, contexts keyed by group/slot | firmware (`electra-host`), emulator, sims |
+| Z2 | The zynthian driver, processors only: group table from `S_CHAIN_MAN`, presets from zctrls (`electra_layout.py`), relative turns → `nudge`, values/texts back, chain/processor/screen sync | zynthian-ui fork (`zyngine/ctrldev/`) |
+| Z3 | Mixer strip slot; Electra sources in a chain: add/remove from zynthian and the Electra, pinned, channel follow, NRPN lane addresses, state saved in the chain | both |
+| Z4 | Learn: chain-wide MIDI learn of source lanes, modulation bindings (set/modulate, depth) in zynthian, the learn page on the Electra | both |
+| Z5 | Group-wide macros (a performance page per group over several presets) | firmware |
 
 ## 3. L2: the sequencer loop
 
