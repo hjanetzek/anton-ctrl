@@ -236,7 +236,9 @@ Euclidean's page 3, at 2×):
     advances, where the editor uses Open Sans 600 at the mk2's positions (LENGTH is about
     4 px narrower);
   - the two inactive control sets are dimmed (the editor dims none);
-  - a pad and the mk2-only MESSAGE/LOGIC buttons are not drawn by the mk1.
+  - a pad is not drawn by the mk1. (MESSAGE and LOGIC, once read as mk2-only buttons, are
+    Custom controls drawn by Lua; the editor's SVG shows only their placeholder,
+    `docs/mk2-docs-gaps.md` §6.)
 
   Per control, the active set's faders and lists are within 12.8–20 (mean). The worst is the
   dimmed pad at 688,298, which the editor shows undimmed.

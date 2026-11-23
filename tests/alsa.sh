@@ -87,7 +87,7 @@ d = json.load(open('$WORK/parameter-map.json'))
 p = [e for e in d['parameters'] if e['type'] == 'cc7' and e['parameterNumber'] == 7][0]
 assert p['midiValue'] == 23 and p['controls'][0]['controlId'] == 1, p
 \""
-# value-change events (7E 0D) in the cli's events listen: subscribed with
+# value-change events (7E 63) in the cli's events listen: subscribed with
 # the second flags byte (the cli's --all sends the first byte only, which
 # leaves the value changes on), then two knob turns and incoming MIDI
 check events-subscribe bash -c "$(declare -f cli); CLI='$CLI' client=$client
@@ -125,7 +125,7 @@ print(len(d['controls']), 'controls,', len(b), 'bytes')
 check surface-knob bash -c "'$SEQ' $client:2 -F0002145145301080000F7 16 800 > '$WORK/surface-knob.hex' && python3 -c \"
 t = open('$WORK/surface-knob.hex').read().splitlines()
 assert any(l.startswith('F0 00 21 45 7E 01') for l in t), t
-v = [bytes(int(x, 16) for x in l.split()[6:-1]).decode() for l in t if l.startswith('F0 00 21 45 7E 0D')]
+v = [bytes(int(x, 16) for x in l.split()[6:-1]).decode() for l in t if l.startswith('F0 00 21 45 7E 63')]
 assert any('\\\"controlId\\\":1,' in e and '\\\"text\\\":' in e for e in v), t
 print(v)
 \""

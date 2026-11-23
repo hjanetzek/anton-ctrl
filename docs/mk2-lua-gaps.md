@@ -404,7 +404,7 @@ collects the datagrams: `expect pipe BANK SLOT NAME [MIN MAX]`.
   preset (set up with the control port's `lua 2 ...`).
 - `tests/contexts.sim`: two contexts, MIDI in to both, a background timer and clock running
   across switches, pipes both ways, the background's changes kept out of the screen, `02 52`,
-  `02 41`, `7E 62` and `7E 0D`, onEnter/onLeave/onExit, unpin and pin at run time.
+  `02 41`, `7E 62` and `7E 63`, onEnter/onLeave/onExit, unpin and pin at run time.
 - `tests/realworld.sh`, "pipes": Send LFO pinned in slot 2 with its pipe named `lfo1` (typed
   into its text box with `lua 2 ...`), Euclidean on screen with MOD SLOT 2. Euclidean's
   `modRawValues[1]` swings the LFO's full -1..1 within 1.5 s, and its `applyModulation` turns

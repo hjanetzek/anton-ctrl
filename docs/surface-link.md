@@ -120,7 +120,7 @@ with the emulator, and with any preset, not only DrivenByMoss's.
 | Anything else | `08 0D`: a line of Lua, e.g. `controls.get(id):getValue():setValue(v)` |
 | Values the user changes on the device | they go out as the controls' own MIDI (CC/NRPN) on the device ports |
 | Current values of all parameters (emulator) | `02 41` → `01 41 {"version":1,"projectId":…,"parameters":[{"deviceId","messageType","type","parameterNumber","midiValue" (or null),"controls":[{"controlId","valueId","value"}]}]}` |
-| Value changes from any origin (emulator) | event `7E 0D {"controlId","valueId","value","midiValue","origin"}`, subscribed with `14 79 [flags] 01` (second flags byte, bit 0); at most one per value every 20 ms, the last change always sent |
+| Value changes from any origin (emulator) | event `7E 63` (was `7E 0D` until 2026-11-23) `{"controlId","valueId","value","midiValue","origin"}`, subscribed with `14 79 [flags] 01` (second flags byte, bit 0); at most one per value every 20 ms, the last change always sent |
 
 Gaps (the emulator's firmware can close them; the mk2 firmware has some):
 - ~~**Current values:**~~ closed in the emulator (2026-11-22): `02 41` answers with every
@@ -129,7 +129,7 @@ Gaps (the emulator's firmware can close them; the mk2 firmware has some):
   a provider talking to a real mk2 must check what it gets.
 - **Live UI state:** `02 01` returns the preset file, not what Lua changed since (names,
   colours, visibility, overrides).
-- ~~**Value changes as events:**~~ closed in the emulator: `7E 0D` for every changed
+- ~~**Value changes as events:**~~ closed in the emulator: `7E 63` for every changed
   control value, virtual and Lua-driven ones included, with its origin (`internal`, `midi`,
   `lua`, `modulation`, `file`). This firmware's own event: a real Electra does not send it.
 - **Input as if from the hardware:** no "turn knob N" or "touch x,y" over SysEx, only
@@ -238,7 +238,7 @@ extensions, possible upstream proposals later.
   stepping one (list, pad, short range) moves one entry per 45° (8 steps).
 - `14 54 [pot] [0|1]`, `14 55 {"controlId","valueId","value"|"step"|"default"}`,
   `14 56 {"controlId","valueId"|"next"|"prev"}`: as proposed; ACK/NACK.
-- `7E 0D` gains `"text"`, after `"origin"` (the last key).
+- `7E 63` gains `"text"`, after `"origin"` (the last key).
 - Lua `control:getActiveValueId()` / `control:setActiveValueId(valueId)` (returns whether it
   is active now), on the same code as `14 56`.
 - `"surface":{…,"view":true,"input":true}` in the info reply.
@@ -247,7 +247,7 @@ extensions, possible upstream proposals later.
 - Values have no label or name on this model (a preset's value has only its `id`): the
   `id` is the name ("attack"); `text` is what is shown.
 - A list's `value` in `14 55` is an overlay item's value (as `items` and `midiValue` carry
-  it), not its index; `02 52`'s and `7E 0D`'s `value` stays the display value, which for a
+  it), not its index; `02 52`'s and `7E 63`'s `value` stays the display value, which for a
   list is the index. A value no item has is NACKed.
 - `14 55` without `valueId` sets the active value. It works for a control of any page;
   `14 56` only for one of the current page (the handle belongs to the component on screen).
@@ -256,7 +256,7 @@ extensions, possible upstream proposals later.
 - A relative value or control takes `step` only (`value`/`default` NACKed); a relative
   control with an absolute message sends what its knob sends (±1, or the steps when
   accelerated).
-- `7E 0D`'s origin for `14 53`/`14 55` is `internal`, as for a knob on the panel; a Custom
+- `7E 63`'s origin for `14 53`/`14 55` is `internal`, as for a knob on the panel; a Custom
   control's own Lua `setValue` reports `lua`.
 - Touch-wrapped turns (`flags` bit 1): the touch end clears the fraction carried between
   turns, as lifting a finger does; to step a list a detent at a time with wrapped turns,
@@ -290,7 +290,7 @@ extensions, possible upstream proposals later.
   as the hardware does it (the same path as a real turn). flags: fine; with touch (a touch
   begin and end around the turn, for handle focus). The firmware does all the value math:
   ranges, steps, acceleration, overlays, relative messages, NRPN, SysEx templates, Lua
-  functions and formatters. Answers ACK; the change comes back as `7E 0D`.
+  functions and formatters. Answers ACK; the change comes back as `7E 63`.
 - `14 54 [pot] [0|1]`: knob touch on or off (handle focus, knob-touch events).
 - `14 55 <JSON>` `{"controlId":…,"valueId":"attack","value":…}`: **set a value to a display
   value** (`ControlValue:setValue` semantics: clamped, display → MIDI, overlays by item
@@ -298,7 +298,7 @@ extensions, possible upstream proposals later.
   values from the surface (e.g. a fader). Or `{"controlId":…,"valueId":…,"step":±n}`.
 - `14 56 <JSON>` `{"controlId":…,"valueId":…}`: **make a value the active one** (the handle).
   Plus `"next": true`/`"prev": true`.
-- `7E 0D` gains `"text"`: the formatted text of the value (formatter output or overlay
+- `7E 63` gains `"text"`: the formatted text of the value (formatter output or overlay
   label), so no provider reimplements formatters.
 - Virtual and Lua-only controls: covered by all of these, since they go through the
   firmware's own control and parameter-map path.

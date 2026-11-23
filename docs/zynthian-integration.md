@@ -5,7 +5,7 @@ Status: design (2026-11-22), nothing built. Sources: the user's zynthian-ui fork
 `docs/architecture.md`, `zyngine/ctrldev/`, `zyngine/zynthian_chain_manager.py`. Zynthian may be
 extended as needed. Companion: `docs/lv2-to-electra.md` (static presets from LV2 metadata, being
 written) and `docs/surface-link.md` (the SysEx extensions this builds on: §6b rows/selection,
-§6c page view and input, `02 41`, `7E 0D`).
+§6c page view and input, `02 41`, `7E 63`).
 
 ## 1. Levels
 
@@ -85,7 +85,7 @@ encoders, rather than holding its own copy of the values:
 - On the same machine the emulator appears as an ALSA (or PipeWire bridge) client; autoconnect
   counts network MIDI, TouchOSC and similar as hardware (`zynthian_autoconnect.py:717-729`), so it
   needs to be added there.
-- A real mk2 lacks the emulator's extensions (`14 55` values, `7E 0D`, §6b/§6c): the driver can
+- A real mk2 lacks the emulator's extensions (`14 55` values, `7E 63`, §6b/§6c): the driver can
   fall back to `14 07`/`14 0E` and value CCs, with less fidelity.
 
 ## 3. L2: the sequencer loop

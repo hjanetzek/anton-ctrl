@@ -1,6 +1,6 @@
 # Plan: the PIN PRESET button and the performance page
 
-Status: 2026-11-23, a plan; nothing here is built. It refines step S4 of
+Status: 2026-11-23, a plan; P0 done (the doc fixes, the value event moved to `7E 63`). It refines step S4 of
 `docs/per-preset-contexts.md` (S0-S2 done) and adds the performance page. Sources: the official
 v4.0 documentation in `data/` (page references as in `docs/mk2-docs-gaps.md`: **UG** user
 guide, **SX** `API-SysEx.pdf`, **FT** `API-FileTransfer.pdf`, **LX** `API-LuaExtension.pdf`,
@@ -157,7 +157,7 @@ convenience.
 | `tests/contexts.sim` (extended) | suspension: a left preset keeps its Lua globals and page, gets no MIDI, timer ticks or pipe deliveries while suspended, `onEnter` on return, no `onExit` on a switch; eviction at the cap calls `onExit` |
 | `tests/clean-switch.sim` (adjusted) | held notes on suspension (the safety net stays: sounding notes are released when a context is suspended [I]) |
 | `tests/performance-file.sim` | `01 11`/`02 11` round trip, staged commit of type `performance`, `02 08` `files`, `08 08` reload, a reference to a missing control skipped |
-| `tests/performance.sim` (fixture `tests/fixtures/performance/`) | toggling by command and button, bottom bar orange (pixel), return to the last page, a knob turn on a reference changes the original (`02 41`, `7E 0D`), incoming MIDI shows on both, Lua `setBounds`/`setVisible` on the original leave the reference in place, the value function runs once |
+| `tests/performance.sim` (fixture `tests/fixtures/performance/`) | toggling by command and button, bottom bar orange (pixel), return to the last page, a knob turn on a reference changes the original (`02 41`, `7E 63`), incoming MIDI shows on both, Lua `setBounds`/`setVisible` on the original leave the reference in place, the value function runs once |
 | `tests/performance-macro.sim` | `setValue` mapping onto the target range, `modulate` sends a modulated value without changing `02 41`'s stored value and re-applies on a base change, `dataPipe` from a pinned sender (the `tests/fixtures/pipes` sender) produces CC output |
 | `tests/realworld.sh` | Euclidean switched away and back keeps its pattern and running state (suspension) |
 

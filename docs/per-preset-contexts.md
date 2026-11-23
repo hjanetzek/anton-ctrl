@@ -56,7 +56,7 @@ How the counts were made:
 | 19 | Snapshots | `MainWindow::snapshots` (`MainWindow.h:386`), initialised per project id at a switch (`MainWindow.cpp:971`); `snapshots.*` bindings go through `luaDelegate` (`luaMk2.cpp`, 6 calls); `Snapshots.cpp:216,230`, `Snapshot.cpp:80` load/save the global `parameterMap`; `snapshots_onLoad` uses global `L` (`luaMk2.cpp:580-600`) | UI window + 6 bindings | per context (project id, map); the snapshot window acts on the foreground |
 | 20 | Event subscriptions, control port | `MainWindow.h:456-457` `controlPort`, `subscribedEvents` (`events.subscribe`, `events.setPort` via delegate) | 2 bindings | per context (so a preset's subscription survives going to the background and back); only the foreground's events fire |
 | 21 | Info text, current page, control set, row, selection | `MainWindow` members (delegate getters/setters) | `info`, `pages`, `surface` bindings (≈15) | page/info stored per context (shown when it comes forward); row/selection foreground only |
-| 22 | Value-change events (7E 0D) | `Model/ValueEvents.cpp:20` `valueEvents`, `setPreset(&model.currentPreset)`; fed by the map's `onChange` (`ControllerApp.cpp:60-84`) | — | foreground only |
+| 22 | Value-change events (7E 63) | `Model/ValueEvents.cpp:20` `valueEvents`, `setPreset(&model.currentPreset)`; fed by the map's `onChange` (`ControllerApp.cpp:60-84`) | — | foreground only |
 | 23 | The map's change hook and its processing task | `parameterMap.onChange` lambda captures `this->midi`, calls `parameterMap_onChange` if `L` (`ControllerApp.cpp:60-84`); `ParameterMap::enable` binds `InstanceCallback<void(void)>::callbackFunction` (a **static**, `ParameterMap.cpp:646`) to its own `repaintParameterMap`; `enable/disable` are called by `PageView` (`Windows/PageView.cpp:66,82`) | — | per context lambda and task; decoupled from the page view (§4.1) |
 | 24 | Patch requests | `Midi.cpp` `patchRequests` (global queue, by device id) | `runUserTask` (`ControllerApp.cpp:244-257`) | tag with the context |
 | 25 | `CustomValueIds`, `ComponentTable` | `Model/CustomValueIds.cpp:45,47`, `ComponentTable.cpp:33`: keyed by `Control*` (multi-instance safe) **but** `Preset::reset` clears both wholesale (`Preset.cpp:84-85`) | — | clear by owner (or move into `Preset`) |
@@ -480,8 +480,9 @@ sequence above (onLeave/onEnter only) is inferred [I].
 Pinned ones only, plus the foreground: mk2 parity ("a pinned preset keeps its own parameter
 map and Lua state") [I], predictable, and no LRU heuristics. A configurable maximum (e.g. 8)
 with a clear error at `pin` time. Pinning: `--pin SLOT` and a control-port command first; the
-mk2's UI and SysEx (`04 08` with a `pinned` document, `SYSEX-API.md:421-424`, NACKed today;
-`isPinned` in the slot info, `Presets.cpp:212`, hard-coded `false`) in S4.
+mk2's UI and `isPinned` in the slot info (`Presets.cpp:212`, hard-coded `false`) in S4, now
+`docs/pinning-performance-plan.md` P1. (A `04 08` with a `pinned` document was planned here; the
+official `04 08` is Load Preloaded preset, and pinning has no SysEx.)
 
 ---
 
@@ -510,7 +511,7 @@ mk2's UI and SysEx (`04 08` with a `pinned` document, `SYSEX-API.md:421-424`, NA
 
 `02 41` (`SysexApi.cpp:69`, `sendMap`), `02 52` page view and `7E 62` view events
 (`MainWindow`), §6b row/selection (`MainWindowSurface.cpp`, `host/bsp/hostcontrolset.cpp`
-via `luaDelegate`), §6c generic provider, `7E 0D` value-change events (`valueEvents`), SysEx
+via `luaDelegate`), §6c generic provider, `7E 63` value-change events (`valueEvents`), SysEx
 "execute Lua" (`TaskProcessSysex.cpp:297`), MIDI learn, MIDI control API, the snapshot window,
 uploads "into the current slot". Each of these now names `contexts.foreground()` explicitly.
 
@@ -533,7 +534,7 @@ uploads "into the current slot". Each of these now names `contexts.foreground()`
 | `pipes.sh`, `realworld.sh` "pipes" (Send LFO → Euclidean) | the acceptance test for in-process pinning once converted from `--pin` processes |
 | `clean-switch.sim`, `realworld.sh` (Euclidean, Cartesian switched mid-note) | per-context teardown: note-offs out, clock `Stop` |
 | `mk2api.sim` | lifecycle, persist/recall, snapshots |
-| `parametermap*.sim`, `valueevents.sim`, `sysex.sim` | map, `02 41`, `7E 0D` on the foreground |
+| `parametermap*.sim`, `valueevents.sim`, `sysex.sim` | map, `02 41`, `7E 63` on the foreground |
 | `surface*.sim` | §6b/§6c on the foreground |
 | `gallery.sim`, `screens*.sim`, `pages.sim`, `window.sim` | the UI rebuilt from a context's model is pixel-identical |
 | `timing.sh` | transport timing with background contexts ticking |
@@ -552,7 +553,7 @@ Effort in agent-hours, including running the suites [E]. Each step lands on its 
 | **S1** contexts as objects, one at a time | module state moved into the context (§1.1 rows 8–17, 20–21); `ParameterMap` and `Preset` owned by the context, the global map gone (≈66 non-binding uses), `InstanceCallback` replaced, map pass decoupled from `PageView`; `Presets` split; `MainWindow`/`Midi`/`MidiLearn`/`valueEvents` rebindable; owner-scoped `ComponentTable`/`CustomValueIds`/SysexBlock cleanup; `ControlValue` via its context | a preset switch destroys one context and creates another; suites pass unchanged; ASan clean | 14–18 |
 | **S2** background contexts on the firmware thread (in-process pinning) | context manager (foreground + pinned list, max N); `--pin SLOT` and control-port `pin/unpin` in-process; the model/view split of the ≈45 delegate methods; fan-out of ticks (schedule, transport, pipes, timer, map pass, GC) and MIDI in (map, `midi.onX`, transport, whenNotes, SysEx/patch responses); foreground switch keeping pinned contexts with the lifecycle of §7.2; pool reset policy; pipe registry across contexts; `pinned.cpp` and the peer link removed; `pipes.sh`/`realworld.sh` converted; `contexts.sim` | Send LFO pinned modulates Euclidean in one process (`realworld.sh`); Euclidean pinned keeps playing while another preset is shown and edited; `contexts.sim` passes | 22–28 |
 | S3 (optional) sequencer thread | background contexts on a thread of their own, MIDI by queues | two sequencers in sync while the foreground repaints | 16–24; overlaps with option E's thread, recommended only if E is not done |
-| **S4** pinning as on the mk2 | running-presets list (UI window, control port), `04 08` with a `pinned` document, `isPinned` in the slot info, unpin/stop | users pin, unpin and show running presets; `sysex.sim` covers `04 08` | 6–10 |
+| **S4** pinning as on the mk2 | replaced by `docs/pinning-performance-plan.md` P1-P2 (the PIN PRESET button, `isPinned` in `02 04`/`02 08`, suspended contexts). The official `04 08` is Load Preloaded preset, so no pin message there; pinning over SysEx is read-only (`isPinned`), hosts and tests use `08 13` with a command of ours | see the plan | see the plan |
 
 Totals [E]: **S0–S2 ≈ 42–54 h**; with S4 ≈ 48–64 h; with S3 as well ≈ 64–88 h.
 
@@ -674,7 +675,7 @@ firmware thread.
   the callbacks run without `transport.enable()` (mk2 behaviour: `enable`/`disable` only
   recorded), the internal clock's too.
 - MIDI out: from any context through the same ports; a value change's message goes out
-  inside `Midi::PresetScope` (the owner's preset's devices). Value events (`7E 0D`) only for
+  inside `Midi::PresetScope` (the owner's preset's devices). Value events (`7E 63`) only for
   the foreground's controls.
 - Ticks: `runScheduled` runs schedule and transport for every context, `pipe_run` once (one
   registry); GC over every state.
@@ -691,7 +692,7 @@ firmware thread.
   TEXT` is new (not in the plan). The surface and `02 52` mirror the foreground only; a
   background preset's changes reach the screen when it comes forward.
 - Tests: `tests/contexts.sim` (AYE on screen, BEE pinned: BEE's timer and internal clock run
-  in the background and are heard over pipes, CC in reaches both maps and scripts, one `7E 0D`
+  in the background and are heard over pipes, CC in reaches both maps and scripts, one `7E 63`
   only, AYE's pipe reaches BEE, BEE's rename and info text stay out of `02 52`/`02 41`/`7E
   62`, switch to BEE (onEnter only, its renamed control and page shown, counts kept), back
   (onLeave), external clock without `transport.enable()`, unpin (onExit), pin at run time);

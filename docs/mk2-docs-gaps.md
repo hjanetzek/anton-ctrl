@@ -128,9 +128,9 @@ Op/resource as in SX p3. "Ours" refers to `firmware-mk1/SYSEX-API.md` unless a f
 | `06 32 {…}` swap captures | p35 (header says `06 06`) | NACK | **missing** |
 | `02 38`, `04 37`, `05 37`, `05 38` snapshot banks | not in SX | NACK | not documented in v4.0; nothing to do until a host uses them |
 
-`SYSEX-API.md` lists captures as `02 30, 02 31, 04 06, 05 06, 06 06, 14 33, 01 30`. The
-`04/05/06 06` there are the doc's header typos; captures are resource `0x32` (SX p32-35 byte
-lists). Fix that line when it is next touched.
+`SYSEX-API.md` listed captures as `02 30, 02 31, 04 06, 05 06, 06 06, 14 33, 01 30`. The
+`04/05/06 06` were the doc's header typos; captures are resource `0x32` (SX p32-35 byte
+lists). Fixed (P0): `04 32, 05 32, 06 32`.
 
 ### 2.4 Runtime commands
 
@@ -138,7 +138,7 @@ lists). Fix that line when it is next touched.
 | --- | --- | --- | --- |
 | `09 08 bank slot` switch slot | p35-36 | yes | implemented (the mk2 resumes a loaded preset: A1) |
 | `04 08 {bankNumber, slot, preset}` load preloaded preset | p36: copies `ctrlv2/presets/<ns>/<name>` into the slot and activates it | answered (`SysexApi::updatePresetSlot`, `SysexApi.cpp:477-501`); the `presets` location cannot be filled (C2) | **partial** |
-| `04 08` with a "pinned" document | **not in SX** | NACK; `SYSEX-API.md` "Pinning a slot" and per-preset-contexts S4 plan it | the premise is not in the v4.0 docs (§3) |
+| `04 08` with a "pinned" document | **not in SX** | NACK; was planned in `SYSEX-API.md` and per-preset-contexts S4, dropped (P0) | the premise is not in the v4.0 docs (§3) |
 | `09 0A page` | p36-37 (page 0..11) | yes | implemented |
 | `09 0B set` | p37 (0..2) | yes | implemented |
 | `14 08 bank slot` select slot | p37-38 | yes | implemented |
@@ -177,7 +177,7 @@ lists). Fix that line when it is next touched.
 | `03 {json}` MIDI learn info | p54 | yes | implemented |
 | `7F 00 text` log | p54-55 | yes | implemented |
 | `7E 2D size×4` transfer progress | FT p9-10 | yes | implemented |
-| `7E 0D`, `7E 60`, `7E 61`, `7E 62` | not in SX | yes | **ours** |
+| `7E 60`, `7E 61`, `7E 62`, `7E 63` (the value change, `7E 0D` until P0) | not in SX | yes | **ours** |
 
 ---
 
@@ -188,11 +188,11 @@ The codes of `docs/surface-link.md` §6a-6c and `firmware-mk1/SYSEX-API.md`:
 | Ours | What the v4.0 docs assign there | Verdict |
 | --- | --- | --- |
 | Resources `0x50`-`0x56` (`09 50`, `02 50`, `14 51`, `02 51`, `02 52`, `14 53`-`14 56`) | nothing. The resource bytes in use are `0x01`-`0x12`, `0x2D`-`0x2F`, `0x30`-`0x34`, `0x77`, `0x79`-`0x7B`, `0x7D`-`0x7F` (SX p3-47, FT p3-9) | **no conflict** |
-| Events `7E 0D`, `7E 60`, `7E 61`, `7E 62` | nothing. Events in use: `7E 00`-`08`, `0A`, `2D`, `31` | **no conflict**. `7E 0D` sits in the low range the official events grow into (`09`, `0B`, `0C` are next); a later firmware could take it [I]. Moving it to `7E 63` would make all our events one block; only our own tests and the DrivenByMoss provider read it today |
+| Events `7E 60`, `7E 61`, `7E 62`, `7E 63` (the value change was `7E 0D`; moved in P0) | nothing. Events in use: `7E 00`-`08`, `0A`, `2D`, `31` | **no conflict**. `7E 0D` sat in the low range the official events grow into (`09`, `0B`, `0C` are next) [I]; moved to `7E 63` (P0), so all our events are one block. The DrivenByMoss provider documented `7E 0D` (not in its normal path) |
 | Resource `0x41` (`02 41` parameter map), `0x13` (`08 13` commands) | nothing | no conflict. `docs/surface-link.md` §6a says the mk2 answers `02 41` too; the v4.0 docs do not mention it |
 | `14 79 flags flags2` (second byte) | one byte (SX p44) | no conflict as long as hosts send the second byte only to us (they check the info reply's `surface`) |
 | Resource `0x7C` (`02 7C` app info) | operation `0x7C` (`7C cmd`, debugging, SX p46-47) | different byte positions, **no conflict**; `7C cmd` is NACKed here |
-| `04 08` with a `pinned` document (planned, S4) | `04 08` is **Load Preloaded preset** with `{bankNumber, slot, preset}` (SX p36). No pin message exists in SX, FT or LX | **conflicting plan.** Do not overload `04 08`. Pinning is read-only over SysEx (`isPinned`, SX p19-21). For hosts and tests use `08 13` with a pin command (ours) |
+| `04 08` with a `pinned` document (planned, S4; dropped in P0) | `04 08` is **Load Preloaded preset** with `{bankNumber, slot, preset}` (SX p36). No pin message exists in SX, FT or LX | **conflicting plan.** Do not overload `04 08`. Pinning is read-only over SysEx (`isPinned`, SX p19-21). For hosts and tests use `08 13` with a pin command (ours) |
 | Upstream's Electra Link | operation `0x0A` (`F0 00 21 45 0A <opcode> <base64> F7`, `src/Link/LinkRecords.h:113-119`) | not ours and not in SX; no overlap with ours |
 
 ---

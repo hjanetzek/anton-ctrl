@@ -85,9 +85,10 @@ presets are all mk2 by now.
 - [ ] What else an mk2 reports (version, hardware revision, serial format): unknown without a
       unit or its documentation; the reply keeps the mk1 firmware's `versionText` v5.0.6,
       `hwRevision` 2.00 and serial, which the web editor accepts.
-- [ ] mk2-only control types and buttons that the mk1 firmware doesn't draw (Euclidean's
-      MESSAGE and LOGIC buttons in the editor's SVG). List them from the preset format and
-      the SVGs, then implement them.
+- [x] ~~mk2-only control types and buttons that the mk1 firmware doesn't draw (Euclidean's
+      MESSAGE and LOGIC buttons in the editor's SVG).~~ Not a gap: MESSAGE (id 19) and LOGIC
+      (id 270) are Custom controls drawn by Lua; the editor's SVG shows only a placeholder
+      (`docs/mk2-docs-gaps.md` §6).
 - [ ] mk2 SysEx parts the mk1 firmware NACKs (`firmware-mk1/SYSEX-API.md`, PLAN.md §1):
       captures, the Lua debugger, device overrides, performance, persisted Lua data files,
       snapshot bank names, pinned presets, the parameter map dump, and the file API
@@ -175,8 +176,9 @@ that closed a window could reach the window beneath (`docs/upstream-candidates.m
       the mk2 itself draws there is unknown.
 - [ ] Not drawable or not covered: value focus (`getActiveValueId`/`setActiveValueId` are
       not implemented: the knob-touch highlight and an envelope's active handle stand in),
-      the mk2's MESSAGE/LOGIC buttons (unknown types), list icons from the mk2's icon set
-      (only base64 48×18 bitmaps exist on the mk1), the snapshot bank window.
+      list icons from the mk2's icon set
+      (only base64 48×18 bitmaps exist on the mk1), the snapshot bank window. (MESSAGE and
+      LOGIC are Custom controls, drawn by Lua.)
 - [x] Hi-res: `graphics.drawArc` is drawn as an arc (`HiResGraphics::strokeArc`).
 - [x] Hi-res: the SMALL user face is Open Sans too (at its normal width, to fill the
       firmware's advances); the system faces (status bar, menus) stay Arial Bold.
@@ -414,11 +416,11 @@ DrivenByMoss. The emulator side:
       parameter-map list` prints it (240 parameters, 49 KB for stress-mixed through ALSA).
       The mk2's own format is not documented and the cli does not parse it: this one
       follows the map's state file. `tests/parametermap*.sim`, `tests/alsa.sh`.
-- [x] **A value-change event:** `7E 0D` with JSON (controlId, valueId, value, midiValue,
+- [x] **A value-change event:** `7E 63` with JSON (controlId, valueId, value, midiValue,
       origin), subscribed with `14 79`'s second flags byte (bit 0), rate-limited to one
       event per value every 20 ms with the last change always sent. `tests/valueevents.sim`,
       `tests/alsa.sh` (`events listen` prints it as hex: the cli does not know the event).
-- [ ] The cli knows neither the second flags byte nor `7E 0D`: a flag and a decoder there
+- [ ] The cli knows neither the second flags byte nor `7E 63`: a flag and a decoder there
       (cli/ is not ours to change here).
 - [ ] `02 41` writes its reply in one go: 0.8 ms for stress-mixed's 49 KB on the host
       (`tasks`: processSysex's longest run), but on a unit the USB link sets the pace
@@ -429,7 +431,7 @@ DrivenByMoss. The emulator side:
       overlay items; the encoder map of the active set), `7E 62 [page]` when it changes
       (coalesced to 50 ms), `14 53` knob turns through the PotBroadcaster (steps of 1/64
       turn, fine 1/8 of that, touch-wrapped), `14 54` knob touch, `14 55` set a value
-      (value, step, default), `14 56` the active value (handle), `"text"` in `7E 0D`, Lua
+      (value, step, default), `14 56` the active value (handle), `"text"` in `7E 63`, Lua
       `control:getActiveValueId()`/`setActiveValueId()`. `tests/surface-view.sim`,
       `tests/surface-view-grid.sim`, `tests/surface-input.sim`, `tests/alsa.sh`.
 - [ ] §6c with the DrivenByMoss generic provider (the DrivenByMoss side).

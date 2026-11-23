@@ -67,7 +67,7 @@ in the pinned instance, pipes over UDP, a process per pinned preset. Removed wit
   the foreground and the rest (at most 8, `Presets::MaxContexts`).
 - The foreground's delegate is `MainWindow`; the others have a `BackgroundDelegate`: their
   changes to their own controls, groups, page and info text stay in their model, nothing
-  reaches the screen, `02 41`, `02 52` or the surface and value events (`7E 62`, `7E 0D`).
+  reaches the screen, `02 41`, `02 52` or the surface and value events (`7E 62`, `7E 63`).
   When a pinned preset comes forward, the window takes its page, control set and info text.
 - Fanned out, foreground first: MIDI in (each map, `midi.onX`, `transport.onX`, note
   triggers), the 1 ms ticks (schedule, transport), the timers (a task each), the map pass (one

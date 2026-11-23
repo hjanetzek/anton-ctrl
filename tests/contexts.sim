@@ -4,14 +4,14 @@
 # timer and internal clock run in the background and it reports them on
 # its pipes, which AYE hears; MIDI in reaches both; AYE's pipe reaches
 # BEE; BEE's own changes stay its own (not the screen's, not 02 52, 7E 62,
-# 7E 0D); switching to BEE brings it forward (onEnter only, kept running),
+# 7E 63); switching to BEE brings it forward (onEnter only, kept running),
 # switching back leaves it (onLeave only); unpinned it ends (onExit).
 expect log App initialisation completed
 expect log preset loaded: name='AYE'
 expect log pin: slot 2 pinned: name='BEE'
 expect log lua: BEE ready
 expect reply contexts = ^context 1 1 foreground AYE\ncontext 1 2 pinned BEE$
-# subscribed: the control-set events (7E 62) and the value changes (7E 0D)
+# subscribed: the control-set events (7E 62) and the value changes (7E 63)
 send ctrl F0 00 21 45 14 79 02 01 F7
 expect ctrl F0 00 21 45 7E 01
 wait 1000
@@ -24,7 +24,7 @@ wait 300
 send ctrl F0 00 21 45 08 0D 'report("R2")' F7
 expect log lua: R2 AYE sees ticks=[0-9]+ clocks=[0-9]+ ccs=1 heard=0 own=1 value=64
 # one value-change event: the screen's control, not BEE's
-expect count ctrl 1 1 F0 00 21 45 7E 0D ~ "controlId":1,"valueId":"value","value":64
+expect count ctrl 1 1 F0 00 21 45 7E 63 ~ "controlId":1,"valueId":"value","value":64
 # an external clock: AYE's transport.onClock without transport.enable()
 send port1 F8
 send port1 F8
