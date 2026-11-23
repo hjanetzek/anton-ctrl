@@ -38,6 +38,7 @@
 #include <string.h>
 #include <algorithm>
 #include <vector>
+#include <string>
 
 #ifdef ELECTRA_HOST
 /* the host passes a sample on to whoever listens outside (control.cpp) */
@@ -195,12 +196,30 @@ namespace
         return (got);
     }
 
+    struct NativeListener {
+        uint8_t bank;
+        uint8_t slot;
+        std::string name;
+        const void *owner;
+        std::function<void(float)> listener;
+    };
+    std::vector<NativeListener> nativeListeners;
+
     void publish(uint8_t bank,
                  uint8_t slot,
                  const char *name,
                  float value,
                  uint32_t timeUs)
     {
+        /* a copy: a listener may end listeners (not expected, but safe) */
+        if (!nativeListeners.empty()) {
+            const std::vector<NativeListener> listeners = nativeListeners;
+            for (const NativeListener &l : listeners) {
+                if ((l.bank == bank) && (l.slot == slot) && (l.name == name)) {
+                    l.listener(value);
+                }
+            }
+        }
         const Sample sample = { value, timeUs };
         for (Subscription &s : subscriptions) {
             /* a suspended subscriber hears nothing (nor later) */
@@ -384,6 +403,25 @@ void pipe_fromOutside(uint8_t bank,
 {
     receivedFromOutside++;
     publish(bank, slot, name, value, timeUs);
+}
+
+void pipe_listen(uint8_t bank,
+                 uint8_t slot,
+                 const char *name,
+                 const void *owner,
+                 std::function<void(float)> listener)
+{
+    nativeListeners.push_back({ bank, slot, name, owner, listener });
+}
+
+void pipe_unlisten(const void *owner)
+{
+    nativeListeners.erase(std::remove_if(nativeListeners.begin(),
+                                         nativeListeners.end(),
+                                         [owner](const NativeListener &l) {
+                                             return (l.owner == owner);
+                                         }),
+                          nativeListeners.end());
 }
 
 void pipe_run(void)

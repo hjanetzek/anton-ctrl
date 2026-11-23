@@ -272,11 +272,16 @@ LookupEntry *ParameterMap::modulateValue(uint8_t deviceId,
 
     /** @todo this still needs a bit of extra thinking */
     if (entry) {
-        uint16_t midiValue = entry->getMidiValue() + (depth * modulationValue);
         Message message = entry->getMessage();
-
-        midiValue =
-            constrain(midiValue, message.getMidiMin(), message.getMidiMax());
+        /* signed, rounded: a negative modulation (a data pipe's -1..1)
+         * pulled the value below zero and wrapped (performance macros,
+         * docs/pinning-performance-plan.md P5) */
+        int32_t base = (entry->getMidiValue() == MIDI_VALUE_DO_NOT_SEND)
+                           ? message.getMidiMin()
+                           : entry->getMidiValue();
+        int32_t modulated = base + lroundf(depth * modulationValue);
+        uint16_t midiValue = (uint16_t)constrain(
+            modulated, (int32_t)message.getMidiMin(), (int32_t)message.getMidiMax());
 
         LookupEntry tmpEntry = *entry;
         tmpEntry.setMidiValue(midiValue);

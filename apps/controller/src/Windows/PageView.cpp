@@ -111,6 +111,9 @@ void PageView::setControlSet(uint8_t newControlSetId)
                 configurePerformanceControl(cc, entry);
             }
         }
+        for (const auto &entry : macroEntries) {
+            configureMacro(entry);
+        }
         repaint();
         return;
     }
@@ -447,8 +450,24 @@ void PageView::addPerformance(void)
         }
     }
 
-    for (const auto &reference : performance->references) {
+    for (auto &reference : performance->references) {
         if (reference.isMulti()) {
+            /* a macro (P5): its own component, its values driven by it */
+            Rectangle bounds = controlSlotToBounds(reference.slot());
+            bounds.setX(bounds.getX() + 6);
+            bounds.setY(bounds.getY() + 22);
+            bounds.setWidth(bounds.getWidth() - 12);
+            PerformanceReference *ref = &reference;
+            MacroControl *macro =
+                new MacroControl(reference, [this, ref]() { delegate.applyPerformanceMacro(*ref); });
+            if (macro) {
+                macro->setBounds(bounds);
+                addAndMakeVisible(macro);
+                macroEntries.push_back({ macro,
+                                         (uint8_t)(reference.controlSetId - 1),
+                                         (uint8_t)(reference.potId - 1) });
+                configureMacro(macroEntries.back());
+            }
             continue;
         }
         const Control &control = model->getControl(reference.controlId);
@@ -493,6 +512,20 @@ void PageView::configurePerformanceControl(ControlComponent *cc, const Performan
     cc->releasePot();
     if (active && !control.values.empty()) {
         cc->assignPot(entry.potId, control.values[0].getPotSteps());
+        usedPots[entry.potId] = true;
+    }
+}
+
+void PageView::configureMacro(const MacroEntry &entry)
+{
+    const bool active = (entry.controlSetId == controlSetId);
+
+    if (controlSetType() == ActiveControlSetType::dim) {
+        entry.macro->setDimmed(!active);
+    }
+    entry.macro->releasePot();
+    if (active) {
+        entry.macro->assignPot(entry.potId, 128);
         usedPots[entry.potId] = true;
     }
 }

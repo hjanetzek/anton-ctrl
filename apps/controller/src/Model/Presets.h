@@ -62,6 +62,9 @@ public:
     /* the slot's performance file was written or removed: read again by
      * the preset in memory from that slot (and the page rebuilt) */
     void reloadPerformance(uint8_t presetId);
+    /* a context's performance read from its slot's file, its dataPipe
+     * references listening to their pipes */
+    void loadPerformance(PresetContext &c, uint8_t presetId);
     /* the mk2's lifecycle (docs/pinning-performance-plan.md P2): a preset
      * left, not pinned, is suspended - its sounding notes and clock
      * stopped, its Lua state kept - and resumed when shown again */

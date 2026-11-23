@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include <cmath>
 #include "ContextState.h"
 #include "SurfaceOrigin.h"
 #include "luaSurface.h"
@@ -338,6 +339,68 @@ bool MainWindow::togglePerformance(void)
     displayPage();
     pageViewChanged();
     return (true);
+}
+
+/*
+ * A macro's value (0-127) applied to its value references (PERF p6-7, UG
+ * p69). The arithmetic, as the docs leave it open [I]:
+ *  - setValue: the value set to min + macro / 127 * (max - min) of its own
+ *    range, as a knob sets it (stored, MIDI, function, 7E 63);
+ *  - modulate: sent, not stored (parameterMap.modulate): the stored MIDI
+ *    value plus depth / 100 * macro / 127 of the message's MIDI range,
+ *    clamped; at macro 0 the stored value goes out again;
+ *  - dataPipe: the same with the pipe's last sample as a further factor
+ *    (-1..1 for Send LFO's: the offset may be negative), depth 100 unless
+ *    the file gives one; nothing is sent at macro 0.
+ * A base value changed meanwhile goes out unmodulated until the macro or
+ * the pipe next moves.
+ */
+void MainWindow::applyPerformanceMacro(PerformanceReference &reference)
+{
+    for (size_t i = 0; i < reference.valueRefs.size(); i++) {
+        applyMacroValue(reference, i);
+    }
+}
+
+void MainWindow::applyMacroValue(PerformanceReference &reference, size_t index)
+{
+    const PerformanceValueRef &ref = reference.valueRefs[index];
+    const Control &control = preset->getControl(ref.controlId);
+
+    if (!control.isValid()) {
+        return;
+    }
+    const ControlValue *cv = nullptr;
+    for (uint8_t i = 0; i < control.values.size(); i++) {
+        if (strcmp(control.translateValueId(i), ref.valueId.c_str()) == 0) {
+            cv = &control.values[i];
+            break;
+        }
+    }
+    if (!cv) {
+        return;
+    }
+    const float macro = reference.macroValue / 127.0f;
+    const Message &message = cv->message;
+
+    if (ref.mode == PerformanceValueRef::Mode::setValue) {
+        const int32_t value =
+            cv->getMin() + (int32_t)lroundf(macro * (cv->getMax() - cv->getMin()));
+        changeSurfaceValue(ref.controlId, ref.valueId.c_str(), SurfaceValueChange::value, value);
+        return;
+    }
+    if ((ref.mode == PerformanceValueRef::Mode::dataPipe) && (reference.macroValue == 0)) {
+        return;
+    }
+    const float range = (float)(message.getMidiMax() - message.getMidiMin());
+    const float signal = (ref.mode == PerformanceValueRef::Mode::dataPipe)
+                             ? reference.pipeSignal[index]
+                             : 1.0f;
+    foregroundMap().modulateValue(message.getDeviceId(),
+                                  message.getType(),
+                                  message.getParameterNumber(),
+                                  macro * signal * range / 100.0f,
+                                  (int8_t)ref.depth);
 }
 
 /* the performance read again: the page shown follows (left when there is

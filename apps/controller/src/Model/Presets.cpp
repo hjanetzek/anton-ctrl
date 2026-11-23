@@ -141,12 +141,7 @@ bool Presets::parseInto(PresetContext &c, const char *presetFile, uint8_t preset
         // Display the preset if valid.
         if (preset->isValid()) {
             /* its performance, if the slot has one */
-            if (c.state) {
-                char performanceFile[MAX_FILENAME_LENGTH + 1];
-                System::context.formatPerformanceFilename(
-                    performanceFile, MAX_FILENAME_LENGTH, presetId);
-                c.state->performance.load(performanceFile);
-            }
+            loadPerformance(c, presetId);
             // Initialise the parameterMap
             for (auto &control : preset->controls) {
                 for (auto &value : control.values) {
@@ -328,6 +323,10 @@ void Presets::teardown(PresetContext &c, bool leave)
      * registry of the state that is about to close. */
     schedule_reset(*context);
     pipe_reset(*context);
+    if (context->state) {
+        pipe_unlisten(&context->state->performance);
+        context->state->performance.clear();
+    }
     midi_resetPending(*context);
     midi_releaseSounding(*context);
     transport_reset(*context);
@@ -679,6 +678,49 @@ bool Presets::pin(uint8_t presetId)
 
 /* Unpinned: one in the background ends (onExit; it was told onLeave when
  * it went), the one on screen stays until it is switched away. */
+void Presets::loadPerformance(PresetContext &c, uint8_t presetId)
+{
+    if (!c.state) {
+        return;
+    }
+    Performance &performance = c.state->performance;
+    char performanceFile[MAX_FILENAME_LENGTH + 1];
+
+    pipe_unlisten(&performance);
+    System::context.formatPerformanceFilename(performanceFile, MAX_FILENAME_LENGTH, presetId);
+    performance.load(performanceFile);
+
+    /* dataPipe: the file numbers bank and slot from 0 (PERF p7), the pipe
+     * registry from 1 (pipe.subscribe). A sample is kept, and applied at
+     * once while the preset is the foreground and its macro is up [I]. */
+    PresetContext *context = &c;
+    for (size_t i = 0; i < performance.references.size(); i++) {
+        const PerformanceReference &reference = performance.references[i];
+        for (size_t k = 0; k < reference.valueRefs.size(); k++) {
+            const PerformanceValueRef &ref = reference.valueRefs[k];
+            if (ref.mode != PerformanceValueRef::Mode::dataPipe) {
+                continue;
+            }
+            pipe_listen(ref.pipeBank + 1,
+                        ref.pipeSlot + 1,
+                        ref.pipeName.c_str(),
+                        &performance,
+                        [context, i, k](float value) {
+                            Performance &p = context->state->performance;
+                            if (i >= p.references.size()) {
+                                return;
+                            }
+                            PerformanceReference &r = p.references[i];
+                            r.pipeSignal[k] = value;
+                            if ((context == &foregroundContext()) && (r.macroValue > 0)
+                                && context->delegate) {
+                                context->delegate->applyMacroValue(r, k);
+                            }
+                        });
+        }
+    }
+}
+
 void Presets::reloadPerformance(uint8_t presetId)
 {
     PresetContext *c = presetContexts().find(presetId / NumPresetsInBank,
@@ -687,9 +729,7 @@ void Presets::reloadPerformance(uint8_t presetId)
     if (!c || !c->state) {
         return;
     }
-    char performanceFile[MAX_FILENAME_LENGTH + 1];
-    System::context.formatPerformanceFilename(performanceFile, MAX_FILENAME_LENGTH, presetId);
-    c->state->performance.load(performanceFile);
+    loadPerformance(*c, presetId);
     if ((c == &presetContexts().foreground()) && c->delegate) {
         c->delegate->performanceChanged();
     }

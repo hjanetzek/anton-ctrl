@@ -52,6 +52,19 @@
 int luaopen_pipe(lua_State *L);
 
 
+#include <functional>
+
+/** A listener in the firmware itself (a performance's dataPipe reference):
+ *  called at once with every sample the preset in BANK/SLOT (1-based, as
+ *  pipe.subscribe) sends on NAME, from the sender's pipe.send. Removed by
+ *  its owner. */
+void pipe_listen(uint8_t bank,
+                 uint8_t slot,
+                 const char *name,
+                 const void *owner,
+                 std::function<void(float)> listener);
+void pipe_unlisten(const void *owner);
+
 /** Runs the subscribed functions for what has been queued (scheduler task). */
 void pipe_run(void);
 

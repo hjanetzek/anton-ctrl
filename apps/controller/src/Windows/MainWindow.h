@@ -42,6 +42,10 @@ public:
     void closePresetSelection(void) override;
     void presetPinChanged(void) override;
     bool togglePerformance(void) override;
+    void applyPerformanceMacro(PerformanceReference &reference) override;
+    /* one value reference of a macro: what its mode makes of the macro's
+     * value (and, for dataPipe, the pipe's last sample) */
+    void applyMacroValue(PerformanceReference &reference, size_t index) override;
     void performanceChanged(void) override;
     bool isPerformanceShown(void) const
     {

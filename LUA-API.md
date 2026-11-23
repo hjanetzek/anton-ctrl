@@ -178,7 +178,7 @@ The same functions as the mk2's, with the same arguments.
 | `set(deviceId, type, parameterNumber, midiValue)` | stores, sends, and calls back |
 | `updateValue(deviceId, type, parameterNumber, midiValue)` | stores and repaints only - no MIDI, no callback |
 | `apply(deviceId, type, parameterNumber, midiValueFragment)` | ORs a fragment into the value |
-| `modulate(deviceId, type, parameterNumber, modulationValue, depth)` | sends a modulated value without storing it |
+| `modulate(deviceId, type, parameterNumber, modulationValue, depth)` | sends a modulated value without storing it: the stored MIDI value plus `depth * modulationValue`, rounded, clamped to the message's range (a negative modulation pulls it down) |
 | `getValues(deviceId, type, parameterNumber)` | the `ControlValue`s bound to that parameter |
 | `map(deviceId, type, parameterNumber)` | a closure: called with a number it sets, called with none it gets |
 | `resetAll()` | every value to zero |

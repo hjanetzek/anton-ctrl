@@ -36,6 +36,7 @@
 #include "UiApi.h"
 #include "UiFeatures.h"
 #include "Performance.h"
+#include "MacroControl.h"
 #include "Model/Group.h"
 
 #include <vector>
@@ -109,6 +110,14 @@ private:
 
     Performance *performance;
     std::vector<PerformanceEntry> performanceEntries;
+    /* the multi-references: a macro each, with its control set and pot */
+    struct MacroEntry {
+        MacroControl *macro;
+        uint8_t controlSetId; /* 0-based */
+        uint8_t potId;        /* 0-based */
+    };
+    std::vector<MacroEntry> macroEntries;
+    void configureMacro(const MacroEntry &entry);
     /* the performance's groups, as the preset's Groups (no id, no page) */
     std::vector<Group> performanceGroups;
 };

@@ -4,6 +4,8 @@
 #include "Enums.h"
 #include "LocalFile.h"
 
+struct PerformanceReference;
+
 class MainDelegate
 {
 public:
@@ -127,6 +129,18 @@ public:
     virtual bool togglePerformance(void)
     {
         return (false);
+    }
+    /** A performance macro (a multi-reference) moved: its values follow
+     *  (setValue, modulate, dataPipe). */
+    virtual void applyPerformanceMacro(PerformanceReference &reference)
+    {
+        (void)reference;
+    }
+    /** One value reference of a macro (a data pipe sample came). */
+    virtual void applyMacroValue(PerformanceReference &reference, size_t index)
+    {
+        (void)reference;
+        (void)index;
     }
     /** A preset was pinned or unpinned: what shows it repaints. */
     virtual void presetPinChanged(void)
