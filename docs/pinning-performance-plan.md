@@ -17,7 +17,21 @@ assigned on the page; name and colour follow the original (question 8); while th
 `currentPageId` stays the preset page it came from - `pages.getActive()`, `02 52`, `7E 06` and
 `pages.onChange` speak of that page, the toggle sends no `7E 06` (question 9); switching page or
 preset leaves it. Toggle Performance: the `togglePerformance` command, the control port's
-`performance` (`tests/performance.sim`). It refines step S4 of
+`performance` (`tests/performance.sim`).
+P5 done, with these decisions [I] (`tests/performance-macro.sim`): a multi-reference is a white
+fader 0-127 with its name, one cell, on its knob and by touch (`Components/MacroControl`;
+questions 5 and 6); its value is kept while the preset is in memory, starting at 0.
+**setValue** sets the value to `min + macro/127 * (max - min)` of its own range, as a knob does
+(stored, MIDI, function, `7E 63`). **modulate** sends, without storing (the parameter map's
+`modulateValue`, made signed and rounded), the stored MIDI value plus `depth/100 * macro/127`
+of the message's MIDI range, clamped; at 0 the stored value goes out again. **dataPipe** is
+modulate with the pipe's last sample as a further factor (Send LFO's -1..1 can make it
+negative), `depth` 100 unless the file gives one, nothing sent while the macro is at 0; the
+pipe is a listener in the firmware (`pipe_listen`), the file's 0-based bank and slot taken as
+the registry's 1-based ones plus one; a sample is applied at once while the preset is the
+foreground, whichever page is shown, and only kept while it is in the background (question
+10). A base value changed meanwhile goes out unmodulated until the macro or the pipe next
+moves (question 7). It refines step S4 of
 `docs/per-preset-contexts.md` (S0-S2 done) and adds the performance page. Sources: the official
 v4.0 documentation in `data/` (page references as in `docs/mk2-docs-gaps.md`: **UG** user
 guide, **SX** `API-SysEx.pdf`, **FT** `API-FileTransfer.pdf`, **LX** `API-LuaExtension.pdf`,

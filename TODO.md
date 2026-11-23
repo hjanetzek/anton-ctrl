@@ -32,13 +32,15 @@ presets are all mk2 by now.
 - [ ] The display's string and bitmap pools are reset only while one preset is in memory;
       with suspended and pinned presets they only grow until an eviction leaves one. Reset
       per context (owner-tagged entries) if a long session runs out.
-- [ ] **Performance mode** (`docs/pinning-performance-plan.md` P3-P5): P3 done - the
+- [x] **Performance mode** (`docs/pinning-performance-plan.md` P3-P5): P3 done - the
       performance file per slot (`ctrlv2/pNNN.prf`), `01 11` (checked, NACK when not a
       performance), `02 11`, `05 11` (ours), Transfer type `performance`, read again on a
       change and by `08 08` (`tests/performance-file.sim`, `tests/alsa.sh`). P4 done: the
       page with simple references, Toggle Performance (`togglePerformance`, the control
-      port's `performance`), the orange bar (`tests/performance.sim`). P5 (macros) open;
-      the swipe and the PERFORMANCE button are P6.
+      port's `performance`), the orange bar (`tests/performance.sim`). P5 done: macros
+      (setValue, modulate, dataPipe; `tests/performance-macro.sim`). Open: the swipe and
+      the PERFORMANCE button (P6), Remote Knobs on the page, checking the macro arithmetic
+      against a unit.
 - [x] Pinned presets, the rest: the mk2's pinning UI (`docs/pinning-performance-plan.md`
       P1): PIN PRESET in the page selection and the preset menu, the icon in the preset
       selection, `isPinned` in `02 04`/`02 08`, an upload ending the pin, `togglePinPreset`

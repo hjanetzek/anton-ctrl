@@ -53,7 +53,7 @@ and the byte breakdown are taken over the header line.
 | # | Gap | Status | Evidence |
 | --- | --- | --- | --- |
 | B1 | **Pinning UI:** PIN PRESET in the page selection and the preset menu, the pinned icon in the preset selection, `isPinned` in `02 04`/`02 08`. **Done (P1):** both buttons (blue with an outline while pinned), the icon (`PresetButton`), `current`/`hasLua`/`isPinned` in `02 04` and `isPinned` in `02 08`, an upload into the slot ends its pin, `togglePinPreset` (ours) for `08 13`, buttons and Lua | **implemented** | UG p32-34, p71-73; SX p19-21; `tests/pinning.sim` |
-| B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **partial**: the file and its SysEx (P3); the page with simple references, Toggle Performance, the orange bar (P4); macros: P5; the swipe and the PERFORMANCE button: P6 | UG p68-70; PERF; SX p15-17, p29; `tests/performance-file.sim`, `tests/performance.sim` |
+| B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **implemented** but the swipe and the PERFORMANCE button (P6): the file and its SysEx (P3), the page with simple references, Toggle Performance, the orange bar (P4), macros with setValue, modulate and dataPipe (P5; arithmetic inferred, `docs/pinning-performance-plan.md`) | UG p68-70; PERF; SX p15-17, p29; `tests/performance-file.sim`, `tests/performance.sim`, `tests/performance-macro.sim` |
 | B3 | **Swipe gestures:** down from the right (main menu), centre (performance), left (preset menu); up (bottom menu with page buttons) | **missing** | UG p6-7, p30, p70, p74; no swipe handling in `apps/controller/src/Windows` [V] |
 | B4 | **Main menu** (PRESETS, PAGES, DEVICES, SNAPSHOTS, CAPTURES, PATCH REQUEST, ROUTER, USB HOST, SETTINGS, REBOOT, SLEEP) | **missing** | UG p30-31 (screenshot) |
 | B5 | **Preset menu contents:** the mk2 has SEND CONTROLS, SET DEFAULTS (explicit defaults only), SET ALL DEFAULTS, RANDOMIZE, PIN PRESET; ours SEND VALUES, REQUEST, DEFAULTS, RESTART | **differs** | UG p71-72 (screenshot); `PresetFunctions.cpp:114`, `COMMANDS.md` "The FUNCTIONS window" |
@@ -362,7 +362,7 @@ Summarised here; the plan is `docs/pinning-performance-plan.md`.
 | Buttons: commands per button, Alt mode, default layout switch (p65-66) | `hardware.buttons` (`primary`, `knobTouch`) | partial (no Alt mode, B11) |
 | System info (p66-67) | `02 7F`, `02 7E` | partial (no screen) |
 | Reboot with held keys, Sleep, wake with [RIGHT-BOTTOM] (p18-19, p49-50) | `reboot`, `sleep` commands | partial (C5) |
-| Performance page (p68-70) | simple references (P4); macros P5 | **partial** (B2) |
+| Performance page (p68-70) | simple references (P4), macros (P5); no swipe yet (P6) | **implemented** (B2) |
 | Preset menu (p71-74) | FUNCTIONS window with other actions | **differs** (B5) |
 | Preset user functions, `close`, blue buttons, knob touch (p73-74) | yes | implemented |
 | Web editor, account, firmware update (p75-162) | the web editor works against the emulator over ALSA (README) | out of scope |

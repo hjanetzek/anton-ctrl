@@ -1,0 +1,43 @@
+# options: --load tests/fixtures/pipes/sender.epr --slot 2 --load tests/fixtures/performance/synth.epr --slot 1 --pin 2
+# Performance macros (multi-references; docs/pinning-performance-plan.md
+# P5; UG p69, PERF p4-8): MACRO on control set 1 pot 2 drives RESO with
+# setValue, CUTOFF with modulate (depth 50) and DECAY with dataPipe from the
+# pinned sender in slot 2 (its "ramp", 0.00-0.99 every 20 ms; bank 0 slot 1
+# in the file's 0-based numbering). The arithmetic is inferred (the plan).
+expect log App initialisation completed
+expect log pin: slot 2 pinned: name='PIPE SENDER'
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":3},{"controlSetId":1,"potId":2,"name":"MACRO","valueRefs":[{"controlId":2,"valueId":"value","mode":"setValue"},{"controlId":1,"valueId":"value","mode":"modulate","depth":50},{"controlId":4,"valueId":"value","mode":"dataPipe","pipe":{"name":"ramp","bankNumber":0,"slot":1}}]}]}' F7
+expect ctrl F0 00 21 45 7E 01
+expect log performance: loaded: 2 references, 0 groups
+# CUTOFF's base value: 32
+send port1 B0 4A 20
+wait 300
+expect reply performance = ^ok
+expect screenshot performance-macro-0 2
+# at 0 the data pipe changes nothing
+wait 500
+expect no port1 B0 4B
+# MACRO turned to 23: RESO set to 23 (stored), CUTOFF sent 32 + 0.5 * 23 =
+# 44 (not stored), DECAY following the ramp scaled by 23/127
+pot 2 10
+expect port1 B0 47 17
+expect port1 B0 4A 2C
+wait 1000
+expect count port1 10 200 B0 4B
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ "parameterNumber":71,"midiValue":23
+send ctrl F0 00 21 45 02 41 F7
+expect ctrl F0 00 21 45 01 41 ~ "parameterNumber":74,"midiValue":32
+send ctrl F0 00 21 45 08 0D 'print("RESO=" .. controls.get(2):getValue():getValue() .. " CUTOFF=" .. controls.get(1):getValue():getValue())' F7
+expect ctrl F0 00 21 45 7F 00 ~ RESO=23 CUTOFF=32
+expect screenshot performance-macro-23 2
+# back to 0: RESO 0, CUTOFF's own 32 again, the pipe silent
+pot 2 -20
+expect port1 B0 47 00
+expect port1 B0 4A 20
+wait 300
+send ctrl F0 00 21 45 08 0D 'print("count")' F7
+expect ctrl F0 00 21 45 7F 00 ~ count
+expect count port1 0 3 B0 4B
+wait 500
+expect no port1 B0 4B
