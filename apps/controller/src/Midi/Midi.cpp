@@ -7,6 +7,7 @@
 #include "ParameterMap.h"
 
 #include "App.h"
+#include "ContextState.h"
 
 CircularBuffer<PatchRequest, 32> patchRequests;
 
@@ -37,6 +38,16 @@ namespace
         out = MidiInterface::Type::MidiAll;
     }
 } // namespace
+
+RpnDetector &Midi::rpnDetector(void) const
+{
+    return (model->context->state->rpnDetector);
+}
+
+Cc14Detector &Midi::cc14Detector(void) const
+{
+    return (model->context->state->cc14Detector);
+}
 
 /** Constructor
  *
@@ -447,7 +458,7 @@ void Midi::processCc(uint8_t deviceId,
     // handle RPN / NRPN
     MidiRpnMessage midiRpnMessage;
 
-    if (rpnDetector.parseControllerMessage(
+    if (rpnDetector().parseControllerMessage(
             deviceId, midiParameterId, midiValue, midiRpnMessage)) {
         System::logger.write(LOG_TRACE,
                              "Midi::processMidi: RPN detected: parameter=%d, "
@@ -470,7 +481,7 @@ void Midi::processCc(uint8_t deviceId,
     // handle CC14
     MidiCc14Message midiCc14Message;
 
-    if (cc14Detector.parseControllerMessage(
+    if (cc14Detector().parseControllerMessage(
             deviceId, midiParameterId, midiValue, midiCc14Message)) {
         System::logger.write(
             LOG_TRACE,

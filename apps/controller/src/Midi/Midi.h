@@ -201,6 +201,7 @@ private:
         return (*model->context->map);
     }
 
-    RpnDetector rpnDetector;
-    Cc14Detector cc14Detector;
+    /* the preset's own (ContextState): each context hears MIDI in */
+    RpnDetector &rpnDetector(void) const;
+    Cc14Detector &cc14Detector(void) const;
 };

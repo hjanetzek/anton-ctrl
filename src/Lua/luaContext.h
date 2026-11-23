@@ -55,6 +55,14 @@ struct PresetContext {
     bool entered = false;
     /* pinned: kept in memory, running, when another preset is shown */
     bool pinned = false;
+    /* suspended: kept in memory but not running (a preset switched away
+     * from, not pinned: no MIDI, timer, schedule, pipes or clock until it
+     * is shown again; UG p32, LX p6) */
+    bool suspended = false;
+    uint32_t suspendedAt = 0;
+    /* when it was last brought forward (a counter): the least recently
+     * shown suspended context is evicted first */
+    uint32_t lastShown = 0;
     TimerState timer;
     /* transport.*: its internal clock and what it follows */
     TransportState transport;

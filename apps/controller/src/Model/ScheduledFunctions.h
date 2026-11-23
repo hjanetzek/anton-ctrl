@@ -93,6 +93,10 @@ public:
      */
     void clear(lua_State *L);
 
+    /** @brief Every due time later by @p ms: a suspended context resumed
+     *  (its waits do not run out while it is suspended). */
+    void shift(uint32_t ms);
+
 private:
     struct Entry {
         bool used;

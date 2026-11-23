@@ -66,10 +66,12 @@ namespace
         return (list);
     }
 
+    /* in memory and running (not suspended) */
     bool alive(PresetContext *context)
     {
         const auto &all = presetContexts().all();
-        return (std::find(all.begin(), all.end(), context) != all.end());
+        return ((std::find(all.begin(), all.end(), context) != all.end())
+                && !context->suspended);
     }
 
     template <typename F>

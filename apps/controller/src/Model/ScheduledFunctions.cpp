@@ -274,6 +274,15 @@ void ScheduledFunctions::run(lua_State *L, uint32_t now)
     }
 }
 
+void ScheduledFunctions::shift(uint32_t ms)
+{
+    for (uint8_t i = 0; i < MaxEntries; i++) {
+        if (entries[i].used) {
+            entries[i].due += ms;
+        }
+    }
+}
+
 void ScheduledFunctions::clear(lua_State *L)
 {
     for (uint8_t i = 0; i < MaxEntries; i++) {

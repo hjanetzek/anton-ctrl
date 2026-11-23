@@ -497,6 +497,7 @@ void transport_reset(PresetContext &context)
     }
     t.clock.armed = false;
     t.clock.running = false;
+    t.clock.paused = false;
     t.clock.bpm = 120.0f;
     t.clock.outputCount = 0;
     t.clock.pulsesOwed = 0;
@@ -504,6 +505,44 @@ void transport_reset(PresetContext &context)
     t.clock.owed.clear();
     t.source.set = false;
     t.pulseCount = 0;
+}
+
+void transport_suspend(PresetContext &context)
+{
+    TransportState &t = context.transport;
+
+    removeClock(&context);
+    __disable_irq();
+    /* its followers are stopped (they would hang waiting for the next
+     * pulse); no callback runs - the script is not running */
+    t.clock.paused = t.clock.armed && t.clock.running;
+    if (t.clock.paused) {
+        sendToOutputs(t, MidiMessage::Type::Stop);
+    }
+    t.clock.running = false;
+    t.clock.pulsesOwed = 0;
+    __enable_irq();
+    t.clock.owed.clear();
+    t.pulseCount = 0;
+}
+
+void transport_resume(PresetContext &context)
+{
+    TransportState &t = context.transport;
+
+    if (!t.clock.armed) {
+        return;
+    }
+    __disable_irq();
+    if (t.clock.paused) {
+        sendToOutputs(t, MidiMessage::Type::Continue);
+        t.clock.running = true;
+        t.clock.nextPulse = micros();
+        t.clock.fraction = 0;
+        t.clock.paused = false;
+    }
+    __enable_irq();
+    addClock(&context);
 }
 
 void transport_noteClock(PresetContext &context, MidiInput midiInput)

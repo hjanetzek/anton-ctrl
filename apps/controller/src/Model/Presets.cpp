@@ -1,5 +1,6 @@
 #include "Presets.h"
 #include "PresetContexts.h"
+#include "ContextState.h"
 #include "ValueEvents.h"
 #include "luaMk2.h"
 #include "luaPipe.h"
@@ -382,22 +383,29 @@ bool Presets::loadPresetById(uint8_t presetId)
 
     PresetContexts &contexts = presetContexts();
     PresetContext *old = context;
-    PresetContext *pinned = contexts.find(currentBankNumber, currentSlot);
+    PresetContext *kept = contexts.find(currentBankNumber, currentSlot);
     resumed = false;
 
-    if (pinned && (pinned != old)) {
-        /* A pinned preset comes forward: it kept running, its Lua state,
-         * map and page as they were - onEnter only. The one leaving is told
-         * onLeave, and ends unless it is pinned too. */
-        leaveForeground(*old);
-        context = pinned;
-        preset = pinned->preset;
-        contexts.setForeground(pinned);
-        if (!old->pinned) {
+    if (kept && (kept != old)) {
+        /* A preset still in memory comes forward - pinned (it kept
+         * running) or suspended (resumed) - its Lua state, map and page as
+         * they were: onEnter only, no reload (UG p32, LX p6). The one
+         * leaving gets onLeave and is kept, pinned or suspended. */
+        const bool oldLoaded = old->preset && old->preset->isValid();
+        if (oldLoaded) {
+            leaveForeground(*old);
+        }
+        context = kept;
+        preset = kept->preset;
+        contexts.setForeground(kept);
+        kept->lastShown = ++shownCounter;
+        if (!oldLoaded || (!old->pinned && !old->suspended)) {
             contexts.destroy(old);
         }
-        pinned->map->enable();
-        preset_onEnter(*pinned);
+        resume(*kept);
+        kept->map->enable();
+        preset_onEnter(*kept);
+        evictSuspended();
         resumed = true;
         System::tasks.enableRepaintGraphics();
         readyForPresetSwitch = true;
@@ -405,20 +413,26 @@ bool Presets::loadPresetById(uint8_t presetId)
     }
 
     // Try to load the preset
-    bool status = false;
     bool loaded = false;
+    bool status = false;
 
-    if (old->pinned && (pinned != old)) {
-        /* a pinned preset goes to the background, the new one is loaded
-         * into a context of its own */
+    if ((kept != old) && old->preset && old->preset->isValid()) {
+        /* the one leaving is kept (pinned or suspended), or ends (no
+         * suspended ones kept); the new one gets a context of its own */
         leaveForeground(*old);
+        evictSuspended();
         context = contexts.create(currentBankNumber, currentSlot);
         preset = context->preset;
         contexts.setForeground(context);
+        if (!old->pinned && !old->suspended) {
+            contexts.destroy(old);
+        }
         loaded = parseInto(*context, file.getFilepath(), presetId);
     } else {
+        /* the same slot again (a reload: onExit), or nothing loaded yet */
         loaded = loadPreset(file);
     }
+    context->lastShown = ++shownCounter;
 
     if (loaded) {
         System::logger.write(LOG_INFO,
@@ -519,14 +533,86 @@ void Presets::leaveForeground(PresetContext &c)
     if (&c == &foregroundContext()) {
         valueEvents.clear();
     }
-    if (!c.pinned) {
+    if (!c.pinned && (presetContexts().maxSuspended == 0)) {
+        /* nothing kept: the preset ends (onLeave, onExit) */
         teardown(c, true);
         return;
     }
     if (c.L) {
         preset_onLeave(c);
     }
-    c.map->enable();
+    if (c.pinned) {
+        c.map->enable();
+    } else {
+        suspend(c);
+    }
+}
+
+void Presets::suspend(PresetContext &c)
+{
+    c.suspended = true;
+    c.suspendedAt = millis();
+    c.map->disable();
+    /* what it holds with midi.at: the note-offs now, the rest dropped; the
+     * notes its script left sounding ended; a running clock stopped -
+     * nothing of it would come while it is suspended */
+    midi_resetPending(c);
+    midi_releaseSounding(c);
+    transport_suspend(c);
+    System::logger.write(LOG_INFO, "suspend: slot %d suspended: name='%s'",
+                         c.bank * NumPresetsInBank + c.slot + 1,
+                         c.preset ? c.preset->getName() : "");
+}
+
+void Presets::resume(PresetContext &c)
+{
+    if (!c.suspended) {
+        return;
+    }
+    c.suspended = false;
+    /* its waits did not run out while it was suspended */
+    if (c.state) {
+        c.state->scheduler.shift(millis() - c.suspendedAt);
+    }
+    transport_resume(c);
+    System::logger.write(LOG_INFO, "resume: slot %d resumed: name='%s'",
+                         c.bank * NumPresetsInBank + c.slot + 1,
+                         c.preset ? c.preset->getName() : "");
+}
+
+void Presets::end(PresetContext &c)
+{
+    System::logger.write(LOG_INFO, "end: slot %d ended: name='%s'",
+                         c.bank * NumPresetsInBank + c.slot + 1,
+                         c.preset ? c.preset->getName() : "");
+    teardown(c, false);
+    presetContexts().destroy(&c);
+}
+
+void Presets::evictSuspended(void)
+{
+    PresetContexts &contexts = presetContexts();
+
+    while (true) {
+        PresetContext *oldest = nullptr;
+        uint8_t suspendedCount = 0;
+
+        for (PresetContext *c : contexts.all()) {
+            if (c->suspended) {
+                suspendedCount++;
+                if (!oldest || (c->lastShown < oldest->lastShown)) {
+                    oldest = c;
+                }
+            }
+        }
+        if (!oldest
+            || ((suspendedCount <= contexts.maxSuspended)
+                && (contexts.all().size() < MaxContexts))) {
+            return;
+        }
+        System::logger.write(LOG_INFO, "evict: the least recently shown suspended preset");
+        end(*oldest);
+    }
 }
 
 /* A slot pinned: its preset loaded in a context of its own in the
@@ -540,9 +626,18 @@ bool Presets::pin(uint8_t presetId)
     PresetContexts &contexts = presetContexts();
 
     if (PresetContext *live = contexts.find(bank, slot)) {
+        /* on screen, or suspended: pinned, and a suspended one runs again
+         * in the background */
         live->pinned = true;
+        if (live->suspended) {
+            resume(*live);
+            live->map->enable();
+        }
+        System::logger.write(LOG_INFO, "pin: slot %d pinned: name='%s'", presetId + 1,
+                             live->preset ? live->preset->getName() : "");
         return (true);
     }
+    evictSuspended();
     if (contexts.all().size() >= MaxContexts) {
         System::logger.write(LOG_ERROR, "pin: no room for another preset in memory (%d)",
                              MaxContexts);
@@ -582,9 +677,17 @@ void Presets::slotReplaced(uint8_t presetId)
     PresetContext *c = presetContexts().find(presetId / NumPresetsInBank,
                                              presetId % NumPresetsInBank);
 
-    if (c && c->pinned) {
+    if (!c) {
+        return;
+    }
+    if (c->pinned) {
         System::logger.write(LOG_INFO, "pin: slot %d replaced, unpinned", presetId + 1);
-        unpin(presetId);
+        c->pinned = false;
+    }
+    /* one in the background (pinned or suspended) is the old preset: it
+     * ends, and the slot loads the new one when it is shown */
+    if (c != &presetContexts().foreground()) {
+        end(*c);
     }
 }
 
@@ -597,9 +700,15 @@ bool Presets::unpin(uint8_t presetId)
         return (false);
     }
     c->pinned = false;
+    /* in the background: suspended, as any preset left (no onExit; it
+     * ends when evicted) */
     if (c != &contexts.foreground()) {
-        teardown(*c, false);
-        contexts.destroy(c);
+        if (contexts.maxSuspended == 0) {
+            end(*c);
+        } else {
+            suspend(*c);
+            evictSuspended();
+        }
     }
     return (true);
 }

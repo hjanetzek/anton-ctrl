@@ -59,13 +59,25 @@ public:
     /* the slot's preset file was replaced or removed (an upload, a staged
      * commit, 05 01): its pin ends (UG p73); one in the background ends */
     void slotReplaced(uint8_t presetId);
+    /* the mk2's lifecycle (docs/pinning-performance-plan.md P2): a preset
+     * left, not pinned, is suspended - its sounding notes and clock
+     * stopped, its Lua state kept - and resumed when shown again */
+    void suspend(PresetContext &c);
+    void resume(PresetContext &c);
+    /* a context ended for good: onExit, teardown, freed */
+    void end(PresetContext &c);
+    /* suspended ones beyond maxSuspended, and while the contexts are at
+     * MaxContexts, ended, the least recently shown first */
+    void evictSuspended(void);
     /* the last switch brought a pinned preset forward (no load) */
     bool wasResumed(void) const
     {
         return (resumed);
     }
     /* presets in memory at most, the one on screen among them */
-    static constexpr uint8_t MaxContexts = 8;
+    static constexpr uint8_t MaxContexts = 16;
+    /* the order presets were shown in (PresetContext::lastShown) */
+    uint32_t shownCounter = 0;
 
     static constexpr uint8_t NumPresetsInBank = 12;
     static constexpr uint8_t NumBanks = 6;

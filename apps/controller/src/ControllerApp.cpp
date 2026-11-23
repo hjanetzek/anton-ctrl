@@ -158,6 +158,19 @@ void Controller::handleIncomingMidiMessage(const MidiInput &midiInput,
         midiLearn.process(midiInput, midiMessage);
     } else {
         midi.process(midiInput, midiMessage);
+        /* every other running context's map hears it too, with its own
+         * devices (a pinned preset responds to MIDI, UG p73) */
+        PresetContexts &contexts = presetContexts();
+        const std::vector<PresetContext *> others(contexts.all().begin(), contexts.all().end());
+        for (PresetContext *other : others) {
+            const auto &all = contexts.all();
+            if ((std::find(all.begin(), all.end(), other) != all.end())
+                && (other != &contexts.foreground()) && !other->suspended && other->preset
+                && other->state) {
+                Midi::PresetScope scope(midi, other->preset);
+                midi.process(midiInput, midiMessage);
+            }
+        }
     }
 }
 
@@ -184,19 +197,25 @@ bool Controller::handleCtrlFileReceived(uint8_t port,
     return (status);
 }
 
-/** A file a staged commit replaced: the pin of the preset whose file it
- *  is ends (UG p73: a new preset uploaded into the slot). */
+/** A file a staged commit replaced: a preset in memory whose preset or
+ *  script file it is loses its pin (UG p73: a new preset uploaded into the
+ *  slot) and, in the background, ends. */
 void Controller::handleFileReplaced(const char *path)
 {
-    for (uint8_t presetId = 0; presetId < Presets::NumSlots; presetId++) {
-        if (!isPresetPinned(presetId)) {
-            continue;
-        }
+    std::vector<uint8_t> replaced;
+
+    for (PresetContext *context : presetContexts().all()) {
+        const uint8_t presetId = (context->bank * Presets::NumPresetsInBank) + context->slot;
         char presetFile[MAX_FILENAME_LENGTH + 1];
+        char luaFile[MAX_FILENAME_LENGTH + 1];
         System::context.formatPresetFilename(presetFile, MAX_FILENAME_LENGTH, presetId);
-        if (strcmp(path, presetFile) == 0) {
-            model.presets.slotReplaced(presetId);
+        System::context.formatLuaFilename(luaFile, MAX_FILENAME_LENGTH, presetId);
+        if ((strcmp(path, presetFile) == 0) || (strcmp(path, luaFile) == 0)) {
+            replaced.push_back(presetId);
         }
+    }
+    for (uint8_t presetId : replaced) {
+        model.presets.slotReplaced(presetId);
     }
 }
 
@@ -295,7 +314,8 @@ void Controller::runScheduled(void)
     }
     for (PresetContext *context : order) {
         const auto &all = contexts.all();
-        if (std::find(all.begin(), all.end(), context) == all.end()) {
+        if ((std::find(all.begin(), all.end(), context) == all.end())
+            || context->suspended) {
             continue;
         }
         schedule_run(context->L, millis());

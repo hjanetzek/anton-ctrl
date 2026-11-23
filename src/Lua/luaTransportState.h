@@ -21,6 +21,8 @@ constexpr uint8_t maxClockOutputs = 8;
 struct InternalClock {
     volatile bool armed = false;
     volatile bool running = false;
+    /* running when its context was suspended: Continue when resumed */
+    bool paused = false;
     float bpm = 120.0f;
     uint32_t nextPulse = 0; /* micros() */
     double fraction = 0;    /* of a microsecond, carried */

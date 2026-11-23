@@ -192,16 +192,28 @@ Callback: `parameterMap.onChange(controlValues, origin, midiValue)`. `origin` is
 
 ### `preset` — `apps/controller/src/Lua/luaPreset.cpp`
 
-No functions; five callbacks, the mk2's, called as the mk2 calls them for a
-preset it does not keep in memory. This model only ever holds one preset, so
-switching to another destroys it - leaving and exiting come together - and
-every entry to a preset is a fresh load.
+No functions; five callbacks, the mk2's. As on the mk2 (UG p32, LX p6, p64), a
+preset stays in memory once loaded: switching away from it does not end it.
+Not pinned, it is **suspended** - no MIDI in, timer ticks, schedule, pipe
+samples or clock until it is shown again - and coming back to it resumes it as
+it was, without re-initialising it. Pinned (the PIN PRESET button,
+`togglePinPreset`), it keeps running in the background. At most four suspended
+presets are kept (the host's `--max-suspended`); beyond that the least
+recently shown one ends.
 
 | When | Called, in order |
 | --- | --- |
-| A preset is loaded: switched to, reloaded, uploaded into the current slot, at power-on | the script's main chunk, `preset.onLoad()`, the initial values, `preset.onReady()`, `preset.onEnter()` |
-| It is left: another preset is loaded, it is reloaded or removed, or its files are replaced | `preset.onLeave()`, `preset.onExit()` |
+| A preset is loaded: switched to for the first time (or after it ended), reloaded, uploaded into the current slot, at power-on | the script's main chunk, `preset.onLoad()`, the initial values, `preset.onReady()`, `preset.onEnter()` |
+| It is left for another preset (suspended, or pinned and running on) | `preset.onLeave()` |
+| It is shown again | `preset.onEnter()` |
+| It ends: reloaded, removed, its files replaced, evicted as the least recently shown suspended preset | `preset.onLeave()` if it is on screen, then `preset.onExit()` |
 | Only its Lua script is replaced, by an upload | the old script's `preset.onExit()`, then the new script's main chunk, `preset.onLoad()`, `preset.onReady()`, `preset.onEnter()` |
+
+`onExit` is not called on a switch (LX p64). When a preset is suspended, what
+it holds with `midi.at` gets its note-offs and the rest is dropped, the notes
+its script left sounding get note-offs, and a running internal clock sends
+Stop to its outputs (no callback runs); resumed, the clock sends Continue and
+runs on, and the waits of `schedule.after`/`every` resume where they were.
 
 `onReady` and `onEnter` come on the first repaint pass after the load, once the
 parameter map has been brought up to date. A preset left before that pass never

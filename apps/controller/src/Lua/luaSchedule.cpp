@@ -719,7 +719,7 @@ void schedule_onMidiMessage(MidiInput midiInput,
             continue;
         }
         lua_State *L = context->L;
-        if (!L || !context->preset || !context->state
+        if (!L || !context->preset || !context->state || context->suspended
             || (triggersOf(L).getCount() == 0)) {
             continue;
         }

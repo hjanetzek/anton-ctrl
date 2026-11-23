@@ -203,8 +203,10 @@ namespace
     {
         const Sample sample = { value, timeUs };
         for (Subscription &s : subscriptions) {
+            /* a suspended subscriber hears nothing (nor later) */
             if (s.used && (s.bank == bank) && (s.slot == slot)
-                && (strcmp(s.name, name) == 0)) {
+                && (strcmp(s.name, name) == 0)
+                && !(s.subscriber && s.subscriber->suspended)) {
                 push(s, sample);
             }
         }
@@ -393,7 +395,7 @@ void pipe_run(void)
     for (uint16_t k = 0; (k < SubscriptionSlots) && (budget > 0); k++) {
         Subscription &s = subscriptions[(first + k) % SubscriptionSlots];
 
-        if (!s.used || !s.subscriber || !s.subscriber->L) {
+        if (!s.used || !s.subscriber || !s.subscriber->L || s.subscriber->suspended) {
             continue;
         }
         PresetContext *subscriber = s.subscriber;

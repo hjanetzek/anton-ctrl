@@ -12,6 +12,8 @@
 #include "ScheduledFunctions.h"
 #include "NoteTriggers.h"
 #include "BackgroundDelegate.h"
+#include "RpnDetector.h"
+#include "Cc14Detector.h"
 
 class Preset;
 
@@ -29,4 +31,8 @@ struct ContextState {
     NoteTriggers noteTriggers;
     /* the Custom controls' callbacks and the Control objects' cache */
     ControlCallbackRegistry callbacks;
+    /* incoming NRPN/RPN and 14-bit CC, assembled for its own devices
+     * (every running context hears the same messages) */
+    RpnDetector rpnDetector;
+    Cc14Detector cc14Detector;
 };

@@ -80,6 +80,11 @@ void transport_tick(void);
 struct PresetContext;
 void transport_reset(PresetContext &context);
 /** Every MIDI clock that arrives, for getBpm() (TaskReadMidi). */
+/* a context suspended: a running internal clock stopped (Stop to its
+ * outputs, no callback) and taken out of the interrupt's table; resumed:
+ * Continue and running again */
+void transport_suspend(PresetContext &context);
+void transport_resume(PresetContext &context);
 void transport_noteClock(PresetContext &context, MidiInput midiInput);
 /* MIDI clock and transport in, for one context */
 void transport_onMidi(PresetContext &context, MidiMessage::Type type, MidiInput midiInput, int value);

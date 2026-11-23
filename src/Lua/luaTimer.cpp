@@ -43,7 +43,8 @@ namespace
 
         for (PresetContext *context : timed) {
             if (context->timer.task == task) {
-                if (context->L) {
+                /* a suspended preset's timer does not tick its script */
+                if (context->L && !context->suspended) {
                     timer_runCallback(context->L);
                 }
                 return;

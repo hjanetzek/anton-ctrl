@@ -50,6 +50,12 @@ public:
     std::function<bool(uint8_t)> pin;
     std::function<bool(uint8_t)> unpin;
 
+    /** How many suspended presets (left, not pinned) stay in memory; the
+     *  least recently shown beyond that is evicted (onExit). 0: none, a
+     *  preset left ends at once (the mk1's way). The host's
+     *  --max-suspended. */
+    uint8_t maxSuspended = 4;
+
     /** The window: the foreground's delegate. */
     MainDelegate *foregroundDelegate = nullptr;
 
