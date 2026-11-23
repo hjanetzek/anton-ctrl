@@ -3,7 +3,7 @@
  *
  * @brief A value as the panel shows it, as text (docs/surface-link.md 6c).
  *
- * What the 7E 0D event's "text" and the page view's (01 52) carry, so a host
+ * What the 7E 63 event's "text" and the page view's (01 52) carry, so a host
  * never has to reimplement a formatter or look an overlay up itself.
  */
 #pragma once

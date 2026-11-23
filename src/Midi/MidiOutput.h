@@ -68,13 +68,14 @@
 #define PRESET_BANK_SWITCH 0x08
 #define USB_HOST_CHANGE 0x09
 #define POT_TOUCH 0x0A
-/* a control value changed (14 79's second flags byte, bit 0) */
-#define VALUE_CHANGE 0x0D
-/* the surface contract (docs/surface-link.md 6b) */
+/* this firmware's events, one block from 0x60 (away from the mk2's, which
+ * grow from 0x00): the surface contract (docs/surface-link.md 6b) */
 #define SURFACE_ROW_CHANGE 0x60
 #define SURFACE_SELECTION_CHANGE 0x61
 /* the page view changed: fetch 02 52 again (docs/surface-link.md 6c) */
 #define SURFACE_VIEW_CHANGE 0x62
+/* a control value changed (14 79's second flags byte, bit 0; was 0x0D) */
+#define VALUE_CHANGE 0x63
 #define STAGED_PROGRESS 0x2D
 #define AVAILABLE 0x7F
 

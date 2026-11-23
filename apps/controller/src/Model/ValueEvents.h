@@ -3,7 +3,7 @@
 /**
  * @file ValueEvents.h
  *
- * @brief The value-change event (7E 0D): "control X's value Y is now Z",
+ * @brief The value-change event (7E 63): "control X's value Y is now Z",
  * sent on the event port to a host that subscribed to it (14 79's second
  * flags byte, bit 0), whatever changed the value - a knob, a touch,
  * incoming MIDI, Lua, SysEx. For virtual and Lua-only controls this is the

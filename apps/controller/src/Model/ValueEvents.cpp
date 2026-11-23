@@ -164,7 +164,7 @@ static const char *originName(Origin origin)
     return ("internal");
 }
 
-/* 7E 0D and a JSON document:
+/* 7E 63 and a JSON document:
  * {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"midi",
  *  "text":"23"} */
 void ValueEvents::send(uint16_t controlId, uint8_t valueIndex, Origin origin)

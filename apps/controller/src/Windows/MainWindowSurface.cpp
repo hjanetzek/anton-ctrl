@@ -496,7 +496,7 @@ void MainWindow::sendPageView(uint8_t port)
  * 14 55: a value set from the surface. The knob's own path from the display
  * value on - the parameter map and its onChange, so the MIDI goes out, the
  * value's function and formatter run at the next repaint pass, the Lua
- * callbacks and 7E 0D follow - as a turn on the panel (Origin::internal).
+ * callbacks and 7E 63 follow - as a turn on the panel (Origin::internal).
  * A relative value, and a relative control, have no value to set, only
  * steps to send.
  */

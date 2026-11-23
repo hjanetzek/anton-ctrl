@@ -255,7 +255,7 @@ One message, written a piece at a time as `01 41`; keys in this order:
 the current page's): a display value, clamped to the range and sent as its MIDI
 value; `step` moves it by that many of its positions (a list by items);
 `default` its default. The parameter map takes it as a knob turn on the panel
-would (`7E 0D` says `"origin":"internal"`): the MIDI goes out, the value's
+would (`7E 63` says `"origin":"internal"`): the MIDI goes out, the value's
 function and formatter and the Lua callbacks run, a `virtual` value goes no
 further than the map. A list's `value` is an overlay item's value (an item's
 `value` in `items`), not its index; a value no item has is refused. Without
@@ -282,7 +282,7 @@ ACKed, another value or `next`/`prev` NACKed. Lua has the same as
 
 | Message | What it does |
 | --- | --- |
-| `14 79 [flags] [flags2]` | Which events to report. `flags` as the mk2: bit 0 page switched, 1 control set switched, 2 USB host changed, 3 pots, 4 touch, 5 buttons, 6 windows. `flags2`, optional and this firmware's: bit 0 value changes (`7E 0D`). A message without `flags2` leaves it as it was |
+| `14 79 [flags] [flags2]` | Which events to report. `flags` as the mk2: bit 0 page switched, 1 control set switched, 2 USB host changed, 3 pots, 4 touch, 5 buttons, 6 windows. `flags2`, optional and this firmware's: bit 0 value changes (`7E 63`). A message without `flags2` leaves it as it was |
 | `14 7B [port]` | Which port to report them on |
 | `7F 7D [on] [level]` | The logger, and its level |
 | `14 7D [port]` | Which port the logger writes to |
@@ -360,17 +360,19 @@ go into the slot together, and the slot is never left holding one of them.
 `7E 01` ACK · `7E 00` NACK · `7E 02` preset switched · `7E 03` snapshot changed
 · `7E 04` snapshot bank switched · `7E 05` preset list changed · `7E 06` page
 switched · `7E 07` control set switched · `7E 08` preset bank switched · `7E 09`
-USB host changed · `7E 0A` pot touched · `7E 0D` value changed · `7E 60` row
-changed · `7E 61` selection changed · `7E 62` page view changed · `03` MIDI
-learn report · `7F 00` log line.
+USB host changed · `7E 0A` pot touched · `7E 60` row changed · `7E 61`
+selection changed · `7E 62` page view changed · `7E 63` value changed · `03`
+MIDI learn report · `7F 00` log line. `7E 60`-`7E 63` are this firmware's, one
+block away from the mk2's events, which grow from `7E 00` (the value change
+was `7E 0D` until 2026-11-23).
 
-#### Value changed — `7E 0D`
+#### Value changed — `7E 63`
 
 Sent on the event port while `14 79`'s `flags2` bit 0 is set, for every
 control value whose parameter changed, whatever changed it:
 
 ```
-F0 00 21 45 7E 0D {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"internal","text":"23"} F7
+F0 00 21 45 7E 63 {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"internal","text":"23"} F7
 ```
 
 - `value` as the control shows it, `midiValue` the parameter's MIDI value
@@ -397,7 +399,7 @@ F0 00 21 45 7E 0D {"controlId":1,"valueId":"value","value":23,"midiValue":23,"or
 Each of these is refused with a NACK. They are listed with what implementing
 them would actually take, which in every case is more than a binding.
 
-### Captures — `02 30`, `02 31`, `04 06`, `05 06`, `06 06`, `14 33`, `01 30`
+### Captures — `02 30`, `02 31`, `04 32`, `05 32`, `06 32`, `14 33`, `01 30`
 
 Recorded MIDI, with its own bank and slot storage. Out of scope.
 
@@ -417,11 +419,6 @@ gain a file, not the API to gain a call.
 Naming and clearing whole snapshot banks. The snapshot database here records no
 bank name, so this needs a field in it and a migration for the databases already
 on cards.
-
-### Pinning a slot — `04 08` with a `pinned` document
-
-A pinned preset keeps running after the controller switches away from it. There
-is one preset in memory on this model.
 
 ### Other locations for the file API
 

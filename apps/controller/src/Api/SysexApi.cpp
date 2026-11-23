@@ -589,7 +589,7 @@ uint8_t SysexApi::getControlPort(void)
 
 /*
  * 14 79 [flags] [flags2]: the first byte's seven events as the mk2 has them;
- * an optional second byte, bit 0: the value-change event (7E 0D, this
+ * an optional second byte, bit 0: the value-change event (7E 63, this
  * firmware's). A message with the first byte only - what a host written for
  * the mk2 sends - leaves the second byte's events as they were, so it cannot
  * turn on a flood it does not expect, nor turn off what another host asked

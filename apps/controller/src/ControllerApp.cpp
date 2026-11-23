@@ -71,7 +71,7 @@ void Controller::initialise(void)
             }
             const bool shown = (owner == &foregroundContext());
 
-            /* the value-change event (7E 0D), when a host asked for it:
+            /* the value-change event (7E 63), when a host asked for it:
              * the screen's only */
             if (shown) {
                 valueEvents.note(entry, origin, millis());
