@@ -181,7 +181,7 @@ void ValueEvents::send(uint16_t controlId, uint8_t valueIndex, Origin origin)
 
     const ControlValue &value = control.values[valueIndex];
     const Message &message = value.message;
-    const uint16_t midiValue = parameterMap.getValue(message.getDeviceId(),
+    const uint16_t midiValue = foregroundMap().getValue(message.getDeviceId(),
                                                      message.getType(),
                                                      message.getParameterNumber());
     const bool set = (midiValue != MIDI_VALUE_DO_NOT_SEND);

@@ -141,7 +141,7 @@ void ListControl::emitValueChange(int16_t newIndex, const ControlValue &cv)
         if (auto list = getList()) {
             int16_t midiValue = list->getValueByIndex(newIndex);
 
-            parameterMap.setValue(
+            mapOf(&control).setValue(
                 control.values[0].message.getDeviceId(),
                 control.values[0].message.getType(),
                 control.values[0].message.getParameterNumber(),

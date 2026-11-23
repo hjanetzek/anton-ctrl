@@ -150,7 +150,7 @@ void closeLua(PresetContext &context)
         context.L = nullptr;
     }
 
-    sysexBlock_releaseAll();
+    sysexBlock_releaseAll(context);
 }
 
 void loadLuaModule(lua_State *L, const char *filename)

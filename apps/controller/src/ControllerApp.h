@@ -17,13 +17,13 @@ class Controller : public App, private MidiInputCallback
 public:
     Controller()
         : model(getApplicationSandbox(), appConfig),
-          midi(model.currentPreset),
+          midi(*model.presets.preset),
           mainWindow(MainWindow(model, midi, appConfig)),
           delegate(mainWindow),
           commandManager(mainWindow),
           sysexApi(mainWindow, commandManager),
           midiApi(appConfig.midiControls, mainWindow, commandManager),
-          midiLearn(model.currentPreset),
+          midiLearn(*model.presets.preset),
           midiRouter(appConfig.router)
     {
     }

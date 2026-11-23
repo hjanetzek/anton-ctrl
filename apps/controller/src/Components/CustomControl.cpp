@@ -113,7 +113,7 @@ void CustomControl::onPotTouchUp(const PotEvent &potEvent)
 
 bool CustomControl::handlePotTouch(const PotEvent &potEvent, LuaPotEvent event)
 {
-    if (hasPotTouchCallback(control.getId())) {
+    if (hasPotTouchCallback(control)) {
         runPotTouchCallback(control, potEvent, event);
         return (true);
     }
@@ -135,7 +135,7 @@ void CustomControl::onMidiValueChange(
     [[maybe_unused]] int16_t midiValue,
     [[maybe_unused]] uint8_t handle)
 {
-    if (hasPaintCallback(control.getId())) {
+    if (hasPaintCallback(control)) {
         repaint();
     }
 }
@@ -151,7 +151,7 @@ void CustomControl::paint(Graphics &g)
     g.fillAll(getUseAltBackground() ? LookAndFeel::altBackgroundColour
                                     : LookAndFeel::backgroundColour);
 
-    if (hasPaintCallback(control.getId())) {
+    if (hasPaintCallback(control)) {
         /* The scope is what lets the graphics library draw at all: outside a
          * paint the chip's active window belongs to some other component. */
         LuaGraphicsScope scope;

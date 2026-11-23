@@ -70,7 +70,8 @@ void schedule_run(lua_State *L, uint32_t now);
  * @brief Drops everything a preset scheduled or waits for, releasing the
  *        references. Before its Lua state is closed.
  */
-void schedule_reset(lua_State *L);
+struct PresetContext;
+void schedule_reset(PresetContext &context);
 
 /**
  * @brief One incoming MIDI message, for the held notes and whatever

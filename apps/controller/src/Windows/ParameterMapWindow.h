@@ -8,13 +8,13 @@ class ParameterMapWindow : public Window
 public:
     ParameterMapWindow()
     {
-        parameterMap.addWindow(this);
-        parameterMap.listWindows();
+        foregroundMap().addWindow(this);
+        foregroundMap().listWindows();
     }
 
     virtual ~ParameterMapWindow() override
     {
-        parameterMap.removeWindow(this);
-        parameterMap.listWindows();
+        foregroundMap().removeWindow(this);
+        foregroundMap().listWindows();
     };
 };

@@ -34,7 +34,7 @@ int parameterMap_resetAll([[maybe_unused]] lua_State *L)
      * does for one device. It used to call clear(), which throws the map away
      * along with every control's link into it: after one call the preset's
      * faders moved nothing, and nothing said why. */
-    parameterMap.resetAllValues();
+    ctx(L).map->resetAllValues();
     return (0);
 }
 
@@ -42,7 +42,7 @@ int parameterMap_resetDevice(lua_State *L)
 {
     lua_settop(L, 1);
     int deviceId = luaLE_checkDeviceId(L, 1);
-    parameterMap.resetDeviceValues(deviceId);
+    ctx(L).map->resetDeviceValues(deviceId);
     return (0);
 }
 
@@ -54,7 +54,7 @@ int parameterMap_set(lua_State *L)
     uint16_t parameterNumber = luaLE_checkParameterNumber(L, 3);
     uint16_t midiValue = luaLE_checkMidiValue(L, 4);
 
-    parameterMap.setValue(
+    ctx(L).map->setValue(
         deviceId, (Message::Type)type, parameterNumber, midiValue, Origin::lua);
     return (0);
 }
@@ -68,7 +68,7 @@ int parameterMap_apply(lua_State *L)
     uint16_t parameterNumber = luaLE_checkParameterNumber(L, 3);
     uint16_t midiValue = luaLE_checkMidiValue(L, 4);
 
-    parameterMap.applyToValue(
+    ctx(L).map->applyToValue(
         deviceId, (Message::Type)type, parameterNumber, midiValue, Origin::lua);
     return (0);
 }
@@ -83,7 +83,7 @@ int parameterMap_modulate(lua_State *L)
     float modulationValue = luaL_checknumber(L, 4);
     int depth = luaL_checkinteger(L, 5);
 
-    parameterMap.modulateValue(
+    ctx(L).map->modulateValue(
         deviceId, (Message::Type)type, parameterNumber, modulationValue, depth);
 
     return (0);
@@ -100,12 +100,12 @@ int parameterMap_send(lua_State *L)
     (void)luaLE_checkParameterType(L, 2);
     (void)luaLE_checkParameterNumber(L, 3);
 
-    System::logger.write(LOG_LUA, "parameterMap.send is deprecated");
+    System::logger.write(LOG_LUA, "ctx(L).map->send is deprecated");
     return (0);
 }
 
 /**
- * @brief parameterMap.updateValue(deviceId, type, parameterNumber, midiValue)
+ * @brief ctx(L).map->updateValue(deviceId, type, parameterNumber, midiValue)
  *
  * Stores the value and repaints whatever shows it, but sends no MIDI and calls
  * no Lua back - which is what a script answering a device's own report needs,
@@ -120,7 +120,7 @@ int parameterMap_updateValue(lua_State *L)
     uint16_t parameterNumber = luaLE_checkParameterNumber(L, 3);
     uint16_t midiValue = luaLE_checkMidiValue(L, 4);
 
-    parameterMap.setValueSimple(
+    ctx(L).map->setValueSimple(
         deviceId, (Message::Type)type, parameterNumber, midiValue);
     return (0);
 }
@@ -134,7 +134,7 @@ int parameterMap_get(lua_State *L)
     uint16_t parameterNumber = luaLE_checkParameterNumber(L, 3);
 
     uint16_t midiValue =
-        parameterMap.getValue(deviceId, (Message::Type)type, parameterNumber);
+        ctx(L).map->getValue(deviceId, (Message::Type)type, parameterNumber);
 
     lua_pushnumber(L, midiValue);
     return (1);
@@ -149,7 +149,7 @@ int parameterMap_getValues(lua_State *L)
     uint16_t parameterNumber = luaLE_checkParameterNumber(L, 3);
 
     LookupEntry *entry =
-        parameterMap.get(deviceId, (Message::Type)type, parameterNumber);
+        ctx(L).map->get(deviceId, (Message::Type)type, parameterNumber);
 
     if (entry) {
         int i = 1;
@@ -212,7 +212,7 @@ int parameterMap_keep(lua_State *L)
 {
     lua_settop(L, 0);
 
-    parameterMap.keep();
+    ctx(L).map->keep();
     return (0);
 }
 
@@ -220,7 +220,7 @@ int parameterMap_recall(lua_State *L)
 {
     lua_settop(L, 0);
 
-    parameterMap.recall();
+    ctx(L).map->recall();
     return (0);
 }
 
@@ -228,7 +228,7 @@ int parameterMap_forget(lua_State *L)
 {
     lua_settop(L, 0);
 
-    parameterMap.forget();
+    ctx(L).map->forget();
     return (0);
 }
 
@@ -236,7 +236,7 @@ int parameterMap_print(lua_State *L)
 {
     lua_settop(L, 0);
 
-    parameterMap.print(LOG_LUA);
+    ctx(L).map->print(LOG_LUA);
     return (0);
 }
 

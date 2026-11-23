@@ -13,7 +13,7 @@ CircularBuffer<PatchRequest, 32> patchRequests;
 /** Constructor
  *
  */
-Midi::Midi(const Preset &preset) : model(preset)
+Midi::Midi(const Preset &preset) : model(&preset)
 {
 }
 
@@ -27,7 +27,7 @@ void Midi::sendMessage(const Message &message, uint16_t midiValue)
      * every knob step - hundreds of them for a big preset - and the stamp
      * setTsLastMessage() put on the copy was lost with it. */
         PROFILE_BEGIN(SendMessage);
-    const Device &device = model.getDevice(message.getDeviceId());
+    const Device &device = model->getDevice(message.getDeviceId());
 
     if (!device.isValid()) {
         return;
@@ -201,7 +201,7 @@ void Midi::runVariable(uint16_t parameterNumber,
             parameterId = parameterNumber;
         }
 
-        parameterValue = ((parameterMap.getValue(
+        parameterValue = ((map().getValue(
                                device.getId(), (Message::Type)type, parameterId)
                            & mask)
                           >> pPos)
@@ -297,16 +297,16 @@ void Midi::runLuaFunction(uint16_t parameterNumber,
     System::logger.write(LOG_TRACE,
                          "function: %d (%s)",
                          functionId,
-                         model.luaFunctions[functionId].c_str());
+                         model->luaFunctions[functionId].c_str());
 
-    parameterValue = parameterMap.getValue(
+    parameterValue = map().getValue(
         device.getId(), Message::Type::sysex, parameterNumber);
 
-    lua_State *L = model.context ? model.context->L : nullptr;
+    lua_State *L = model->context ? model->context->L : nullptr;
 
-    if (L && (model.luaFunctions.size() > 0)) {
+    if (L && (model->luaFunctions.size() > 0)) {
         byteToSend = runTemplateFunction(L,
-                                         model.luaFunctions[functionId].c_str(),
+                                         model->luaFunctions[functionId].c_str(),
                                          (void *)&device,
                                          parameterValue);
     }
@@ -331,7 +331,7 @@ void Midi::runConstant(uint16_t &i,
 void Midi::process(const MidiInput &midiInput, const MidiMessage &midiMessage)
 {
     const Device &device =
-        model.getDevice(midiInput.getPort(), midiMessage.getChannel());
+        model->getDevice(midiInput.getPort(), midiMessage.getChannel());
 
     // Non-Channel messages (TODO: it ignores ports)
     if (!device.isValid()) {
@@ -380,19 +380,19 @@ void Midi::process(const MidiInput &midiInput, const MidiMessage &midiMessage)
 void Midi::processStart(void)
 {
     System::logger.write(LOG_TRACE, "Midi::processMidi: Start midi message");
-    parameterMap.setValue(0xff, Message::Type::start, 0, 0, Origin::midi);
+    map().setValue(0xff, Message::Type::start, 0, 0, Origin::midi);
 }
 
 void Midi::processStop(void)
 {
     System::logger.write(LOG_TRACE, "Midi::processMidi: Stop midi message");
-    parameterMap.setValue(0xff, Message::Type::stop, 0, 0, Origin::midi);
+    map().setValue(0xff, Message::Type::stop, 0, 0, Origin::midi);
 }
 
 void Midi::processTuneRequest(void)
 {
     System::logger.write(LOG_TRACE, "Midi::processMidi: Tune midi message");
-    parameterMap.setValue(0xff, Message::Type::tune, 0, 0, Origin::midi);
+    map().setValue(0xff, Message::Type::tune, 0, 0, Origin::midi);
 }
 
 void Midi::processCc(uint8_t deviceId,
@@ -421,7 +421,7 @@ void Midi::processCc(uint8_t deviceId,
         Message::Type messageType =
             (midiRpnMessage.isNrpn) ? Message::Type::nrpn : Message::Type::rpn;
 
-        parameterMap.setValue(deviceId,
+        map().setValue(deviceId,
                               messageType,
                               midiRpnMessage.parameterNumber,
                               midiRpnMessage.value,
@@ -438,7 +438,7 @@ void Midi::processCc(uint8_t deviceId,
             "Midi::processMidi: CC14 detected: parameter=%d, value=%d",
             midiCc14Message.parameterNumber,
             midiCc14Message.value);
-        parameterMap.setValue(deviceId,
+        map().setValue(deviceId,
                               Message::Type::cc14,
                               midiCc14Message.parameterNumber,
                               midiCc14Message.value,
@@ -446,7 +446,7 @@ void Midi::processCc(uint8_t deviceId,
     }
 
     // Save to the parameter map
-    parameterMap.setValue(
+    map().setValue(
         deviceId, Message::Type::cc7, midiParameterId, midiValue, Origin::midi);
 }
 
@@ -462,7 +462,7 @@ void Midi::processNote(uint8_t deviceId,
         "Midi::processMidi: note message: note=%d, velocity=%d",
         noteNumber,
         translatedVelocity);
-    parameterMap.setValue(deviceId,
+    map().setValue(deviceId,
                           Message::Type::note,
                           noteNumber,
                           translatedVelocity,
@@ -474,7 +474,7 @@ void Midi::processProgramChange(uint8_t deviceId, uint8_t programNumber)
     System::logger.write(LOG_TRACE,
                          "Midi::processMidi: program message: program=%d",
                          programNumber);
-    parameterMap.setValue(
+    map().setValue(
         deviceId, Message::Type::program, 0, programNumber, Origin::midi);
 }
 
@@ -484,7 +484,7 @@ void Midi::processAfterTouchChannel(uint8_t deviceId, uint8_t pressure)
         LOG_TRACE,
         "Midi::processMidi: aftertouch channel message: pressure=%d",
         pressure);
-    parameterMap.setValue(
+    map().setValue(
         deviceId, Message::Type::atchannel, 0, pressure, Origin::midi);
 }
 
@@ -497,7 +497,7 @@ void Midi::processAfterTouchPoly(uint8_t deviceId,
         "Midi::processMidi: aftertouch poly message: noteNumber=%d, pressure=%d",
         noteNumber,
         pressure);
-    parameterMap.setValue(
+    map().setValue(
         deviceId, Message::Type::atpoly, noteNumber, pressure, Origin::midi);
 }
 
@@ -509,7 +509,7 @@ void Midi::processPitchBend(uint8_t deviceId,
     System::logger.write(LOG_TRACE,
                          "Midi::processMidi: pitchbend message: midiValue=%d",
                          midiValue);
-    parameterMap.setValue(
+    map().setValue(
         deviceId, Message::Type::pitchbend, 0, midiValue, Origin::midi);
 }
 
@@ -520,7 +520,7 @@ void Midi::processSongPosition(uint8_t valueFine, uint8_t valueCoarse)
         LOG_TRACE,
         "Midi::processMidi: song position message: midiValue=%d",
         midiValue);
-    parameterMap.setValue(0xff, Message::Type::spp, 0, midiValue, Origin::midi);
+    map().setValue(0xff, Message::Type::spp, 0, midiValue, Origin::midi);
 }
 
 void Midi::processSysex(const MidiMessage &midiMessage)
@@ -532,7 +532,7 @@ void Midi::processSysex(const MidiMessage &midiMessage)
     }
     PROFILE_BEGIN(SysexMatch);
 
-    for (const auto &[id, device] : model.devices) {
+    for (const auto &[id, device] : model->devices) {
         bool matched = false;
 
         device.forEachTemplate([&](const uint8_t *bytes, uint8_t length) {
@@ -621,7 +621,7 @@ bool Midi::processSysexData(const uint8_t *sysexMessage,
         j++;
     }
     if (match == true) {
-        parameterMap.setValue(device.getId(),
+        map().setValue(device.getId(),
                               Message::Type::sysex,
                               parameterNumber,
                               value,
@@ -658,7 +658,7 @@ bool Midi::processResponse(const Response &response,
         applyRulesValues(device, response.rules, sysexBlock, headerLength);
 
         // Run Lua onResponse function, in the preset's own state
-        if (lua_State *L = model.context ? model.context->L : nullptr) {
+        if (lua_State *L = model->context ? model->context->L : nullptr) {
             runOnResponse(L, device, response.getId(), sysexBlock);
         }
         return (true);
@@ -689,7 +689,7 @@ bool Midi::doesHeaderMatch(const SysexBlock &sysexBlock,
 void Midi::resetRulesValues(const Device &device, const Rules rules)
 {
     for (const auto &rule : rules) {
-        parameterMap.setValue(device.getId(),
+        map().setValue(device.getId(),
                               rule.getType(),
                               rule.getParameterNumber(),
                               0,
@@ -713,7 +713,7 @@ void Midi::applyRulesValues(const Device &device,
             uint16_t parameterValue = (((sysexByte & mask) >> getShift(mask))
                                        << rule.getParameterBitPosition());
             LookupEntry *entry =
-                parameterMap.applyToValue(device.getId(),
+                map().applyToValue(device.getId(),
                                           rule.getType(),
                                           rule.getParameterNumber(),
                                           parameterValue,
@@ -738,13 +738,13 @@ void Midi::applyRulesValues(const Device &device,
 
 void Midi::requestAllPatches(void)
 {
-    for (auto &[id, device] : model.devices) {
+    for (auto &[id, device] : model->devices) {
         for (const auto &request : device.requests) {
             patchRequests.push(
                 PatchRequest(device.getPort(), device.getId(), request));
         }
 
-        if (lua_State *L = model.context ? model.context->L : nullptr) {
+        if (lua_State *L = model->context ? model->context->L : nullptr) {
             runOnRequest(L, device);
         }
     }

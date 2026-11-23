@@ -66,7 +66,7 @@ bool SysexApi::process(uint8_t port, const SysexBlock &sysexBlock)
             sendSurfaceReply(port, ElectraCommand::Object::SurfaceSelection, reply, 2);
         } else if (object == ElectraCommand::Object::ParameterMap) {
             System::logger.write(LOG_ERROR, "SysexApi::sendParameterMap");
-            parameterMap.sendMap(port);
+            foregroundMap().sendMap(port);
         } else if (object == ElectraCommand::Object::SurfaceView) {
             delegate.sendPageView(port);
         } else {

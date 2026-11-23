@@ -14,7 +14,7 @@
 
 MainWindow::MainWindow(Model &newModel, Midi &newMidi, Config &newConfig)
     : model(newModel),
-      preset(newModel.currentPreset),
+      preset(newModel.presets.preset),
       snapshots(newModel.snapshots),
       presets(newModel.presets),
       midi(newMidi),
@@ -105,7 +105,7 @@ void MainWindow::switchOff(void)
 {
     if (setup.uiFeatures.keepPresetState
         || setup.uiFeatures.loadPresetStateOnStartup) {
-        parameterMap.keep();
+        foregroundMap().keep();
     }
     for (int i = 0; i < 16000; i += 128) {
         Hardware::screen.setBacklightbrightness(i);
@@ -125,7 +125,7 @@ void MainWindow::reboot(void)
 
 bool MainWindow::switchPage(uint8_t pageId)
 {
-    if (preset.getPage(pageId).isToBeDisplayed()) {
+    if (preset->getPage(pageId).isToBeDisplayed()) {
         return (switchPage(pageId, getModeControlSet(pageId)));
     }
     return (false);
@@ -134,7 +134,7 @@ bool MainWindow::switchPage(uint8_t pageId)
 /* Which control set the configured mode opens a page on. */
 uint8_t MainWindow::getModeControlSet(uint8_t pageId) const
 {
-    const Page &page = preset.getPage(pageId);
+    const Page &page = preset->getPage(pageId);
 
     switch (setup.uiFeatures.activeControlSetMode) {
         case ActiveControlSetMode::local:
@@ -149,14 +149,14 @@ uint8_t MainWindow::getModeControlSet(uint8_t pageId) const
 /* What a preset opens on: what the mode says, if the page can use it. */
 uint8_t MainWindow::getEntryControlSet(uint8_t pageId) const
 {
-    return (preset.getUsableControlSetId(pageId, getModeControlSet(pageId)));
+    return (preset->getUsableControlSetId(pageId, getModeControlSet(pageId)));
 }
 
 /* The set the page is showing or, for a page that is not on the screen, the
  * one it would open on. */
 uint8_t MainWindow::getControlSetForPage(uint8_t pageId)
 {
-    const Page &page = preset.getPage(pageId);
+    const Page &page = preset->getPage(pageId);
 
     if (page.isControlSetLocked()) {
         return (page.getLockedControlSetId());
@@ -169,7 +169,7 @@ uint8_t MainWindow::getControlSetForPage(uint8_t pageId)
 bool MainWindow::switchPage(uint8_t pageId, uint8_t controlSetId)
 {
     /* Whoever asked: a page holding a control set is entered on that set. */
-    Page &page = preset.getPage(pageId);
+    Page &page = preset->getPage(pageId);
 
     if (page.isControlSetLocked()) {
         controlSetId = page.getLockedControlSetId();
@@ -212,7 +212,7 @@ bool MainWindow::switchPage(uint8_t pageId, uint8_t controlSetId)
 bool MainWindow::switchPageNext(void)
 {
     for (uint8_t i = (currentPageId + 1); i <= NR_OF_PAGES; i++) {
-        if (preset.getPage(i).isToBeDisplayed()) {
+        if (preset->getPage(i).isToBeDisplayed()) {
             switchPage(i);
             return (true);
         }
@@ -223,7 +223,7 @@ bool MainWindow::switchPageNext(void)
 bool MainWindow::switchPagePrev(void)
 {
     for (int8_t i = (currentPageId - 1); i > 0; i--) {
-        if (preset.getPage(i).isToBeDisplayed()) {
+        if (preset->getPage(i).isToBeDisplayed()) {
             switchPage(i);
             return (true);
         }
@@ -233,7 +233,7 @@ bool MainWindow::switchPagePrev(void)
 
 bool MainWindow::switchControlSet(uint8_t controlSetId)
 {
-    if (preset.getPage(currentPageId).isControlSetLocked()) {
+    if (preset->getPage(currentPageId).isControlSetLocked()) {
         return (false);
     }
 
@@ -253,7 +253,7 @@ bool MainWindow::switchControlSet(uint8_t controlSetId)
         }
         currentControlSetId = controlSetId;
 
-        Page &page = preset.getPage(currentPageId);
+        Page &page = preset->getPage(currentPageId);
 
         if (page.isValid()) {
             page.setCurrentControlSetId(controlSetId);
@@ -274,7 +274,7 @@ void MainWindow::refreshControlSetIndicator(void)
 
 void MainWindow::openDetail(uint16_t controlId)
 {
-    const Control &control = preset.getControl(controlId);
+    const Control &control = preset->getControl(controlId);
     if (control.hasDetail()) {
         detailWindow = DetailWindow::createDetailWindow(control, *this);
         detailWindow->setBounds(getDetailBounds(control));
@@ -309,7 +309,7 @@ void MainWindow::closePresetSelection(void)
 void MainWindow::openPageSelection(void)
 {
     pageSelectionWindow = PageSelectionWindow::createPageSelectionWindow(
-        preset.pages, currentPageId, uiApi);
+        preset->pages, currentPageId, uiApi);
 }
 
 void MainWindow::closePageSelection(void)
@@ -332,7 +332,7 @@ void MainWindow::closeUsbHostPorts(void)
 void MainWindow::openSnapshots(void)
 {
     snapshotsWindow = SnapshotsWindow::createSnapshotsWindow(
-        uiApi, preset.getProjectId(), currentSnapshotBank);
+        uiApi, preset->getProjectId(), currentSnapshotBank);
 }
 
 void MainWindow::closeSnapshots(void)
@@ -351,7 +351,7 @@ void MainWindow::openPresetFunctions(void)
     }
 
     presetFunctionsWindow = PresetFunctionsWindow::createPresetFunctionsWindow(
-        *commandManager, uiApi, preset.getName());
+        *commandManager, uiApi, preset->getName());
 }
 
 void MainWindow::closePresetFunctions(void)
@@ -397,13 +397,13 @@ bool MainWindow::loadPreset(LocalFile &file)
     switchPreset(presets.getCurrentBankNumber(), presets.getCurrentSlot());
     System::tasks.disableSpinner();
 
-    return (preset.isValid());
+    return (preset->isValid());
 }
 
 bool MainWindow::loadLua(LocalFile &file)
 {
     if (isLuaValid(System::context.getCurrentLuaFile())) {
-        if (preset.isValid()) {
+        if (preset->isValid()) {
             presets.runUploadedLuaScript();
             closeAllWindows();
             switchPage(1, getEntryControlSet(1));
@@ -420,7 +420,7 @@ bool MainWindow::loadConfig(LocalFile &file)
 
 void MainWindow::setControlVisible(uint16_t controlId, bool shouldBeVisible)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         if (control.isVisible() != shouldBeVisible) {
             control.setVisible(shouldBeVisible);
@@ -447,7 +447,7 @@ void MainWindow::setControlVisible(uint16_t controlId, bool shouldBeVisible)
 
 void MainWindow::setControlName(uint16_t controlId, const char *newName)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         control.setName(newName);
@@ -457,7 +457,7 @@ void MainWindow::setControlName(uint16_t controlId, const char *newName)
 
 void MainWindow::setControlColour(uint16_t controlId, uint32_t newColour)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         control.setColour(newColour);
@@ -478,7 +478,7 @@ void MainWindow::setControlColour(uint16_t controlId, uint32_t newColour)
  */
 void MainWindow::setControlVariant(uint16_t controlId, uint8_t newVariant)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
 
     if (!control.isValid()
         || (control.getVariant() == (Control::Variant)newVariant)) {
@@ -499,7 +499,7 @@ void MainWindow::setControlPot(uint16_t controlId,
                                uint8_t newControlSetId,
                                uint8_t newPotId)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         System::logger.write(LOG_ERROR,
@@ -517,7 +517,7 @@ void MainWindow::setControlPot(uint16_t controlId,
 
 void MainWindow::setControlBounds(uint16_t controlId, const Rectangle &bounds)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         control.setBounds(bounds);
@@ -530,7 +530,7 @@ void MainWindow::setControlBounds(uint16_t controlId, const Rectangle &bounds)
 
 void MainWindow::setControlSlot(uint16_t controlId, uint8_t newSlot)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         uint8_t newPotId = (newSlot - 1) % Preset::MaxNumPots;
@@ -561,16 +561,16 @@ void MainWindow::setControlSlot(uint16_t controlId,
                                 uint8_t newPageId,
                                 uint8_t newSlot)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     auto originalPageId = control.getPageId();
 
     if (control.isValid()) {
-        preset.moveControlToSlot(controlId, newPageId, newSlot);
+        preset->moveControlToSlot(controlId, newPageId, newSlot);
         if ((originalPageId == currentPageId) || (newPageId == currentPageId)) {
             pageViewChanged();
         }
 
-        /* no page view yet (Lua's preset.onLoad runs before the first page
+        /* no page view yet (Lua's preset->onLoad runs before the first page
          * is built): the model is updated, and the view is made from it */
         if (!pageView) {
             return;
@@ -591,7 +591,7 @@ void MainWindow::setControlValueLabel(uint16_t controlId,
                                       const char *valueId,
                                       const char *text)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         auto handleId = control.translateValueId(valueId);
@@ -604,7 +604,7 @@ void MainWindow::setControlValueLabel(uint16_t controlId,
                                       uint8_t handleId,
                                       const char *text)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
@@ -617,12 +617,12 @@ void MainWindow::setControlValueOverlay(uint16_t controlId,
                                         uint8_t handleId,
                                         uint8_t newOverlayId)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
         auto &controlValue = control.getValue(handleId);
-        controlValue.setOverlay(preset.getOverlay(newOverlayId));
+        controlValue.setOverlay(preset->getOverlay(newOverlayId));
         refreshControl(control);
     }
 }
@@ -631,7 +631,7 @@ void MainWindow::setControlValueMin(uint16_t controlId,
                                     uint8_t handleId,
                                     int16_t newMin)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
@@ -645,7 +645,7 @@ void MainWindow::setControlValueMax(uint16_t controlId,
                                     uint8_t handleId,
                                     int16_t newMax)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         controlViewChanged(control);
         handleId = Control::constraintValueId(control.getType(), handleId);
@@ -662,7 +662,7 @@ void MainWindow::setControlValueRange(uint16_t controlId,
                                       int16_t newDefault,
                                       bool updateMesage)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
 
     if (control.isValid()) {
         controlViewChanged(control);
@@ -680,7 +680,7 @@ void MainWindow::setControlValueRange(uint16_t controlId,
 
 void MainWindow::setGroupLabel(uint16_t groupId, const char *newLabel)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setLabel(newLabel);
 
@@ -706,7 +706,7 @@ void MainWindow::setGroupLabel(uint16_t groupId, const char *newLabel)
 
 void MainWindow::setGroupColour(uint16_t groupId, uint32_t newColour)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setColour(newColour);
         if (Component *component = group.getComponent()) {
@@ -717,7 +717,7 @@ void MainWindow::setGroupColour(uint16_t groupId, uint32_t newColour)
 
 void MainWindow::setGroupVisible(uint16_t groupId, bool shouldBeVisible)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         if (group.isVisible() != shouldBeVisible) {
             group.setVisible(shouldBeVisible);
@@ -731,7 +731,7 @@ void MainWindow::setGroupVisible(uint16_t groupId, bool shouldBeVisible)
 
 void MainWindow::setGroupBounds(uint16_t groupId, const Rectangle &bounds)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setBounds(bounds);
         if (Component *component = group.getComponent()) {
@@ -746,7 +746,7 @@ void MainWindow::setGroupSlot(uint16_t groupId,
                               uint8_t newWidth,
                               uint8_t newHeight)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         Rectangle bounds = controlSlotToBounds(newSlot);
 
@@ -783,7 +783,7 @@ void MainWindow::setGroupSlot(uint16_t groupId,
 
 void MainWindow::setGroupHorizontalSpan(uint16_t groupId, uint8_t newWidth)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         Rectangle bounds = group.getBounds();
 
@@ -806,7 +806,7 @@ void MainWindow::setGroupHorizontalSpan(uint16_t groupId, uint8_t newWidth)
 
 void MainWindow::setGroupVerticalSpan(uint16_t groupId, uint8_t newHeight)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         Rectangle bounds = group.getBounds();
 
@@ -837,7 +837,7 @@ void MainWindow::setGroupVerticalSpan(uint16_t groupId, uint8_t newHeight)
 
 void MainWindow::setGroupVariant(uint16_t groupId, uint8_t newVariant)
 {
-    Group &group = preset.getGroup(groupId);
+    Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setVariant((Group::Variant)newVariant);
 
@@ -853,7 +853,7 @@ void MainWindow::setGroupVariant(uint16_t groupId, uint8_t newVariant)
 
 void MainWindow::setPageName(uint8_t pageId, const char *newName)
 {
-    Page &page = preset.getPage(pageId);
+    Page &page = preset->getPage(pageId);
     if (page.isValid()) {
         page.setName(newName);
         /* the page list of 02 52 has every page's name */
@@ -968,7 +968,7 @@ void MainWindow::switchPreset(uint8_t bankNumber, uint8_t slot)
         setInfoText("preset could not be loaded");
     } else {
         setInfoText("");
-        if (!snapshots.initialise(preset.getProjectId())) {
+        if (!snapshots.initialise(preset->getProjectId())) {
             System::logger.write(
                 LOG_ERROR,
                                 "MainWindow::switchPreset: cannot initialize snapshot storage");
@@ -1058,7 +1058,7 @@ void MainWindow::saveSnapshot(const char *projectId,
         newColour);
     snapshots.saveSnapshot(projectId, bankNumber, slot, newName, newColour);
 
-    if (snapshotsWindow && strcmp(projectId, preset.getProjectId()) == 0) {
+    if (snapshotsWindow && strcmp(projectId, preset->getProjectId()) == 0) {
         snapshotsWindow->snapshotSaved(bankNumber, slot, newName, newColour);
     }
 }
@@ -1078,7 +1078,7 @@ void MainWindow::updateSnapshot(const char *projectId,
         name,
         colour);
     snapshots.updateSnapshot(projectId, bankNumber, slot, name, colour);
-    if (snapshotsWindow && strcmp(projectId, preset.getProjectId()) == 0) {
+    if (snapshotsWindow && strcmp(projectId, preset->getProjectId()) == 0) {
         snapshotsWindow->snapshotSaved(bankNumber, slot, name, colour);
     }
 }
@@ -1110,7 +1110,7 @@ void MainWindow::removeSnapshot(const char *projectId,
                          bankNumber,
                          slot);
     snapshots.removeSnapshot(projectId, bankNumber, slot);
-    if (snapshotsWindow && strcmp(projectId, preset.getProjectId()) == 0) {
+    if (snapshotsWindow && strcmp(projectId, preset->getProjectId()) == 0) {
         snapshotsWindow->snapshotRemoved(bankNumber, slot);
     }
 }
@@ -1131,7 +1131,7 @@ void MainWindow::swapSnapshots(const char *projectId,
         destSlot);
     snapshots.swapSnapshot(
         projectId, sourceBankNumber, sourceSlot, destBankNumber, destSlot);
-    if (snapshotsWindow && strcmp(projectId, preset.getProjectId()) == 0) {
+    if (snapshotsWindow && strcmp(projectId, preset->getProjectId()) == 0) {
         snapshotsWindow->snapshotsSwapped(
             sourceBankNumber, sourceSlot, destBankNumber, destSlot);
     }
@@ -1143,7 +1143,7 @@ bool MainWindow::importSnapshot(LocalFile &file)
         LOG_ERROR, "importSnapshot: file: %s", file.getFilepath());
     auto snapshot = snapshots.importSnapshot(file);
     if (snapshotsWindow
-        && strcmp(snapshots.getDestProjectId(), preset.getProjectId()) == 0) {
+        && strcmp(snapshots.getDestProjectId(), preset->getProjectId()) == 0) {
         snapshotsWindow->snapshotSaved(snapshots.getDestBankNumber(),
                                        snapshots.getDestSlot(),
                                        snapshot.getName(),
@@ -1199,7 +1199,7 @@ void MainWindow::assignComponentToControl(uint16_t controlId,
             component->getName());
     }
 #endif
-    preset.getControl(controlId).setComponent(component);
+    preset->getControl(controlId).setComponent(component);
 }
 
 void MainWindow::removeComponentFromControl(uint16_t controlId)
@@ -1217,7 +1217,7 @@ void MainWindow::assignComponentToGroup(uint16_t groupId, Component *component)
                              component->getName());
     }
 #endif
-    preset.getGroup(groupId).setComponent(component);
+    preset->getGroup(groupId).setComponent(component);
 }
 
 void MainWindow::removeComponentFromGroup(uint16_t groupId)
@@ -1227,7 +1227,7 @@ void MainWindow::removeComponentFromGroup(uint16_t groupId)
 
 void MainWindow::setDefaultValue(uint16_t controlId, uint8_t handle)
 {
-    Control &control = preset.getControl(controlId);
+    Control &control = preset->getControl(controlId);
     if (control.isValid()) {
         ControlValue &value = control.getValue(handle);
         control.setDefaultValue(value, true);
@@ -1241,7 +1241,7 @@ void MainWindow::setDefaultValue(uint16_t controlId, uint8_t handle)
  */
 void MainWindow::setAllDefaultValues(void)
 {
-    for (auto &control : preset.controls) {
+    for (auto &control : preset->controls) {
         for (auto &value : control.values) {
             control.setDefaultValue(value, true);
         }
@@ -1291,7 +1291,7 @@ uint8_t MainWindow::getCurrentSnapshotBank(void) const
 
 const char *MainWindow::getCurrentProjectId(void) const
 {
-    return (preset.getProjectId());
+    return (preset->getProjectId());
 }
 
 bool MainWindow::isDetailLocked(void) const
@@ -1317,7 +1317,7 @@ void MainWindow::displayPage(void)
         delete pageView;
     }
 
-    pageView = new PageView(&preset,
+    pageView = new PageView(preset,
                             *this,
                             uiApi,
                             setup.uiFeatures,
@@ -1430,11 +1430,11 @@ void MainWindow::closeAllWindows(void)
 
 void MainWindow::sendAllControls(void)
 {
-    for (auto &control : preset.controls) {
+    for (auto &control : preset->controls) {
         for (auto &value : control.values) {
             midi.sendMessage(
                 value.message,
-                parameterMap.getValue(value.message.getDeviceId(),
+                foregroundMap().getValue(value.message.getDeviceId(),
                                       value.message.getType(),
                                       value.message.getParameterNumber()));
         }
@@ -1518,7 +1518,7 @@ void MainWindow::highlightSelection(uint16_t controlId, bool on)
         return;
     }
 
-    const Control &control = preset.getControl(controlId);
+    const Control &control = preset->getControl(controlId);
 
     if (control.isValid()) {
         if (auto cc = dynamic_cast<ControlComponent *>(control.getComponent())) {
@@ -1532,7 +1532,7 @@ void MainWindow::highlightSelection(uint16_t controlId, bool on)
 bool MainWindow::selectControl(uint16_t controlId)
 {
     if (controlId != 0) {
-        const Control &control = preset.getControl(controlId);
+        const Control &control = preset->getControl(controlId);
 
         if (!control.isValid() || (control.getPageId() != currentPageId)) {
             return (false);

@@ -99,7 +99,7 @@ namespace
 /**
  * The value, set and repainted, with nothing sent: no MIDI, no remote map,
  * no `function`. Clamped as setValue() clamps. The mk1's
- * parameterMap.updateValue() for the value's own message.
+ * ctx(L).map->updateValue() for the value's own message.
  */
 int value_updateValue(lua_State *L)
 {
@@ -117,7 +117,7 @@ int value_updateValue(lua_State *L)
                                                                 : displayValue;
     const Message &message = value->message;
 
-    parameterMap.setValueSimple(message.getDeviceId(),
+    ctx(L).map->setValueSimple(message.getDeviceId(),
                                 message.getType(),
                                 message.getParameterNumber(),
                                 value->translateValue((int16_t)held));

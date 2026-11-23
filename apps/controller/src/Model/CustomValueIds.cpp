@@ -31,6 +31,8 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
+#include <map>
+#include "Control.h"
 
 namespace
 {
@@ -38,13 +40,17 @@ namespace
         const Control *control;
         const char *ids;
         uint8_t count;
+        /* the preset the control belongs to */
+        const void *owner;
     };
 
     /* Sorted by the control's address, which does not move: a control lives
      * in a pool until the preset goes. */
     std::vector<Entry> entries;
 
-    Pool<char, 512> arena;
+    /* the ids' storage, one arena per preset, so one preset's can go
+     * while another's stay (docs/per-preset-contexts.md) */
+    std::map<const void *, Pool<char, 512>> arenas;
 
     const Entry *findEntry(const Control *control)
     {
@@ -65,7 +71,8 @@ void CustomValueIds::set(const Control *control,
                          size_t size,
                          uint8_t count)
 {
-    char *ids = arena.allocate(size);
+    const void *owner = control ? (const void *)control->getPreset() : nullptr;
+    char *ids = arenas[owner].allocate(size);
 
     if (!ids) {
         return;
@@ -73,7 +80,7 @@ void CustomValueIds::set(const Control *control,
 
     memcpy(ids, packed, size);
 
-    const Entry entry{ control, ids, count };
+    const Entry entry{ control, ids, count, owner };
 
     entries.insert(std::lower_bound(entries.begin(),
                                     entries.end(),
@@ -124,9 +131,14 @@ bool CustomValueIds::find(const Control *control,
     return (false);
 }
 
-void CustomValueIds::clear(void)
+void CustomValueIds::clear(const void *owner)
 {
-    entries.clear();
-    entries.shrink_to_fit();
-    arena.clear();
+    entries.erase(std::remove_if(entries.begin(),
+                                 entries.end(),
+                                 [owner](const Entry &e) { return (e.owner == owner); }),
+                  entries.end());
+    if (entries.empty()) {
+        entries.shrink_to_fit();
+    }
+    arenas.erase(owner);
 }

@@ -124,7 +124,8 @@ int midi_getPending(lua_State *L);
  *  interrupt (SystemTasks::timerMidiClock). */
 void midi_sendDue(uint32_t now);
 /** Nothing held, for the next preset (its state is about to close). */
-void midi_resetPending(void);
+struct PresetContext;
+void midi_resetPending(PresetContext &context);
 
 static const luaL_Reg midi_functions[] = {
     { "sendMessage", midi_sendMessage },

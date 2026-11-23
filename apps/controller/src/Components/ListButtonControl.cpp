@@ -139,7 +139,7 @@ void ListButtonControl::emitValueChange(int16_t newIndex,
     if (auto list = getList()) {
         int16_t midiValue = list->getValueByIndex(newIndex);
 
-        parameterMap.setValue(control.values[0].message.getDeviceId(),
+        mapOf(&control).setValue(control.values[0].message.getDeviceId(),
                               control.values[0].message.getType(),
                               control.values[0].message.getParameterNumber(),
                               midiValue,

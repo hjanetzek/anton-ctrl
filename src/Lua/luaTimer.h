@@ -39,6 +39,8 @@ int timer_getPeriod(lua_State *L);
 int timer_setBpm(lua_State *L);
 int timer_getBpm(lua_State *L);
 void timer_runCallback(lua_State *L);
+/* the context's timer stopped and given back (its preset ends) */
+void timer_reset(PresetContext &context);
 
 static const luaL_Reg timer_functions[] = {
     { "enable", timer_enable },       { "disable", timer_disable },

@@ -57,9 +57,9 @@ int message_setType(lua_State *L)
     int messageType = luaLE_checkParameterType(L, 2);
 
     if (message) {
-        parameterMap.removeDestination(message);
+        ctx(L).map->removeDestination(message);
         message->setType((Message::Type)messageType);
-        parameterMap.addDestination(message);
+        ctx(L).map->addDestination(message);
     }
     return (0);
 }
@@ -85,9 +85,9 @@ int message_setParameterNumber(lua_State *L)
     int parameterNumber = luaLE_checkParameterNumber(L, 2);
 
     if (message) {
-        parameterMap.removeDestination(message);
+        ctx(L).map->removeDestination(message);
         message->setParameterNumber(parameterNumber);
-        parameterMap.addDestination(message);
+        ctx(L).map->addDestination(message);
     }
     return (0);
 }
@@ -113,9 +113,9 @@ int message_setDeviceId(lua_State *L)
     int deviceId = luaLE_checkDeviceId(L, 2);
 
     if (message) {
-        parameterMap.removeDestination(message);
+        ctx(L).map->removeDestination(message);
         message->setDeviceId(deviceId);
-        parameterMap.addDestination(message);
+        ctx(L).map->addDestination(message);
     }
 
     return (0);
@@ -142,7 +142,7 @@ int message_setValue(lua_State *L)
     int midiValue = luaL_checkinteger(L, 2);
 
     if (message) {
-        parameterMap.setValue(message->getDeviceId(),
+        ctx(L).map->setValue(message->getDeviceId(),
                               message->getType(),
                               message->getParameterNumber(),
                               midiValue,
@@ -157,7 +157,7 @@ int message_getValue(lua_State *L)
     int midiValue = 0;
 
     if (Message *message = getMessage(L, 1)) {
-        midiValue = parameterMap.getValue(message->getDeviceId(),
+        midiValue = ctx(L).map->getValue(message->getDeviceId(),
                                           message->getType(),
                                           message->getParameterNumber());
     }

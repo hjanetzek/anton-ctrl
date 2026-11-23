@@ -67,6 +67,7 @@ namespace CustomValueIds
     /** Finds the value with that id, and answers false when there is none. */
     bool find(const Control *control, const char *id, uint8_t &index);
 
-    /** Forgets every id. Called when a preset goes away. */
-    void clear(void);
+    /** Forgets the ids of one preset's controls (@p owner, a Preset).
+     *  Called when that preset goes away; another preset's stay. */
+    void clear(const void *owner);
 } // namespace CustomValueIds

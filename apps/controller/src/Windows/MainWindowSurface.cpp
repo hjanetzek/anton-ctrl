@@ -160,7 +160,7 @@ bool MainWindow::knobTarget(uint8_t potId,
                             const Control *&target,
                             uint8_t &valueIndex) const
 {
-    for (const Control &control : preset.controls) {
+    for (const Control &control : preset->controls) {
         if ((control.getPageId() != currentPageId)
             || (control.getControlSetId() != currentControlSetId)
             || control.values.empty()) {
@@ -208,7 +208,7 @@ void MainWindow::controlViewChanged(const Control &control)
 
 bool MainWindow::setActiveValue(uint16_t controlId, const char *valueId)
 {
-    const Control &control = preset.getControl(controlId);
+    const Control &control = preset->getControl(controlId);
 
     if (!control.isValid() || !valueId
         || (control.getPageId() != currentPageId)) {
@@ -246,7 +246,7 @@ bool MainWindow::setActiveValue(uint16_t controlId, const char *valueId)
 
 bool MainWindow::stepActiveValue(uint16_t controlId, int8_t direction)
 {
-    const Control &control = preset.getControl(controlId);
+    const Control &control = preset->getControl(controlId);
 
     if (!control.isValid() || (control.getPageId() != currentPageId)) {
         return (false);
@@ -267,7 +267,7 @@ bool MainWindow::stepActiveValue(uint16_t controlId, int8_t direction)
 
 const char *MainWindow::getActiveValueId(uint16_t controlId)
 {
-    const Control &control = preset.getControl(controlId);
+    const Control &control = preset->getControl(controlId);
 
     if (!control.isValid() || control.values.empty()) {
         return (nullptr);
@@ -306,11 +306,11 @@ void MainWindow::sendPageView(uint8_t port)
     ReplyWriter out(port);
     const uint8_t header[] = { 0xF0, 0x00, 0x21, 0x45, 0x01,
                                (uint8_t)ElectraCommand::Object::SurfaceView };
-    const Page &page = preset.getPage(currentPageId);
+    const Page &page = preset->getPage(currentPageId);
 
     out.bytes(header, sizeof(header));
     out.text("{\"version\":1,\"projectId\":");
-    out.string(preset.getProjectId());
+    out.string(preset->getProjectId());
     out.text(",\"page\":{\"id\":");
     out.number(currentPageId);
     out.text(",\"name\":");
@@ -327,7 +327,7 @@ void MainWindow::sendPageView(uint8_t port)
 
     /* the preset's pages, in id order (the map's), without getPage()'s
      * complaint about a page that is not there */
-    for (const auto &entry : preset.pages) {
+    for (const auto &entry : preset->pages) {
         const uint8_t pageId = entry.first;
         const Page &listed = entry.second;
 
@@ -346,7 +346,7 @@ void MainWindow::sendPageView(uint8_t port)
 
     bool firstControl = true;
 
-    for (const Control &control : preset.controls) {
+    for (const Control &control : preset->controls) {
         if (control.getPageId() != currentPageId) {
             continue;
         }
@@ -414,7 +414,7 @@ void MainWindow::sendPageView(uint8_t port)
             const ControlValue &value = control.values[i];
             const Message &message = value.message;
             const uint16_t midiValue =
-                parameterMap.getValue(message.getDeviceId(),
+                foregroundMap().getValue(message.getDeviceId(),
                                       message.getType(),
                                       message.getParameterNumber());
             const bool set = (midiValue != MIDI_VALUE_DO_NOT_SEND);
@@ -505,7 +505,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
                                     SurfaceValueChange change,
                                     int32_t amount)
 {
-    const Control &control = preset.getControl(controlId);
+    const Control &control = preset->getControl(controlId);
 
     if (!control.isValid() || control.values.empty()) {
         return (false);
@@ -542,7 +542,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
 
         const int16_t steps = (int16_t)clampTo(amount, -63, 63);
 
-        parameterMap.setRelative(
+        foregroundMap().setRelative(
             message.getDeviceId(),
             type,
             message.getParameterNumber(),
@@ -561,7 +561,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
 
         const int16_t steps = (int16_t)clampTo(amount, -63, 63);
 
-        parameterMap.setValue(
+        foregroundMap().setValue(
             message.getDeviceId(),
             type,
             message.getParameterNumber(),
@@ -581,7 +581,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
         if (control.getType() == Control::Type::List) {
             /* an item at a time, as a list's knob steps */
             const uint16_t live =
-                parameterMap.getValue(message.getDeviceId(),
+                foregroundMap().getValue(message.getDeviceId(),
                                       type,
                                       message.getParameterNumber());
             const int32_t current = (live == MIDI_VALUE_DO_NOT_SEND)
@@ -619,7 +619,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
         displayValue = clampTo(displayValue, cv.getMin(), cv.getMax());
     }
 
-    parameterMap.setValue(message.getDeviceId(),
+    foregroundMap().setValue(message.getDeviceId(),
                           type,
                           message.getParameterNumber(),
                           cv.translateValue((int16_t)displayValue),

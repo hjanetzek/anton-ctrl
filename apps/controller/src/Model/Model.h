@@ -10,8 +10,7 @@ struct Model {
         : presets(newAppSandbox,
                   newConfig.uiFeatures.keepPresetState,
                   newConfig.uiFeatures.loadPresetStateOnStartup),
-          snapshots(newAppSandbox),
-          currentPreset(presets.preset)
+          snapshots(newAppSandbox)
     {
     }
 
@@ -19,6 +18,5 @@ struct Model {
 
     Presets presets;
     Snapshots snapshots;
-    Preset &currentPreset;
     Info info;
 };

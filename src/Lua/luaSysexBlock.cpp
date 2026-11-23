@@ -26,9 +26,11 @@
  */
 
 #include "luaSysexBlock.h"
+#include "luaContext.h"
 #include "MemoryPool.h"
 #include "luaIntegrationBase.h"
 #include <set>
+#include <map>
 
 namespace
 {
@@ -45,7 +47,8 @@ namespace
      *
      * Recording the script's own is what lets __gc free exactly those.
      */
-    std::set<SysexBlock *> ownedBlocks;
+    /* each with the context whose script made it */
+    std::map<SysexBlock *, PresetContext *> ownedBlocks;
 } // namespace
 
 int sysexBlock_create(lua_State *L)
@@ -55,7 +58,7 @@ int sysexBlock_create(lua_State *L)
         new SysexBlock(App::get()->sysexPool.openMemoryBlock());
 
     if (sysexBlock) {
-        ownedBlocks.insert(sysexBlock);
+        ownedBlocks[sysexBlock] = &ctx(L);
         luaLE_pushObject(L, "SysexBlock", sysexBlock);
         return (1);
     }
@@ -81,13 +84,16 @@ int sysexBlock_delete(lua_State *L)
     return (0);
 }
 
-void sysexBlock_releaseAll(void)
+void sysexBlock_releaseAll(PresetContext &context)
 {
-    for (SysexBlock *sysexBlock : ownedBlocks) {
-        delete sysexBlock;
+    for (auto it = ownedBlocks.begin(); it != ownedBlocks.end();) {
+        if (it->second == &context) {
+            delete it->first;
+            it = ownedBlocks.erase(it);
+        } else {
+            ++it;
+        }
     }
-
-    ownedBlocks.clear();
 }
 
 int sysexBlock_close(lua_State *L)

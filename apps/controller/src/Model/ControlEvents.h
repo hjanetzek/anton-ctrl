@@ -68,11 +68,12 @@ namespace ControlEvents
         std::vector<Action> actions;
     };
 
-    /** Forgets every control's events (a preset is loaded). */
-    void clear(void);
-    void add(uint16_t controlId, const Event &event, bool toggle);
-    bool hasSwitch(uint16_t controlId);
-    bool hasAny(uint16_t controlId);
+    /** Forgets the events of one preset's controls (@p owner, a Preset:
+     *  it goes away). */
+    void clear(const void *owner);
+    void add(const Control &control, const Event &event, bool toggle);
+    bool hasSwitch(const Control &control);
+    bool hasAny(const Control &control);
 
     /** Runs the actions of the control's event for what happened, the
      *  toggle mode applied. */

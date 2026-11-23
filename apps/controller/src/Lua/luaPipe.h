@@ -51,14 +51,13 @@
 
 int luaopen_pipe(lua_State *L);
 
-/** The preset slot the running script sends from (1-based bank and slot). */
-void pipe_setOwner(uint8_t bank, uint8_t slot);
 
 /** Runs the subscribed functions for what has been queued (scheduler task). */
-void pipe_run(lua_State *L);
+void pipe_run(void);
 
 /** Drops the pipes and subscriptions of a state about to close. */
-void pipe_reset(lua_State *L);
+struct PresetContext;
+void pipe_reset(PresetContext &context);
 
 /** A sample from outside the firmware (the host: another instance, a tool),
  *  as if a preset in that slot had sent it. timeUs is on micros(). Not sent

@@ -56,7 +56,8 @@ void sysexBlock_register(lua_State *L);
  * that brace: closeLua() is also reached with no state at all, and a block the
  * script dropped a moment before the preset was replaced must not outlive it.
  */
-void sysexBlock_releaseAll(void);
+struct PresetContext;
+void sysexBlock_releaseAll(PresetContext &context);
 
 static const luaL_Reg sysexBlock_functions[] = {
     { "close", sysexBlock_close },

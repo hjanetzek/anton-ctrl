@@ -33,6 +33,11 @@ extern "C" {
 }
 
 #include <cstdint>
+#include <deque>
+#include <vector>
+
+class Control;
+struct PresetContext;
 
 /**
  * @brief What a script has hung off one control.
@@ -74,17 +79,17 @@ struct ControlCallbacks {
  *
  * Good until the next controlCallbacks() call that makes an entry.
  */
-ControlCallbacks *findControlCallbacks(uint16_t controlId);
+ControlCallbacks *findControlCallbacks(const Control &control);
 
 /** The same, made empty if it was not there. */
-ControlCallbacks &controlCallbacks(uint16_t controlId);
+ControlCallbacks &controlCallbacks(lua_State *L, const Control &control);
 
 /** Whether the control has a callback of that kind. */
-bool hasPaintCallback(uint16_t controlId);
-bool hasTouchCallback(uint16_t controlId);
-bool hasPotCallback(uint16_t controlId);
-bool hasPotTouchCallback(uint16_t controlId);
-bool hasSwitchCallback(uint16_t controlId);
+bool hasPaintCallback(const Control &control);
+bool hasTouchCallback(const Control &control);
+bool hasPotCallback(const Control &control);
+bool hasPotTouchCallback(const Control &control);
+bool hasSwitchCallback(const Control &control);
 
 /**
  * @brief Keeps the function on top of the stack, and pops it.
@@ -107,4 +112,25 @@ bool pushCallbackFunction(lua_State *L, uint16_t slot);
  * Called when a preset is unloaded: the controls it named are gone, and the
  * next preset's control one may reuse an id.
  */
-void clearControlCallbacks(lua_State *L);
+void clearControlCallbacks(PresetContext &context);
+
+/**
+ * @brief A context's callbacks and its Control objects' cache (each
+ * context has one, in ContextState: the functions and the cached objects are
+ * registry references of its own Lua state).
+ */
+struct ControlCallbackRegistry {
+    /* Sorted by control id. A deque takes its memory in 512-byte blocks and
+     * never asks for one piece the size of all of it, which a vector would
+     * each time it doubled - with a preset resident the heap has no such
+     * piece to give. */
+    std::deque<ControlCallbacks> callbacks;
+
+    /* The functions in use. The table, in the registry, maps a slot to its
+     * function and the function back to its slot, which is how a function
+     * given to a second control is found to be kept already. Slot zero is
+     * none, so it is never handed out. */
+    int functionsRef = LUA_NOREF;
+    std::vector<uint16_t> uses;
+};
+

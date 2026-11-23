@@ -253,7 +253,7 @@ int16_t ControlValue::turnedValue(int16_t displayValue, int16_t steps) const
      * every turn in between started from the same stale value and wrote the
      * same result, and on the bench nearly half of each turn was lost that
      * way. */
-    const uint16_t liveMidiValue = parameterMap.getValue(
+    const uint16_t liveMidiValue = mapOf(control).getValue(
         message.getDeviceId(), message.getType(), message.getParameterNumber());
     const bool isLive = (liveMidiValue != MIDI_VALUE_DO_NOT_SEND);
 

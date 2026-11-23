@@ -13,22 +13,52 @@
 
 #include <stdint.h>
 
+#include "luaTransportState.h"
+
 extern "C" {
 #include "lua.h"
 }
 
 class Preset;
-class MainDelegate;
+class ParameterMap;
+class Task;
 
+/* timer.*: the context's task (made when the script first names it) and
+ * when it last ticked (onTick(ticks)) */
+struct TimerState {
+    Task *task = nullptr;
+    uint32_t lastTick = 0;
+};
+class MainDelegate;
+struct ContextState;
+
+/*
+ * One preset in memory: its model, its parameter map and its Lua state, with
+ * everything the script set up (apps/controller/src/Model/PresetContexts.h
+ * makes and ends them). The core's per-preset state is here too; the
+ * application's is in ContextState.
+ */
 struct PresetContext {
+    /* the slot it was loaded from (0-based bank and slot) */
+    uint8_t bank = 0;
+    uint8_t slot = 0;
     /* the Lua state, or nullptr while the preset runs no script */
     lua_State *L = nullptr;
-    /* the preset's model */
+    /* the preset's model and its parameter map, the context's own */
     Preset *preset = nullptr;
+    ParameterMap *map = nullptr;
+    /* the application's per-preset state (schedule, callbacks, ...) */
+    ContextState *state = nullptr;
     /* what the bindings ask of the application */
     MainDelegate *delegate = nullptr;
     /* the script has been told onEnter (and not onLeave or onExit since) */
     bool entered = false;
+    TimerState timer;
+    /* transport.*: its internal clock and what it follows */
+    TransportState transport;
+    /* midi.at(time): its sends are held until then */
+    bool midiHolding = false;
+    uint32_t midiHoldUntil = 0;
 };
 
 /** @brief The context of a Lua state (a coroutine shares its main state's). */
@@ -37,7 +67,8 @@ inline PresetContext &ctx(lua_State *L)
     return (**static_cast<PresetContext **>(lua_getextraspace(L)));
 }
 
-/** @brief The context on screen (one context for now: the only one). */
+/** @brief The context on screen (one at a time for now); there always is
+ *  one, an empty one before the first preset. Made by the application. */
 PresetContext &foregroundContext(void);
 
 /** @brief The foreground's Lua state, or nullptr when it runs no script. */

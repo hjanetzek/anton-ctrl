@@ -79,11 +79,14 @@ bool Preset::load(const char *filename)
  */
 void Preset::reset(void)
 {
+    /* This preset's controls are going, so nothing may answer for them;
+     * another preset's components and ids stay. */
+    for (auto &control : controls) {
+        ComponentTable::set(&control, nullptr);
+    }
+    CustomValueIds::clear(this);
     resetRoot();
     resetControls();
-    /* The controls and groups are gone, so nothing may answer for them. */
-    ComponentTable::clear();
-    CustomValueIds::clear();
 
     groups.clear();
     devices.clear();
@@ -155,7 +158,7 @@ uint8_t Preset::getUsableControlSetId(uint8_t pageId,
  */
 void Preset::resetControls(void)
 {
-    ControlEvents::clear();
+    ControlEvents::clear(this);
     controls.clear();
     controlValues.clear();
     controlInputs.clear();
@@ -1481,7 +1484,7 @@ void Preset::parseEvents(File &file,
             }
             event.actions.push_back(action);
         }
-        ControlEvents::add(control.getId(), event, toggle);
+        ControlEvents::add(control, event, toggle);
     } while (file.findUntil(",", "]"));
 
     file.seek(endPosition);

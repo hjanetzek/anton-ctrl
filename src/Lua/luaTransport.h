@@ -76,7 +76,8 @@ void transport_run(lua_State *L);
  *  (SystemTasks::timerMidiClock). */
 void transport_tick(void);
 /** Back to no clock, for the next preset. */
-void transport_reset(void);
+struct PresetContext;
+void transport_reset(PresetContext &context);
 /** Every MIDI clock that arrives, for getBpm() (TaskReadMidi). */
 void transport_noteClock(MidiInput midiInput);
 

@@ -27,6 +27,8 @@
 #include <algorithm>
 #include "ControlValue.h"
 #include "Control.h"
+#include "Preset.h"
+#include "luaContext.h"
 #include "MidiOutput.h"
 #include "ElectraCommand.h"
 #include "ReplyWriter.h"
@@ -34,13 +36,63 @@
 
 
 
-// Global pointer to current ParameterMap instance. \todo get rid of that.
-ParameterMap parameterMap;
+std::vector<ParameterMapWindow *> ParameterMap::windows;
+
+namespace
+{
+    /* the one task the map passes run from (see runPasses) */
+    Task mapPassTask;
+    bool mapPassTaskAdded = false;
+} // namespace
+
+ParameterMap &foregroundMap(void)
+{
+    return (*foregroundContext().map);
+}
+
+ParameterMap &mapOf(const Control *control)
+{
+    const Preset *preset = control ? control->getPreset() : nullptr;
+
+    if (preset && preset->context && preset->context->map) {
+        return (*preset->context->map);
+    }
+    return (foregroundMap());
+}
+
+std::vector<ParameterMap *> &ParameterMap::liveMaps(void)
+{
+    static std::vector<ParameterMap *> maps;
+    return (maps);
+}
+
+void ParameterMap::runPasses(void)
+{
+    /* by index and checked again: a pass runs Lua, which may end a context
+     * (a preset switch from a script) and with it a map */
+    auto &maps = liveMaps();
+
+    for (size_t i = 0; i < maps.size(); i++) {
+        ParameterMap *map = maps[i];
+
+        if (map->passEnabled) {
+            map->repaintParameterMap();
+        }
+    }
+}
 
 ParameterMap::ParameterMap()
     : lastRead(nullptr), lastReadHash(0), enabled(false), onReadyPending(false)
 {
     memset(projectId, 0x00, sizeof(projectId));
+    liveMaps().push_back(this);
+}
+
+ParameterMap::~ParameterMap()
+{
+    auto &maps = liveMaps();
+
+    maps.erase(std::remove(maps.begin(), maps.end(), this), maps.end());
 }
 
 void ParameterMap::setProjectId(const char *newProjectId)
@@ -643,20 +695,21 @@ void ParameterMap::enable(bool newPresetLoaded)
     if (newPresetLoaded) {
         onReadyPending = true;
     }
-    InstanceCallback<void(void)>::callbackFunction =
-        std::bind(&ParameterMap::repaintParameterMap, this);
-    TaskCallback repaintTaskCallback =
-        static_cast<TaskCallback>(InstanceCallback<void(void)>::callback);
-
-    System::tasks.addTask(repaintParameterMapTask);
-    repaintParameterMapTask.set(25000, TASK_FOREVER, repaintTaskCallback);
-    repaintParameterMapTask.enable();
+    passEnabled = true;
+    if (!mapPassTaskAdded) {
+        System::tasks.addTask(mapPassTask);
+        mapPassTask.set(25000, TASK_FOREVER, &ParameterMap::runPasses);
+        mapPassTask.enable();
+        mapPassTaskAdded = true;
+    }
+    /* now, as the task of its own did when it was set */
+    mapPassTask.forceNextIteration();
 }
 
 void ParameterMap::disable(void)
 {
     System::tasks.disableRepaintGraphics();
-    System::tasks.deleteTask(repaintParameterMapTask);
+    passEnabled = false;
     System::tasks.clearRepaintGraphics();
     System::tasks.enableRepaintGraphics();
 }
@@ -743,8 +796,14 @@ void ParameterMap::repaintLookupEntry(LookupEntry *mapEntry)
             }
         }
 
-        // Repaint affected Controls that are part of active windows
+        /* Repaint affected Controls that are part of active windows: the
+         * windows show the foreground's preset only */
+        const bool onScreen = (context == &foregroundContext());
+
         for (const auto &window : windows) {
+            if (!onScreen) {
+                break;
+            }
             Component *rc = window->getOwnedContent();
             Component *c =
                 rc->findChildById(messageDestination->getControl()->getId());

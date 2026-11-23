@@ -55,7 +55,7 @@ public:
      * @brief Destroy the Parameter Map object
      *
      */
-    ~ParameterMap() = default;
+    ~ParameterMap();
 
     /**
      * @brief Set the project Id
@@ -557,9 +557,27 @@ private:
     char projectId[20 + 1];
     char appSandbox[20 + 1];
 
-    std::vector<ParameterMapWindow *> windows;
+    /* The windows that show values (MainWindow, the detail windows): the
+     * screen's, so one list for every map - a window registers once, with
+     * whichever map is current then, and outlives maps. */
+    static std::vector<ParameterMapWindow *> windows;
 
-    Task repaintParameterMapTask;
+    /* The map passes of all the maps, one task every 25 ms that runs the
+     * pass of every map whose processing is on (was one task per map, its
+     * callback a static bound to the last map enabled: a second map took
+     * the first one's). */
+    bool passEnabled = false;
+    static void runPasses(void);
+    static std::vector<ParameterMap *> &liveMaps(void);
 };
 
-extern ParameterMap parameterMap;
+class Control;
+
+/** @brief The foreground context's map: what the screen, the SysEx API and
+ *  the surface act on. */
+ParameterMap &foregroundMap(void);
+
+/** @brief The map of the control's preset (the foreground's for a control
+ *  that belongs to none). */
+ParameterMap &mapOf(const Control *control);
+

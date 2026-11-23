@@ -26,6 +26,7 @@
 #include "MidiOutput.h"
 #include "System.h"
 #include "luaExtensionBase.h"
+#include "luaContext.h"
 
 /*
  * midi.at(time), the mk2's (documented): every message the script sends
@@ -43,8 +44,8 @@
  */
 namespace
 {
-    bool holding = false;
-    uint32_t holdUntil = 0;
+    /* whose send is being held now (heldSend sets it) */
+    PresetContext *holdOwner = nullptr;
 
     struct HeldMessage {
         uint32_t due;
@@ -54,6 +55,8 @@ namespace
         uint8_t channel;
         uint8_t data1;
         uint8_t data2;
+        /* the context that sent it: its end drops its held messages only */
+        PresetContext *owner;
     };
     /* In time order; the same time in the order they were sent. Added to on
      * the main loop with interrupts masked, taken from on the interrupt. */
@@ -73,11 +76,11 @@ namespace
         __disable_irq();
         if (heldCount < maxHeld) {
             size_t at = heldCount;
-            while ((at > 0) && ((int32_t)(held[at - 1].due - holdUntil) > 0)) {
+            while ((at > 0) && ((int32_t)(held[at - 1].due - holdOwner->midiHoldUntil) > 0)) {
                 held[at] = held[at - 1];
                 at--;
             }
-            held[at] = { holdUntil, interface, port, type, channel, data1, data2 };
+            held[at] = { holdOwner->midiHoldUntil, interface, port, type, channel, data1, data2, holdOwner };
             heldCount = heldCount + 1;
             taken = true;
         }
@@ -89,7 +92,9 @@ namespace
     {
         lua_CFunction send = lua_tocfunction(L, lua_upvalueindex(1));
 
-        if (!holding || ((int32_t)(holdUntil - millis()) <= 0)) {
+        PresetContext &context = ctx(L);
+
+        if (!context.midiHolding || ((int32_t)(context.midiHoldUntil - millis()) <= 0)) {
             return (send(L));
         }
 
@@ -99,8 +104,10 @@ namespace
         lua_pushcfunction(L, send);
         lua_insert(L, 1);
         MidiOutput::hold = &holdMessage;
+        holdOwner = &ctx(L);
         int status = lua_pcall(L, count, LUA_MULTRET, 0);
         MidiOutput::hold = nullptr;
+        holdOwner = nullptr;
 
         if (status != LUA_OK) {
             return (lua_error(L));
@@ -129,8 +136,10 @@ int midi_at(lua_State *L)
 {
     lua_settop(L, 1);
 
+    PresetContext &context = ctx(L);
+
     if (lua_isnil(L, 1)) {
-        holding = false;
+        context.midiHolding = false;
         return (0);
     }
 
@@ -141,14 +150,23 @@ int midi_at(lua_State *L)
     if (ahead > 10000) {
         return (luaL_error(L, "midi.at: %d ms ahead, more than ten seconds", (int)ahead));
     }
-    holding = (ahead > 0);
-    holdUntil = due;
+    context.midiHolding = (ahead > 0);
+    context.midiHoldUntil = due;
     return (0);
 }
 
 int midi_getPending(lua_State *L)
 {
-    lua_pushinteger(L, (lua_Integer)heldCount);
+    /* the script's own, not another preset's */
+    PresetContext *context = &ctx(L);
+    lua_Integer count = 0;
+
+    __disable_irq();
+    for (size_t i = 0; i < heldCount; i++) {
+        count += (held[i].owner == context) ? 1 : 0;
+    }
+    __enable_irq();
+    lua_pushinteger(L, count);
     return (1);
 }
 
@@ -185,29 +203,38 @@ void midi_sendDue(uint32_t now)
  * sequencer schedules its gate ends this way (Euclidean); dropped, the
  * synth was left holding the notes that were sounding.
  */
-void midi_resetPending(void)
+void midi_resetPending(PresetContext &context)
 {
-    size_t offs = 0;
+    /* the context's note-offs out of the queue, its other messages dropped,
+     * everyone else's kept in order */
+    static HeldMessage offs[maxHeld];
+    size_t offCount = 0;
+    size_t kept = 0;
 
-    /* the note-offs to the front, nothing left for the interrupt */
     __disable_irq();
     for (size_t i = 0; i < heldCount; i++) {
         const HeldMessage &message = held[i];
+
+        if (message.owner != &context) {
+            held[kept++] = message;
+            continue;
+        }
+
         const bool noteOff =
             (message.type == MidiMessage::Type::NoteOff)
             || ((message.type == MidiMessage::Type::NoteOn) && (message.data2 == 0));
         if (noteOff) {
-            held[offs++] = message;
+            offs[offCount++] = message;
         }
     }
-    heldCount = 0;
+    heldCount = kept;
     __enable_irq();
-    holding = false;
+    context.midiHolding = false;
 
-    /* Nothing adds to held meanwhile: no Lua runs during a teardown. A full
-     * DIN line is waited for, a little. */
-    for (size_t i = 0; i < offs; i++) {
-        const HeldMessage &message = held[i];
+    /* Sent on the main loop, outside the mask. A full DIN line is waited
+     * for, a little. */
+    for (size_t i = 0; i < offCount; i++) {
+        const HeldMessage &message = offs[i];
         for (uint8_t attempt = 0; attempt < 50; attempt++) {
             if (MidiOutput::sendNow(message.interface,
                                     message.port,

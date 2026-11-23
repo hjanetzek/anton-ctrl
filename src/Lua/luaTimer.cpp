@@ -21,6 +21,60 @@
 
 #include "luaTimer.h"
 #include "luaExtensionBase.h"
+#include "System.h"
+
+#include <algorithm>
+#include <vector>
+
+/*
+ * timer.*: each preset context has a timer of its own (a task of the
+ * scheduler, made the first time its script names the timer), so two
+ * presets in memory tick each at its own period
+ * (docs/per-preset-contexts.md). The task finds its context in a table:
+ * the scheduler's callbacks take no argument.
+ */
+namespace
+{
+    std::vector<PresetContext *> timed;
+
+    void runContextTimer(void)
+    {
+        Task *task = System::tasks.getCurrentTask();
+
+        for (PresetContext *context : timed) {
+            if (context->timer.task == task) {
+                if (context->L) {
+                    timer_runCallback(context->L);
+                }
+                return;
+            }
+        }
+    }
+
+    Task &taskOf(lua_State *L)
+    {
+        PresetContext &context = ctx(L);
+
+        if (!context.timer.task) {
+            context.timer.task = new Task(500000, TASK_FOREVER, &runContextTimer);
+            System::tasks.addTask(*context.timer.task);
+            timed.push_back(&context);
+        }
+        return (*context.timer.task);
+    }
+} // namespace
+
+void timer_reset(PresetContext &context)
+{
+    if (context.timer.task) {
+        context.timer.task->disable();
+        System::tasks.deleteTask(*context.timer.task);
+        delete context.timer.task;
+        context.timer.task = nullptr;
+        timed.erase(std::remove(timed.begin(), timed.end(), &context), timed.end());
+    }
+    context.timer.lastTick = 0;
+}
 
 int luaopen_timer(lua_State *L)
 {
@@ -31,7 +85,7 @@ int luaopen_timer(lua_State *L)
 int timer_enable(lua_State *L)
 {
     lua_settop(L, 0);
-    System::tasks.enableTimer();
+    taskOf(L).enable();
 
     return (0);
 }
@@ -39,14 +93,14 @@ int timer_enable(lua_State *L)
 int timer_disable(lua_State *L)
 {
     lua_settop(L, 0);
-    System::tasks.disableTimer();
+    taskOf(L).disable();
 
     return (0);
 }
 
 int timer_isEnabled(lua_State *L)
 {
-    lua_pushboolean(L, System::tasks.isTimerEnabled());
+    lua_pushboolean(L, taskOf(L).isEnabled());
     return (1);
 }
 
@@ -69,14 +123,14 @@ int timer_setPeriod(lua_State *L)
         return (luaL_error(L, "Maximum timer period is 60000 mSec"));
     }
 
-    System::tasks.timerSetInterval(period * 1000);
+    taskOf(L).setInterval(period * 1000);
 
     return (0);
 }
 
 int timer_getPeriod(lua_State *L)
 {
-    unsigned long interval = System::tasks.timerGetInterval();
+    unsigned long interval = taskOf(L).getInterval();
 
     lua_pushinteger(L, interval / 1000);
     return (1);
@@ -98,14 +152,14 @@ int timer_setBpm(lua_State *L)
         return (luaL_error(L, "Maximum timer BPM is 6000"));
     }
 
-    System::tasks.timerSetInterval(60000000 / bpm);
+    taskOf(L).setInterval(60000000 / bpm);
 
     return (0);
 }
 
 int timer_getBpm(lua_State *L)
 {
-    unsigned long interval = System::tasks.timerGetInterval();
+    unsigned long interval = taskOf(L).getInterval();
 
     lua_pushinteger(L, (interval > 0) ? (60000000 / interval) : 0);
     return (1);
@@ -116,9 +170,9 @@ void timer_runCallback(lua_State *L)
     /* The periods since the last tick, at least one, as the mk2 passes
      * them (onTick(ticks)): a task that ran late says how late. A script
      * that takes no argument is not bothered by it. */
-    static uint32_t lastTick = 0;
+    uint32_t &lastTick = ctx(L).timer.lastTick;
     const uint32_t now = micros();
-    const unsigned long interval = System::tasks.timerGetInterval();
+    const unsigned long interval = taskOf(L).getInterval();
     lua_Integer ticks = 1;
 
     if ((lastTick != 0) && (interval > 0)) {

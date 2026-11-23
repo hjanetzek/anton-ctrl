@@ -37,7 +37,7 @@ PadControl::~PadControl()
     if ((control.getMode() == Control::Mode::Momentary)) {
         const ControlValue cv = control.getValue(0);
 
-        parameterMap.setValueSimple(cv.message.getDeviceId(),
+        mapOf(&control).setValueSimple(cv.message.getDeviceId(),
                                     cv.message.getType(),
                                     cv.message.getParameterNumber(),
                                     cv.message.getOffValue());
@@ -65,7 +65,7 @@ void PadControl::onTouchDown([[maybe_unused]] const TouchEvent &touchEvent)
             setState(!state);
         }
 
-        parameterMap.setValue(cv.message.getDeviceId(),
+        mapOf(&control).setValue(cv.message.getDeviceId(),
                               cv.message.getType(),
                               cv.message.getParameterNumber(),
                               midiValue,
@@ -99,13 +99,13 @@ void PadControl::onPotChange(const PotEvent &potEvent)
         int8_t step = ControlValue::invertedSign(delta);
 
         if (step < 0 && state != true) {
-            parameterMap.setValue(cv.message.getDeviceId(),
+            mapOf(&control).setValue(cv.message.getDeviceId(),
                                   cv.message.getType(),
                                   cv.message.getParameterNumber(),
                                   cv.message.getOnValue(),
                                   Origin::internal);
         } else if (step > 0 && state != false) {
-            parameterMap.setValue(cv.message.getDeviceId(),
+            mapOf(&control).setValue(cv.message.getDeviceId(),
                                   cv.message.getType(),
                                   cv.message.getParameterNumber(),
                                   cv.message.getOffValue(),
@@ -420,7 +420,7 @@ void PadControl::emitOffValue(void)
 {
     const ControlValue cv = control.getValue(0);
 
-    parameterMap.setValue(cv.message.getDeviceId(),
+    mapOf(&control).setValue(cv.message.getDeviceId(),
                           cv.message.getType(),
                           cv.message.getParameterNumber(),
                           cv.message.getOffValue(),

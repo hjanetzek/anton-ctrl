@@ -1,0 +1,57 @@
+/**
+ * @file PresetContexts.h
+ *
+ * @brief The preset contexts: one per preset in memory, the foreground's on
+ *        screen (docs/per-preset-contexts.md).
+ *
+ * A context owns its preset, its parameter map and the application's
+ * per-preset state (ContextState); its Lua state is made and closed by
+ * Presets. A preset switch ends one context and makes another: whatever held
+ * the old one's preset or map - the window, the MIDI handling, MIDI learn,
+ * the value events - is rebound through onForeground.
+ */
+#pragma once
+
+#include "luaContext.h"
+#include "ContextState.h"
+
+#include <functional>
+#include <vector>
+
+class PresetContexts
+{
+public:
+    /** @brief A new context for the slot, with an empty preset and map
+     *  (onCreate configures them). */
+    PresetContext *create(uint8_t bank, uint8_t slot);
+
+    /** @brief Frees the context: its preset, map and state. Its Lua state
+     *  must be closed already, and it must not be the foreground. */
+    void destroy(PresetContext *context);
+
+    /** @brief The context on screen; made empty if there is none yet. */
+    PresetContext &foreground(void);
+
+    /** @brief Brings a context forward and rebinds the UI to it. */
+    void setForeground(PresetContext *context);
+
+    /** @brief Every context alive, the foreground's among them. */
+    const std::vector<PresetContext *> &all(void) const
+    {
+        return (contexts);
+    }
+
+    /** Called for every new context: the application configures its map
+     *  (the sandbox, the change hook). */
+    std::function<void(PresetContext &)> onCreate;
+
+    /** Called when the foreground changes, with the new one. */
+    std::function<void(PresetContext &)> onForeground;
+
+private:
+    PresetContext *foregroundContext = nullptr;
+    std::vector<PresetContext *> contexts;
+};
+
+/** @brief The one set of contexts. */
+PresetContexts &presetContexts(void);

@@ -33,6 +33,11 @@ class Midi
 {
 public:
     explicit Midi(const Preset &preset);
+    /** The preset whose devices the messages are for (the foreground's). */
+    void setPreset(const Preset *newPreset)
+    {
+        model = newPreset;
+    }
     virtual ~Midi() = default;
 
     /** Sends @p message carrying @p midiValue. The value is an argument
@@ -164,7 +169,13 @@ private:
     static void sendPitchBend(uint8_t port, uint8_t channel, uint16_t value);
     static void sendSongPosition(uint8_t port, uint16_t beats);
 
-    const Preset &model;
+    /* the foreground's preset (rebound by setPreset) */
+    const Preset *model;
+    /* its parameter map */
+    ParameterMap &map(void) const
+    {
+        return (*model->context->map);
+    }
 
     RpnDetector rpnDetector;
     Cc14Detector cc14Detector;

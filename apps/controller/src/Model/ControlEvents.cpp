@@ -32,7 +32,15 @@ namespace ControlEvents
             bool switchOn = false; /* toggle state */
             bool touchOn = false;
         };
-        std::map<uint16_t, Entry> entries;
+        /* by the control's preset and id: each preset's own (a preset
+         * context's controls may share ids with another's) */
+        using Key = std::pair<const void *, uint16_t>;
+        std::map<Key, Entry> entries;
+
+        Key keyOf(const Control &control)
+        {
+            return (Key(control.getPreset(), control.getId()));
+        }
 
         /* NAME(control, source, event, potId, valueId, value); its first
          * result when results wants one */
@@ -110,14 +118,17 @@ namespace ControlEvents
         }
     } // namespace
 
-    void clear(void)
+    void clear(const void *owner)
     {
-        entries.clear();
+        for (auto it = entries.begin(); it != entries.end();) {
+            it = (it->first.first == owner) ? entries.erase(it) : std::next(it);
+        }
     }
 
-    void add(uint16_t controlId, const Event &event, bool toggle)
+    void add(const Control &control, const Event &event, bool toggle)
     {
-        Entry &entry = entries[controlId];
+        const uint16_t controlId = control.getId();
+        Entry &entry = entries[keyOf(control)];
 
         for (const Event &existing : entry.events) {
             if ((existing.source == event.source) && (existing.type == event.type)) {
@@ -138,9 +149,9 @@ namespace ControlEvents
         }
     }
 
-    bool hasSwitch(uint16_t controlId)
+    bool hasSwitch(const Control &control)
     {
-        auto found = entries.find(controlId);
+        auto found = entries.find(keyOf(control));
         if (found == entries.end()) {
             return (false);
         }
@@ -152,9 +163,9 @@ namespace ControlEvents
         return (false);
     }
 
-    bool hasAny(uint16_t controlId)
+    bool hasAny(const Control &control)
     {
-        return (entries.find(controlId) != entries.end());
+        return (entries.find(keyOf(control)) != entries.end());
     }
 
     void fire(const Control &control,
@@ -164,7 +175,7 @@ namespace ControlEvents
               const char *valueId,
               int32_t value)
     {
-        auto found = entries.find(control.getId());
+        auto found = entries.find(keyOf(control));
         if (found == entries.end()) {
             return;
         }

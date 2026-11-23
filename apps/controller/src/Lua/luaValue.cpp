@@ -329,7 +329,7 @@ namespace
     {
         const Message &message = value.message;
 
-        return (parameterMap.getValue(message.getDeviceId(),
+        return (mapOf(value.getControl()).getValue(message.getDeviceId(),
                                       message.getType(),
                                       message.getParameterNumber()));
     }
@@ -396,7 +396,7 @@ int value_setValue(lua_State *L)
                                                                 : displayValue;
     const Message &message = value->message;
 
-    parameterMap.setValue(message.getDeviceId(),
+    ctx(L).map->setValue(message.getDeviceId(),
                           message.getType(),
                           message.getParameterNumber(),
                           value->translateValue((int16_t)held),

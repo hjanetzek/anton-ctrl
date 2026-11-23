@@ -156,7 +156,7 @@ namespace
     int32_t displayValueOf(const ControlValue &value)
     {
         const Message &message = value.message;
-        const uint16_t midiValue = parameterMap.getValue(
+        const uint16_t midiValue = mapOf(value.getControl()).getValue(
             message.getDeviceId(), message.getType(), message.getParameterNumber());
 
         return ((midiValue == MIDI_VALUE_DO_NOT_SEND)
@@ -167,7 +167,7 @@ namespace
 
 void ControlComponent::fireEvent(uint8_t source, uint8_t type, uint8_t potId)
 {
-    if (!ControlEvents::hasAny(control.getId())) {
+    if (!ControlEvents::hasAny(control)) {
         return;
     }
     const uint8_t handle = handleForPot(potId);
@@ -200,7 +200,7 @@ void ControlComponent::onPotTouchUp(const PotEvent &potEvent)
 
 bool ControlComponent::overrideTouch(const TouchEvent &touchEvent)
 {
-    if (!ControlEvents::hasSwitch(control.getId())) {
+    if (!ControlEvents::hasSwitch(control)) {
         return (false);
     }
     if (!control.inputs.size()) {
@@ -233,7 +233,7 @@ void ControlComponent::updateValueFromParameterMap(void)
     for (const auto &value : control.values) {
         const auto &message = value.message;
         uint16_t midiValue =
-            parameterMap.getValue(message.getDeviceId(),
+            mapOf(&control).getValue(message.getDeviceId(),
                                   message.getType(),
                                   message.getParameterNumber());
         onMidiValueChange(value, midiValue, value.getHandle());
@@ -249,14 +249,14 @@ void ControlComponent::emitValueChange(int16_t newDisplayValue,
 
     if ((type == Message::Type::relcc) || cv.isRelative()) {
         midiValue = calculateRelativeMidiValue(newDisplayValue, cv);
-        parameterMap.setRelative(cv.message.getDeviceId(),
+        mapOf(&control).setRelative(cv.message.getDeviceId(),
                                  type,
                                  cv.message.getParameterNumber(),
                                  midiValue,
                                  Origin::internal);
     } else {
         midiValue = calculateAbsoluteMidiValue(newDisplayValue, cv);
-        parameterMap.setValue(cv.message.getDeviceId(),
+        mapOf(&control).setValue(cv.message.getDeviceId(),
                               type,
                               cv.message.getParameterNumber(),
                               midiValue,

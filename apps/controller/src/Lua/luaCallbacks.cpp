@@ -20,29 +20,37 @@
 */
 
 #include "luaCallbacks.h"
+#include "Control.h"
+#include "Preset.h"
+#include "ContextState.h"
+#include "luaContext.h"
 #include <algorithm>
 #include <deque>
 #include <vector>
 
 namespace
 {
-    /* Sorted by control id. A deque takes its memory in 512-byte blocks and
-     * never asks for one piece the size of all of it, which a vector would
-     * each time it doubled - with a preset resident the heap has no such
-     * piece to give. */
-    std::deque<ControlCallbacks> callbacks;
-
-    /* The functions in use. The table, in the registry, maps a slot to its
-     * function and the function back to its slot, which is how a function
-     * given to a second control is found to be kept already. Slot zero is
-     * none, so it is never handed out. */
-    int functionsRef = LUA_NOREF;
-    std::vector<uint16_t> uses;
-
-    std::deque<ControlCallbacks>::iterator lowerBound(uint16_t controlId)
+    /* The registry of the control's preset's context (each preset context
+     * has one: its functions live in its own Lua state), or nullptr for a
+     * control that belongs to no context. */
+    ControlCallbackRegistry *registryOf(const Control &control)
     {
-        return (std::lower_bound(callbacks.begin(),
-                                 callbacks.end(),
+        const Preset *preset = control.getPreset();
+        return ((preset && preset->context && preset->context->state)
+                    ? &preset->context->state->callbacks
+                    : nullptr);
+    }
+
+    ControlCallbackRegistry &registryOf(lua_State *L)
+    {
+        return (ctx(L).state->callbacks);
+    }
+
+    std::deque<ControlCallbacks>::iterator lowerBound(ControlCallbackRegistry &r,
+                                                      uint16_t controlId)
+    {
+        return (std::lower_bound(r.callbacks.begin(),
+                                 r.callbacks.end(),
                                  controlId,
                                  [](const ControlCallbacks &entry, uint16_t id) {
                                      return (entry.controlId < id);
@@ -51,31 +59,42 @@ namespace
 
     void pushFunctions(lua_State *L)
     {
-        if (functionsRef == LUA_NOREF) {
+        ControlCallbackRegistry &r = registryOf(L);
+
+        if (r.functionsRef == LUA_NOREF) {
             lua_newtable(L);
             lua_pushvalue(L, -1);
-            functionsRef = luaL_ref(L, LUA_REGISTRYINDEX);
+            r.functionsRef = luaL_ref(L, LUA_REGISTRYINDEX);
         } else {
-            lua_rawgeti(L, LUA_REGISTRYINDEX, functionsRef);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, r.functionsRef);
         }
     }
 } // namespace
 
-ControlCallbacks *findControlCallbacks(uint16_t controlId)
+ControlCallbacks *findControlCallbacks(const Control &control)
 {
-    auto entry = lowerBound(controlId);
+    ControlCallbackRegistry *r = registryOf(control);
 
-    return (((entry == callbacks.end()) || (entry->controlId != controlId))
+    if (!r) {
+        return (nullptr);
+    }
+
+    const uint16_t controlId = control.getId();
+    auto entry = lowerBound(*r, controlId);
+
+    return (((entry == r->callbacks.end()) || (entry->controlId != controlId))
                 ? nullptr
                 : &*entry);
 }
 
-ControlCallbacks &controlCallbacks(uint16_t controlId)
+ControlCallbacks &controlCallbacks(lua_State *L, const Control &control)
 {
-    auto entry = lowerBound(controlId);
+    ControlCallbackRegistry &r = registryOf(L);
+    const uint16_t controlId = control.getId();
+    auto entry = lowerBound(r, controlId);
 
-    if ((entry == callbacks.end()) || (entry->controlId != controlId)) {
-        entry = callbacks.insert(entry, ControlCallbacks{ controlId });
+    if ((entry == r.callbacks.end()) || (entry->controlId != controlId)) {
+        entry = r.callbacks.insert(entry, ControlCallbacks{ controlId });
     }
 
     return (*entry);
@@ -83,41 +102,43 @@ ControlCallbacks &controlCallbacks(uint16_t controlId)
 
 namespace
 {
-    bool has(uint16_t controlId, uint16_t ControlCallbacks::*which)
+    bool has(const Control &control, uint16_t ControlCallbacks::*which)
     {
-        const ControlCallbacks *entry = findControlCallbacks(controlId);
+        const ControlCallbacks *entry = findControlCallbacks(control);
 
         return (entry && (entry->*which != ControlCallbacks::none));
     }
 } // namespace
 
-bool hasPaintCallback(uint16_t controlId)
+bool hasPaintCallback(const Control &control)
 {
-    return (has(controlId, &ControlCallbacks::paint));
+    return (has(control, &ControlCallbacks::paint));
 }
 
-bool hasTouchCallback(uint16_t controlId)
+bool hasTouchCallback(const Control &control)
 {
-    return (has(controlId, &ControlCallbacks::touch));
+    return (has(control, &ControlCallbacks::touch));
 }
 
-bool hasPotCallback(uint16_t controlId)
+bool hasPotCallback(const Control &control)
 {
-    return (has(controlId, &ControlCallbacks::pot));
+    return (has(control, &ControlCallbacks::pot));
 }
 
-bool hasPotTouchCallback(uint16_t controlId)
+bool hasPotTouchCallback(const Control &control)
 {
-    return (has(controlId, &ControlCallbacks::potTouch));
+    return (has(control, &ControlCallbacks::potTouch));
 }
 
-bool hasSwitchCallback(uint16_t controlId)
+bool hasSwitchCallback(const Control &control)
 {
-    return (has(controlId, &ControlCallbacks::switchPress));
+    return (has(control, &ControlCallbacks::switchPress));
 }
 
 uint16_t retainCallbackFunction(lua_State *L)
 {
+    std::vector<uint16_t> &uses = registryOf(L).uses;
+
     pushFunctions(L);
     lua_pushvalue(L, -2);
 
@@ -164,6 +185,8 @@ uint16_t retainCallbackFunction(lua_State *L)
 
 void releaseCallbackFunction(lua_State *L, uint16_t slot)
 {
+    std::vector<uint16_t> &uses = registryOf(L).uses;
+
     if ((slot == ControlCallbacks::none) || (slot >= uses.size())
         || (uses[slot] == 0)) {
         return;
@@ -184,6 +207,8 @@ void releaseCallbackFunction(lua_State *L, uint16_t slot)
 
 bool pushCallbackFunction(lua_State *L, uint16_t slot)
 {
+    const int functionsRef = registryOf(L).functionsRef;
+
     if ((slot == ControlCallbacks::none) || (functionsRef == LUA_NOREF)) {
         return (false);
     }
@@ -200,24 +225,27 @@ bool pushCallbackFunction(lua_State *L, uint16_t slot)
     return (true);
 }
 
-void clearControlCallbacks(lua_State *L)
+void clearControlCallbacks(PresetContext &context)
 {
+    ControlCallbackRegistry &r = context.state->callbacks;
+    lua_State *L = context.L;
+
     if (L) {
-        for (const auto &entry : callbacks) {
+        for (const auto &entry : r.callbacks) {
             if (entry.userdata != ControlCallbacks::none) {
                 luaL_unref(L, LUA_REGISTRYINDEX, entry.userdata);
             }
         }
 
-        if (functionsRef != LUA_NOREF) {
-            luaL_unref(L, LUA_REGISTRYINDEX, functionsRef);
+        if (r.functionsRef != LUA_NOREF) {
+            luaL_unref(L, LUA_REGISTRYINDEX, r.functionsRef);
         }
     }
 
     /* Given back, not only emptied: the next preset may have no script. */
-    callbacks.clear();
-    callbacks.shrink_to_fit();
-    uses.clear();
-    uses.shrink_to_fit();
-    functionsRef = LUA_NOREF;
+    r.callbacks.clear();
+    r.callbacks.shrink_to_fit();
+    r.uses.clear();
+    r.uses.shrink_to_fit();
+    r.functionsRef = LUA_NOREF;
 }

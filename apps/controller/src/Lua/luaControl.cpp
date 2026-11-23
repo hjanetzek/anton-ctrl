@@ -28,7 +28,7 @@ int luaopen_controls(lua_State *L)
  */
 void luaLE_pushControlInstance(lua_State *L, const Control &control)
 {
-    ControlCallbacks &entry = controlCallbacks(control.getId());
+    ControlCallbacks &entry = controlCallbacks(L, control);
 
     if (entry.userdata != ControlCallbacks::none) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, entry.userdata);
@@ -61,7 +61,7 @@ void luaLE_pushControlInstance(lua_State *L, const Control &control)
     /* Found again rather than kept: pushing the object can register its
      * type, and an entry is not promised to stay where it was across code
      * that runs Lua. */
-    controlCallbacks(control.getId()).userdata = (uint16_t)ref;
+    controlCallbacks(L, control).userdata = (uint16_t)ref;
     lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
 }
 
@@ -170,7 +170,7 @@ static int setControlCallback(lua_State *L,
         lua_pushvalue(L, 2);
 
         const uint16_t slot = retainCallbackFunction(L);
-        ControlCallbacks &entry = controlCallbacks(control->getId());
+        ControlCallbacks &entry = controlCallbacks(L, *control);
         const uint16_t previous = entry.*which;
 
         entry.*which = slot;

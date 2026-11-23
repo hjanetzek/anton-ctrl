@@ -246,7 +246,7 @@ namespace
 
 void runPaintCallback(const Control &control)
 {
-    const ControlCallbacks *entry = findControlCallbacks(control.getId());
+    const ControlCallbacks *entry = findControlCallbacks(control);
     lua_State *L = controlLua(control);
 
     if (!entry || !pushCallback(L, control, entry->paint)) {
@@ -258,7 +258,7 @@ void runPaintCallback(const Control &control)
 
 void runTouchCallback(const Control &control, const TouchEvent &touchEvent)
 {
-    const ControlCallbacks *entry = findControlCallbacks(control.getId());
+    const ControlCallbacks *entry = findControlCallbacks(control);
     lua_State *L = controlLua(control);
 
     if (!entry || !pushCallback(L, control, entry->touch)) {
@@ -280,7 +280,7 @@ void runPotCallback(const Control &control,
                     const PotEvent &potEvent,
                     LuaPotEvent event)
 {
-    const ControlCallbacks *entry = findControlCallbacks(control.getId());
+    const ControlCallbacks *entry = findControlCallbacks(control);
 
     if (!entry) {
         return;
@@ -299,7 +299,7 @@ void runPotTouchCallback(const Control &control,
                          const PotEvent &potEvent,
                          LuaPotEvent event)
 {
-    const ControlCallbacks *entry = findControlCallbacks(control.getId());
+    const ControlCallbacks *entry = findControlCallbacks(control);
 
     if (!entry) {
         return;
@@ -315,7 +315,7 @@ void runPotTouchCallback(const Control &control,
 
 void runSwitchCallback(const Control &control, uint8_t potId, bool pressed)
 {
-    const ControlCallbacks *entry = findControlCallbacks(control.getId());
+    const ControlCallbacks *entry = findControlCallbacks(control);
 
     if (!entry) {
         return;

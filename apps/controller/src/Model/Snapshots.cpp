@@ -213,7 +213,7 @@ void Snapshots::sendSnapshotMessages(const char *projectId,
     createSnapshotFilename(filename, projectId, bankNumber, slot);
     System::sysExBusy = true;
     if (Hardware::sdcard.exists(filename)) {
-        parameterMap.load(filename);
+        foregroundMap().load(filename);
     }
     System::sysExBusy = false;
 }
@@ -227,7 +227,7 @@ void Snapshots::saveSnapshot(const char *projectId,
     char filename[MAX_FILENAME_LENGTH + 1];
     createSnapshotFilename(filename, projectId, bankNumber, slot);
     System::sysExBusy = true;
-    parameterMap.save(filename);
+    foregroundMap().save(filename);
     updateSnapshotDb(projectId, bankNumber, slot, newName, newColour);
     System::sysExBusy = false;
 }

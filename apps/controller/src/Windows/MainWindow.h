@@ -359,6 +359,14 @@ public:
     uint16_t getSelectedControl(void) const override;
     void flushSurfaceEvents(void) override;
 
+    /** @brief The foreground preset changed (a new context): what the
+     *  window holds of the old one is gone already (windows closed, the
+     *  page view deleted by switchPreset). */
+    void setPreset(Preset *newPreset)
+    {
+        preset = newPreset;
+    }
+
     /* the generic provider (6c, MainWindowSurface.cpp) */
     void sendPageView(uint8_t port) override;
     void pageViewChanged(void) override;
@@ -382,7 +390,8 @@ private:
 
     // MainWindow data
     Model &model;
-    Preset &preset;
+    /* the foreground's preset, rebound when another comes forward */
+    Preset *preset;
     Snapshots &snapshots;
     Presets &presets;
 
@@ -439,7 +448,7 @@ private:
     /* the Lua state of the preset on screen (the foreground's), or nullptr */
     lua_State *lua(void) const
     {
-        return (preset.context ? preset.context->L : nullptr);
+        return (preset->context ? preset->context->L : nullptr);
     }
     /* 7E 62 due, and when the last went (at most one per viewEventMs) */
     bool viewEventDue;

@@ -77,7 +77,7 @@ void sendSnapshotMessages(const char *projectId,
     System::logger.write(LOG_ERROR, "file to load: %s", filename);
 
     if (Hardware::sdcard.exists(filename)) {
-        parameterMap.load(filename);
+        foregroundMap().load(filename);
         electraApp.sendAllControls();
     } else {
         System::logger.write(LOG_ERROR, "an empty slot: %s", filename);

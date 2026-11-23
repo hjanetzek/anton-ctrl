@@ -1,4 +1,5 @@
 #include "ControllerApp.h"
+#include "PresetContexts.h"
 #include "ValueEvents.h"
 #include "ControlEvents.h"
 #include "luaMidi.h"
@@ -15,7 +16,6 @@ void Controller::initialise(void)
     System::context.setAppName("ctrlv2");
 
     // Set delegates
-    foregroundContext().delegate = &delegate;
     controlEventsMidi = &midi;
 
     /* The window and the command manager each need the other, so neither can
@@ -52,13 +52,19 @@ void Controller::initialise(void)
     // Log free RAM (before the preset is loaded)
     monitorFreeMemory();
 
-    // Let parameterMap know what the app sandbox is
-    parameterMap.setAppSandbox(getApplicationSandbox());
-
-    // Register ParameterMap onChange callback
-    valueEvents.setPreset(&model.currentPreset);
-    parameterMap.onChange = [this](LookupEntry *entry, Origin origin) {
-        if (entry) {
+    /* Every preset context's map: the sandbox, and the change hook - the
+     * value events, the MIDI out, the script's parameterMap.onChange. The
+     * one there is now, and every one made from here on
+     * (docs/per-preset-contexts.md). */
+    PresetContexts &contexts = presetContexts();
+    auto configure = [this](PresetContext &context) {
+        context.delegate = &delegate;
+        context.map->setAppSandbox(getApplicationSandbox());
+        PresetContext *owner = &context;
+        context.map->onChange = [this, owner](LookupEntry *entry, Origin origin) {
+            if (!entry) {
+                return;
+            }
             /* the value-change event (7E 0D), when a host asked for it */
             valueEvents.note(entry, origin, millis());
 
@@ -76,13 +82,22 @@ void Controller::initialise(void)
 
             // Execute only if Lua is loaded
             if (origin != Origin::mods) {
-                lua_State *L = parameterMap.context ? parameterMap.context->L : nullptr;
-                if (L && entry) {
-                    parameterMap_onChange(L, entry, origin);
+                if (owner->L) {
+                    parameterMap_onChange(owner->L, entry, origin);
                 }
             }
-        }
+        };
     };
+    configure(contexts.foreground());
+    contexts.onCreate = configure;
+    /* what holds the foreground's preset, rebound when another comes */
+    contexts.onForeground = [this](PresetContext &context) {
+        mainWindow.setPreset(context.preset);
+        midi.setPreset(context.preset);
+        midiLearn.setPreset(context.preset);
+        valueEvents.setPreset(context.preset);
+    };
+    valueEvents.setPreset(model.presets.preset);
 
     // Initialise list of presets stored in the controller
     model.presets.assignPresetNames();
@@ -241,7 +256,7 @@ void Controller::runScheduled(void)
      * midi.at() sends go out from a timer (runMidiClock) */
     transport_run(L);
     /* the data pipes' subscribed functions, for what was sent since */
-    pipe_run(L);
+    pipe_run();
 }
 
 void Controller::runUserTask(void)
@@ -251,7 +266,7 @@ void Controller::runUserTask(void)
     if (patchRequests.isEmpty() != true) {
                 request = patchRequests.shift();
         const Device &device =
-            model.currentPreset.getDevice(request.deviceId);
+            model.presets.preset->getDevice(request.deviceId);
 
         if (device.isValid()) {
             midi.sendTemplatedSysex(

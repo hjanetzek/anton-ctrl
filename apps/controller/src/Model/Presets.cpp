@@ -1,4 +1,5 @@
 #include "Presets.h"
+#include "PresetContexts.h"
 #include "ValueEvents.h"
 #include "luaMk2.h"
 #include "luaPipe.h"
@@ -22,11 +23,9 @@ Presets::Presets(const char *newAppSandbox,
       readyForPresetSwitch(true),
       keepPresetState(shouldKeepPresetState),
       loadPresetStateOnStartup(shouldLoadPresetStateOnStartup),
-      context(foregroundContext())
+      context(&foregroundContext()),
+      preset(context->preset)
 {
-    context.preset = &preset;
-    preset.context = &context;
-    parameterMap.context = &context;
 }
 
 void Presets::assignPresetNames(void)
@@ -110,25 +109,27 @@ bool Presets::loadPreset(LocalFile file)
 
     // Free current preset
     reset();
+    /* and its context: the preset is loaded into a new one */
+    renewContext();
 
     if (Hardware::sdcard.exists(presetFile)) {
-        if (preset.load(presetFile) == true) {
+        if (preset->load(presetFile) == true) {
             System::logger.write(
                 LOG_INFO, "Default preset loaded: filename=%s", presetFile);
         }
 
         // Display the preset if valid.
-        if (preset.isValid()) {
+        if (preset->isValid()) {
             // Initialise the parameterMap
-            for (auto &control : preset.controls) {
+            for (auto &control : preset->controls) {
                 for (auto &value : control.values) {
                     control.setDefaultValue(value, false);
                 }
             }
-            parameterMap.compact();
+            context->map->compact();
 
             if (Hardware::ram.adj_free() > 62000) {
-                parameterMap.setProjectId(preset.getProjectId());
+                context->map->setProjectId(preset->getProjectId());
 
                 uint8_t presetId =
                     (currentBankNumber * NumPresetsInBank) + currentSlot;
@@ -138,15 +139,15 @@ bool Presets::loadPreset(LocalFile file)
                  * firmware's back (a card edited elsewhere, the host's
                  * load) would keep the old name there: the preset just
                  * read says what the slot holds now. */
-                presetSlot[presetId].setPresetName(preset.getName());
-                presetSlot[presetId].setProjectId(preset.getProjectId());
+                presetSlot[presetId].setPresetName(preset->getName());
+                presetSlot[presetId].setProjectId(preset->getProjectId());
 
                 if (!loadPresetStateOnStartup
                     && !presetSlot[presetId].hasBeenAlreadyLoaded()) {
-                    parameterMap.forget();
+                    context->map->forget();
                 }
                 if (keepPresetState) {
-                    parameterMap.recall();
+                    context->map->recall();
                 }
 
                                 // mark reset as loaded in this session
@@ -157,19 +158,19 @@ bool Presets::loadPreset(LocalFile file)
                     LOG_ERROR,
                     "Presets::loadPreset: Preset is too large: file=%s",
                     presetFile);
-                /* The map chains the values preset.reset() frees, and the
+                /* The map chains the values preset->reset() frees, and the
                  * reset() that follows a failed load walks the chains: it
                  * goes first, as in reset() (B6). */
-                parameterMap.clear();
-                preset.reset();
+                context->map->clear();
+                preset->reset();
                 return (false);
             }
         } else {
             System::logger.write(LOG_ERROR,
                                  "Presets::loadPreset: Invalid preset: file=%s",
                                  presetFile);
-            parameterMap.clear();
-            preset.reset();
+            context->map->clear();
+            preset->reset();
             return (false);
         }
     }
@@ -256,20 +257,20 @@ void Presets::reset(void)
     valueEvents.clear();
 
     // Disable the ParameterMap sync
-    parameterMap.disable();
+    context->map->disable();
     if (keepPresetState) {
-        parameterMap.keep();
+        context->map->keep();
     }
 
     /* The preset is left and destroyed in one step: this model keeps no
      * preset in memory to come back to. Both while it is still whole. */
-    if (context.L) {
-        preset_onLeave(context);
-        preset_onExit(context);
+    if (context->L) {
+        preset_onLeave(*context);
+        preset_onExit(*context);
     }
 
-    // Always disable the timer when loading a preset
-    System::tasks.disableTimer();
+    // The preset's timer ends with it
+    timer_reset(*context);
 
     // Reset Lua callbacks
     resetMidiCallbacks();
@@ -277,31 +278,36 @@ void Presets::reset(void)
     /* The Lua objects and callbacks the controls were given. lua_close frees
      * the registry itself; what has to go is the map of references into it,
      * or the next preset's control number one inherits this one's. */
-    clearControlCallbacks(context.L);
+    clearControlCallbacks(*context);
 
     /* What schedule.after(), every() and whenNotes() are holding, in the
      * registry of the state that is about to close. */
-    schedule_reset(context.L);
-    pipe_reset(context.L);
-    midi_resetPending();
-    transport_reset();
+    schedule_reset(*context);
+    pipe_reset(*context);
+    midi_resetPending(*context);
+    transport_reset(*context);
 
     // Reset Lua
-    closeLua(context);
+    closeLua(*context);
 
     /* The parameter map first: its entries chain the preset's values
      * (LookupEntry::removeAllDestinations walks and rewrites them), which
-     * preset.reset() frees. */
-    parameterMap.clear();
+     * preset->reset() frees. */
+    context->map->clear();
 
     // Reset preset
-    preset.reset();
+    preset->reset();
 
     /* Everything the preset put in the display's memory dies with it. Without
      * this the stores only ever grow, and after enough preset loads they fill
      * up and new labels are silently lost. */
-    Hardware::memory.stringPool.reset();
-    Hardware::memory.bitmapPool.clear();
+    if (presetContexts().all().size() <= 1) {
+        /* Only when this is the only preset in memory: the stores are
+         * shared, and another context's names, labels and bitmaps live in
+         * them too (docs/per-preset-contexts.md 4.4). */
+        Hardware::memory.stringPool.reset();
+        Hardware::memory.bitmapPool.clear();
+    }
 
     System::logger.write(LOG_TRACE,
                          "Controller::reset: preset memory deallocated");
@@ -323,7 +329,7 @@ bool Presets::loadPresetById(uint8_t presetId)
     }
 
     // clear all entries in the frame buffer
-    parameterMap.disable();
+    context->map->disable();
     System::tasks.disableRepaintGraphics();
     System::tasks.clearRepaintGraphics();
 
@@ -343,13 +349,13 @@ bool Presets::loadPresetById(uint8_t presetId)
     if (loadPreset(file)) {
         System::logger.write(LOG_INFO,
                              "loadPresetById: preset loaded: name='%s'",
-                             preset.getName());
+                             preset->getName());
 
         // Re-set Lua state and execute
         runPresetLuaScript();
 
         // Enable the ParameterMap sync
-        parameterMap.enable(true);
+        context->map->enable(true);
 
         /* Where the cost of a preset actually shows. Taken after the Lua
          * script has run too, because that allocates as well. */
@@ -372,14 +378,14 @@ bool Presets::loadPresetById(uint8_t presetId)
 void Presets::runUploadedLuaScript(void)
 {
     // clear all entries in the frame buffer
-    parameterMap.disable();
+    context->map->disable();
     System::tasks.disableRepaintGraphics();
     System::tasks.clearRepaintGraphics();
 
     runPresetLuaScript();
 
     // Enable the ParameterMap sync
-    parameterMap.enable(true);
+    context->map->enable(true);
     System::tasks.enableRepaintGraphics();
 }
 
@@ -391,25 +397,23 @@ void Presets::runPresetLuaScript(void)
     /* A script replaced under a running preset is told it is ending, as the
      * mk2 tells it - onExit, without onLeave, since the preset stays. On a
      * load reset() has already closed the state and there is none here. */
-    if (context.L) {
-        preset_onExit(context);
+    if (context->L) {
+        preset_onExit(*context);
     }
 
-    clearControlCallbacks(context.L);
-    schedule_reset(context.L);
-    pipe_reset(context.L);
-    midi_resetPending();
-    transport_reset();
-    closeLua(context);
+    clearControlCallbacks(*context);
+    schedule_reset(*context);
+    pipe_reset(*context);
+    midi_resetPending(*context);
+    transport_reset(*context);
+    closeLua(*context);
 
     if (isLuaValid(System::context.getCurrentLuaFile())) {
-        lua_State *L = initLua(context);
+        lua_State *L = initLua(*context);
         loadLuaLibs(L);
         /* persist()'s file is this script's slot, even when it is called
          * from onExit while the next preset is already being loaded */
         mk2_bindDataFile(L, System::context.getCurrentLuaFile());
-        /* the slot its pipes are known by (pipe.subscribe's bank, slot) */
-        pipe_setOwner(currentBankNumber + 1, currentSlot + 1);
 
         executeElectraLua(L, System::context.getCurrentLuaFile());
 
@@ -417,11 +421,24 @@ void Presets::runPresetLuaScript(void)
         assignLuaCallbacks(L);
 
         // Trigger Lua onLoad function
-        preset_onLoad(context);
+        preset_onLoad(*context);
 
         // Mark map entries with Lua for processing
-        parameterMap.scheduleLuaProcessing();
+        context->map->scheduleLuaProcessing();
     }
+}
+
+/* A new context for the slot being loaded, brought forward (the UI rebinds
+ * to it), and the old one - torn down by reset() already - freed. */
+void Presets::renewContext(void)
+{
+    PresetContext *old = context;
+    PresetContexts &contexts = presetContexts();
+
+    context = contexts.create(currentBankNumber, currentSlot);
+    preset = context->preset;
+    contexts.setForeground(context);
+    contexts.destroy(old);
 }
 
 void Presets::setBankNumberAndSlot(uint8_t presetId)

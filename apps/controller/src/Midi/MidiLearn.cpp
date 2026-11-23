@@ -6,7 +6,7 @@ void MidiLearn::process(const MidiInput &midiInput,
     /* A reference: a Device carries every SysEx template of the preset,
      * and this used to copy them all for every message it looked at. */
     const Device &device =
-        preset.getDevice(midiInput.getPort(), midiMessage.getChannel());
+        preset->getDevice(midiInput.getPort(), midiMessage.getChannel());
 
     MidiMessage::Type midiType = midiMessage.getType();
     uint8_t midiChannel = midiMessage.getChannel();

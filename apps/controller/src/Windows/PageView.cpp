@@ -63,7 +63,7 @@ PageView::PageView(Preset *preset,
     addBottomBar(model->getName(), model->getPage(pageId).getName());
     setBounds(0, 0, 1024, 575);
     assignAllPots();
-    parameterMap.enable();
+    foregroundMap().enable();
 }
 
 PageView::~PageView(void)
@@ -79,7 +79,7 @@ PageView::~PageView(void)
         }
     }
     getWindow()->resetActiveTouch();
-    parameterMap.disable();
+    foregroundMap().disable();
 }
 
 void PageView::setControlSet(uint8_t newControlSetId)

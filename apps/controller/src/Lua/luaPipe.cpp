@@ -31,10 +31,13 @@
  */
 
 #include "luaPipe.h"
+#include "luaContext.h"
 #include "System.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
+#include <vector>
 
 #ifdef ELECTRA_HOST
 /* the host passes a sample on to whoever listens outside (control.cpp) */
@@ -47,8 +50,13 @@ void hostPipeOut(uint8_t bank,
 
 namespace
 {
+    /* per context (a preset cannot starve another) */
     constexpr uint8_t MaxPipes = 16;
     constexpr uint8_t MaxSubscriptions = 32;
+    /* the tables, for every context in memory together */
+    constexpr uint8_t MaxContexts = 8;
+    constexpr uint16_t PipeSlots = MaxPipes * MaxContexts;
+    constexpr uint16_t SubscriptionSlots = MaxSubscriptions * MaxContexts;
     constexpr uint8_t QueueDepth = 64;
     constexpr size_t MaxName = 31;
     constexpr uint8_t Banks = 6;
@@ -63,6 +71,8 @@ namespace
 
     struct Pipe {
         bool used;
+        /* the context whose script acquired it; its slot is the pipe's */
+        PresetContext *owner;
         lua_Integer handle;
         char name[MaxName + 1];
         uint32_t sent;
@@ -70,6 +80,8 @@ namespace
 
     struct Subscription {
         bool used;
+        /* the context whose script subscribed: the function is in its state */
+        PresetContext *subscriber;
         uint16_t generation;
         uint8_t bank;
         uint8_t slot;
@@ -82,14 +94,26 @@ namespace
         uint32_t dropped;
     };
 
-    Pipe pipes[MaxPipes];
-    Subscription subscriptions[MaxSubscriptions];
-    uint8_t ownBank = 1;
-    uint8_t ownSlot = 1;
+    Pipe pipes[PipeSlots];
+    Subscription subscriptions[SubscriptionSlots];
     lua_Integer lastHandle = 0;
     uint16_t lastGeneration = 0;
-    uint8_t nextFirst = 0;
-    bool delivering = false;
+    uint16_t nextFirst = 0;
+    /* the contexts whose state is delivering now (a subscribed function that
+     * waits, and the main loop's tasks run from inside the wait): not
+     * entered again, the others are */
+    std::vector<PresetContext *> delivering;
+
+    /* a context's slot as pipes know it (1-based bank and slot) */
+    uint8_t bankOf(const PresetContext &context)
+    {
+        return ((uint8_t)(context.bank + 1));
+    }
+
+    uint8_t slotOf(const PresetContext &context)
+    {
+        return ((uint8_t)(context.slot + 1));
+    }
     uint32_t receivedFromOutside = 0;
     uint32_t errors = 0;
 
@@ -111,18 +135,22 @@ namespace
             return (nullptr);
         }
         const lua_Integer handle = lua_tointeger(L, index);
+        PresetContext *owner = &ctx(L);
         for (Pipe &pipe : pipes) {
-            if (pipe.used && (pipe.handle == handle)) {
+            if (pipe.used && (pipe.owner == owner) && (pipe.handle == handle)) {
                 return (&pipe);
             }
         }
         return (nullptr);
     }
 
-    Subscription *findSubscription(uint8_t bank, uint8_t slot, const char *name)
+    Subscription *findSubscription(const PresetContext *subscriber,
+                                   uint8_t bank,
+                                   uint8_t slot,
+                                   const char *name)
     {
         for (Subscription &s : subscriptions) {
-            if (s.used && (s.bank == bank) && (s.slot == slot)
+            if (s.used && (s.subscriber == subscriber) && (s.bank == bank) && (s.slot == slot)
                 && (strcmp(s.name, name) == 0)) {
                 return (&s);
             }
@@ -200,15 +228,21 @@ namespace
     int pipe_acquire(lua_State *L)
     {
         const char *name = checkName(L, 1);
+        PresetContext *owner = &ctx(L);
+        uint8_t own = 0;
 
         for (Pipe &pipe : pipes) {
-            if (pipe.used && (strcmp(pipe.name, name) == 0)) {
-                lua_pushinteger(L, pipe.handle);
-                return (1);
+            if (pipe.used && (pipe.owner == owner)) {
+                own++;
+                if (strcmp(pipe.name, name) == 0) {
+                    lua_pushinteger(L, pipe.handle);
+                    return (1);
+                }
             }
         }
         for (Pipe &pipe : pipes) {
-            if (!pipe.used) {
+            if ((own < MaxPipes) && !pipe.used) {
+                pipe.owner = owner;
                 if (++lastHandle <= 0) {
                     lastHandle = 1;
                 }
@@ -233,10 +267,11 @@ namespace
             return (1);
         }
         const uint32_t now = micros();
+        const PresetContext &owner = *pipe->owner;
         pipe->sent++;
-        publish(ownBank, ownSlot, pipe->name, value, now);
+        publish(bankOf(owner), slotOf(owner), pipe->name, value, now);
 #ifdef ELECTRA_HOST
-        hostPipeOut(ownBank, ownSlot, pipe->name, value, now);
+        hostPipeOut(bankOf(owner), slotOf(owner), pipe->name, value, now);
 #endif
         lua_pushboolean(L, 1);
         return (1);
@@ -261,7 +296,8 @@ namespace
         const char *name = checkName(L, 3);
         luaL_checktype(L, 4, LUA_TFUNCTION);
 
-        Subscription *s = findSubscription((uint8_t)bank, (uint8_t)slot, name);
+        PresetContext *subscriber = &ctx(L);
+        Subscription *s = findSubscription(subscriber, (uint8_t)bank, (uint8_t)slot, name);
 
         if (s) {
             /* the same pipe again: the function is replaced, what is
@@ -274,8 +310,13 @@ namespace
             lua_pushboolean(L, 1);
             return (1);
         }
+        uint8_t own = 0;
+        for (const Subscription &other : subscriptions) {
+            own += (other.used && (other.subscriber == subscriber)) ? 1 : 0;
+        }
         for (Subscription &free : subscriptions) {
-            if (!free.used) {
+            if ((own < MaxSubscriptions) && !free.used) {
+                free.subscriber = subscriber;
                 lua_pushvalue(L, 4);
                 free.functionRef = luaL_ref(L, LUA_REGISTRYINDEX);
                 free.bank = (uint8_t)bank;
@@ -303,7 +344,7 @@ namespace
 
         if ((bank >= 1) && (bank <= Banks) && (slot >= 1)
             && (slot <= SlotsInBank)) {
-            s = findSubscription((uint8_t)bank, (uint8_t)slot, name);
+            s = findSubscription(&ctx(L), (uint8_t)bank, (uint8_t)slot, name);
         }
         if (s) {
             release(L, *s);
@@ -333,12 +374,6 @@ int luaopen_pipe(lua_State *L)
     return (1);
 }
 
-void pipe_setOwner(uint8_t bank, uint8_t slot)
-{
-    ownBank = bank;
-    ownSlot = slot;
-}
-
 void pipe_fromOutside(uint8_t bank,
                       uint8_t slot,
                       const char *name,
@@ -349,25 +384,26 @@ void pipe_fromOutside(uint8_t bank,
     publish(bank, slot, name, value, timeUs);
 }
 
-void pipe_run(lua_State *L)
+void pipe_run(void)
 {
-    /* not into a state that is already delivering (a subscribed function
-     * that waits, and the main loop's tasks run from inside the wait) */
-    if (!L || delivering) {
-        return;
-    }
-    delivering = true;
-
     uint16_t budget = RunBudget;
-    const uint8_t first = nextFirst;
-    nextFirst = (uint8_t)((nextFirst + 1) % MaxSubscriptions);
+    const uint16_t first = nextFirst;
+    nextFirst = (uint16_t)((nextFirst + 1) % SubscriptionSlots);
 
-    for (uint8_t k = 0; (k < MaxSubscriptions) && (budget > 0); k++) {
-        Subscription &s = subscriptions[(first + k) % MaxSubscriptions];
+    for (uint16_t k = 0; (k < SubscriptionSlots) && (budget > 0); k++) {
+        Subscription &s = subscriptions[(first + k) % SubscriptionSlots];
 
-        if (!s.used) {
+        if (!s.used || !s.subscriber || !s.subscriber->L) {
             continue;
         }
+        PresetContext *subscriber = s.subscriber;
+        if (std::find(delivering.begin(), delivering.end(), subscriber)
+            != delivering.end()) {
+            continue;
+        }
+        lua_State *L = subscriber->L;
+        delivering.push_back(subscriber);
+
         /* only what was queued when its turn came: a function sending to
          * its own pipe is heard on the next pass, not in a loop */
         uint8_t owed = s.count;
@@ -403,19 +439,23 @@ void pipe_run(lua_State *L)
                 }
             }
         }
+        delivering.erase(std::find(delivering.begin(), delivering.end(), subscriber));
     }
-    delivering = false;
 }
 
-void pipe_reset(lua_State *L)
+void pipe_reset(PresetContext &context)
 {
+    /* the context's own only: its subscriptions (their functions are in
+     * its state) and its pipes; others' subscribers simply stop hearing */
     for (Subscription &s : subscriptions) {
-        if (s.used) {
-            release(L, s);
+        if (s.used && (s.subscriber == &context)) {
+            release(context.L, s);
         }
     }
     for (Pipe &pipe : pipes) {
-        pipe.used = false;
+        if (pipe.used && (pipe.owner == &context)) {
+            pipe.used = false;
+        }
     }
 }
 
@@ -435,15 +475,17 @@ size_t pipe_describe(char *buffer, size_t size)
         return (0);
     }
     buffer[0] = '\0';
+    /* the foreground's (the preset on screen) */
+    const PresetContext &shown = foregroundContext();
     add(snprintf(buffer + used,
                  size - used,
                  "owner %u %u received %lu errors %lu",
-                 ownBank,
-                 ownSlot,
+                 bankOf(shown),
+                 slotOf(shown),
                  (unsigned long)receivedFromOutside,
                  (unsigned long)errors));
     for (const Pipe &pipe : pipes) {
-        if (pipe.used) {
+        if (pipe.used && (pipe.owner == &shown)) {
             add(snprintf(buffer + used,
                          size - used,
                          "\npipe %ld %s sent %lu",
@@ -453,7 +495,7 @@ size_t pipe_describe(char *buffer, size_t size)
         }
     }
     for (const Subscription &s : subscriptions) {
-        if (s.used) {
+        if (s.used && (s.subscriber == &shown)) {
             add(snprintf(buffer + used,
                          size - used,
                          "\nsubscription %u %u %s queued %u delivered %lu "

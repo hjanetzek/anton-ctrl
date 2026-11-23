@@ -566,7 +566,7 @@ void Control::addToParameterMap(ControlValue &value)
 #endif
     // @todo Use a function in parameter map. extra parameter for getOrCreate() ?
     LookupEntry *lookupEntry =
-        parameterMap.getOrCreate(value.message.getDeviceId(),
+        mapOf(this).getOrCreate(value.message.getDeviceId(),
                                  value.message.getType(),
                                  value.message.getParameterNumber());
     if (lookupEntry) {
@@ -576,7 +576,7 @@ void Control::addToParameterMap(ControlValue &value)
 
 void Control::removeFromParameterMap(ControlValue &value)
 {
-    parameterMap.removeDestination(&value);
+    mapOf(this).removeDestination(&value);
 }
 
 void Control::setDefaultValue(ControlValue &value, bool sendMidiMessages)
@@ -592,10 +592,10 @@ void Control::setDefaultValue(ControlValue &value, bool sendMidiMessages)
     if (messageType == Message::Type::start
         || messageType == Message::Type::stop
         || messageType == Message::Type::tune) {
-        lookupEntry = parameterMap.getOrCreate(0xff, messageType, 0);
+        lookupEntry = mapOf(this).getOrCreate(0xff, messageType, 0);
     } else {
         lookupEntry =
-            parameterMap.getOrCreate(deviceId, messageType, parameterNumber);
+            mapOf(this).getOrCreate(deviceId, messageType, parameterNumber);
 
         if (getType() == Control::Type::Pad) {
             midiValue = (defaultValue == 1) ? value.message.getMidiOn()
@@ -613,7 +613,7 @@ void Control::setDefaultValue(ControlValue &value, bool sendMidiMessages)
                                                   value.message.getMidiMin(),
                                                   value.message.getMidiMax());
         }
-        parameterMap.setValue(lookupEntry,
+        mapOf(this).setValue(lookupEntry,
                               midiValue,
                               sendMidiMessages ? Origin::internal
                                                : Origin::file);

@@ -10,7 +10,7 @@
 class MidiLearn
 {
 public:
-    MidiLearn(const Preset &newPreset) : preset(newPreset)
+    MidiLearn(const Preset &newPreset) : preset(&newPreset)
     {
     }
 
@@ -19,7 +19,13 @@ public:
     void process(const MidiInput &midiInput, const MidiMessage &midiMessage);
 
 private:
-    const Preset &preset;
+    const Preset *preset;
+
+public:
+    void setPreset(const Preset *newPreset)
+    {
+        preset = newPreset;
+    }
     RpnDetector rpnDetector;
     Cc14Detector cc14Detector;
 

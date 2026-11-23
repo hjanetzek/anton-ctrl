@@ -20,6 +20,7 @@
 */
 
 #include "luaSchedule.h"
+#include "ContextState.h"
 #include "luaExtension.h"
 #include "ScheduledFunctions.h"
 #include "NoteTriggers.h"
@@ -28,9 +29,19 @@
 
 namespace
 {
-    /* One of each: this model runs one preset, in one Lua state. */
-    ScheduledFunctions scheduler;
-    NoteTriggers noteTriggers;
+    /* The scheduled functions and the note triggers are the context's (each
+     * preset context's are references in its own Lua state); the notes held
+     * on the inputs are everyone's. */
+    ScheduledFunctions &schedulerOf(lua_State *L)
+    {
+        return (ctx(L).state->scheduler);
+    }
+
+    NoteTriggers &triggersOf(lua_State *L)
+    {
+        return (ctx(L).state->noteTriggers);
+    }
+
     HeldNotes heldNotes;
 
     /* A device's held notes, one per note number, ascending. */
@@ -81,7 +92,7 @@ namespace
         lua_pushvalue(L, 2);
         const int functionRef = luaL_ref(L, LUA_REGISTRYINDEX);
 
-        const uint16_t handle = scheduler.add(
+        const uint16_t handle = schedulerOf(L).add(
             millis(), period, repeating, functionRef, argumentsRef);
 
         if (handle == 0) {
@@ -243,7 +254,7 @@ namespace
         NoteTriggers::Match match;
 
         for (uint8_t i = 0; i < NoteTriggers::MaxEntries; i++) {
-            NoteTriggers::Entry *entry = noteTriggers.getEntry(i);
+            NoteTriggers::Entry *entry = triggersOf(L).getEntry(i);
 
             if ((entry == nullptr)
                 || ((entry->deviceId != NoteTriggers::AnyDevice)
@@ -278,7 +289,7 @@ namespace
             /* Gone before it runs, so a once trigger is gone even if its
              * function raises; the function itself is on the stack. */
             if (once) {
-                noteTriggers.cancel(L, handle);
+                triggersOf(L).cancel(L, handle);
             }
 
             luaLE_pushObject(L, "Device", &device);
@@ -301,10 +312,10 @@ namespace
 
             if (raised) {
                 /* Dropped, as a repeating scheduled function that raises is. */
-                NoteTriggers::Entry *same = noteTriggers.getEntry(i);
+                NoteTriggers::Entry *same = triggersOf(L).getEntry(i);
 
                 if (same && (same->handle == handle)) {
-                    noteTriggers.cancel(L, handle);
+                    triggersOf(L).cancel(L, handle);
                 }
             }
         }
@@ -459,14 +470,14 @@ int schedule_cancel(lua_State *L)
     if (handle >= NoteTriggers::FirstHandle) {
         lua_pushboolean(L,
                         (handle <= 0x7fffffff)
-                            ? noteTriggers.cancel(L, (int32_t)handle)
+                            ? triggersOf(L).cancel(L, (int32_t)handle)
                             : 0);
         return (1);
     }
 
     lua_pushboolean(L,
                     ((handle > 0) && (handle <= 0xffff))
-                        ? scheduler.cancel(L, (uint16_t)handle)
+                        ? schedulerOf(L).cancel(L, (uint16_t)handle)
                         : 0);
     return (1);
 }
@@ -484,14 +495,14 @@ int schedule_stats(lua_State *L)
 
     checkPreset(L);
 
-    const ScheduledFunctions::Stats &stats = scheduler.getStats();
+    const ScheduledFunctions::Stats &stats = schedulerOf(L).getStats();
 
     lua_createtable(L, 0, 6);
 
-    lua_pushinteger(L, noteTriggers.getCount());
+    lua_pushinteger(L, triggersOf(L).getCount());
     lua_setfield(L, -2, "whenNotes");
 
-    lua_pushinteger(L, scheduler.getPendingCount());
+    lua_pushinteger(L, schedulerOf(L).getPendingCount());
     lua_setfield(L, -2, "pending");
     lua_pushinteger(L, (lua_Integer)stats.ran);
     lua_setfield(L, -2, "ran");
@@ -594,7 +605,7 @@ int schedule_whenNotes(lua_State *L)
     }
 
     const int32_t handle =
-        noteTriggers.add(pattern, deviceId, once, functionRef, releaseRef);
+        triggersOf(L).add(pattern, deviceId, once, functionRef, releaseRef);
 
     if (handle == 0) {
         luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
@@ -616,15 +627,15 @@ int schedule_whenNotes(lua_State *L)
 
 void schedule_run(lua_State *L, uint32_t now)
 {
-    if (L && scheduler.needsAttention(now)) {
-        scheduler.run(L, now);
+    if (L && ctx(L).state && schedulerOf(L).needsAttention(now)) {
+        schedulerOf(L).run(L, now);
     }
 }
 
-void schedule_reset(lua_State *L)
+void schedule_reset(PresetContext &context)
 {
-    scheduler.clear(L);
-    noteTriggers.clear(L);
+    context.state->scheduler.clear(context.L);
+    context.state->noteTriggers.clear(context.L);
 }
 
 void schedule_onMidiMessage(MidiInput midiInput,
@@ -648,7 +659,7 @@ void schedule_onMidiMessage(MidiInput midiInput,
     /* the foreground's (one context for now) */
     lua_State *L = foregroundLua();
 
-    if (!L || !ctx(L).preset || (noteTriggers.getCount() == 0)) {
+    if (!L || !ctx(L).preset || (triggersOf(L).getCount() == 0)) {
         return;
     }
 

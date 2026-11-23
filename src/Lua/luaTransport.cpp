@@ -63,63 +63,57 @@
  */
 namespace
 {
-    struct ClockOutput {
-        uint8_t interface;
-        uint8_t port;
-    };
+    /* the contexts whose internal clock is armed, for the interrupt: a
+     * fixed table, changed with interrupts masked */
+    constexpr uint8_t maxClocks = 16;
+    PresetContext *clocks[maxClocks];
+    uint8_t clockCount = 0;
 
-    /* What the interrupt reads (armed, running, bpm, nextPulse, fraction,
-     * outputs) is changed on the main loop with interrupts masked. */
-    constexpr uint8_t maxOutputs = 8;
-
-    struct InternalClock {
-        volatile bool armed = false;
-        volatile bool running = false;
-        float bpm = 120.0f;
-        uint32_t nextPulse = 0; /* micros() */
-        double fraction = 0;    /* of a microsecond, carried */
-        ClockOutput outputs[maxOutputs];
-        uint8_t outputCount = 0;
-        /* onClock() callbacks the interrupt owes, since the last hand-over */
-        volatile uint32_t pulsesOwed = 0;
-        /* main loop: callbacks in order: 0 clock, 1 start, 2 stop, 3 continue */
-        std::vector<uint8_t> owed;
-    };
-    InternalClock internalClock;
-
-    struct ClockSource {
-        bool set = false;
-        uint8_t interface = 3;
-        uint8_t port = 0;
-    };
-    ClockSource source;
-
-    /* the last 25 incoming pulses, for getBpm() */
-    constexpr uint8_t measured = 25;
-    uint32_t pulseTimes[measured];
-    uint8_t pulseCount = 0;
-    uint8_t pulseNext = 0;
-
-    bool fromSource(const MidiInput &midiInput)
+    void addClock(PresetContext *context)
     {
-        if (!source.set) {
+        __disable_irq();
+        bool found = false;
+        for (uint8_t i = 0; i < clockCount; i++) {
+            found = found || (clocks[i] == context);
+        }
+        if (!found && (clockCount < maxClocks)) {
+            clocks[clockCount++] = context;
+        }
+        __enable_irq();
+    }
+
+    void removeClock(PresetContext *context)
+    {
+        __disable_irq();
+        for (uint8_t i = 0; i < clockCount; i++) {
+            if (clocks[i] == context) {
+                clocks[i] = clocks[--clockCount];
+                break;
+            }
+        }
+        __enable_irq();
+    }
+
+    bool fromSource(const TransportState &t, const MidiInput &midiInput)
+    {
+        if (!t.source.set) {
             return (true);
         }
         bool interfaceMatches =
-            (source.interface == (uint8_t)MidiInterface::Type::MidiAll)
-            || (source.interface == (uint8_t)midiInput.getInterfaceType());
-        return (interfaceMatches && (source.port == midiInput.getPort()));
+            (t.source.interface == (uint8_t)MidiInterface::Type::MidiAll)
+            || (t.source.interface == (uint8_t)midiInput.getInterfaceType());
+        return (interfaceMatches && (t.source.port == midiInput.getPort()));
     }
 
-    double pulseLength(void)
+    double pulseLength(const TransportState &t)
     {
-        return (60000000.0 / (24.0 * internalClock.bpm));
+        return (60000000.0 / (24.0 * t.clock.bpm));
     }
 
-    void sendToOutputs(MidiMessage::Type type)
+    void sendToOutputs(TransportState &t, MidiMessage::Type type)
     {
-        for (uint8_t i = 0; i < internalClock.outputCount; i++) {
-            const ClockOutput &output = internalClock.outputs[i];
+        for (uint8_t i = 0; i < t.clock.outputCount; i++) {
+            const ClockOutput &output = t.clock.outputs[i];
             MidiOutput::sendNow(static_cast<MidiInterface::Type>(output.interface),
                                 output.port,
                                 type,
@@ -131,36 +125,36 @@ namespace
 
     /* main loop, interrupts masked: the pulses the interrupt sent so far
      * owe their callbacks before whatever comes next */
-    void takeOwedPulses(void)
+    void takeOwedPulses(TransportState &t)
     {
-        uint32_t pulses = internalClock.pulsesOwed;
-        internalClock.pulsesOwed = 0;
+        uint32_t pulses = t.clock.pulsesOwed;
+        t.clock.pulsesOwed = 0;
         /* a callback a pulse, but not without end if the scheduler is
          * held up for long: a quarter note's worth */
         if (pulses > 24) {
             pulses = 24;
         }
-        internalClock.owed.insert(internalClock.owed.end(), pulses, 0);
+        t.clock.owed.insert(t.clock.owed.end(), pulses, 0);
     }
 
     /* start, stop, continue: the message now, the callback from the task */
-    void changeClock(MidiMessage::Type type, uint8_t callback, bool running)
+    void changeClock(TransportState &t, MidiMessage::Type type, uint8_t callback, bool running)
     {
         __disable_irq();
-        takeOwedPulses();
-        sendToOutputs(type);
-        internalClock.owed.push_back(callback);
+        takeOwedPulses(t);
+        sendToOutputs(t, type);
+        t.clock.owed.push_back(callback);
         if (running) {
-            internalClock.nextPulse = micros();
-            internalClock.fraction = 0;
+            t.clock.nextPulse = micros();
+            t.clock.fraction = 0;
         }
-        internalClock.running = running;
+        t.clock.running = running;
         __enable_irq();
     }
 
     void runInternalCallback(lua_State *L, const char *function)
     {
-        if (!L || (MidiInputCallback::onMidiClockCallback == nullptr)) {
+        if (!L || !ctx(L).transport.enabled) {
             return;
         }
         LuaStackGuard guard(L);
@@ -190,9 +184,11 @@ int luaopen_transport(lua_State *L)
 
 int transport_enable(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
 
     System::logger.write(LOG_INFO, "lua: transport enabled");
+    t.enabled = true;
 
     MidiInputCallback::onMidiClockCallback = &transport_onMidiClock;
     MidiInputCallback::onMidiStartCallback = &transport_onMidiStart;
@@ -207,9 +203,11 @@ int transport_enable(lua_State *L)
 
 int transport_disable(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
 
     System::logger.write(LOG_INFO, "lua: transport disabled");
+    t.enabled = false;
 
     MidiInputCallback::onMidiClockCallback = nullptr;
     MidiInputCallback::onMidiStartCallback = nullptr;
@@ -223,8 +221,8 @@ int transport_disable(lua_State *L)
 
 int transport_isEnabled(lua_State *L)
 {
-    lua_pushboolean(
-        L, (MidiInputCallback::onMidiClockCallback == nullptr) ? false : true);
+    TransportState &t = ctx(L).transport;
+    lua_pushboolean(L, t.enabled);
     return (1);
 }
 
@@ -232,8 +230,9 @@ void transport_onMidiClock(MidiInput midiInput)
 {
     /* the foreground's (one context for now) */
     lua_State *L = foregroundLua();
+    TransportState &t = foregroundContext().transport;
 
-    if (L && fromSource(midiInput)) {
+    if (L && fromSource(t, midiInput)) {
         midi_onSingleByte(L, "transport", "onClock", midiInput);
     }
 }
@@ -242,8 +241,9 @@ void transport_onMidiStart(MidiInput midiInput)
 {
     /* the foreground's (one context for now) */
     lua_State *L = foregroundLua();
+    TransportState &t = foregroundContext().transport;
 
-    if (L && fromSource(midiInput)) {
+    if (L && fromSource(t, midiInput)) {
         midi_onSingleByte(L, "transport", "onStart", midiInput);
     }
 }
@@ -252,8 +252,9 @@ void transport_onMidiStop(MidiInput midiInput)
 {
     /* the foreground's (one context for now) */
     lua_State *L = foregroundLua();
+    TransportState &t = foregroundContext().transport;
 
-    if (L && fromSource(midiInput)) {
+    if (L && fromSource(t, midiInput)) {
         midi_onSingleByte(L, "transport", "onStop", midiInput);
     }
 }
@@ -262,8 +263,9 @@ void transport_onMidiContinue(MidiInput midiInput)
 {
     /* the foreground's (one context for now) */
     lua_State *L = foregroundLua();
+    TransportState &t = foregroundContext().transport;
 
-    if (L && fromSource(midiInput)) {
+    if (L && fromSource(t, midiInput)) {
         midi_onSingleByte(L, "transport", "onContinue", midiInput);
     }
 }
@@ -292,6 +294,7 @@ void transport_onMidiSongPosition(MidiInput midiInput, int position)
 
 int transport_setTempo(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 1);
     lua_Number bpm = luaL_checknumber(L, 1);
 
@@ -299,31 +302,33 @@ int transport_setTempo(lua_State *L)
         return (luaL_error(L, "tempo %f is out of range (1-1000)", (double)bpm));
     }
     __disable_irq();
-    internalClock.bpm = (float)bpm;
+    t.clock.bpm = (float)bpm;
     __enable_irq();
     return (0);
 }
 
 int transport_getTempo(lua_State *L)
 {
-    lua_pushnumber(L, internalClock.bpm);
+    TransportState &t = ctx(L).transport;
+    lua_pushnumber(L, t.clock.bpm);
     return (1);
 }
 
 int transport_getBpm(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     const uint32_t now = micros();
-    uint8_t newest = (pulseNext + measured - 1) % measured;
+    uint8_t newest = (t.pulseNext + measuredPulses - 1) % measuredPulses;
 
-    if ((pulseCount >= measured) && ((now - pulseTimes[newest]) < 500000)) {
-        uint32_t span = pulseTimes[newest] - pulseTimes[pulseNext];
+    if ((t.pulseCount >= measuredPulses) && ((now - t.pulseTimes[newest]) < 500000)) {
+        uint32_t span = t.pulseTimes[newest] - t.pulseTimes[t.pulseNext];
         if (span > 0) {
             lua_pushnumber(L, 60000000.0 / (double)span);
             return (1);
         }
     }
-    if (internalClock.armed) {
-        lua_pushnumber(L, internalClock.bpm);
+    if (t.clock.armed) {
+        lua_pushnumber(L, t.clock.bpm);
         return (1);
     }
     lua_pushnil(L);
@@ -332,56 +337,64 @@ int transport_getBpm(lua_State *L)
 
 int transport_enableClock(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
-    internalClock.armed = true;
+    t.clock.armed = true;
+    addClock(&ctx(L));
     return (0);
 }
 
 int transport_disableClock(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
     __disable_irq();
-    internalClock.armed = false;
-    internalClock.running = false;
+    t.clock.armed = false;
+    t.clock.running = false;
     __enable_irq();
     return (0);
 }
 
 int transport_isClockEnabled(lua_State *L)
 {
-    lua_pushboolean(L, internalClock.armed);
+    TransportState &t = ctx(L).transport;
+    lua_pushboolean(L, t.clock.armed);
     return (1);
 }
 
 int transport_startClock(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
-    if (internalClock.armed) {
-        changeClock(MidiMessage::Type::Start, 1, true);
+    if (t.clock.armed) {
+        changeClock(t, MidiMessage::Type::Start, 1, true);
     }
     return (0);
 }
 
 int transport_stopClock(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
-    if (internalClock.armed) {
-        changeClock(MidiMessage::Type::Stop, 2, false);
+    if (t.clock.armed) {
+        changeClock(t, MidiMessage::Type::Stop, 2, false);
     }
     return (0);
 }
 
 int transport_continueClock(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
-    if (internalClock.armed) {
-        changeClock(MidiMessage::Type::Continue, 3, true);
+    if (t.clock.armed) {
+        changeClock(t, MidiMessage::Type::Continue, 3, true);
     }
     return (0);
 }
 
 int transport_setClockSource(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 2);
     int interface = luaL_checkinteger(L, 1);
     int port = luaL_optinteger(L, 2, 0);
@@ -389,27 +402,29 @@ int transport_setClockSource(lua_State *L)
     if ((interface < 0) || (interface > (int)MidiInterface::Type::MidiAll)) {
         return (luaL_error(L, "interface %d is out of range", interface));
     }
-    source.set = true;
-    source.interface = (uint8_t)interface;
-    source.port = (uint8_t)port;
-    pulseCount = 0;
+    t.source.set = true;
+    t.source.interface = (uint8_t)interface;
+    t.source.port = (uint8_t)port;
+    t.pulseCount = 0;
     return (0);
 }
 
 int transport_clearClockSource(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
-    source.set = false;
-    pulseCount = 0;
+    t.source.set = false;
+    t.pulseCount = 0;
     return (0);
 }
 
 int transport_setClockOutputs(lua_State *L)
 {
+    TransportState &t = ctx(L).transport;
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TTABLE);
 
-    ClockOutput outputs[maxOutputs];
+    ClockOutput outputs[maxClockOutputs];
     uint8_t outputCount = 0;
     int count = luaL_len(L, 1);
 
@@ -422,29 +437,34 @@ int transport_setClockOutputs(lua_State *L)
             int port = luaL_optinteger(L, -1, 0);
             lua_pop(L, 2);
             if ((interface >= 0) && (interface <= (int)MidiInterface::Type::MidiAll)
-                && (port >= 0) && (port <= 2) && (outputCount < maxOutputs)) {
+                && (port >= 0) && (port <= 2) && (outputCount < maxClockOutputs)) {
                 outputs[outputCount++] = { (uint8_t)interface, (uint8_t)port };
             }
         }
         lua_pop(L, 1);
     }
     __disable_irq();
-    memcpy(internalClock.outputs, outputs, sizeof(outputs));
-    internalClock.outputCount = outputCount;
+    memcpy(t.clock.outputs, outputs, sizeof(outputs));
+    t.clock.outputCount = outputCount;
     __enable_irq();
     return (0);
 }
 
 void transport_run(lua_State *L)
 {
+    if (!L) {
+        return;
+    }
+    TransportState &t = ctx(L).transport;
+
     /* the callbacks owed by start/stop/continue and the pulses, in order */
     __disable_irq();
-    takeOwedPulses();
+    takeOwedPulses(t);
     __enable_irq();
 
-    if (!internalClock.owed.empty()) {
+    if (!t.clock.owed.empty()) {
         std::vector<uint8_t> owed;
-        owed.swap(internalClock.owed);
+        owed.swap(t.clock.owed);
         for (uint8_t what : owed) {
             runInternalCallback(L,
                                 (what == 0)   ? "onClock"
@@ -455,63 +475,76 @@ void transport_run(lua_State *L)
     }
 }
 
-void transport_tick(void)
+static void tickClock(TransportState &t)
 {
-    /* the interrupt */
-    if (!internalClock.armed || !internalClock.running) {
+    if (!t.clock.armed || !t.clock.running) {
         return;
     }
 
     const uint32_t now = micros();
     uint8_t pulses = 0;
 
-    while ((int32_t)(now - internalClock.nextPulse) >= 0) {
-        sendToOutputs(MidiMessage::Type::Clock);
-        internalClock.pulsesOwed = internalClock.pulsesOwed + 1;
+    while ((int32_t)(now - t.clock.nextPulse) >= 0) {
+        sendToOutputs(t, MidiMessage::Type::Clock);
+        t.clock.pulsesOwed = t.clock.pulsesOwed + 1;
 
-        internalClock.fraction += pulseLength();
-        uint32_t whole = (uint32_t)internalClock.fraction;
-        internalClock.fraction -= whole;
-        internalClock.nextPulse += whole;
+        t.clock.fraction += pulseLength(t);
+        uint32_t whole = (uint32_t)t.clock.fraction;
+        t.clock.fraction -= whole;
+        t.clock.nextPulse += whole;
 
         /* A late tick catches up, as a follower counts pulses, not time;
          * a stall longer than a quarter note starts again from now. */
         if (++pulses >= 24) {
-            internalClock.nextPulse = now + (uint32_t)pulseLength();
-            internalClock.fraction = 0;
+            t.clock.nextPulse = now + (uint32_t)pulseLength(t);
+            t.clock.fraction = 0;
             break;
         }
     }
 }
 
-void transport_reset(void)
+void transport_tick(void)
 {
+    /* the interrupt: every context whose clock is armed */
+    for (uint8_t i = 0; i < clockCount; i++) {
+        tickClock(clocks[i]->transport);
+    }
+}
+
+void transport_reset(PresetContext &context)
+{
+    TransportState &t = context.transport;
+
+    removeClock(&context);
     __disable_irq();
     /* a running internal clock is stopped as stopClock() stops it (its
      * followers would run on, or hang waiting for the next pulse); only
      * the callback is not run, the preset is going */
-    if (internalClock.armed && internalClock.running) {
-        sendToOutputs(MidiMessage::Type::Stop);
+    if (t.clock.armed && t.clock.running) {
+        sendToOutputs(t, MidiMessage::Type::Stop);
     }
-    internalClock.armed = false;
-    internalClock.running = false;
-    internalClock.bpm = 120.0f;
-    internalClock.outputCount = 0;
-    internalClock.pulsesOwed = 0;
+    t.clock.armed = false;
+    t.clock.running = false;
+    t.clock.bpm = 120.0f;
+    t.clock.outputCount = 0;
+    t.clock.pulsesOwed = 0;
     __enable_irq();
-    internalClock.owed.clear();
-    source.set = false;
-    pulseCount = 0;
+    t.clock.owed.clear();
+    t.source.set = false;
+    t.pulseCount = 0;
 }
 
 void transport_noteClock(MidiInput midiInput)
 {
-    if (!fromSource(midiInput)) {
+    /* the foreground's (one context for now) */
+    TransportState &t = foregroundContext().transport;
+
+    if (!fromSource(t, midiInput)) {
         return;
     }
-    pulseTimes[pulseNext] = micros();
-    pulseNext = (pulseNext + 1) % measured;
-    if (pulseCount < measured) {
-        pulseCount++;
+    t.pulseTimes[t.pulseNext] = micros();
+    t.pulseNext = (t.pulseNext + 1) % measuredPulses;
+    if (t.pulseCount < measuredPulses) {
+        t.pulseCount++;
     }
 }
