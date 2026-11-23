@@ -36,6 +36,11 @@
 namespace
 {
     std::vector<PresetContext *> timed;
+    /* tasks of contexts that ended, disabled, kept in the scheduler's list
+     * for the next context: a task deleted while the scheduler runs
+     * another (a preset ended from a SysEx task) may be the next it walks
+     * to */
+    std::vector<Task *> spare;
 
     void runContextTimer(void)
     {
@@ -57,8 +62,14 @@ namespace
         PresetContext &context = ctx(L);
 
         if (!context.timer.task) {
-            context.timer.task = new Task(500000, TASK_FOREVER, &runContextTimer);
-            System::tasks.addTask(*context.timer.task);
+            if (!spare.empty()) {
+                context.timer.task = spare.back();
+                spare.pop_back();
+                context.timer.task->set(500000, TASK_FOREVER, &runContextTimer);
+            } else {
+                context.timer.task = new Task(500000, TASK_FOREVER, &runContextTimer);
+                System::tasks.addTask(*context.timer.task);
+            }
             timed.push_back(&context);
         }
         return (*context.timer.task);
@@ -69,8 +80,7 @@ void timer_reset(PresetContext &context)
 {
     if (context.timer.task) {
         context.timer.task->disable();
-        System::tasks.deleteTask(*context.timer.task);
-        delete context.timer.task;
+        spare.push_back(context.timer.task);
         context.timer.task = nullptr;
         timed.erase(std::remove(timed.begin(), timed.end(), &context), timed.end());
     }
