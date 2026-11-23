@@ -4,8 +4,6 @@
 #include "Preset.h"
 #include "MainDelegate.h"
 
-extern Preset *luaPreset;
-extern MainDelegate *luaDelegate;
 
 static Control *getControl(lua_State *L, uint8_t stackPosition)
 {
@@ -78,7 +76,7 @@ int controls_print(lua_State *L)
 {
     lua_settop(L, 0);
 
-    for (const auto &control : luaPreset->controls) {
+    for (const auto &control : ctx(L).preset->controls) {
         control.print(LOG_LUA);
     }
 
@@ -90,7 +88,7 @@ int control_create(lua_State *L)
     lua_settop(L, 1);
     int controlId = luaLE_checkControlId(L, 1);
 
-    const Control &control = luaPreset->getControl(controlId);
+    const Control &control = ctx(L).preset->getControl(controlId);
 
     if (control.isValid()) {
         luaLE_pushControlInstance(L, control);
@@ -233,7 +231,7 @@ int control_setVisible(lua_State *L)
     bool shouldBeVisible = luaLE_checkBoolean(L, 2);
 
     if (control) {
-        luaDelegate->setControlVisible(control->getId(), shouldBeVisible);
+        ctx(L).delegate->setControlVisible(control->getId(), shouldBeVisible);
     } else {
         return (luaL_error(L, "failed: not a valid control"));
     }
@@ -260,7 +258,7 @@ int control_setName(lua_State *L)
     const char *name = luaL_checkstring(L, 2);
 
     if (control) {
-        luaDelegate->setControlName(control->getId(), name);
+        ctx(L).delegate->setControlName(control->getId(), name);
     } else {
         return (luaL_error(L, "failed: not a valid control"));
     }
@@ -287,7 +285,7 @@ int control_setColour(lua_State *L)
     int colour = luaL_checkinteger(L, 2);
 
     if (control) {
-        luaDelegate->setControlColour(control->getId(), colour);
+        ctx(L).delegate->setControlColour(control->getId(), colour);
     } else {
         return (luaL_error(L, "failed: not a valid control"));
     }
@@ -353,7 +351,7 @@ int control_setVariant(lua_State *L)
     }
 
     if (control) {
-        luaDelegate->setControlVariant(control->getId(), variant);
+        ctx(L).delegate->setControlVariant(control->getId(), variant);
     } else {
         return (luaL_error(L, "failed: not a valid control"));
     }
@@ -379,7 +377,7 @@ int control_setPot(lua_State *L)
                   "failed: potId must be between 1 and 12");
 
     if (control) {
-        luaDelegate->setControlPot(control->getId(), controlSet, potId);
+        ctx(L).delegate->setControlPot(control->getId(), controlSet, potId);
     } else {
         return (luaL_error(L, "failed: not a valid control"));
     }
@@ -403,7 +401,7 @@ int control_setBounds(lua_State *L)
     int height = luaL_checkinteger(L, -1);
 
     if (control) {
-        luaDelegate->setControlBounds(control->getId(),
+        ctx(L).delegate->setControlBounds(control->getId(),
                                       Rectangle(x, y, width, height));
     } else {
         return (luaL_error(L, "failed: not a valid control"));
@@ -443,9 +441,9 @@ int control_setSlot(lua_State *L)
 
     if (control) {
         if (pageId) {
-            luaDelegate->setControlSlot(control->getId(), pageId, slot);
+            ctx(L).delegate->setControlSlot(control->getId(), pageId, slot);
         } else {
-            luaDelegate->setControlSlot(control->getId(), slot);
+            ctx(L).delegate->setControlSlot(control->getId(), slot);
         }
     } else {
         return (luaL_error(L, "failed: not a valid control"));
@@ -470,7 +468,7 @@ int control_getActiveValueId(lua_State *L)
         return (luaL_error(L, "failed: not a valid control"));
     }
 
-    const char *valueId = luaDelegate->getActiveValueId(control->getId());
+    const char *valueId = ctx(L).delegate->getActiveValueId(control->getId());
 
     if (valueId) {
         lua_pushstring(L, valueId);
@@ -498,7 +496,7 @@ int control_setActiveValueId(lua_State *L)
     if (!control) {
         return (luaL_error(L, "failed: not a valid control"));
     }
-    lua_pushboolean(L, luaDelegate->setActiveValue(control->getId(), valueId));
+    lua_pushboolean(L, ctx(L).delegate->setActiveValue(control->getId(), valueId));
     return (1);
 }
 

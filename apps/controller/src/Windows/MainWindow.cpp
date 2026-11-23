@@ -200,9 +200,9 @@ bool MainWindow::switchPage(uint8_t pageId, uint8_t controlSetId)
 
     if (prevCurrentPageId != currentPageId) {
         if (subscribedEvents & SubscribedEvents::pages) {
-            if (L) {
-                pages_onChange(currentPageId, prevCurrentPageId);
-                events_onPageChange(currentPageId, prevCurrentPageId);
+            if (lua_State *L = lua()) {
+                pages_onChange(L, currentPageId, prevCurrentPageId);
+                events_onPageChange(L, currentPageId, prevCurrentPageId);
             }
         }
     }
@@ -1039,7 +1039,7 @@ void MainWindow::loadSnapshot(const char *projectId,
         slot);
     snapshots.sendSnapshotMessages(projectId, bankNumber, slot);
     sendAllControls();
-    snapshots_onLoad(bankNumber, slot);
+    snapshots_onLoad(lua(), bankNumber, slot);
 }
 
 void MainWindow::saveSnapshot(const char *projectId,
@@ -1447,8 +1447,8 @@ void MainWindow::sendPotTouchEvent(uint8_t potId,
 {
     if (subscribedEvents & SubscribedEvents::pots) {
         uiApi.sendPotTouchEvent(potId, controlId, touched);
-        if (L) {
-            events_onPotTouch(potId, controlId, touched);
+        if (lua_State *L = lua()) {
+            events_onPotTouch(L, potId, controlId, touched);
         }
     }
 }
@@ -1559,8 +1559,8 @@ void MainWindow::flushSurfaceEvents(void)
                                        getRow(),
                                        rowEventOrigin);
         }
-        if (L) {
-            surface_onRowChange(getRow(), rowEventOrigin);
+        if (lua_State *L = lua()) {
+            surface_onRowChange(L, getRow(), rowEventOrigin);
         }
     }
     if (selectionEventDue) {
@@ -1571,8 +1571,8 @@ void MainWindow::flushSurfaceEvents(void)
                                              selectedControlId,
                                              selectionEventOrigin);
         }
-        if (L) {
-            surface_onSelect(selectedControlId, selectionEventOrigin);
+        if (lua_State *L = lua()) {
+            surface_onSelect(L, selectedControlId, selectionEventOrigin);
         }
     }
     /* 7E 62: at most one per viewEventMs, and the last of a burst always */

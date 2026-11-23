@@ -22,7 +22,6 @@
 #include "luaOverlay.h"
 #include "Preset.h"
 
-extern Preset *luaPreset;
 
 static Overlay *getOverlay(lua_State *L, uint8_t stackPosition)
 {
@@ -41,7 +40,7 @@ int overlay_create(lua_State *L)
     lua_settop(L, 1);
     int overlayId = luaLE_checkListId(L, 1);
 
-    const Overlay *overlay = luaPreset->getOverlay(overlayId);
+    const Overlay *overlay = ctx(L).preset->getOverlay(overlayId);
 
     if (overlay) {
         luaLE_pushObject(L, "Overlay", overlay);
@@ -65,7 +64,7 @@ int overlay_createNew(lua_State *L)
     }
 
     int overlayId = luaLE_checkListId(L, 1);
-    auto &overlay = luaPreset->addOverlay(overlayId);
+    auto &overlay = ctx(L).preset->addOverlay(overlayId);
 
     int tableLength = luaL_len(L, 2);
 

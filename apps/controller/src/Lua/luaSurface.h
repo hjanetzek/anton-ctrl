@@ -27,5 +27,5 @@ int surface_select(lua_State *L);
 int surface_getSelected(lua_State *L);
 
 /* the callbacks, called by the delegate when the events are due */
-void surface_onRowChange(uint8_t row, uint8_t origin);
-void surface_onSelect(uint16_t controlId, uint8_t origin);
+void surface_onRowChange(lua_State *L, uint8_t row, uint8_t origin);
+void surface_onSelect(lua_State *L, uint16_t controlId, uint8_t origin);

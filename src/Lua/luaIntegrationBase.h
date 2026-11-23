@@ -35,7 +35,7 @@ extern "C" {
 #include "lualib.h"
 }
 
-extern lua_State *L;
+#include "luaContext.h"
 
 /**
  * @brief Puts the stack back where it was, however the call left it.
@@ -92,7 +92,7 @@ void luaLE_getModuleFunction(lua_State *L,
 void luaLE_addObjectMethods(lua_State *L, const luaL_Reg *l);
 void luaLE_postFunctionCleanUp(lua_State *L);
 void luaLE_dumpstack(lua_State *L);
-bool luaLE_functionExists(const char *module, const char *function);
+bool luaLE_functionExists(lua_State *L, const char *module, const char *function);
 bool luaLE_checkBoolean(lua_State *L, int idx);
 
 /**
@@ -103,4 +103,7 @@ bool luaLE_checkBoolean(lua_State *L, int idx);
  * asks for got a type error rather than the flag it meant.
  */
 bool luaLE_optBoolean(lua_State *L, int idx, bool defaultValue);
-void luaLE_getModuleFunction(const char *module, const char *function);
+/** The module table and its field, both left on the stack (the callers
+ *  clean up after, LuaStackGuard or luaLE_postFunctionCleanUp). */
+void luaLE_pushModuleFunction(lua_State *L, const char *module, const char *function);
+

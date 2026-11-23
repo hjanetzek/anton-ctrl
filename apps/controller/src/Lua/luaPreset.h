@@ -31,14 +31,14 @@
 
 int luaopen_preset(lua_State *L);
 
-void preset_onLoad(void);
-void preset_onReady(void);
-void preset_onEnter(void);
+void preset_onLoad(PresetContext &context);
+void preset_onReady(PresetContext &context);
+void preset_onEnter(PresetContext &context);
 
 /** Whether the preset is on the screen, onEnter having been reached. */
-bool preset_isEntered(void);
-void preset_onLeave(void);
-void preset_onExit(void);
+bool preset_isEntered(const PresetContext &context);
+void preset_onLeave(PresetContext &context);
+void preset_onExit(PresetContext &context);
 
 int preset_getControl(lua_State *L);
 int preset_getGroup(lua_State *L);

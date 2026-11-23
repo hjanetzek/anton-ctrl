@@ -22,6 +22,8 @@
 #include "ControlValue.h"
 #include "ParameterMap.h"
 #include "Control.h"
+#include "Preset.h"
+#include "luaContext.h"
 #include "luaExtension.h"
 #include "Hardware.h"
 
@@ -286,20 +288,44 @@ int16_t ControlValue::turnedValue(int16_t displayValue, int16_t steps) const
     return (translateMidiValue((uint16_t)midiValue));
 }
 
+/* The preset's Lua function names, through the control's preset (the
+ * preset this value belongs to, not the one on screen), or nullptr. */
+static const std::vector<std::string> *luaFunctionsOf(const Control *control)
+{
+    const Preset *preset = control ? control->getPreset() : nullptr;
+    return (preset ? &preset->luaFunctions : nullptr);
+}
+
+static const std::string *luaFunctionName(const Control *control, uint8_t index)
+{
+    const std::vector<std::string> *functions = luaFunctionsOf(control);
+
+    if (!functions || (index >= functions->size()) || (*functions)[index].empty()) {
+        return (nullptr);
+    }
+    return (&(*functions)[index]);
+}
+
+/* The Lua state of the value's preset, or nullptr. */
+static lua_State *luaStateOf(const Control *control)
+{
+    const Preset *preset = control ? control->getPreset() : nullptr;
+    return ((preset && preset->context) ? preset->context->L : nullptr);
+}
+
+lua_State *ControlValue::getLuaState(void) const
+{
+    return (luaStateOf(control));
+}
+
 bool ControlValue::isFunctionAssigned(void) const
 {
-    if (luaPreset) {
-        return (!luaPreset->luaFunctions[function].empty());
-    }
-    return (false);
+    return (luaFunctionName(control, function) != nullptr);
 }
 
 bool ControlValue::isFormatterAssigned(void) const
 {
-    if (luaPreset) {
-        return (!luaPreset->luaFunctions[formatter].empty());
-    }
-    return (false);
+    return (luaFunctionName(control, formatter) != nullptr);
 }
 
 bool ControlValue::hasLua(void) const
@@ -309,20 +335,14 @@ bool ControlValue::hasLua(void) const
 
 const char *ControlValue::ControlValue::getFunction(void) const
 {
-    if (luaPreset) {
-        return (luaPreset->luaFunctions[function].c_str());
-    }
-    return ("");
+    const std::string *name = luaFunctionName(control, function);
+    return (name ? name->c_str() : "");
 }
 
 const std::string ControlValue::getFormatter(void) const
 {
-    if (luaPreset) {
-        if (formatter < luaPreset->luaFunctions.size()) {
-            return (luaPreset->luaFunctions[formatter]);
-        }
-    }
-    return std::string();
+    const std::string *name = luaFunctionName(control, formatter);
+    return (name ? *name : std::string());
 }
 
 void ControlValue::setLabel(const char *newLabel)
@@ -384,24 +404,17 @@ int16_t ControlValue::getValue(void) const
 
 void ControlValue::callFormatter(int16_t value)
 {
-    /* @todo this need some clean up */
-    if ((L != nullptr) // Lua is initialized
-        && luaPreset // preset is loaded
-        && (formatter
-            < luaPreset->luaFunctions.size()) // function Id is within the range
-        && !luaPreset->luaFunctions[formatter]
-                .empty()) { // function really exists
+    lua_State *L = luaStateOf(control);
+    const std::string *name = luaFunctionName(control, formatter);
+
+    if (L && name) {
         /* The formatter writes into the buffer only when it returns
          * something, so an empty one afterwards means the label is to stay
          * as it was. Starting from empty keeps that behaviour without having
          * to fetch the current label first. */
         char formatted[MaxLabelLength + 1] = {};
 
-        runFormatter(luaPreset->luaFunctions[formatter].c_str(),
-                     this,
-                     value,
-                     formatted,
-                     MaxLabelLength);
+        runFormatter(L, name->c_str(), this, value, formatted, MaxLabelLength);
 
         if (formatted[0] != '\0') {
             setLabel(formatted);
@@ -411,15 +424,11 @@ void ControlValue::callFormatter(int16_t value)
 
 void ControlValue::callFunction(int16_t value) const
 {
-    /* @todo this need some clean up */
-    if ((L != nullptr) // Lua is initialized
-        && luaPreset // preset is loaded
-        && (value != MIDI_VALUE_DO_NOT_SEND) // MIDI value is valid
-        && (function
-            < luaPreset->luaFunctions.size()) // function Id is within the range
-        && !luaPreset->luaFunctions[function]
-                .empty()) { // function really exists
-        runFunction(luaPreset->luaFunctions[function].c_str(), this, value);
+    lua_State *L = luaStateOf(control);
+    const std::string *name = luaFunctionName(control, function);
+
+    if (L && name && (value != MIDI_VALUE_DO_NOT_SEND)) {
+        runFunction(L, name->c_str(), this, value);
     }
 }
 

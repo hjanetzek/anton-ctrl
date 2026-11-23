@@ -50,8 +50,5 @@
 #include "luaSchedule.h"
 #include "luaValue.h"
 
-extern Presets *luaPresets;
-extern Preset *luaPreset;
-extern MainDelegate *luaDelegate;
 
-void loadLuaLibs();
+void loadLuaLibs(lua_State *L);

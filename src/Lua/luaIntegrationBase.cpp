@@ -148,6 +148,13 @@ void luaLE_getModuleFunction(lua_State *L,
     traceModuleLookup(L, module, function);
 }
 
+void luaLE_pushModuleFunction(lua_State *L, const char *module, const char *function)
+{
+    lua_getglobal(L, module);
+    lua_getfield(L, -1, function);
+    traceModuleLookup(L, module, function);
+}
+
 void luaLE_addObjectMethods(lua_State *L, const luaL_Reg *l)
 {
     for (; l->name; l++) {
@@ -197,7 +204,7 @@ void luaLE_dumpstack(lua_State *L)
     }
 }
 
-bool luaLE_functionExists(const char *module, const char *function)
+bool luaLE_functionExists(lua_State *L, const char *module, const char *function)
 {
     /** @attention the lookup is done here rather than through
      * luaLE_getModuleFunction() on purpose. This is a probe, not a call, and
@@ -225,9 +232,3 @@ bool luaLE_functionExists(const char *module, const char *function)
     return (exists);
 }
 
-void luaLE_getModuleFunction(const char *module, const char *function)
-{
-    lua_getglobal(L, module);
-    lua_getfield(L, -1, function);
-    traceModuleLookup(L, module, function);
-}

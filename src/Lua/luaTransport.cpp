@@ -20,6 +20,7 @@
 */
 
 #include "luaTransport.h"
+#include "luaContext.h"
 #include "luaExtensionBase.h"
 #include "MidiInputCallback.h"
 #include "MidiOutput.h"
@@ -229,39 +230,61 @@ int transport_isEnabled(lua_State *L)
 
 void transport_onMidiClock(MidiInput midiInput)
 {
-    if (fromSource(midiInput)) {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+
+    if (L && fromSource(midiInput)) {
         midi_onSingleByte(L, "transport", "onClock", midiInput);
     }
 }
 
 void transport_onMidiStart(MidiInput midiInput)
 {
-    if (fromSource(midiInput)) {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+
+    if (L && fromSource(midiInput)) {
         midi_onSingleByte(L, "transport", "onStart", midiInput);
     }
 }
 
 void transport_onMidiStop(MidiInput midiInput)
 {
-    if (fromSource(midiInput)) {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+
+    if (L && fromSource(midiInput)) {
         midi_onSingleByte(L, "transport", "onStop", midiInput);
     }
 }
 
 void transport_onMidiContinue(MidiInput midiInput)
 {
-    if (fromSource(midiInput)) {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+
+    if (L && fromSource(midiInput)) {
         midi_onSingleByte(L, "transport", "onContinue", midiInput);
     }
 }
 
 void transport_onMidiSongSelect(MidiInput midiInput, uint8_t songNumber)
 {
+    lua_State *L = foregroundLua();
+
+    if (!L) {
+        return;
+    }
     midi_onTwoBytes(L, "transport", "onSongSelect", midiInput, songNumber);
 }
 
 void transport_onMidiSongPosition(MidiInput midiInput, int position)
 {
+    lua_State *L = foregroundLua();
+
+    if (!L) {
+        return;
+    }
     midi_onTwoBytes(L, "transport", "onSongPosition", midiInput, position);
 }
 

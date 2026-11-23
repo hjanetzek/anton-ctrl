@@ -25,8 +25,6 @@
 #include "luaPreset.h"
 #include "SurfaceOrigin.h"
 
-extern Preset *luaPreset;
-extern MainDelegate *luaDelegate;
 
 static Page *getPage(lua_State *L, uint8_t stackPosition)
 {
@@ -45,7 +43,7 @@ int pages_get(lua_State *L)
     lua_settop(L, 1);
     int pageId = luaLE_checkPageId(L, 1);
 
-    const Page &page = luaPreset->getPage(pageId);
+    const Page &page = ctx(L).preset->getPage(pageId);
 
     /* As the mk2: a page in range that the preset does not declare is a
      * stand-in whose id is 0 and whose name is empty, not an error.
@@ -72,7 +70,7 @@ int pages_getAll(lua_State *L)
     /* Walked over the preset's own map rather than over page ids 1 to twelve:
      * getPage() logs a missing page as an error, and a preset with four pages
      * would have filled the log with eight of them every time a script asked. */
-    for (const auto &[pageId, page] : luaPreset->pages) {
+    for (const auto &[pageId, page] : ctx(L).preset->pages) {
         (void)pageId;
 
         if (page.isValid()) {
@@ -88,8 +86,8 @@ int pages_getActive(lua_State *L)
 {
     lua_settop(L, 0);
 
-    int pageId = luaDelegate->getCurrentPageId();
-    const Page &page = luaPreset->getPage(pageId);
+    int pageId = ctx(L).delegate->getCurrentPageId();
+    const Page &page = ctx(L).preset->getPage(pageId);
 
     if (page.isValid()) {
         luaLE_pushObject(L, "Page", &page);
@@ -115,7 +113,7 @@ int pages_display(lua_State *L)
 
     /* the row and selection reset it causes are Lua's (surface contract) */
     SurfaceOrigin::Scope origin(SurfaceOrigin::lua);
-    luaDelegate->switchPage(pageId, controlSetId);
+    ctx(L).delegate->switchPage(pageId, controlSetId);
     return (0);
 }
 
@@ -125,14 +123,14 @@ int pages_setActiveControlSet(lua_State *L)
     int controlSetId = luaLE_checkControlSetId(L, 1);
     controlSetId--;
     SurfaceOrigin::Scope origin(SurfaceOrigin::lua);
-    luaDelegate->switchControlSet(controlSetId);
+    ctx(L).delegate->switchControlSet(controlSetId);
     return (0);
 }
 
 int pages_getActiveControlSet(lua_State *L)
 {
     lua_settop(L, 0);
-    lua_pushinteger(L, luaDelegate->getCurrentControlSetId() + 1);
+    lua_pushinteger(L, ctx(L).delegate->getCurrentControlSetId() + 1);
 
     return (1);
 }
@@ -148,15 +146,15 @@ int pages_getActiveControlSet(lua_State *L)
 int pages_setControlSetIndicatorVisible(lua_State *L)
 {
     lua_settop(L, 1);
-    luaPreset->setControlSetIndicatorVisible(lua_toboolean(L, 1));
-    luaDelegate->refreshControlSetIndicator();
+    ctx(L).preset->setControlSetIndicatorVisible(lua_toboolean(L, 1));
+    ctx(L).delegate->refreshControlSetIndicator();
     return (0);
 }
 
 int pages_isControlSetIndicatorVisible(lua_State *L)
 {
     lua_settop(L, 0);
-    lua_pushboolean(L, luaPreset->isControlSetIndicatorVisible());
+    lua_pushboolean(L, ctx(L).preset->isControlSetIndicatorVisible());
     return (1);
 }
 
@@ -187,7 +185,7 @@ int page_setName(lua_State *L)
     const char *name = luaL_checkstring(L, 2);
 
     if (page) {
-        luaDelegate->setPageName(page->getId(), name);
+        ctx(L).delegate->setPageName(page->getId(), name);
     } else {
         return (luaL_error(L, "failed: not a valid page"));
     }
@@ -223,7 +221,7 @@ int page_setHidden(lua_State *L)
         if (page->isHidden() != shouldBeHidden) {
             page->setHidden(shouldBeHidden);
             /* the page list of 02 52 has every page's flag (7E 62) */
-            luaDelegate->pageViewChanged();
+            ctx(L).delegate->pageViewChanged();
         }
     } else {
         return (luaL_error(L, "failed: not a valid page"));
@@ -266,8 +264,8 @@ int page_lockActiveControlSet(lua_State *L)
     if (!lua_toboolean(L, 2)) {
         page->unlockControlSet();
     } else if (!page->isControlSetLocked()) {
-        page->lockControlSet(preset_isEntered()
-                                 ? luaDelegate->getControlSetForPage(page->getId())
+        page->lockControlSet(preset_isEntered(ctx(L))
+                                 ? ctx(L).delegate->getControlSetForPage(page->getId())
                                  : page->getDefaultControlSetId());
     }
 
@@ -313,12 +311,12 @@ void page_register(lua_State *L)
     lua_pop(L, 1);
 }
 
-void pages_onChange(uint8_t newPageId, uint8_t oldPageId)
+void pages_onChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId)
 {
     LuaStackGuard guard(L);
 
     const char *function = "onChange";
-    luaLE_getModuleFunction("pages", function);
+    luaLE_pushModuleFunction(L, "pages", function);
 
     if (lua_isfunction(L, -1)) {
         lua_pushnumber(L, newPageId);

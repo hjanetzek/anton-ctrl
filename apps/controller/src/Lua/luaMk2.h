@@ -64,7 +64,7 @@ int overlay_toTable(lua_State *L);
 int luaopen_snapshots(lua_State *L);
 /** After any snapshot was loaded (the window, the SysEx API, Lua):
  *  snapshots.onLoad(bank, slot), 1-based, if the script defines it. */
-void snapshots_onLoad(uint8_t bankNumber, uint8_t slot);
+void snapshots_onLoad(lua_State *L, uint8_t bankNumber, uint8_t slot);
 
 /* persist(table), recall(table), persistJson(text), recallJson(): one file
  * per preset slot; json.encode/decode; the dmx, osc and midici

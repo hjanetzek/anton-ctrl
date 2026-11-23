@@ -16,6 +16,8 @@
 #include "Rule.h"
 #include "Checksum.h"
 
+struct PresetContext;
+
 class Preset
 {
 public:
@@ -285,6 +287,9 @@ private:
     Pool<Input, 512> controlInputs;
 
 public: // Public on the purpose
+    /* the context the preset is loaded in (docs/per-preset-contexts.md) */
+    PresetContext *context = nullptr;
+
     Pages pages;
     Devices devices;
 

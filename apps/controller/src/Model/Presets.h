@@ -49,6 +49,8 @@ public:
     static uint8_t convertToPresetId(uint8_t bankNumber, uint8_t slot);
 
     Preset preset;
+    /* the context the preset runs in (one for now: the foreground) */
+    PresetContext &context;
 
     static constexpr uint8_t NumPresetsInBank = 12;
     static constexpr uint8_t NumBanks = 6;

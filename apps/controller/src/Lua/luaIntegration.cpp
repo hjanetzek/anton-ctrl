@@ -21,7 +21,7 @@
 
 #include "luaIntegration.h"
 
-void luaLE_pushDevice(const Device &device)
+void luaLE_pushDevice(lua_State *L, const Device &device)
 {
     lua_newtable(L);
     luaLE_pushTableInteger(L, "id", device.getId());

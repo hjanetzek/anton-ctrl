@@ -45,13 +45,15 @@ void runPotTouchCallback(const Control &control,
  *  type 1, a release type 3. */
 void runSwitchCallback(const Control &control, uint8_t potId, bool pressed);
 
-void runFormatter(const char *formatter,
+void runFormatter(lua_State *L,
+                  const char *formatter,
                   const void *object,
                   int16_t value,
                   char *buffer,
                   int maxLength);
-void runFunction(const char *function, const void *object, int16_t value);
-uint8_t runTemplateFunction(const char *function,
+void runFunction(lua_State *L, const char *function, const void *object, int16_t value);
+uint8_t runTemplateFunction(lua_State *L,
+                            const char *function,
                             const void *object,
                             int16_t value);
 

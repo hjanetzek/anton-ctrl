@@ -19,7 +19,6 @@
 
 #include <string.h>
 
-extern MainDelegate *luaDelegate;
 Midi *controlEventsMidi = nullptr;
 
 namespace ControlEvents
@@ -47,6 +46,10 @@ namespace ControlEvents
                      int results,
                      int32_t *result)
         {
+            /* the control's preset's state */
+            const Preset *preset = control.getPreset();
+            lua_State *L = (preset && preset->context) ? preset->context->L : nullptr;
+
             if (!L || !name || !name[0]) {
                 return (false);
             }
@@ -83,6 +86,9 @@ namespace ControlEvents
 
         void runCommand(const Action &action, uint16_t controlId)
         {
+            /* UI input: the foreground's */
+            MainDelegate *luaDelegate = foregroundContext().delegate;
+
             if (!luaDelegate) {
                 return;
             }

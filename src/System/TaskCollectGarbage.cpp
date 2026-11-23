@@ -28,11 +28,11 @@ extern "C" {
 #include "lualib.h"
 }
 
-extern lua_State *L;
+#include "luaContext.h"
 
 void collectGarbage(void)
 {
-    if (L) {
+    if (lua_State *L = foregroundLua()) {
         lua_gc(L, LUA_GCCOLLECT, 0);
     }
 }

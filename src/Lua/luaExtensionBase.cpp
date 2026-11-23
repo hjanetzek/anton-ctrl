@@ -120,13 +120,16 @@ static const LuaLazyGlobal baseGlobals[] = {
     LuaLazyGlobal::module("window", luaopen_window),
 };
 
-lua_State *initLua(void)
+lua_State *initLua(PresetContext &context)
 {
     lua_State *lua = nullptr;
     // Enable printf/sprintf to print floats
     asm(".global _printf_float");
 
     lua = luaL_newstate(); /* opens Lua */
+    /* the context every binding finds through ctx(L), before any runs */
+    *static_cast<PresetContext **>(lua_getextraspace(lua)) = &context;
+    context.L = lua;
     luaL_requiref(lua, LUA_GNAME, luaopen_base, 1);
     luaL_requiref(lua, LUA_LOADLIBNAME, luaopen_package, 1);
     luaL_requiref(lua, LUA_STRLIBNAME, luaopen_string, 1);
@@ -140,17 +143,17 @@ lua_State *initLua(void)
     return (lua);
 }
 
-void closeLua(void)
+void closeLua(PresetContext &context)
 {
-    if (L) {
-        lua_close(L);
-        L = nullptr;
+    if (context.L) {
+        lua_close(context.L);
+        context.L = nullptr;
     }
 
     sysexBlock_releaseAll();
 }
 
-void loadLuaModule(const char *filename)
+void loadLuaModule(lua_State *L, const char *filename)
 {
     // Clear the stack
     lua_settop(L, 0);
@@ -172,7 +175,7 @@ void loadLuaModule(const char *filename)
     }
 }
 
-void runLuaFunction(const char *functionName)
+void runLuaFunction(lua_State *L, const char *functionName)
 {
     lua_getglobal(L, functionName);
 
@@ -186,7 +189,7 @@ void runLuaFunction(const char *functionName)
     }
 }
 
-void runLuaString(const char *commandText)
+void runLuaString(lua_State *L, const char *commandText)
 {
     lua_settop(L, 0);
 
@@ -200,12 +203,12 @@ void runLuaString(const char *commandText)
     }
 }
 
-void executeElectraLua(const char *filename)
+void executeElectraLua(lua_State *L, const char *filename)
 {
     lua_windowRepaintEnabled = false;
     System::logger.write(LOG_LUA, "loadLua debug output:");
     System::logger.write(LOG_LUA, "---- START ----");
-    loadLuaModule(filename);
+    loadLuaModule(L, filename);
     System::logger.write(LOG_LUA, "----- END -----");
     lua_windowRepaintEnabled = true;
 }

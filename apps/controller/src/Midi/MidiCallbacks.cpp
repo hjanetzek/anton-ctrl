@@ -3,100 +3,100 @@
 #include "luaIntegration.h"
 #include "System.h"
 
-void assignLuaCallbacks(void)
+void assignLuaCallbacks(lua_State *L)
 {
-    if (luaLE_functionExists("midi", "onClock")) {
+    if (luaLE_functionExists(L, "midi", "onClock")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onClock");
         MidiInputCallback::onMidiClockCallback = &onMidiClock;
     }
 
-    if (luaLE_functionExists("midi", "onStart")) {
+    if (luaLE_functionExists(L, "midi", "onStart")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onStart");
         MidiInputCallback::onMidiStartCallback = &onMidiStart;
     }
 
-    if (luaLE_functionExists("midi", "onStop")) {
+    if (luaLE_functionExists(L, "midi", "onStop")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onStop");
         MidiInputCallback::onMidiStopCallback = &onMidiStop;
     }
 
-    if (luaLE_functionExists("midi", "onContinue")) {
+    if (luaLE_functionExists(L, "midi", "onContinue")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onContinue");
         MidiInputCallback::onMidiContinueCallback = &onMidiContinue;
     }
 
-    if (luaLE_functionExists("midi", "onActiveSensing")) {
+    if (luaLE_functionExists(L, "midi", "onActiveSensing")) {
         System::logger.write(LOG_INFO,
                              "lua callback assigned: onActiveSensing");
         MidiInputCallback::onMidiActiveSensingCallback = &onMidiActiveSensing;
     }
 
-    if (luaLE_functionExists("midi", "onSystemReset")) {
+    if (luaLE_functionExists(L, "midi", "onSystemReset")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onSystemReset");
         MidiInputCallback::onMidiSystemResetCallback = &onMidiSystemReset;
     }
 
-    if (luaLE_functionExists("midi", "onTuneRequest")) {
+    if (luaLE_functionExists(L, "midi", "onTuneRequest")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onTuneRequest");
         MidiInputCallback::onMidiTuneRequestCallback = &onMidiTuneRequest;
     }
 
-    if (luaLE_functionExists("midi", "onProgramChange")) {
+    if (luaLE_functionExists(L, "midi", "onProgramChange")) {
         System::logger.write(LOG_INFO,
                              "lua callback assigned: onProgramChange");
         MidiInputCallback::onMidiProgramChangeCallback = &onMidiProgramChange;
     }
 
-    if (luaLE_functionExists("midi", "onAfterTouchChannel")) {
+    if (luaLE_functionExists(L, "midi", "onAfterTouchChannel")) {
         System::logger.write(LOG_INFO,
                              "lua callback assigned: onAfterTouchChannel");
         MidiInputCallback::onMidiAfterTouchChannelCallback =
             &onMidiAfterTouchChannel;
     }
 
-    if (luaLE_functionExists("midi", "onPitchBend")) {
+    if (luaLE_functionExists(L, "midi", "onPitchBend")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onPitchBend");
         MidiInputCallback::onMidiPitchBendCallback = &onMidiPitchBend;
     }
 
-    if (luaLE_functionExists("midi", "onSongSelect")) {
+    if (luaLE_functionExists(L, "midi", "onSongSelect")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onSongSelect");
         MidiInputCallback::onMidiSongSelectCallback = &onMidiSongSelect;
     }
 
-    if (luaLE_functionExists("midi", "onSongPosition")) {
+    if (luaLE_functionExists(L, "midi", "onSongPosition")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onSongPosition");
         MidiInputCallback::onMidiSongPositionCallback = &onMidiSongPosition;
     }
 
-    if (luaLE_functionExists("midi", "onControlChange")) {
+    if (luaLE_functionExists(L, "midi", "onControlChange")) {
         System::logger.write(LOG_INFO,
                              "lua callback assigned: onControlChange");
         MidiInputCallback::onMidiControlChangeCallback = &onMidiControlChange;
     }
 
-    if (luaLE_functionExists("midi", "onNoteOn")) {
+    if (luaLE_functionExists(L, "midi", "onNoteOn")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onNoteOn");
         MidiInputCallback::onMidiNoteOnCallback = &onMidiNoteOn;
     }
 
-    if (luaLE_functionExists("midi", "onNoteOff")) {
+    if (luaLE_functionExists(L, "midi", "onNoteOff")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onNoteOff");
         MidiInputCallback::onMidiNoteOffCallback = &onMidiNoteOff;
     }
 
-    if (luaLE_functionExists("midi", "onAfterTouchPoly")) {
+    if (luaLE_functionExists(L, "midi", "onAfterTouchPoly")) {
         System::logger.write(LOG_INFO,
                              "lua callback assigned: onAfterTouchPoly");
         MidiInputCallback::onMidiAfterTouchPolyCallback = &onMidiAfterTouchPoly;
     }
 
-    if (luaLE_functionExists("midi", "onSysex")) {
+    if (luaLE_functionExists(L, "midi", "onSysex")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onSysex");
         MidiInputCallback::onMidiSysexCallback = &onMidiSysex;
     }
 
-    if (luaLE_functionExists("midi", "onMessage")) {
+    if (luaLE_functionExists(L, "midi", "onMessage")) {
         System::logger.write(LOG_INFO, "lua callback assigned: onMessage");
         MidiInputCallback::onMidiMessageCallback = &onMidiMessage;
     }
@@ -129,36 +129,71 @@ void resetMidiCallbacks(void)
  */
 void onMidiClock(MidiInput midiInput)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onSingleByte(L, "midi", "onClock", midiInput);
 }
 
 void onMidiStart(MidiInput midiInput)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onSingleByte(L, "midi", "onStart", midiInput);
 }
 
 void onMidiStop(MidiInput midiInput)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onSingleByte(L, "midi", "onStop", midiInput);
 }
 
 void onMidiContinue(MidiInput midiInput)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onSingleByte(L, "midi", "onContinue", midiInput);
 }
 
 void onMidiActiveSensing(MidiInput midiInput)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onSingleByte(L, "midi", "onActiveSensing", midiInput);
 }
 
 void onMidiSystemReset(MidiInput midiInput)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onSingleByte(L, "midi", "onSystemReset", midiInput);
 }
 
 void onMidiTuneRequest(MidiInput midiInput)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onSingleByte(L, "midi", "onTuneRequest", midiInput);
 }
 
@@ -166,6 +201,11 @@ void onMidiProgramChange(MidiInput midiInput,
                          uint8_t channel,
                          uint8_t programNumber)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onTwoBytesWithChannel(
         L, "midi", "onProgramChange", midiInput, channel, programNumber);
 }
@@ -174,23 +214,43 @@ void onMidiAfterTouchChannel(MidiInput midiInput,
                              uint8_t channel,
                              uint8_t pressure)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onTwoBytesWithChannel(
         L, "midi", "onAfterTouchChannel", midiInput, channel, pressure);
 }
 
 void onMidiSongSelect(MidiInput midiInput, uint8_t songNumber)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onTwoBytes(L, "midi", "onSongSelect", midiInput, songNumber);
 }
 
 void onMidiPitchBend(MidiInput midiInput, uint8_t channel, int value)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onTwoBytesWithChannel(
         L, "midi", "onPitchBend", midiInput, channel, value);
 }
 
 void onMidiSongPosition(MidiInput midiInput, int position)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onTwoBytes(L, "midi", "onSongPosition", midiInput, position);
 }
 
@@ -199,6 +259,11 @@ void onMidiControlChange(MidiInput midiInput,
                          uint8_t controllerNumber,
                          uint8_t value)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onThreeBytesWithChannel(L,
                                  "midi",
                                  "onControlChange",
@@ -213,6 +278,11 @@ void onMidiNoteOn(MidiInput midiInput,
                   uint8_t noteNumber,
                   uint8_t velocity)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onThreeBytesWithChannel(
         L, "midi", "onNoteOn", midiInput, channel, noteNumber, velocity);
 }
@@ -222,6 +292,11 @@ void onMidiNoteOff(MidiInput midiInput,
                    uint8_t noteNumber,
                    uint8_t velocity)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onThreeBytesWithChannel(
         L, "midi", "onNoteOff", midiInput, channel, noteNumber, velocity);
 }
@@ -231,6 +306,11 @@ void onMidiAfterTouchPoly(MidiInput midiInput,
                           uint8_t noteNumber,
                           uint8_t pressure)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     midi_onThreeBytesWithChannel(L,
                                  "midi",
                                  "onAfterTouchPoly",
@@ -242,9 +322,14 @@ void onMidiAfterTouchPoly(MidiInput midiInput,
 
 void onMidiSysex(MidiInput &midiInput, MidiMessage &midiMessage)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     LuaStackGuard guard(L);
 
-    luaLE_getModuleFunction("midi", "onSysex");
+    luaLE_pushModuleFunction(L, "midi", "onSysex");
 
     if (lua_isfunction(L, -1)) {
         SysexBlock sysexBlock = midiMessage.getSysExBlock();
@@ -264,9 +349,14 @@ void onMidiSysex(MidiInput &midiInput, MidiMessage &midiMessage)
 
 void onMidiMessage(MidiInput &midiInput, MidiMessage &midiMessage)
 {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+    if (!L) {
+        return;
+    }
     LuaStackGuard guard(L);
 
-    luaLE_getModuleFunction("midi", "onMessage");
+    luaLE_pushModuleFunction(L, "midi", "onMessage");
 
     if (lua_isfunction(L, -1)) {
         if (midiMessage.isSysEx()) {

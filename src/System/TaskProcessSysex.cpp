@@ -294,7 +294,8 @@ void processSysexMemory(uint8_t port, const SysexBlock &sysexBlock)
             /* Only the two objects that mean "run this Lua". Every execute used
              * to be treated as one, so a host asking a slot to be reloaded had
              * its own request's bytes run as a Lua program. */
-            if (L) {
+            /* run in the foreground's state */
+            if (lua_State *L = foregroundLua()) {
                 System::logger.write(LOG_ERROR,
                                      "processElectraSysex::handleElectraSysex: "
                                      "execute function");
@@ -308,7 +309,7 @@ void processSysexMemory(uint8_t port, const SysexBlock &sysexBlock)
                                      "processElectraSysex::handleElectraSysex: "
                                      "execute Lua: \"%s\"",
                                      buffer);
-                runLuaString((char *)buffer);
+                runLuaString(L, (char *)buffer);
                 MidiOutput::sendAck(MidiInterface::Type::MidiUsbDev, port);
                 ;
             } else {

@@ -38,5 +38,6 @@ void onMidiAfterTouchPoly(MidiInput midiInput,
 void onMidiSysex(MidiInput &midiInput, MidiMessage &midiMessage);
 void onMidiMessage(MidiInput &midiInput, MidiMessage &midiMessage);
 
-void assignLuaCallbacks(void);
+struct lua_State;
+void assignLuaCallbacks(lua_State *L);
 void resetMidiCallbacks(void);

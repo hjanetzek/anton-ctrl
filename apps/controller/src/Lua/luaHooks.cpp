@@ -2,10 +2,13 @@
 #include "luaCallbacks.h"
 #include "luaControl.h"
 #include "Control.h"
+#include "Preset.h"
+#include "luaContext.h"
 #include "System.h"
 #include "Trace.h"
 
-void runFormatter(const char *formatter,
+void runFormatter(lua_State *L,
+                  const char *formatter,
                   const void *object,
                   int16_t value,
                   char *buffer,
@@ -72,7 +75,7 @@ void runFormatter(const char *formatter,
     luaLE_postFunctionCleanUp(L);
 }
 
-void runFunction(const char *function, const void *object, int16_t value)
+void runFunction(lua_State *L, const char *function, const void *object, int16_t value)
 {
     lua_getglobal(L, function);
 
@@ -97,8 +100,10 @@ void runFunction(const char *function, const void *object, int16_t value)
     luaLE_postFunctionCleanUp(L);
 }
 
-uint8_t
-    runTemplateFunction(const char *function, const void *object, int16_t value)
+uint8_t runTemplateFunction(lua_State *L,
+                            const char *function,
+                            const void *object,
+                            int16_t value)
 {
     int stackSize = lua_gettop(L);
     uint8_t dataOut = 0;
@@ -168,9 +173,17 @@ uint8_t
 
 namespace
 {
+    /* The Lua state of the control's preset (a Custom control's callbacks
+     * live in its registry), or nullptr. */
+    lua_State *controlLua(const Control &control)
+    {
+        const Preset *preset = control.getPreset();
+        return ((preset && preset->context) ? preset->context->L : nullptr);
+    }
+
     /* The function, and the control it belongs to, on the stack. Answers
      * false and leaves the stack as it found it when there is no callback. */
-    bool pushCallback(const Control &control, uint16_t slot)
+    bool pushCallback(lua_State *L, const Control &control, uint16_t slot)
     {
         if (!L || !pushCallbackFunction(L, slot)) {
             return (false);
@@ -182,7 +195,7 @@ namespace
         return (true);
     }
 
-    void call(const char *name, int arguments)
+    void call(lua_State *L, const char *name, int arguments)
     {
         if (lua_pcall(L, arguments, 0, 0) != 0) {
             System::logger.write(LOG_LUA,
@@ -213,7 +226,9 @@ namespace
                          uint8_t potId,
                          int16_t delta)
     {
-        if (!pushCallback(control, slot)) {
+        lua_State *L = controlLua(control);
+
+        if (!pushCallback(L, control, slot)) {
             return;
         }
 
@@ -225,26 +240,28 @@ namespace
         luaLE_pushTableString(L, "valueId", valueIdForPot(control, potId));
         luaLE_pushTableInteger(L, "delta", delta);
 
-        call(name, 2);
+        call(L, name, 2);
     }
 } // namespace
 
 void runPaintCallback(const Control &control)
 {
     const ControlCallbacks *entry = findControlCallbacks(control.getId());
+    lua_State *L = controlLua(control);
 
-    if (!entry || !pushCallback(control, entry->paint)) {
+    if (!entry || !pushCallback(L, control, entry->paint)) {
         return;
     }
 
-    call("runPaintCallback", 1);
+    call(L, "runPaintCallback", 1);
 }
 
 void runTouchCallback(const Control &control, const TouchEvent &touchEvent)
 {
     const ControlCallbacks *entry = findControlCallbacks(control.getId());
+    lua_State *L = controlLua(control);
 
-    if (!entry || !pushCallback(control, entry->touch)) {
+    if (!entry || !pushCallback(L, control, entry->touch)) {
         return;
     }
 
@@ -256,7 +273,7 @@ void runTouchCallback(const Control &control, const TouchEvent &touchEvent)
     luaLE_pushTableInteger(L, "touchDownX", touchEvent.getTouchDownX());
     luaLE_pushTableInteger(L, "touchDownY", touchEvent.getTouchDownY());
 
-    call("runTouchCallback", 2);
+    call(L, "runTouchCallback", 2);
 }
 
 void runPotCallback(const Control &control,
@@ -324,7 +341,7 @@ void runSwitchCallback(const Control &control, uint8_t potId, bool pressed)
 namespace
 {
     /** Pushes preset.userFunctions.pot<n>, or nothing. */
-    bool pushUserFunction(uint8_t functionId)
+    bool pushUserFunction(lua_State *L, uint8_t functionId)
     {
         if ((L == nullptr) || (functionId >= numUserFunctions)) {
             return (false);
@@ -359,7 +376,7 @@ namespace
     }
 
     /** Removes what pushUserFunction() left: the entry, the table, preset. */
-    void popUserFunction(void)
+    void popUserFunction(lua_State *L)
     {
         lua_pop(L, 3);
     }
@@ -373,7 +390,10 @@ bool getUserFunctionName(uint8_t functionId, char *buffer, size_t size)
 
     buffer[0] = '\0';
 
-    if (!pushUserFunction(functionId)) {
+    /* the menu shows the foreground's */
+    lua_State *L = foregroundLua();
+
+    if (!pushUserFunction(L, functionId)) {
         return (false);
     }
 
@@ -387,14 +407,16 @@ bool getUserFunctionName(uint8_t functionId, char *buffer, size_t size)
     }
 
     lua_pop(L, 1);
-    popUserFunction();
+    popUserFunction(L);
 
     return (named);
 }
 
 bool runUserFunction(uint8_t functionId)
 {
-    if (!pushUserFunction(functionId)) {
+    lua_State *L = foregroundLua();
+
+    if (!pushUserFunction(L, functionId)) {
         return (false);
     }
 
@@ -422,7 +444,7 @@ bool runUserFunction(uint8_t functionId)
     }
 
     lua_pop(L, 1);
-    popUserFunction();
+    popUserFunction(L);
 
     return (shouldClose);
 }

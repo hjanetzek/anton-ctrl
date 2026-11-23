@@ -133,15 +133,10 @@ static const LuaLazyGlobal controllerGlobals[] = {
     LuaLazyGlobal::module("surface", luaopen_surface),
 };
 
-void loadLuaLibs(void)
+void loadLuaLibs(lua_State *L)
 {
     luaLE_addLazyGlobals(controllerGlobals);
 
     // Clear the stack
     lua_settop(L, 0);
 }
-
-/** @todo Get rid of this global variables */
-Preset *luaPreset = nullptr;
-Presets *luaPresets = nullptr;
-MainDelegate *luaDelegate = nullptr;

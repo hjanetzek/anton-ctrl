@@ -22,7 +22,6 @@
 #include "luaDevice.h"
 #include "Preset.h"
 
-extern Preset *luaPreset;
 
 static const luaL_Reg devices_functions[] = { { "get", device_create },
                                               { "create", device_createNew },
@@ -47,7 +46,7 @@ int device_create(lua_State *L)
     lua_settop(L, 1);
     int deviceId = luaLE_checkDeviceId(L, 1);
 
-    const Device &device = luaPreset->getDevice(deviceId);
+    const Device &device = ctx(L).preset->getDevice(deviceId);
 
     if (device.isValid()) {
         luaLE_pushObject(L, "Device", &device);
@@ -64,7 +63,7 @@ int device_createNew(lua_State *L)
     int port = luaLE_checkPort(L, 3);
     int channel = luaLE_checkChannel(L, 4);
 
-    const Device &device = luaPreset->addDevice(deviceId, name, port, channel);
+    const Device &device = ctx(L).preset->addDevice(deviceId, name, port, channel);
 
     if (device.isValid()) {
         luaLE_pushObject(L, "Device", &device);
@@ -80,7 +79,7 @@ int device_getByPortChannel(lua_State *L)
     int port = luaLE_checkPort(L, 1);
     int channel = luaLE_checkChannel(L, 2);
 
-    const Device &device = luaPreset->getDevice(port, channel);
+    const Device &device = ctx(L).preset->getDevice(port, channel);
 
     if (device.isValid()) {
         luaLE_pushObject(L, "Device", &device);

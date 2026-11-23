@@ -436,6 +436,11 @@ private:
     void rowChanged(void);
     void selectionChanged(void);
     void highlightSelection(uint16_t controlId, bool on);
+    /* the Lua state of the preset on screen (the foreground's), or nullptr */
+    lua_State *lua(void) const
+    {
+        return (preset.context ? preset.context->L : nullptr);
+    }
     /* 7E 62 due, and when the last went (at most one per viewEventMs) */
     bool viewEventDue;
     uint32_t lastViewEventMs;

@@ -77,6 +77,12 @@ public:
 
     Controls() = default;
 
+    /** The preset the stored controls belong to (Control::getPreset). */
+    void setOwner(Preset *newOwner)
+    {
+        owner = newOwner;
+    }
+
     /** Store a copy of the control. The copy is the one the preset owns
      *  from now on, and it stays where it is. */
     Control &add(const Control &control)
@@ -87,6 +93,7 @@ public:
             return (notStored);
         }
         *stored = control;
+        stored->setPreset(owner);
         byId.insert(lowerBound(control.getId()), stored);
         return (*stored);
     }
@@ -155,6 +162,7 @@ private:
      * allocator finds the room in a heap already holding a preset. */
     Pool<Control, 2048> storage;
     std::vector<Control *> byId;
+    Preset *owner = nullptr;
 
     /* Answered by add() when there is no memory left, so a caller that does
      * not check still writes into something. */

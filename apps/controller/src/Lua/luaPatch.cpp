@@ -24,7 +24,6 @@
 #include "Device.h"
 #include "MainDelegate.h"
 
-extern MainDelegate *luaDelegate;
 
 int luaopen_patch(lua_State *L)
 {
@@ -32,7 +31,8 @@ int luaopen_patch(lua_State *L)
     return 1;
 }
 
-void runOnResponse(const Device &device,
+void runOnResponse(lua_State *L,
+                   const Device &device,
                    uint8_t responseId,
                    SysexBlock &sysexBlock)
 {
@@ -41,7 +41,7 @@ void runOnResponse(const Device &device,
     luaLE_getModuleFunction(L, "patch", "onResponse");
 
     if (lua_isfunction(L, -1)) {
-        luaLE_pushDevice(device);
+        luaLE_pushDevice(L, device);
 
         lua_pushnumber(L, responseId);
         luaLE_pushObject(L, "SysexBlock", &sysexBlock);
@@ -54,14 +54,14 @@ void runOnResponse(const Device &device,
     }
 }
 
-void runOnRequest(const Device &device)
+void runOnRequest(lua_State *L, const Device &device)
 {
     LuaStackGuard guard(L);
 
     luaLE_getModuleFunction(L, "patch", "onRequest");
 
     if (lua_isfunction(L, -1)) {
-        luaLE_pushDevice(device);
+        luaLE_pushDevice(L, device);
 
         if (lua_pcall(L, 1, 0, 0) != 0) {
             System::logger.write(LOG_LUA,
@@ -75,7 +75,7 @@ int patch_requestAll(lua_State *L)
 {
     lua_settop(L, 0);
 
-    luaDelegate->requestAllPatches();
+    ctx(L).delegate->requestAllPatches();
 
     return (0);
 }

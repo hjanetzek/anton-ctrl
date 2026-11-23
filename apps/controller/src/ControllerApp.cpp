@@ -15,7 +15,7 @@ void Controller::initialise(void)
     System::context.setAppName("ctrlv2");
 
     // Set delegates
-    luaDelegate = &delegate;
+    foregroundContext().delegate = &delegate;
     controlEventsMidi = &midi;
 
     /* The window and the command manager each need the other, so neither can
@@ -76,8 +76,9 @@ void Controller::initialise(void)
 
             // Execute only if Lua is loaded
             if (origin != Origin::mods) {
+                lua_State *L = parameterMap.context ? parameterMap.context->L : nullptr;
                 if (L && entry) {
-                    parameterMap_onChange(entry, origin);
+                    parameterMap_onChange(L, entry, origin);
                 }
             }
         }
@@ -233,6 +234,8 @@ void Controller::runScheduled(void)
     valueEvents.flush(millis());
     /* the row and selection events, after the 7E 07 that went with them */
     delegate.flushSurfaceEvents();
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
     schedule_run(L, millis());
     /* the Lua callbacks the mk2's internal clock owes; its pulses and the
      * midi.at() sends go out from a timer (runMidiClock) */

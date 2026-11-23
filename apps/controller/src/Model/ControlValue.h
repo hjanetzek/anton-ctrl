@@ -126,6 +126,8 @@ public:
     bool isFunctionAssigned(void) const;
     bool isFormatterAssigned(void) const;
     bool hasLua(void) const;
+    /** The Lua state of the value's preset (its context's), or nullptr. */
+    lua_State *getLuaState(void) const;
     const char *getFunction(void) const;
     const std::string getFormatter(void) const;
     void setLabel(const char *newLabel);

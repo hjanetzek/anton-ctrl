@@ -21,8 +21,12 @@ Presets::Presets(const char *newAppSandbox,
       presetChangePending(false),
       readyForPresetSwitch(true),
       keepPresetState(shouldKeepPresetState),
-      loadPresetStateOnStartup(shouldLoadPresetStateOnStartup)
+      loadPresetStateOnStartup(shouldLoadPresetStateOnStartup),
+      context(foregroundContext())
 {
+    context.preset = &preset;
+    preset.context = &context;
+    parameterMap.context = &context;
 }
 
 void Presets::assignPresetNames(void)
@@ -259,9 +263,9 @@ void Presets::reset(void)
 
     /* The preset is left and destroyed in one step: this model keeps no
      * preset in memory to come back to. Both while it is still whole. */
-    if (L) {
-        preset_onLeave();
-        preset_onExit();
+    if (context.L) {
+        preset_onLeave(context);
+        preset_onExit(context);
     }
 
     // Always disable the timer when loading a preset
@@ -273,17 +277,17 @@ void Presets::reset(void)
     /* The Lua objects and callbacks the controls were given. lua_close frees
      * the registry itself; what has to go is the map of references into it,
      * or the next preset's control number one inherits this one's. */
-    clearControlCallbacks(L);
+    clearControlCallbacks(context.L);
 
     /* What schedule.after(), every() and whenNotes() are holding, in the
      * registry of the state that is about to close. */
-    schedule_reset(L);
-    pipe_reset(L);
+    schedule_reset(context.L);
+    pipe_reset(context.L);
     midi_resetPending();
     transport_reset();
 
     // Reset Lua
-    closeLua();
+    closeLua(context);
 
     /* The parameter map first: its entries chain the preset's values
      * (LookupEntry::removeAllDestinations walks and rewrites them), which
@@ -387,35 +391,33 @@ void Presets::runPresetLuaScript(void)
     /* A script replaced under a running preset is told it is ending, as the
      * mk2 tells it - onExit, without onLeave, since the preset stays. On a
      * load reset() has already closed the state and there is none here. */
-    if (L) {
-        preset_onExit();
+    if (context.L) {
+        preset_onExit(context);
     }
 
-    clearControlCallbacks(L);
-    schedule_reset(L);
-    pipe_reset(L);
+    clearControlCallbacks(context.L);
+    schedule_reset(context.L);
+    pipe_reset(context.L);
     midi_resetPending();
     transport_reset();
-    closeLua();
-
-    luaPreset = &preset;
+    closeLua(context);
 
     if (isLuaValid(System::context.getCurrentLuaFile())) {
-        L = initLua();
-        loadLuaLibs();
+        lua_State *L = initLua(context);
+        loadLuaLibs(L);
         /* persist()'s file is this script's slot, even when it is called
          * from onExit while the next preset is already being loaded */
         mk2_bindDataFile(L, System::context.getCurrentLuaFile());
         /* the slot its pipes are known by (pipe.subscribe's bank, slot) */
         pipe_setOwner(currentBankNumber + 1, currentSlot + 1);
 
-        executeElectraLua(System::context.getCurrentLuaFile());
+        executeElectraLua(L, System::context.getCurrentLuaFile());
 
         // Assign Lua callbacks
-        assignLuaCallbacks();
+        assignLuaCallbacks(L);
 
         // Trigger Lua onLoad function
-        preset_onLoad();
+        preset_onLoad(context);
 
         // Mark map entries with Lua for processing
         parameterMap.scheduleLuaProcessing();

@@ -47,7 +47,7 @@ int parameterMap_recall(lua_State *L);
 int parameterMap_forget(lua_State *L);
 int parameterMap_print(lua_State *L);
 
-void parameterMap_onChange(LookupEntry *entry, Origin origin);
+void parameterMap_onChange(lua_State *L, LookupEntry *entry, Origin origin);
 
 static const luaL_Reg parameterMap_functions[] = {
     { "resetAll", parameterMap_resetAll },

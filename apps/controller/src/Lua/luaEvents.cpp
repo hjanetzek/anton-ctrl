@@ -22,7 +22,6 @@
 #include "luaEvents.h"
 #include "MainDelegate.h"
 
-extern MainDelegate *luaDelegate;
 
 int luaopen_events(lua_State *L)
 {
@@ -34,7 +33,7 @@ int events_subscribe(lua_State *L)
 {
     lua_settop(L, 1);
     int events = luaLE_checkEvents(L, 1);
-    luaDelegate->setSubscribedEvents(events);
+    ctx(L).delegate->setSubscribedEvents(events);
     return (0);
 }
 
@@ -42,16 +41,16 @@ int events_setPort(lua_State *L)
 {
     lua_settop(L, 1);
     int port = luaLE_checkPort(L, 1);
-    luaDelegate->setControlPort(port);
+    ctx(L).delegate->setControlPort(port);
     return (0);
 }
 
-void events_onPageChange(uint8_t newPageId, uint8_t oldPageId)
+void events_onPageChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId)
 {
     LuaStackGuard guard(L);
 
     const char *function = "onPageChange";
-    luaLE_getModuleFunction("events", function);
+    luaLE_pushModuleFunction(L, "events", function);
 
     if (lua_isfunction(L, -1)) {
         lua_pushnumber(L, newPageId);
@@ -66,7 +65,7 @@ void events_onPageChange(uint8_t newPageId, uint8_t oldPageId)
     luaLE_postFunctionCleanUp(L);
 }
 
-void events_onPotTouch(uint8_t potId, uint16_t controlId, bool touched)
+void events_onPotTouch(lua_State *L, uint8_t potId, uint16_t controlId, bool touched)
 {
     LuaStackGuard guard(L);
 
@@ -74,13 +73,13 @@ void events_onPotTouch(uint8_t potId, uint16_t controlId, bool touched)
      * looked for, newest name first, so a preset written against either one
      * gets its handler called. */
     const char *function = "onPotTouchChange";
-    luaLE_getModuleFunction("events", function);
+    luaLE_pushModuleFunction(L, "events", function);
 
     if (!lua_isfunction(L, -1)) {
         /* The field and the module table the lookup pushed under it. */
         lua_pop(L, 2);
         function = "onPotTouch";
-        luaLE_getModuleFunction("events", function);
+        luaLE_pushModuleFunction(L, "events", function);
     }
 
     if (lua_isfunction(L, -1)) {
@@ -97,12 +96,12 @@ void events_onPotTouch(uint8_t potId, uint16_t controlId, bool touched)
     luaLE_postFunctionCleanUp(L);
 }
 
-void events_onUsbHostChange(uint8_t port, uint8_t eventType)
+void events_onUsbHostChange(lua_State *L, uint8_t port, uint8_t eventType)
 {
     LuaStackGuard guard(L);
 
     const char *function = "onUsbHostChange";
-    luaLE_getModuleFunction("events", function);
+    luaLE_pushModuleFunction(L, "events", function);
 
     if (lua_isfunction(L, -1)) {
         lua_pushnumber(L, port);

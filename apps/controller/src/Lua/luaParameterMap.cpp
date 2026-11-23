@@ -240,7 +240,7 @@ int parameterMap_print(lua_State *L)
     return (0);
 }
 
-void parameterMap_onChange(LookupEntry *entry, Origin origin)
+void parameterMap_onChange(lua_State *L, LookupEntry *entry, Origin origin)
 {
     LuaStackGuard guard(L);
 

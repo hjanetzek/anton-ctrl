@@ -21,8 +21,11 @@
 
 #include "TaskRunTimer.h"
 #include "luaTimer.h"
+#include "luaContext.h"
 
 void runTimer(void)
 {
-    timer_runCallback(L);
+    if (lua_State *L = foregroundLua()) {
+        timer_runCallback(L);
+    }
 }

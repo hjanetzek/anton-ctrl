@@ -32,9 +32,9 @@
 int events_subscribe(lua_State *L);
 int events_setPort(lua_State *L);
 
-void events_onPageChange(uint8_t newPageId, uint8_t oldPageId);
-void events_onPotTouch(uint8_t potId, uint16_t controlId, bool touched);
-void events_onUsbHostChange(uint8_t port, uint8_t eventType);
+void events_onPageChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId);
+void events_onPotTouch(lua_State *L, uint8_t potId, uint16_t controlId, bool touched);
+void events_onUsbHostChange(lua_State *L, uint8_t port, uint8_t eventType);
 
 int luaopen_events(lua_State *L);
 

@@ -41,6 +41,8 @@ extern const char *valueIdsAdsr[];
 extern const char *valueIdsAdr[];
 extern const char *valueIdsDx7Env[];
 
+class Preset;
+
 class Control
 {
 public:
@@ -176,6 +178,18 @@ public:
     void setComponent(Component *newComponent);
     void resetComponent(void);
     Component *getComponent(void) const;
+
+    /** @brief The preset the control belongs to (nullptr for one that is
+     *  not stored in a preset: a sentinel, a detail window's copy keeps its
+     *  original's). Through it a value finds its Lua functions and context. */
+    Preset *getPreset(void) const
+    {
+        return (preset);
+    }
+    void setPreset(Preset *newPreset)
+    {
+        preset = newPreset;
+    }
     void addToParameterMap(ControlValue &value);
     void removeFromParameterMap(ControlValue &value);
     void setDefaultValue(ControlValue &value, bool sendMidiMessages);
@@ -219,6 +233,8 @@ private:
      * largest single thing a control carried. No component pointer either:
      * the few controls on the screen are found in ComponentTable. */
     VramStore::Handle nameHandle;
+
+    Preset *preset = nullptr;
 
     /** Shared scratch the name is handed out through. See getName(). */
     static char nameBuffer[MaxNameLength + 1];

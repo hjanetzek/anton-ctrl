@@ -33,7 +33,7 @@
 #include "Device.h"
 
 // table composers
-void luaLE_pushDevice(const Device &device);
+void luaLE_pushDevice(lua_State *L, const Device &device);
 
 // validators
 int luaLE_checkDeviceId(lua_State *L, int idx);

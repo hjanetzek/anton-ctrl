@@ -25,9 +25,6 @@
 // \todo PermanentStorage should be used instead.
 extern SdFs SD;
 
-// \todo temp fix. Lua needs its own class.
-#include "System.h"
-lua_State *L = System::L;
 
 // Compatibility functions for Serial output and SdFat file operations
 extern "C" {

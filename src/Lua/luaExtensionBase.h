@@ -49,14 +49,17 @@ extern "C" {
 #include "luaBytes.h"
 #include "luaTransport.h"
 
-extern lua_State *L;
+#include "luaContext.h"
 
-void loadLuaModule(const char *filename);
-void runLuaFunction(const char *functionName);
-void runLuaString(const char *commandText);
+void loadLuaModule(lua_State *L, const char *filename);
+void runLuaFunction(lua_State *L, const char *functionName);
+void runLuaString(lua_State *L, const char *commandText);
 
-lua_State *initLua(void);
-void closeLua(void);
-void executeElectraLua(const char *filename);
+/* a new state for the context: its extra space points to it; the context's
+ * L is set too */
+lua_State *initLua(PresetContext &context);
+/* the context's state closed (L nullptr after) */
+void closeLua(PresetContext &context);
+void executeElectraLua(lua_State *L, const char *filename);
 bool isLuaValid(const char *filename);
 

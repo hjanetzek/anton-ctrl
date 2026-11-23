@@ -40,7 +40,7 @@ namespace
      * preset's state; with no preset there is nothing for them to run in. */
     void checkPreset(lua_State *L)
     {
-        if (luaPreset == nullptr) {
+        if (ctx(L).preset == nullptr) {
             luaL_error(L, "schedule: this script has no preset to run in");
         }
     }
@@ -106,22 +106,22 @@ namespace
      * incoming message from there to this device - the same look-up the
      * parameter map uses, so the two never disagree about whose note it is.
      */
-    bool isDevicesNote(const Device &device, const HeldNotes::Note &note)
+    bool isDevicesNote(lua_State *L, const Device &device, const HeldNotes::Note &note)
     {
-        const Device &owner = luaPreset->getDevice(note.port, note.channel);
+        const Device &owner = ctx(L).preset->getDevice(note.port, note.channel);
 
         return (owner.isValid() && (owner.getId() == device.getId()));
     }
 
     /** @returns how many notes it wrote to `out`. */
-    uint8_t collectNotes(const Device &device, NoteTriggers::HeldNote *out)
+    uint8_t collectNotes(lua_State *L, const Device &device, NoteTriggers::HeldNote *out)
     {
         uint8_t count = 0;
 
         for (uint8_t i = 0; i < heldNotes.size(); i++) {
             const HeldNotes::Note &note = heldNotes.at(i);
 
-            if (!isDevicesNote(device, note)) {
+            if (!isDevicesNote(L, device, note)) {
                 continue;
             }
 
@@ -315,7 +315,7 @@ namespace
                         bool isNoteOff,
                         uint8_t releasedNote)
     {
-        const uint8_t count = collectNotes(device, dispatchNotes);
+        const uint8_t count = collectNotes(L, device, dispatchNotes);
 
         /* Released on one input and still held on another: nothing changed
          * for the device. */
@@ -645,7 +645,10 @@ void schedule_onMidiMessage(MidiInput midiInput,
         return;
     }
 
-    if (!L || !luaPreset || (noteTriggers.getCount() == 0)) {
+    /* the foreground's (one context for now) */
+    lua_State *L = foregroundLua();
+
+    if (!L || !ctx(L).preset || (noteTriggers.getCount() == 0)) {
         return;
     }
 
@@ -653,7 +656,7 @@ void schedule_onMidiMessage(MidiInput midiInput,
      * a reset that ends notes may end them for every device on the input. */
     if ((type == MidiMessage::Type::NoteOn)
         || (type == MidiMessage::Type::NoteOff)) {
-        const Device &device = luaPreset->getDevice(port, channel);
+        const Device &device = ctx(L).preset->getDevice(port, channel);
 
         if (device.isValid()) {
             const bool isNoteOff =
@@ -669,14 +672,14 @@ void schedule_onMidiMessage(MidiInput midiInput,
     uint8_t ids[64];
     uint8_t found = 0;
 
-    for (const auto &[id, device] : luaPreset->devices) {
+    for (const auto &[id, device] : ctx(L).preset->devices) {
         if (device.isValid() && (found < 64)) {
             ids[found++] = id;
         }
     }
 
     for (uint8_t i = 0; i < found; i++) {
-        const Device &device = luaPreset->getDevice(ids[i]);
+        const Device &device = ctx(L).preset->getDevice(ids[i]);
 
         if (device.isValid()) {
             dispatchDevice(L, device, false, 0);

@@ -101,7 +101,7 @@ int value_setMin(lua_State *L)
     if (value) {
         Control *control = value->getControl();
         if (control) {
-            luaDelegate->setControlValueMin(
+            ctx(L).delegate->setControlValueMin(
                 control->getId(), value->getHandle(), valueMin);
         }
     } else {
@@ -133,7 +133,7 @@ int value_setMax(lua_State *L)
     if (value) {
         Control *control = value->getControl();
         if (control) {
-            luaDelegate->setControlValueMax(
+            ctx(L).delegate->setControlValueMax(
                 control->getId(), value->getHandle(), valueMax);
         }
     } else {
@@ -168,7 +168,7 @@ int value_setRange(lua_State *L)
     if (value) {
         Control *control = value->getControl();
         if (control) {
-            luaDelegate->setControlValueRange(control->getId(),
+            ctx(L).delegate->setControlValueRange(control->getId(),
                                               value->getHandle(),
                                               valueMin,
                                               valueMax,
@@ -191,7 +191,7 @@ int value_setOverlayId(lua_State *L)
     if (value) {
         Control *control = value->getControl();
         if (control) {
-            luaDelegate->setControlValueOverlay(
+            ctx(L).delegate->setControlValueOverlay(
                 control->getId(), value->getHandle(), overlayId);
         }
     } else {
@@ -294,7 +294,7 @@ int value_overrideValue(lua_State *L)
     if (value) {
         Control *control = value->getControl();
         if (control) {
-            luaDelegate->setControlValueLabel(
+            ctx(L).delegate->setControlValueLabel(
                 control->getId(), value->getHandle(), textValue);
         }
     } else {
@@ -311,7 +311,7 @@ int value_cancelOverride(lua_State *L)
     if (value) {
         Control *control = value->getControl();
         if (control) {
-            luaDelegate->setControlValueLabel(
+            ctx(L).delegate->setControlValueLabel(
                 control->getId(), value->getHandle(), "");
         }
     } else {

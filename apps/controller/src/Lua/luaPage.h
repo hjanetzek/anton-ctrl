@@ -33,7 +33,7 @@ int pages_get(lua_State *L);
 int pages_getAll(lua_State *L);
 int pages_getActive(lua_State *L);
 int pages_display(lua_State *L);
-void pages_onChange(uint8_t newPageId, uint8_t oldPageId);
+void pages_onChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId);
 int pages_setActiveControlSet(lua_State *L);
 int pages_getActiveControlSet(lua_State *L);
 int pages_setControlSetIndicatorVisible(lua_State *L);

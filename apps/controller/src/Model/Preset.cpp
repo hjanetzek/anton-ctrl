@@ -21,6 +21,7 @@ Group Preset::groupNotFound;
 
 Preset::Preset() : valid(false)
 {
+    controls.setOwner(this);
     memset(devicesByPortChannel, 0, sizeof(devicesByPortChannel));
     reset();
 }

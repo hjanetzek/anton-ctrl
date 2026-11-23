@@ -21,14 +21,12 @@
 
 #include "luaPreset.h"
 
-/* Whether the running script has been told onEnter. A preset switched away
- * from before its first repaint pass never reached onReady and onEnter, and
- * must not be told it is leaving a preset it was never told it entered. */
-static bool entered = false;
-
-static void runLifecycleFunction(const char *function)
+static void runLifecycleFunction(lua_State *L, const char *function)
 {
-    luaLE_getModuleFunction("preset", function);
+    if (!L) {
+        return;
+    }
+    luaLE_pushModuleFunction(L, "preset", function);
 
     if (lua_isfunction(L, -1)) {
         if (lua_pcall(L, 0, 0, 0) != 0) {
@@ -47,38 +45,14 @@ int luaopen_preset(lua_State *L)
     return 1;
 }
 
-void preset_onLoad(void)
+void preset_onLoad(PresetContext &context)
 {
-    const char *function = "onLoad";
-
-    luaLE_getModuleFunction("preset", function);
-
-    if (lua_isfunction(L, -1)) {
-        if (lua_pcall(L, 0, 0, 0) != 0) {
-            System::logger.write(LOG_LUA,
-                                 "error running function '%s': %s",
-                                 function,
-                                 lua_tostring(L, -1));
-        }
-    }
-    luaLE_postFunctionCleanUp(L);
+    runLifecycleFunction(context.L, "onLoad");
 }
 
-void preset_onReady(void)
+void preset_onReady(PresetContext &context)
 {
-    const char *function = "onReady";
-
-    luaLE_getModuleFunction("preset", function);
-
-    if (lua_isfunction(L, -1)) {
-        if (lua_pcall(L, 0, 0, 0) != 0) {
-            System::logger.write(LOG_LUA,
-                                 "error running function '%s': %s",
-                                 function,
-                                 lua_tostring(L, -1));
-        }
-    }
-    luaLE_postFunctionCleanUp(L);
+    runLifecycleFunction(context.L, "onReady");
 }
 
 /*
@@ -90,41 +64,33 @@ void preset_onReady(void)
  *     load    main chunk, onLoad, initial values, onReady, onEnter
  *     switch  onLeave, onExit
  *     script  onExit, then the new script's load (as the mk2: no onLeave)
+ *
+ * Whether a context's script has been told onEnter is the context's: a
+ * preset switched away from before its first repaint pass never reached
+ * onReady and onEnter, and must not be told it is leaving a preset it was
+ * never told it entered.
  */
-bool preset_isEntered(void)
+bool preset_isEntered(const PresetContext &context)
 {
-    return (entered);
+    return (context.entered);
 }
 
-void preset_onEnter(void)
+void preset_onEnter(PresetContext &context)
 {
-    runLifecycleFunction("onEnter");
-    entered = true;
+    runLifecycleFunction(context.L, "onEnter");
+    context.entered = true;
 }
 
-void preset_onLeave(void)
+void preset_onLeave(PresetContext &context)
 {
-    if (entered) {
-        runLifecycleFunction("onLeave");
-        entered = false;
+    if (context.entered) {
+        runLifecycleFunction(context.L, "onLeave");
+        context.entered = false;
     }
 }
 
-void preset_onExit(void)
+void preset_onExit(PresetContext &context)
 {
-    entered = false;
-
-    const char *function = "onExit";
-
-    luaLE_getModuleFunction("preset", function);
-
-    if (lua_isfunction(L, -1)) {
-        if (lua_pcall(L, 0, 0, 0) != 0) {
-            System::logger.write(LOG_LUA,
-                                 "error running function '%s': %s",
-                                 function,
-                                 lua_tostring(L, -1));
-        }
-    }
-    luaLE_postFunctionCleanUp(L);
+    context.entered = false;
+    runLifecycleFunction(context.L, "onExit");
 }

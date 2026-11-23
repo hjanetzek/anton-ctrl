@@ -23,7 +23,9 @@ static bool runValueFormatter(const ControlValue &value,
                               char *out,
                               size_t size)
 {
-    if (!value.isFormatterAssigned() || (L == nullptr) || !luaPreset) {
+    lua_State *L = value.getLuaState();
+
+    if (!value.isFormatterAssigned() || (L == nullptr)) {
         return (false);
     }
 
@@ -35,7 +37,8 @@ static bool runValueFormatter(const ControlValue &value,
 
     char formatted[ControlValue::MaxLabelLength + 1] = {};
 
-    runFormatter(formatter.c_str(),
+    runFormatter(L,
+                 formatter.c_str(),
                  &value,
                  displayValue,
                  formatted,

@@ -302,8 +302,11 @@ void Midi::runLuaFunction(uint16_t parameterNumber,
     parameterValue = parameterMap.getValue(
         device.getId(), Message::Type::sysex, parameterNumber);
 
+    lua_State *L = model.context ? model.context->L : nullptr;
+
     if (L && (model.luaFunctions.size() > 0)) {
-        byteToSend = runTemplateFunction(model.luaFunctions[functionId].c_str(),
+        byteToSend = runTemplateFunction(L,
+                                         model.luaFunctions[functionId].c_str(),
                                          (void *)&device,
                                          parameterValue);
     }
@@ -654,9 +657,9 @@ bool Midi::processResponse(const Response &response,
         resetRulesValues(device, response.rules);
         applyRulesValues(device, response.rules, sysexBlock, headerLength);
 
-        // Run Lua onResponse function
-        if (L) {
-            runOnResponse(device, response.getId(), sysexBlock);
+        // Run Lua onResponse function, in the preset's own state
+        if (lua_State *L = model.context ? model.context->L : nullptr) {
+            runOnResponse(L, device, response.getId(), sysexBlock);
         }
         return (true);
     }
@@ -741,8 +744,8 @@ void Midi::requestAllPatches(void)
                 PatchRequest(device.getPort(), device.getId(), request));
         }
 
-        if (L) {
-            runOnRequest(device);
+        if (lua_State *L = model.context ? model.context->L : nullptr) {
+            runOnRequest(L, device);
         }
     }
 }

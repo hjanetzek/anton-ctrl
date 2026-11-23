@@ -23,8 +23,6 @@
 #include "Preset.h"
 #include "MainDelegate.h"
 
-extern Preset *luaPreset;
-extern MainDelegate *luaDelegate;
 
 static Group *getGroup(lua_State *L, [[maybe_unused]] uint8_t stackPosition)
 {
@@ -42,7 +40,7 @@ int group_create(lua_State *L)
     lua_settop(L, 1);
     int groupId = luaLE_checkGroupId(L, 1);
 
-    const Group &group = luaPreset->getGroup(groupId);
+    const Group &group = ctx(L).preset->getGroup(groupId);
 
     if (group.isValid()) {
         luaLE_pushObject(L, "Group", &group);
@@ -80,7 +78,7 @@ int group_setLabel(lua_State *L)
     luaL_argcheck(L, label != nullptr, 2, "failed: label must not be nil");
 
     if (group) {
-        luaDelegate->setGroupLabel(group->getId(), label);
+        ctx(L).delegate->setGroupLabel(group->getId(), label);
     } else {
         return (luaL_error(L, "failed: not a valid group"));
     }
@@ -108,7 +106,7 @@ int group_setColour(lua_State *L)
     int colour = luaL_checkinteger(L, 2);
 
     if (group) {
-        luaDelegate->setGroupColour(group->getId(), colour);
+        ctx(L).delegate->setGroupColour(group->getId(), colour);
     }
     return (0);
 }
@@ -134,7 +132,7 @@ int group_setVisible(lua_State *L)
     bool shouldBeVisible = luaLE_checkBoolean(L, 2);
 
     if (group) {
-        luaDelegate->setGroupVisible(group->getId(), shouldBeVisible);
+        ctx(L).delegate->setGroupVisible(group->getId(), shouldBeVisible);
     }
     return (0);
 }
@@ -169,7 +167,7 @@ int group_setBounds(lua_State *L)
     int height = luaL_checkinteger(L, -1);
 
     if (group) {
-        luaDelegate->setGroupBounds(group->getId(),
+        ctx(L).delegate->setGroupBounds(group->getId(),
                                     Rectangle(x, y, width, height));
     } else {
         return (luaL_error(L, "failed: not a valid group"));
@@ -226,7 +224,7 @@ int group_setSlot(lua_State *L)
                   "failed: height must be between 0 and 6");
 
     if (group) {
-        luaDelegate->setGroupSlot(group->getId(), slot, width, height);
+        ctx(L).delegate->setGroupSlot(group->getId(), slot, width, height);
     } else {
         return (luaL_error(L, "failed: not a valid group"));
     }
@@ -247,7 +245,7 @@ int group_setHorizontalSpan(lua_State *L)
                   "failed: width must be between 1 and 6");
 
     if (group) {
-        luaDelegate->setGroupHorizontalSpan(group->getId(), width);
+        ctx(L).delegate->setGroupHorizontalSpan(group->getId(), width);
     } else {
         return (luaL_error(L, "failed: not a valid group"));
     }
@@ -268,7 +266,7 @@ int group_setVerticalSpan(lua_State *L)
                   "failed: height must be between 0 and 6");
 
     if (group) {
-        luaDelegate->setGroupVerticalSpan(group->getId(), height);
+        ctx(L).delegate->setGroupVerticalSpan(group->getId(), height);
     } else {
         return (luaL_error(L, "failed: not a valid group"));
     }
@@ -289,7 +287,7 @@ int group_setVariant(lua_State *L)
                   "failed: variant must be between 0 and 1");
 
     if (group) {
-        luaDelegate->setGroupVariant(group->getId(), variant);
+        ctx(L).delegate->setGroupVariant(group->getId(), variant);
     } else {
         return (luaL_error(L, "failed: not a valid group"));
     }

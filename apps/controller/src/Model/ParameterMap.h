@@ -38,6 +38,7 @@
 #include <vector>
 
 class ParameterMapWindow;
+struct PresetContext;
 
 class ParameterMap
 {
@@ -397,6 +398,10 @@ public:
      * 
      */
     std::function<void(LookupEntry *entry, Origin origin)> onChange;
+
+    /** The context the map belongs to: whose Lua its processing runs
+     *  (onReady, onEnter, value functions). */
+    PresetContext *context = nullptr;
 
     /**
      * @brief Process contents of the ParameterMap queue

@@ -22,7 +22,6 @@
 #include "luaInfo.h"
 #include "MainDelegate.h"
 
-extern MainDelegate *luaDelegate;
 
 int luaopen_info(lua_State *L)
 {
@@ -35,7 +34,7 @@ int info_setText(lua_State *L)
     lua_settop(L, 1);
     const char *text = luaL_checkstring(L, 1);
 
-    luaDelegate->setInfoText(text);
+    ctx(L).delegate->setInfoText(text);
 
     return (0);
 }
@@ -43,7 +42,7 @@ int info_setText(lua_State *L)
 int info_getText(lua_State *L)
 {
     lua_settop(L, 0);
-    lua_pushstring(L, luaDelegate->getInfoText());
+    lua_pushstring(L, ctx(L).delegate->getInfoText());
 
     return (1);
 }

@@ -37,8 +37,6 @@
 
 #include <string.h>
 
-extern Preset *luaPreset;
-extern MainDelegate *luaDelegate;
 
 namespace
 {
@@ -187,7 +185,7 @@ int control_setOverride(lua_State *L)
     copyString(shown, text, maxOverrideLength);
 
     const ControlValue &value = control->getValueByValueId(valueId);
-    luaDelegate->setControlValueLabel(
+    ctx(L).delegate->setControlValueLabel(
         control->getId(), value.getHandle(), shown);
     return (0);
 }
@@ -228,7 +226,7 @@ int control_cancelOverride(lua_State *L)
     }
 
     const ControlValue &value = control->getValueByValueId(valueId);
-    luaDelegate->setControlValueLabel(control->getId(), value.getHandle(), "");
+    ctx(L).delegate->setControlValueLabel(control->getId(), value.getHandle(), "");
     return (0);
 }
 
@@ -458,7 +456,7 @@ namespace
 
     const char *checkProject(lua_State *L)
     {
-        const char *projectId = luaDelegate->getCurrentProjectId();
+        const char *projectId = ctx(L).delegate->getCurrentProjectId();
 
         if (!projectId || (projectId[0] == '\0')) {
             luaL_error(L, "snapshots: the preset has no project id");
@@ -486,7 +484,7 @@ namespace
         uint32_t colour = (uint32_t)luaL_optinteger(L, 4, 0xFFFFFF);
         const char *projectId = checkProject(L);
 
-        luaDelegate->saveSnapshot(projectId, bank, slot, name, colour);
+        ctx(L).delegate->saveSnapshot(projectId, bank, slot, name, colour);
         return (0);
     }
 
@@ -500,7 +498,7 @@ namespace
             lua_pushboolean(L, 0);
             return (1);
         }
-        luaDelegate->loadSnapshot(projectId, bank, slot);
+        ctx(L).delegate->loadSnapshot(projectId, bank, slot);
         lua_pushboolean(L, 1);
         return (1);
     }
@@ -512,7 +510,7 @@ namespace
         const char *projectId = checkProject(L);
 
         if (snapshotExists(projectId, bank, slot)) {
-            luaDelegate->removeSnapshot(projectId, bank, slot);
+            ctx(L).delegate->removeSnapshot(projectId, bank, slot);
         }
         return (0);
     }
@@ -529,9 +527,9 @@ namespace
             return (0);
         }
         if (snapshotExists(projectId, toBank, toSlot)) {
-            luaDelegate->removeSnapshot(projectId, toBank, toSlot);
+            ctx(L).delegate->removeSnapshot(projectId, toBank, toSlot);
         }
-        luaDelegate->swapSnapshots(projectId, fromBank, fromSlot, toBank, toSlot);
+        ctx(L).delegate->swapSnapshots(projectId, fromBank, fromSlot, toBank, toSlot);
         return (0);
     }
 
@@ -539,7 +537,7 @@ namespace
     {
         uint8_t bank, slot;
         checkBankSlot(L, 1, bank, slot);
-        const char *projectId = luaDelegate->getCurrentProjectId();
+        const char *projectId = ctx(L).delegate->getCurrentProjectId();
 
         lua_pushboolean(L,
                         projectId && projectId[0]
@@ -577,7 +575,7 @@ int luaopen_snapshots(lua_State *L)
     return (1);
 }
 
-void snapshots_onLoad(uint8_t bankNumber, uint8_t slot)
+void snapshots_onLoad(lua_State *L, uint8_t bankNumber, uint8_t slot)
 {
     if (!L) {
         return;
@@ -782,7 +780,7 @@ namespace
     }
 
     /* the slot's data file, bound to the state when it was made */
-    bool dataFilename(char *filename, size_t size)
+    bool dataFilename(lua_State *L, char *filename, size_t size)
     {
         if (!L) {
             return (false);
@@ -797,11 +795,11 @@ namespace
         return (found);
     }
 
-    bool writeData(const char *text, size_t length)
+    bool writeData(lua_State *L, const char *text, size_t length)
     {
         char filename[MAX_FILENAME_LENGTH + 1];
 
-        if (!dataFilename(filename, sizeof(filename))) {
+        if (!dataFilename(L, filename, sizeof(filename))) {
             return (false);
         }
         File file = Hardware::sdcard.createOutputStream(
@@ -820,7 +818,7 @@ namespace
     {
         char filename[MAX_FILENAME_LENGTH + 1];
 
-        if (!dataFilename(filename, sizeof(filename))
+        if (!dataFilename(L, filename, sizeof(filename))
             || !Hardware::sdcard.exists(filename)) {
             return (false);
         }
@@ -849,7 +847,7 @@ namespace
         }
         size_t length;
         const char *text = lua_tolstring(L, -1, &length);
-        lua_pushboolean(L, writeData(text, length));
+        lua_pushboolean(L, writeData(L, text, length));
         return (1);
     }
 
@@ -895,7 +893,7 @@ namespace
     {
         size_t length;
         const char *text = luaL_checklstring(L, 1, &length);
-        lua_pushboolean(L, writeData(text, length));
+        lua_pushboolean(L, writeData(L, text, length));
         return (1);
     }
 
@@ -1067,7 +1065,7 @@ int preset_getControl(lua_State *L)
 {
     lua_Integer id = luaL_checkinteger(L, 1);
     if ((id >= 1) && (id <= 0xFFFF)) {
-        const Control &control = luaPreset->getControl((uint16_t)id);
+        const Control &control = ctx(L).preset->getControl((uint16_t)id);
         if (control.isValid()) {
             luaLE_pushControlInstance(L, control);
             return (1);
@@ -1081,7 +1079,7 @@ int preset_getGroup(lua_State *L)
 {
     lua_Integer id = luaL_checkinteger(L, 1);
     if ((id >= 1) && (id <= 0xFFFF)) {
-        const Group &group = luaPreset->getGroup((uint16_t)id);
+        const Group &group = ctx(L).preset->getGroup((uint16_t)id);
         if (group.isValid()) {
             luaLE_pushObject(L, "Group", &group);
             return (1);
@@ -1095,7 +1093,7 @@ int preset_getPage(lua_State *L)
 {
     lua_Integer id = luaL_checkinteger(L, 1);
     if ((id >= 1) && (id <= 12)) {
-        const Page &page = luaPreset->getPage((uint8_t)id);
+        const Page &page = ctx(L).preset->getPage((uint8_t)id);
         if (page.isValid()) {
             luaLE_pushObject(L, "Page", &page);
             return (1);
@@ -1109,7 +1107,7 @@ int preset_getDevice(lua_State *L)
 {
     lua_Integer id = luaL_checkinteger(L, 1);
     if ((id >= 1) && (id <= 32)) {
-        const Device &device = luaPreset->getDevice((uint8_t)id);
+        const Device &device = ctx(L).preset->getDevice((uint8_t)id);
         if (device.isValid()) {
             luaLE_pushObject(L, "Device", &device);
             return (1);
@@ -1123,7 +1121,7 @@ int preset_getOverlay(lua_State *L)
 {
     lua_Integer id = luaL_checkinteger(L, 1);
     if ((id >= 1) && (id <= 255)) {
-        if (Overlay *overlay = luaPreset->getOverlay((uint8_t)id)) {
+        if (Overlay *overlay = ctx(L).preset->getOverlay((uint8_t)id)) {
             luaLE_pushObject(L, "Overlay", overlay);
             return (1);
         }
