@@ -32,6 +32,11 @@ presets are all mk2 by now.
 - [ ] The display's string and bitmap pools are reset only while one preset is in memory;
       with suspended and pinned presets they only grow until an eviction leaves one. Reset
       per context (owner-tagged entries) if a long session runs out.
+- [ ] **Performance mode** (`docs/pinning-performance-plan.md` P3-P5): P3 done - the
+      performance file per slot (`ctrlv2/pNNN.prf`), `01 11` (checked, NACK when not a
+      performance), `02 11`, `05 11` (ours), Transfer type `performance`, read again on a
+      change and by `08 08` (`tests/performance-file.sim`, `tests/alsa.sh`). P4 (the page)
+      and P5 (macros) open.
 - [x] Pinned presets, the rest: the mk2's pinning UI (`docs/pinning-performance-plan.md`
       P1): PIN PRESET in the page selection and the preset menu, the icon in the preset
       selection, `isPinned` in `02 04`/`02 08`, an upload ending the pin, `togglePinPreset`
@@ -103,7 +108,7 @@ presets are all mk2 by now.
       the v4.0 preset format) parsed and honoured: its messages go out on those interfaces
       only (`docs/mk2-docs-gaps.md` A4; `tests/interfaces.sim`).
 - [ ] mk2 SysEx parts the mk1 firmware NACKs (`firmware-mk1/SYSEX-API.md`, PLAN.md §1):
-      captures, the Lua debugger, device overrides, performance, persisted Lua data files,
+      captures, the Lua debugger, device overrides, persisted Lua data files,
       snapshot bank names, pinned presets, the parameter map dump, and the file API
       locations `slots/modules/presets/updates/assets`. Prioritise by what the web editor
       and electraone-cli use.

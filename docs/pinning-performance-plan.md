@@ -5,7 +5,9 @@ Status: 2026-11-23, a plan; P0 done (the doc fixes, the value event moved to `7E
 P2 done (suspended contexts: `tests/lifecycle.sim`; choices in §5 answered as bracketed, except
 question 3: sounding notes released and a running clock **stopped** at suspension - Stop to its
 outputs, no callback - and continued at resume, `Continue`; followers would otherwise hang on a
-clock whose pulses stopped; the default cap of suspended presets is 4, `--max-suspended`). It refines step S4 of
+clock whose pulses stopped; the default cap of suspended presets is 4, `--max-suspended`).
+P3 done (the file: `ctrlv2/pNNN.prf` rather than `performance.json` in a slot folder, as
+this model keeps flat files per slot; `05 11` removes it, ours; `tests/performance-file.sim`). It refines step S4 of
 `docs/per-preset-contexts.md` (S0-S2 done) and adds the performance page. Sources: the official
 v4.0 documentation in `data/` (page references as in `docs/mk2-docs-gaps.md`: **UG** user
 guide, **SX** `API-SysEx.pdf`, **FT** `API-FileTransfer.pdf`, **LX** `API-LuaExtension.pdf`,

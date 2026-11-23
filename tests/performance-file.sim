@@ -1,0 +1,71 @@
+# The performance file (docs/pinning-performance-plan.md P3; v4.0 SX p15,
+# p29, p40; JSON-PerformanceFormat): 01 11 stores one in the selected slot
+# (checked first: a malformed or invalid one is refused with a NACK and the
+# stored one kept), 02 11 [bank slot] fetches it, 05 11 bank slot removes it
+# (this firmware's), a removed preset takes it along, 08 08 reads it again.
+expect log App initialisation completed
+expect log preset loaded: name='COMPAT TEST'
+# none yet
+send ctrl F0 00 21 45 02 11 F7
+expect ctrl F0 00 21 45 7E 00
+# one stored and read
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":2},{"controlSetId":2,"potId":6,"name":"MACRO","valueRefs":[{"controlId":1,"valueId":"value","mode":"setValue"},{"controlId":3,"valueId":"value","mode":"modulate","depth":50}]}],"groups":[{"name":"PERF","bounds":[10,10,300,16],"color":"FF8000"}]}' F7
+expect ctrl F0 00 21 45 7E 01
+expect log performance: stored in slot 1
+expect log performance: loaded: 2 references, 1 groups
+send ctrl F0 00 21 45 02 11 F7
+expect ctrl F0 00 21 45 01 11 ~ "name":"MACRO"
+send ctrl F0 00 21 45 02 11 00 00 F7
+expect ctrl F0 00 21 45 01 11 ~ {"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":2}
+# malformed JSON: refused, the stored one kept
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[' F7
+expect ctrl F0 00 21 45 7E 00
+expect log the uploaded performance is not valid \(IncompleteInput\): refused
+# valid JSON, not a performance: a pot 13, a reference with both kinds, a
+# multi-reference without a name, a mode that is none, modulate without a depth
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":13,"controlId":2}]}' F7
+expect ctrl F0 00 21 45 7E 00
+expect log not valid \(a reference needs controlSetId 1-3 and potId 1-12\)
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":2,"valueRefs":[]}]}' F7
+expect ctrl F0 00 21 45 7E 00
+expect log not valid \(a reference has either controlId or valueRefs\)
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"valueRefs":[{"controlId":1,"mode":"setValue"}]}]}' F7
+expect ctrl F0 00 21 45 7E 00
+expect log not valid \(a multi-reference needs a name\)
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"name":"X","valueRefs":[{"controlId":1,"mode":"wobble"}]}]}' F7
+expect ctrl F0 00 21 45 7E 00
+expect log not valid \(a mode is setValue, modulate or dataPipe\)
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"name":"X","valueRefs":[{"controlId":1,"mode":"modulate"}]}]}' F7
+expect ctrl F0 00 21 45 7E 00
+expect log not valid \(modulate needs a depth 0-100\)
+send ctrl F0 00 21 45 01 11 '{"version":2,"references":[]}' F7
+expect ctrl F0 00 21 45 7E 00
+expect log not valid \(version is not 1\)
+send ctrl F0 00 21 45 02 11 F7
+expect ctrl F0 00 21 45 01 11 ~ "name":"MACRO"
+# reloading the slot (08 08) reads it again
+send ctrl F0 00 21 45 08 08 F7
+expect log performance: loaded: 2 references, 1 groups
+# another slot has none
+send ctrl F0 00 21 45 02 11 00 01 F7
+expect ctrl F0 00 21 45 7E 00
+# removed (05 11); removing what is not there is refused
+send ctrl F0 00 21 45 05 11 00 00 F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 02 11 F7
+expect ctrl F0 00 21 45 7E 00
+send ctrl F0 00 21 45 05 11 00 00 F7
+expect ctrl F0 00 21 45 7E 00
+# into slot 4 (selected with 14 08), then the preset there removed: the
+# performance goes with it
+send ctrl F0 00 21 45 14 08 00 03 F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":1}]}' F7
+expect ctrl F0 00 21 45 7E 01
+expect log performance: stored in slot 4
+send ctrl F0 00 21 45 02 11 00 03 F7
+expect ctrl F0 00 21 45 01 11 ~ "controlId":1
+send ctrl F0 00 21 45 05 01 00 03 F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 02 11 00 03 F7
+expect ctrl F0 00 21 45 7E 00

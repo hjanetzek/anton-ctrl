@@ -169,6 +169,14 @@ check refused-staged bash -c "$(declare -f cli); CLI='$CLI' client=$client
 	! cli files upload --location slots --type preset --bank 0 --slot 8 --no-progress '$WORK/broken.epr'"
 check kept-staged cmp "$WORK/card/ctrlv2/p008.epr" "$PRESETS/stress-mixed.epr"
 check refused-logged waitlog "not valid JSON"
+# a performance by Transfer upload (type performance, docs/pinning-
+# performance-plan.md P3) into slot 9, the loaded one: stored beside its
+# preset and read again
+printf '%s' '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":1}]}' > "$WORK/perf.json"
+check upload-performance bash -c "$(declare -f cli); CLI='$CLI' client=$client
+	cli files upload --location slots --type performance --bank 0 --slot 8 --no-progress '$WORK/perf.json'"
+check same-performance cmp "$WORK/card/ctrlv2/p008.prf" "$WORK/perf.json"
+check performance-loaded waitlog "performance: loaded: 1 references, 0 groups"
 
 # the same preset as one legacy upload message (01 01, 150 KB) in 256-byte
 # sequencer events, as a kernel MIDI client delivers it: it reaches the

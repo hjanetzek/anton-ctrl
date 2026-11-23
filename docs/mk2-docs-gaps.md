@@ -53,7 +53,7 @@ and the byte breakdown are taken over the header line.
 | # | Gap | Status | Evidence |
 | --- | --- | --- | --- |
 | B1 | **Pinning UI:** PIN PRESET in the page selection and the preset menu, the pinned icon in the preset selection, `isPinned` in `02 04`/`02 08`. **Done (P1):** both buttons (blue with an outline while pinned), the icon (`PresetButton`), `current`/`hasLua`/`isPinned` in `02 04` and `isPinned` in `02 08`, an upload into the slot ends its pin, `togglePinPreset` (ours) for `08 13`, buttons and Lua | **implemented** | UG p32-34, p71-73; SX p19-21; `tests/pinning.sim` |
-| B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **missing** | UG p68-70; PERF; SX p15-17, p29 |
+| B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **partial**: the file and its SysEx (P3) | UG p68-70; PERF; SX p15-17, p29 |
 | B3 | **Swipe gestures:** down from the right (main menu), centre (performance), left (preset menu); up (bottom menu with page buttons) | **missing** | UG p6-7, p30, p70, p74; no swipe handling in `apps/controller/src/Windows` [V] |
 | B4 | **Main menu** (PRESETS, PAGES, DEVICES, SNAPSHOTS, CAPTURES, PATCH REQUEST, ROUTER, USB HOST, SETTINGS, REBOOT, SLEEP) | **missing** | UG p30-31 (screenshot) |
 | B5 | **Preset menu contents:** the mk2 has SEND CONTROLS, SET DEFAULTS (explicit defaults only), SET ALL DEFAULTS, RANDOMIZE, PIN PRESET; ours SEND VALUES, REQUEST, DEFAULTS, RESTART | **differs** | UG p71-72 (screenshot); `PresetFunctions.cpp:114`, `COMMANDS.md` "The FUNCTIONS window" |
@@ -91,7 +91,7 @@ Op/resource as in SX p3. "Ours" refers to `firmware-mk1/SYSEX-API.md` unless a f
 | `02 0C [bank slot]` Lua | p10-12 (main script only) | yes | implemented |
 | `02 0F [bank slot]` device overrides | p12-13 | NACK | **missing** |
 | `02 12 [bank slot]` persisted data | p14-15 | NACK | **missing** (the data exists, in `ctrlv2/pNNN.json`) |
-| `02 11 [bank slot]` performance | p15-17 | NACK | **missing** |
+| `02 11 [bank slot]` performance | p15-17 | yes (P3) | implemented |
 | `02 02` configuration | p17-18 | yes | implemented (our config is the mk1's v2 shape; `configv4.cfg` keys such as `midiControl` partly) |
 | `02 04` preset list | p18-20: `current`, and per preset `hasLua`, `isPinned` | all of them (P1) | implemented |
 | `02 08 bank slot` slot info | p20-21: `isPinned`, `files` [name, md5] | `isPinned` (P1); no `files` | **partial** |
@@ -109,7 +109,7 @@ Op/resource as in SX p3. "Ours" refers to `firmware-mk1/SYSEX-API.md` unless a f
 | `01 0C` Lua | p28 | yes | implemented |
 | `01 0F` device overrides | p28-29 | NACK | **missing** |
 | `01 12` persisted data | p29 | NACK | **missing** |
-| `01 11` performance | p29-30 | NACK | **missing** |
+| `01 11` performance | p29-30 | yes (P3): checked, a malformed or invalid one NACKed | implemented |
 | `01 02` configuration | p30 | yes | implemented |
 
 ### 2.3 Persistent commands
@@ -204,7 +204,7 @@ The codes of `docs/surface-link.md` §6a-6c and `firmware-mk1/SYSEX-API.md`:
 | Card layout | `ctrlv2/slots/bNN/pNN/{preset.json, main.lua, devices.json, data.json, performance.json}`, `ctrlv2/snaps/<projectId>`, `ctrlv2/captures`, `ctrlv2/lua/<ns>`, `ctrlv2/presets/<ns>`, `configv4.cfg` (p1-3) | flat files per slot (`Context::formatPresetFilename`), persist file `ctrlv2/pNNN.json` | **differs** (invisible to hosts as long as the API maps descriptors to our names) |
 | `01 2D`, `01 2E id size×4`, `01 2F id data`, `04 2D {files}` | p3-7 (atomic, md5 checked, files stay in the cache on failure) | yes | implemented |
 | Commit locations | `slots`, `updates`, `assets`, `modules`, `presets`, `root` (p6) | `slots`, `root` | **partial** |
-| Commit types | `firmware`, `bootloader`, `preset`, `lua`, `luaModule`, `ui`, `config`, `deviceList`, `datafile`, `performance` (p7) | `preset`, `lua` (slots), `config` (root) | **partial**: `deviceList`, `datafile`, `performance` belong to A5/B2/B6; `luaModule` (`path`, several Lua files per slot, `require`) is C2 |
+| Commit types | `firmware`, `bootloader`, `preset`, `lua`, `luaModule`, `ui`, `config`, `deviceList`, `datafile`, `performance` (p7) | `preset`, `lua`, `performance` (slots, P3), `config` (root) | **partial**: `deviceList`, `datafile` belong to A5/B6; `luaModule` (`path`, several Lua files per slot, `require`) is C2 |
 | `bankNumber` 0..5, `slot` 0..11 | p6 | 0-based (`FileTransfer.cpp:107-118`) | implemented |
 | `02 34 {location…}` list | p7-8 (`version`, `path`, `exists`, `files` with md5) | `slots` and `tmp` | **partial**; `tmp` is ours |
 | `05 34 {location…}` remove all | p9 | `tmp` | **partial** |
