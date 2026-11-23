@@ -56,6 +56,7 @@ in `CommandManager.cpp`; nothing else.
 | `sendCurrent` | Send all values | — |
 | `setAllDefaultValues` | Set all default values | — |
 | `runUserFunction` | Run a preset function | `function, 1 to 12` |
+| `togglePinPreset` | Pin preset: the preset on screen pinned (kept running in the background after a switch), or unpinned. This firmware's name; the mk2's docs name no command for the PIN PRESET button | — |
 | `switchSnapshotBank` | Switch snapshot bank | `bank, 1 to 12` |
 | `loadSnapshot` | Load snapshot | `snapshot, 1 to 36` |
 | `enableMidiLearn` | MIDI learn on | — |
@@ -179,7 +180,7 @@ the instrument has - a mistake in the script rather than a thing that happened.
 ## The FUNCTIONS window
 
 `openPresetMenu` opens it. Twelve buttons, one under each knob, holding what
-the preset itself offers, and a row above them of the four things that apply to
+the preset itself offers, and a row above them of the things that apply to
 any preset:
 
 | Button | Command |
@@ -188,6 +189,10 @@ any preset:
 | REQUEST | `requestPatch` |
 | DEFAULTS | `setAllDefaultValues` |
 | RESTART | `reloadPreset` |
+| PIN PRESET (the last cell; blue with an outline while pinned) | `togglePinPreset` |
+
+The page selection (`openPagesMenu`) has PIN PRESET too, in the last cell of
+the row above its page buttons (UG p33).
 
 The twelve come from the script, which declares them as `preset.userFunctions`:
 

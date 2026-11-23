@@ -1,11 +1,12 @@
 #include "PresetSelection.h"
+#include "Model/PresetContexts.h"
 
 PresetSelection::PresetSelection(const Presets &newPresets,
                                  const PresetBanks &newPresetBanks,
                                  UiApi &newUiApi,
                                  uint32_t newColour,
                                  uint32_t newActiveColour)
-    : Selection(newPresets.getCurrentSlot(), newColour, newActiveColour),
+    : Selection(newPresets.getCurrentSlot(), newColour, newActiveColour, true),
       presets(newPresets),
       presetBanks(newPresetBanks),
       uiApi(newUiApi),
@@ -41,6 +42,7 @@ PresetSelection::PresetSelection(const Presets &newPresets,
         if (button[i]) {
             uint8_t slotId = (activeBank * Presets::NumPresetsInBank) + i;
             button[i]->setLabel(presets.getPresetName(slotId));
+            static_cast<PresetButton *>(button[i])->setFlag(isPresetPinned(slotId));
             button[i]->onClick = [this, i]() {
                 uiApi.switchPreset(presets.getCurrentBankNumber(), i);
                 return (true);
@@ -71,6 +73,7 @@ void PresetSelection::setActiveBank(uint8_t newActiveBank)
     for (uint8_t i = 0; i < 12; i++) {
         uint8_t slotId = (activeBank * Presets::NumPresetsInBank) + i;
         button[i]->setLabel(presets.getPresetName(slotId));
+        static_cast<PresetButton *>(button[i])->setFlag(isPresetPinned(slotId));
     }
 
     bankButton[activeBank]->setSelected(true);

@@ -184,6 +184,22 @@ bool Controller::handleCtrlFileReceived(uint8_t port,
     return (status);
 }
 
+/** A file a staged commit replaced: the pin of the preset whose file it
+ *  is ends (UG p73: a new preset uploaded into the slot). */
+void Controller::handleFileReplaced(const char *path)
+{
+    for (uint8_t presetId = 0; presetId < Presets::NumSlots; presetId++) {
+        if (!isPresetPinned(presetId)) {
+            continue;
+        }
+        char presetFile[MAX_FILENAME_LENGTH + 1];
+        System::context.formatPresetFilename(presetFile, MAX_FILENAME_LENGTH, presetId);
+        if (strcmp(path, presetFile) == 0) {
+            model.presets.slotReplaced(presetId);
+        }
+    }
+}
+
 /** Staged transaction applied.
  *  The files are already on the card; what is left is telling the rest of the
  *  application about them.
@@ -228,6 +244,7 @@ bool Controller::handleCtrlFileRemoved(uint8_t bankNumber,
      * current slot, removing preset forty while preset one was loaded took
      * preset one's name out of the list and left forty's in it. */
     if (fileType != ElectraCommand::Object::FileLua) {
+        model.presets.slotReplaced((bankNumber * Presets::NumPresetsInBank) + slot);
         model.presets.removePreset((bankNumber * Presets::NumPresetsInBank)
                                    + slot);
     }

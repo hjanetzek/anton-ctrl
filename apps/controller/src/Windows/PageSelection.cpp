@@ -1,5 +1,6 @@
 #include "PageSelection.h"
 #include "Window.h"
+#include "Model/PresetContexts.h"
 
 PageSelection::PageSelection(PageSelectionWindowDelegate &newDelegate,
                              Pages newPages,
@@ -10,9 +11,19 @@ PageSelection::PageSelection(PageSelectionWindowDelegate &newDelegate,
     : Selection(newActivePage - 1, newColour, newActiveColour),
       delegate(newDelegate),
       pages(newPages),
-      uiApi(newUiApi)
+      uiApi(newUiApi),
+      pinButton(new PinButton())
 {
     setName("PageSelection");
+
+    if (pinButton) {
+        pinButton->setId(200);
+        pinButton->onClick = [this]() {
+            togglePinPreset();
+            pinButton->repaint();
+        };
+        addAndMakeVisible(pinButton);
+    }
 
     for (uint8_t i = 0; i < 12; i++) {
         uint8_t pageId = i + 1;
@@ -28,6 +39,19 @@ PageSelection::PageSelection(PageSelectionWindowDelegate &newDelegate,
                 button[i]->releasePot();
             }
         }
+    }
+}
+
+void PageSelection::resized(void)
+{
+    Selection::resized();
+
+    if (pinButton) {
+        /* in the column of the last page button, the row above the two */
+        pinButton->setBounds(button[5]->getX(),
+                             button[5]->getY() - actionGap - actionHeight,
+                             button[5]->getWidth(),
+                             actionHeight);
     }
 }
 

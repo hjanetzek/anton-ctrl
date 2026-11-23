@@ -26,6 +26,7 @@
  */
 
 #include "CommandManager.h"
+#include "Model/PresetContexts.h"
 
 #include "System.h"
 #include "luaHooks.h"
@@ -314,6 +315,18 @@ bool CommandManager::sendCurrent([[maybe_unused]] int16_t parameter)
 {
     delegate.sendAllControls();
     return (true);
+}
+
+/*
+ * The PIN PRESET button's toggle for the preset on screen (UG p73). The name
+ * is this firmware's: the v4.0 docs name no command for it.
+ */
+bool CommandManager::togglePinPreset([[maybe_unused]] int16_t parameter)
+{
+    const bool done = ::togglePinPreset();
+
+    delegate.presetPinChanged();
+    return (done);
 }
 
 bool CommandManager::setAllDefaultValues([[maybe_unused]] int16_t parameter)

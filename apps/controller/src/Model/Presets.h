@@ -56,6 +56,9 @@ public:
     /* pinned presets (docs/per-preset-contexts.md 7.3) */
     bool pin(uint8_t presetId);
     bool unpin(uint8_t presetId);
+    /* the slot's preset file was replaced or removed (an upload, a staged
+     * commit, 05 01): its pin ends (UG p73); one in the background ends */
+    void slotReplaced(uint8_t presetId);
     /* the last switch brought a pinned preset forward (no load) */
     bool wasResumed(void) const
     {

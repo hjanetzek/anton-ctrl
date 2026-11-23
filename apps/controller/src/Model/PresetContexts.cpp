@@ -23,6 +23,24 @@ PresetContext &foregroundContext(void)
     return (presetContexts().foreground());
 }
 
+bool isPresetPinned(uint8_t presetId)
+{
+    const PresetContext *context = presetContexts().find(presetId / 12, presetId % 12);
+    return (context && context->pinned);
+}
+
+bool togglePinPreset(void)
+{
+    PresetContexts &contexts = presetContexts();
+    const PresetContext &shown = contexts.foreground();
+    const uint8_t presetId = (shown.bank * 12) + shown.slot;
+
+    if (shown.pinned) {
+        return (contexts.unpin && contexts.unpin(presetId));
+    }
+    return (contexts.pin && contexts.pin(presetId));
+}
+
 void forEachContext(void (*call)(PresetContext &context))
 {
     for (PresetContext *context : presetContexts().all()) {

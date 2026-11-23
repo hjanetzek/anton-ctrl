@@ -66,3 +66,11 @@ private:
 
 /** @brief The one set of contexts. */
 PresetContexts &presetContexts(void);
+
+/** @brief Whether the preset of a slot (0-based id, bank * 12 + slot) is
+ *  pinned. */
+bool isPresetPinned(uint8_t presetId);
+
+/** @brief The preset on screen pinned, or unpinned when it is (the PIN
+ *  PRESET button, the togglePinPreset command); false when refused. */
+bool togglePinPreset(void);

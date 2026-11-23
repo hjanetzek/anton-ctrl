@@ -28,6 +28,7 @@
 #pragma once
 
 #include "ActionButton.h"
+#include "PinButton.h"
 #include "Selection.h"
 #include "UiApi.h"
 #include "luaHooks.h"
@@ -56,7 +57,8 @@ private:
         sendCurrentId = 100,
         requestPatchId,
         defaultsId,
-        restartId
+        restartId,
+        pinId
     };
 
     ActionButton *addAction(uint16_t id,
@@ -64,6 +66,7 @@ private:
                             uint32_t buttonColour,
                             uint32_t buttonActiveColour);
     void addActions(void);
+    void addPinButton(void);
     void labelFunctions(void);
 
     CommandManager &commandManager;
@@ -78,4 +81,5 @@ private:
     ActionButton *requestPatchButton;
     ActionButton *defaultsButton;
     ActionButton *restartButton;
+    PinButton *pinButton;
 };

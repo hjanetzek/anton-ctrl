@@ -63,8 +63,8 @@ as it reads a preset. The shape is the map's own state file's (what
 | `02 01 [bank] [slot]` | Fetch a preset. Without the two bytes, the loaded one |
 | `05 01 [bank] [slot]` | Remove a preset and its script |
 | `05 08 [bank] [slot]` | Clear a slot, which is the same thing here |
-| `02 04` | The preset list |
-| `02 08 [bank] [slot]` | One slot: name, project id, whether it has a script |
+| `02 04` | The preset list: `current` (bank and slot), each preset's slot, bank, name, project id, `hasLua`, `isPinned` |
+| `02 08 [bank] [slot]` | One slot: name, project id, `hasLua`, `isPinned` (no `files` list) |
 | `09 08 [bank] [slot]` | Switch to a slot |
 | `14 08 [bank] [slot]` | Select a slot without loading it |
 | `08 08 [[bank] [slot]]` | Load a slot again. Without the bytes, the current one |

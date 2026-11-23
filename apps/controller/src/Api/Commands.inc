@@ -85,6 +85,7 @@ E1_COMMAND(RequestPatch,         "requestPatch",         "Request patch",       
 E1_COMMAND(SendCurrent,          "sendCurrent",          "Send all values",         nullptr,             sendCurrent)
 E1_COMMAND(SetAllDefaultValues,  "setAllDefaultValues",  "Set all default values",  nullptr,             setAllDefaultValues)
 E1_COMMAND(RunUserFunction,      "runUserFunction",      "Run a preset function",   "function, 1 to 12", runUserFunction)
+E1_COMMAND(TogglePinPreset,      "togglePinPreset",      "Pin preset",              nullptr,             togglePinPreset)
 
 /* Snapshots */
 E1_COMMAND(SwitchSnapshotBank,   "switchSnapshotBank",   "Switch snapshot bank",    "bank, 1 to 12",     switchSnapshotBank)

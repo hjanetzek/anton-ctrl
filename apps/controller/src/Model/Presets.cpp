@@ -64,7 +64,10 @@ void Presets::sendList(uint8_t port)
     buf[4] = 0x01;
     buf[5] = (char)ElectraCommand::Object::PresetList;
 
-    sprintf(buf + 6, "{\"version\":1,\"presets\":[");
+    sprintf(buf + 6,
+            "{\"version\":1,\"current\":{\"bankNumber\":%d,\"slot\":%d},\"presets\":[",
+            currentBankNumber,
+            currentSlot);
 
     MidiOutput::sendSysExPartial(MidiInterface::Type::MidiUsbDev,
                                  port,
@@ -74,14 +77,19 @@ void Presets::sendList(uint8_t port)
 
     for (uint8_t i = 0; i < 72; i++) {
         if (strlen(presetSlot[i].getPresetName()) > 0) {
-            sprintf(
-                buf,
-                "%s{\"slot\":%d,\"bankNumber\":%d,\"name\":\"%s\",\"projectId\":\"%s\"}",
-                (firstRecord) ? "" : ",",
-                i % 12,
-                i / 12,
-                presetSlot[i].getPresetName(),
-                presetSlot[i].getProjectId());
+            char luaFilename[MAX_FILENAME_LENGTH];
+            System::context.formatLuaFilename(luaFilename, MAX_FILENAME_LENGTH, i);
+            snprintf(buf,
+                     sizeof(buf),
+                     "%s{\"slot\":%d,\"bankNumber\":%d,\"name\":\"%s\",\"projectId\":\"%s\","
+                     "\"hasLua\":%s,\"isPinned\":%s}",
+                     (firstRecord) ? "" : ",",
+                     i % 12,
+                     i / 12,
+                     presetSlot[i].getPresetName(),
+                     presetSlot[i].getProjectId(),
+                     Hardware::sdcard.exists(luaFilename) ? "true" : "false",
+                     isPresetPinned(i) ? "true" : "false");
             firstRecord = false;
             MidiOutput::sendSysExPartial(MidiInterface::Type::MidiUsbDev,
                                          port,
@@ -225,12 +233,13 @@ void Presets::sendSlotInfo(uint8_t port, uint8_t bankNumber, uint8_t slot)
              sizeof(buf) - 6,
              "{\"version\":1,\"bankNumber\":%d,\"slot\":%d,"
              "\"name\":\"%s\",\"projectId\":\"%s\",\"hasLua\":%s,"
-             "\"isPinned\":false}",
+             "\"isPinned\":%s}",
              bankNumber,
              slot,
              presetSlot[slotId].getPresetName(),
              presetSlot[slotId].getProjectId(),
-             Hardware::sdcard.exists(luaFilename) ? "true" : "false");
+             Hardware::sdcard.exists(luaFilename) ? "true" : "false",
+             isPresetPinned(slotId) ? "true" : "false");
 
     MidiOutput::sendSysExPartial(MidiInterface::Type::MidiUsbDev,
                                  port,
@@ -568,6 +577,17 @@ bool Presets::pin(uint8_t presetId)
 
 /* Unpinned: one in the background ends (onExit; it was told onLeave when
  * it went), the one on screen stays until it is switched away. */
+void Presets::slotReplaced(uint8_t presetId)
+{
+    PresetContext *c = presetContexts().find(presetId / NumPresetsInBank,
+                                             presetId % NumPresetsInBank);
+
+    if (c && c->pinned) {
+        System::logger.write(LOG_INFO, "pin: slot %d replaced, unpinned", presetId + 1);
+        unpin(presetId);
+    }
+}
+
 bool Presets::unpin(uint8_t presetId)
 {
     PresetContexts &contexts = presetContexts();

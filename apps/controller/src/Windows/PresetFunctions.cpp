@@ -45,12 +45,14 @@ PresetFunctions::PresetFunctions(CommandManager &newCommandManager,
       sendCurrentButton(nullptr),
       requestPatchButton(nullptr),
       defaultsButton(nullptr),
-      restartButton(nullptr)
+      restartButton(nullptr),
+      pinButton(nullptr)
 {
     setName("PresetFunctions");
 
     labelFunctions();
     addActions();
+    addPinButton();
 
     for (uint8_t i = 0; i < numUserFunctions; i++) {
         if (!button[i]) {
@@ -149,6 +151,21 @@ void PresetFunctions::addActions(void)
     }
 }
 
+/* PIN PRESET, in the action row's last cell (UG p71, p73) */
+void PresetFunctions::addPinButton(void)
+{
+    pinButton = new PinButton();
+
+    if (pinButton) {
+        pinButton->setId(pinId);
+        pinButton->onClick = [this]() {
+            commandManager.run(UiCommand::Type::TogglePinPreset);
+            pinButton->repaint();
+        };
+        addAndMakeVisible(pinButton);
+    }
+}
+
 void PresetFunctions::paint(Graphics &g)
 {
     g.fillAll(Colours565::black);
@@ -183,5 +200,9 @@ void PresetFunctions::resized(void)
             actions[i]->setBounds(
                 12 + (i * (actionWidth + 15)), actionY, actionWidth, actionHeight);
         }
+    }
+    if (pinButton) {
+        /* in the column of the last function, as on the mk2 */
+        pinButton->setBounds(button[5]->getX(), actionY, button[5]->getWidth(), actionHeight);
     }
 }

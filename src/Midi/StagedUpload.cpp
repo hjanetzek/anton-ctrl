@@ -442,6 +442,7 @@ void StagedUpload::commit(uint8_t port, MemoryBlock &sysexPayload)
         if (FileTransfer::namesTheLoadedSlot(destination)) {
             currentSlotWritten = true;
         }
+        App::get()->handleFileReplaced(destination);
     }
 
     System::logger.write(LOG_INFO,

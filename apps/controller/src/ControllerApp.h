@@ -51,6 +51,7 @@ private:
     bool handleCtrlFileReceived(uint8_t port,
                                 LocalFile file,
                                 ElectraCommand::Object fileType) override;
+    void handleFileReplaced(const char *path) override;
     void handleStagedFilesApplied(uint8_t port,
                                   bool currentSlotWritten) override;
     bool handleCtrlFileRemoved(uint8_t bankNumber,

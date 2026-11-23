@@ -84,6 +84,13 @@ public:
      */
     virtual void handleStagedFilesApplied(uint8_t port,
                                           bool currentSlotWritten);
+
+    /**
+     * @brief A file on the card was replaced by a transfer (a staged
+     * commit), before handleStagedFilesApplied: a pinned preset whose file
+     * it is loses its pin (UG p73).
+     */
+    virtual void handleFileReplaced(const char *path);
     virtual void runUserTask(void);
 
     /**

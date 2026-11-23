@@ -116,6 +116,10 @@ void App::indicateMidiActivity(uint8_t port,
     }
 }
 
+void App::handleFileReplaced([[maybe_unused]] const char *path)
+{
+}
+
 void App::handleStagedFilesApplied([[maybe_unused]] uint8_t port,
                                    [[maybe_unused]] bool currentSlotWritten)
 {

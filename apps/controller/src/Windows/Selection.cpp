@@ -2,7 +2,8 @@
 
 Selection::Selection(uint8_t newActive,
                      uint32_t newColour,
-                     uint32_t newActiveColour)
+                     uint32_t newActiveColour,
+                     bool presetButtons)
     : active(newActive),
       colour(newColour),
       activeColour(newActiveColour),
@@ -11,7 +12,7 @@ Selection::Selection(uint8_t newActive,
     setName("Selection");
 
     for (uint8_t i = 0; i < 12; i++) {
-        button[i] = new Button();
+        button[i] = presetButtons ? new PresetButton() : new Button();
 
         if (button[i]) {
             button[i]->setId(i);

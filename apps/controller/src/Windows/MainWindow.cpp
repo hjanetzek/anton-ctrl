@@ -307,6 +307,16 @@ void MainWindow::closePresetSelection(void)
     presetSelectionWindow = nullptr;
 }
 
+void MainWindow::presetPinChanged(void)
+{
+    if (pageSelectionWindow) {
+        pageSelectionWindow->repaint();
+    }
+    if (presetFunctionsWindow) {
+        presetFunctionsWindow->repaint();
+    }
+}
+
 void MainWindow::openPageSelection(void)
 {
     pageSelectionWindow = PageSelectionWindow::createPageSelectionWindow(
@@ -394,6 +404,9 @@ void MainWindow::refreshControl(const Control &control)
 
 bool MainWindow::loadPreset(LocalFile &file)
 {
+    /* a new preset in the slot: its pin ends (UG p73), and a pinned one in
+     * the background is not resumed in place of the new file */
+    presets.slotReplaced(presets.getPresetId());
     System::tasks.enableSpinner();
     switchPreset(presets.getCurrentBankNumber(), presets.getCurrentSlot());
     System::tasks.disableSpinner();

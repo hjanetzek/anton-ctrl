@@ -23,7 +23,9 @@ private:
           pagesBrowsed(false)
     {
         setName("PAGES");
-        setBounds(0, 333, 1024, 235);
+        /* 56 taller than the mk1's: the action row (PIN PRESET) */
+        setBounds(0, 333 - PageSelection::actionHeight - PageSelection::actionGap,
+                  1024, 235 + PageSelection::actionHeight + PageSelection::actionGap);
     }
 
 public:

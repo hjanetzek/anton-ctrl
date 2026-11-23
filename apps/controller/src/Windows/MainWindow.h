@@ -40,6 +40,7 @@ public:
     void closeDetail(void) override;
     void openPresetSelection(void) override;
     void closePresetSelection(void) override;
+    void presetPinChanged(void) override;
     void openPageSelection(void) override;
     void closePageSelection(void) override;
     void openUsbHostPorts(void) override;
