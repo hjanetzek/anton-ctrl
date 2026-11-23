@@ -101,7 +101,7 @@ sleep 2.5
 check events-listen bash -c "python3 -c \"
 import re
 t = open('$WORK/events.out').read()
-values = [bytes(int(x, 16) for x in m.split()).decode() for m in re.findall(r'0x7e/0xd payload=([0-9A-F ]+)', t)]
+values = [bytes(int(x, 16) for x in m.split()).decode() for m in re.findall(r'0x7e/0x63 payload=([0-9A-F ]+)', t)]
 assert any('\\\"origin\\\":\\\"internal\\\"' in v for v in values), t
 assert any('\\\"value\\\":64' in v and 'midi' in v for v in values), t
 \""
