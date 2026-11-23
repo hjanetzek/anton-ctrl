@@ -56,6 +56,29 @@ instance over the control port (`host/linux/pinned.cpp`). Full isolation for fre
 firmware restructuring, but: no MIDI or clock in the pinned instance yet (being added), pipes
 over UDP, one process per pinned preset, no shared view.
 
+### 1.5 How the mk2 most likely does pipes (inferred)
+
+The mk2 firmware isn't public; this follows from its documentation (luaext.html) and the
+scripts that use pipes:
+- **It is multi-context already:** "each preset slot has its own Lua state", and a pinned
+  preset "keeps its own parameter map and Lua state". So several presets live in memory at
+  once (option B below), on an MCU with far more RAM than the mk1's Teensy 3.6.
+- **Threads:** an application thread runs main chunks, MIDI/timer callbacks and "data pipe
+  subscriptions"; a display thread runs only paint callbacks (under a lock, 20 ms timeout).
+- **A plausible pipe implementation there:** a static pool of pipe slots (owner bank/slot,
+  name, latest value, a sequence number). `acquire` takes a free slot or raises (Send LFO's
+  "No free data pipe"). `send` overwrites the value and bumps the counter, a few
+  instructions. The application thread checks subscriptions each pass and, on a changed
+  counter, calls the subscriber's function in the subscriber preset's own Lua state, a
+  `lua_State` switch on one thread, with no locking and no re-entry.
+- **Latest-value semantics, probably not queues:** Euclidean's comments say a pipe carries
+  "a plain 32-bit float", there is no "sender went away" signal, and its callback "only
+  stores the value". Our pipes queue up to 64 samples per subscription, which is a superset
+  (a store-only callback ends in the same state). Switching to latest-value delivery (one
+  slot per pipe, delivered on change) is cheap if mk2 parity matters.
+- **The mk1 couldn't have had them:** one preset in RAM and one global Lua state, so no other
+  preset to pipe to. That is why the public mk1 firmware lists `pipe.*` as not implemented.
+
 ## 2. The problem
 
 Sequencer presets (Euclidean, Cartesian, Acid Machine, …) are only fully useful if they keep
