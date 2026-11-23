@@ -53,6 +53,8 @@ struct PresetContext {
     MainDelegate *delegate = nullptr;
     /* the script has been told onEnter (and not onLeave or onExit since) */
     bool entered = false;
+    /* pinned: kept in memory, running, when another preset is shown */
+    bool pinned = false;
     TimerState timer;
     /* transport.*: its internal clock and what it follows */
     TransportState transport;
@@ -76,3 +78,8 @@ inline lua_State *foregroundLua(void)
 {
     return (foregroundContext().L);
 }
+
+/** @brief Calls @p call for every context in memory (made by the
+ *  application); the callback must not end a context. */
+void forEachContext(void (*call)(PresetContext &context));
+

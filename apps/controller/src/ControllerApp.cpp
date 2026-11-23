@@ -1,5 +1,8 @@
 #include "ControllerApp.h"
 #include "PresetContexts.h"
+#include "MidiCallbacks.h"
+#include <algorithm>
+#include <vector>
 #include "ValueEvents.h"
 #include "ControlEvents.h"
 #include "luaMidi.h"
@@ -57,16 +60,22 @@ void Controller::initialise(void)
      * one there is now, and every one made from here on
      * (docs/per-preset-contexts.md). */
     PresetContexts &contexts = presetContexts();
+    contexts.foregroundDelegate = &delegate;
+    contexts.foreground().delegate = &delegate;
     auto configure = [this](PresetContext &context) {
-        context.delegate = &delegate;
         context.map->setAppSandbox(getApplicationSandbox());
         PresetContext *owner = &context;
         context.map->onChange = [this, owner](LookupEntry *entry, Origin origin) {
             if (!entry) {
                 return;
             }
-            /* the value-change event (7E 0D), when a host asked for it */
-            valueEvents.note(entry, origin, millis());
+            const bool shown = (owner == &foregroundContext());
+
+            /* the value-change event (7E 0D), when a host asked for it:
+             * the screen's only */
+            if (shown) {
+                valueEvents.note(entry, origin, millis());
+            }
 
             TRACE_PMAP_CHANGE(origin,
                               entry->getMessage().getDeviceId(),
@@ -77,6 +86,8 @@ void Controller::initialise(void)
             if (origin != Origin::midi && origin != Origin::file) {
                 // @todo taking the first message destination might not be ok
                 // in some situations
+                /* with the owner's devices (a background preset's too) */
+                Midi::PresetScope scope(midi, owner->preset);
                 midi.sendMessage(entry->getMessage(), entry->getMidiValue());
             }
 
@@ -89,6 +100,8 @@ void Controller::initialise(void)
         };
     };
     configure(contexts.foreground());
+    /* MIDI in to every context's script */
+    installMidiDispatch();
     contexts.onCreate = configure;
     /* what holds the foreground's preset, rebound when another comes */
     contexts.onForeground = [this](PresetContext &context) {
@@ -108,6 +121,10 @@ void Controller::initialise(void)
     } else {
         delegate.initialiseEmpty();
     }
+
+    /* pinning, from now on (the host's --pin and control port) */
+    presetContexts().pin = [this](uint8_t presetId) { return (model.presets.pin(presetId)); };
+    presetContexts().unpin = [this](uint8_t presetId) { return (model.presets.unpin(presetId)); };
 
     // Log free RAM (after the preset is loaded and the default page displayed)
     monitorFreeMemory();
@@ -249,12 +266,26 @@ void Controller::runScheduled(void)
     valueEvents.flush(millis());
     /* the row and selection events, after the 7E 07 that went with them */
     delegate.flushSurfaceEvents();
-    /* the foreground's (one context for now) */
-    lua_State *L = foregroundLua();
-    schedule_run(L, millis());
-    /* the Lua callbacks the mk2's internal clock owes; its pulses and the
-     * midi.at() sends go out from a timer (runMidiClock) */
-    transport_run(L);
+    /* every preset context's: the foreground's first. A copy, as a script
+     * may end a context (a preset switch). */
+    PresetContexts &contexts = presetContexts();
+    std::vector<PresetContext *> order;
+    order.push_back(&contexts.foreground());
+    for (PresetContext *other : contexts.all()) {
+        if (other != order.front()) {
+            order.push_back(other);
+        }
+    }
+    for (PresetContext *context : order) {
+        const auto &all = contexts.all();
+        if (std::find(all.begin(), all.end(), context) == all.end()) {
+            continue;
+        }
+        schedule_run(context->L, millis());
+        /* the Lua callbacks the mk2's internal clock owes; its pulses and
+         * the midi.at() sends go out from a timer (runMidiClock) */
+        transport_run(context->L);
+    }
     /* the data pipes' subscribed functions, for what was sent since */
     pipe_run();
 }

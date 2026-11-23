@@ -29,6 +29,7 @@
 
 #include "luaIntegrationBase.h"
 #include "MidiInterface.h"
+#include "MidiMessage.h"
 
 int luaopen_transport(lua_State *L);
 
@@ -79,11 +80,7 @@ void transport_tick(void);
 struct PresetContext;
 void transport_reset(PresetContext &context);
 /** Every MIDI clock that arrives, for getBpm() (TaskReadMidi). */
-void transport_noteClock(MidiInput midiInput);
+void transport_noteClock(PresetContext &context, MidiInput midiInput);
+/* MIDI clock and transport in, for one context */
+void transport_onMidi(PresetContext &context, MidiMessage::Type type, MidiInput midiInput, int value);
 
-void transport_onMidiClock(MidiInput midiInput);
-void transport_onMidiStart(MidiInput midiInput);
-void transport_onMidiStop(MidiInput midiInput);
-void transport_onMidiContinue(MidiInput midiInput);
-void transport_onMidiSongSelect(MidiInput midiInput, uint8_t songNumber);
-void transport_onMidiSongPosition(MidiInput midiInput, int position);

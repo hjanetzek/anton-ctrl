@@ -32,7 +32,9 @@ extern "C" {
 
 void collectGarbage(void)
 {
-    if (lua_State *L = foregroundLua()) {
-        lua_gc(L, LUA_GCCOLLECT, 0);
-    }
+    forEachContext([](PresetContext &context) {
+        if (context.L) {
+            lua_gc(context.L, LUA_GCCOLLECT, 0);
+        }
+    });
 }

@@ -708,10 +708,13 @@ void ParameterMap::enable(bool newPresetLoaded)
 
 void ParameterMap::disable(void)
 {
-    System::tasks.disableRepaintGraphics();
     passEnabled = false;
-    System::tasks.clearRepaintGraphics();
-    System::tasks.enableRepaintGraphics();
+    /* the screen's repaints dropped with the foreground's map only */
+    if (context == &foregroundContext()) {
+        System::tasks.disableRepaintGraphics();
+        System::tasks.clearRepaintGraphics();
+        System::tasks.enableRepaintGraphics();
+    }
 }
 
 void ParameterMap::scheduleLuaProcessing(void)
@@ -762,9 +765,12 @@ void ParameterMap::repaintParameterMap(void)
     if (onReadyPending) {
         if (context && context->L) {
             /* onEnter straight after, as the mk2 calls it at the end of a
-             * load: on this model every entry to a preset is a load. */
+             * load - for a preset loaded on screen; one loaded in the
+             * background (pinned) is told onEnter when it comes forward */
             preset_onReady(*context);
-            preset_onEnter(*context);
+            if (context == &foregroundContext()) {
+                preset_onEnter(*context);
+            }
         }
         onReadyPending = false;
     }

@@ -154,7 +154,7 @@ namespace
 
     void runInternalCallback(lua_State *L, const char *function)
     {
-        if (!L || !ctx(L).transport.enabled) {
+        if (!L) {
             return;
         }
         LuaStackGuard guard(L);
@@ -189,15 +189,6 @@ int transport_enable(lua_State *L)
 
     System::logger.write(LOG_INFO, "lua: transport enabled");
     t.enabled = true;
-
-    MidiInputCallback::onMidiClockCallback = &transport_onMidiClock;
-    MidiInputCallback::onMidiStartCallback = &transport_onMidiStart;
-    MidiInputCallback::onMidiStopCallback = &transport_onMidiStop;
-    MidiInputCallback::onMidiContinueCallback = &transport_onMidiContinue;
-    MidiInputCallback::onMidiSongSelectCallback = &transport_onMidiSongSelect;
-    MidiInputCallback::onMidiSongPositionCallback =
-        &transport_onMidiSongPosition;
-
     return (0);
 }
 
@@ -208,14 +199,6 @@ int transport_disable(lua_State *L)
 
     System::logger.write(LOG_INFO, "lua: transport disabled");
     t.enabled = false;
-
-    MidiInputCallback::onMidiClockCallback = nullptr;
-    MidiInputCallback::onMidiStartCallback = nullptr;
-    MidiInputCallback::onMidiStopCallback = nullptr;
-    MidiInputCallback::onMidiContinueCallback = nullptr;
-    MidiInputCallback::onMidiSongSelectCallback = nullptr;
-    MidiInputCallback::onMidiSongPositionCallback = nullptr;
-
     return (0);
 }
 
@@ -226,68 +209,57 @@ int transport_isEnabled(lua_State *L)
     return (1);
 }
 
-void transport_onMidiClock(MidiInput midiInput)
+/*
+ * MIDI clock and transport in, for one context (the dispatcher,
+ * MidiCallbacks.cpp, walks them): the pulses measured for getBpm(), and
+ * transport.onX called when the script defines it - the mk2 runs them
+ * without transport.enable(), which only reads back as isEnabled(). The four
+ * clock messages only from the source it follows (setClockSource).
+ */
+void transport_onMidi(PresetContext &context,
+                      MidiMessage::Type type,
+                      MidiInput midiInput,
+                      int value)
 {
-    /* the foreground's (one context for now) */
-    lua_State *L = foregroundLua();
-    TransportState &t = foregroundContext().transport;
+    TransportState &t = context.transport;
+    lua_State *L = context.L;
 
-    if (L && fromSource(t, midiInput)) {
-        midi_onSingleByte(L, "transport", "onClock", midiInput);
+    if (type == MidiMessage::Type::Clock) {
+        transport_noteClock(context, midiInput);
     }
-}
-
-void transport_onMidiStart(MidiInput midiInput)
-{
-    /* the foreground's (one context for now) */
-    lua_State *L = foregroundLua();
-    TransportState &t = foregroundContext().transport;
-
-    if (L && fromSource(t, midiInput)) {
-        midi_onSingleByte(L, "transport", "onStart", midiInput);
-    }
-}
-
-void transport_onMidiStop(MidiInput midiInput)
-{
-    /* the foreground's (one context for now) */
-    lua_State *L = foregroundLua();
-    TransportState &t = foregroundContext().transport;
-
-    if (L && fromSource(t, midiInput)) {
-        midi_onSingleByte(L, "transport", "onStop", midiInput);
-    }
-}
-
-void transport_onMidiContinue(MidiInput midiInput)
-{
-    /* the foreground's (one context for now) */
-    lua_State *L = foregroundLua();
-    TransportState &t = foregroundContext().transport;
-
-    if (L && fromSource(t, midiInput)) {
-        midi_onSingleByte(L, "transport", "onContinue", midiInput);
-    }
-}
-
-void transport_onMidiSongSelect(MidiInput midiInput, uint8_t songNumber)
-{
-    lua_State *L = foregroundLua();
-
     if (!L) {
         return;
     }
-    midi_onTwoBytes(L, "transport", "onSongSelect", midiInput, songNumber);
-}
-
-void transport_onMidiSongPosition(MidiInput midiInput, int position)
-{
-    lua_State *L = foregroundLua();
-
-    if (!L) {
-        return;
+    switch (type) {
+        case MidiMessage::Type::Clock:
+            if (fromSource(t, midiInput)) {
+                midi_onSingleByte(L, "transport", "onClock", midiInput);
+            }
+            break;
+        case MidiMessage::Type::Start:
+            if (fromSource(t, midiInput)) {
+                midi_onSingleByte(L, "transport", "onStart", midiInput);
+            }
+            break;
+        case MidiMessage::Type::Stop:
+            if (fromSource(t, midiInput)) {
+                midi_onSingleByte(L, "transport", "onStop", midiInput);
+            }
+            break;
+        case MidiMessage::Type::Continue:
+            if (fromSource(t, midiInput)) {
+                midi_onSingleByte(L, "transport", "onContinue", midiInput);
+            }
+            break;
+        case MidiMessage::Type::SongSelect:
+            midi_onTwoBytes(L, "transport", "onSongSelect", midiInput, value);
+            break;
+        case MidiMessage::Type::SongPosition:
+            midi_onTwoBytes(L, "transport", "onSongPosition", midiInput, value);
+            break;
+        default:
+            break;
     }
-    midi_onTwoBytes(L, "transport", "onSongPosition", midiInput, position);
 }
 
 /* --- the internal clock (see the top of the file) --- */
@@ -534,10 +506,9 @@ void transport_reset(PresetContext &context)
     t.pulseCount = 0;
 }
 
-void transport_noteClock(MidiInput midiInput)
+void transport_noteClock(PresetContext &context, MidiInput midiInput)
 {
-    /* the foreground's (one context for now) */
-    TransportState &t = foregroundContext().transport;
+    TransportState &t = context.transport;
 
     if (!fromSource(t, midiInput)) {
         return;

@@ -21,6 +21,9 @@
 
 #include "luaSchedule.h"
 #include "ContextState.h"
+#include "PresetContexts.h"
+#include <algorithm>
+#include <vector>
 #include "luaExtension.h"
 #include "ScheduledFunctions.h"
 #include "NoteTriggers.h"
@@ -638,30 +641,14 @@ void schedule_reset(PresetContext &context)
     context.state->noteTriggers.clear(context.L);
 }
 
-void schedule_onMidiMessage(MidiInput midiInput,
+/* one context's note triggers for a message */
+static void dispatchContext(lua_State *L,
+                            uint8_t port,
                             uint8_t channel,
                             MidiMessage::Type type,
                             uint8_t data1,
                             uint8_t data2)
 {
-    const uint8_t port = midiInput.getPort();
-
-    if (!heldNotes.process(midiInput.getInterfaceType(),
-                           port,
-                           type,
-                           channel,
-                           data1,
-                           data2,
-                           millis())) {
-        return;
-    }
-
-    /* the foreground's (one context for now) */
-    lua_State *L = foregroundLua();
-
-    if (!L || !ctx(L).preset || (triggersOf(L).getCount() == 0)) {
-        return;
-    }
 
     /* A note's change concerns the one device it belongs to; a controller or
      * a reset that ends notes may end them for every device on the input. */
@@ -695,5 +682,47 @@ void schedule_onMidiMessage(MidiInput midiInput,
         if (device.isValid()) {
             dispatchDevice(L, device, false, 0);
         }
+    }
+}
+
+void schedule_onMidiMessage(MidiInput midiInput,
+                            uint8_t channel,
+                            MidiMessage::Type type,
+                            uint8_t data1,
+                            uint8_t data2)
+{
+    const uint8_t port = midiInput.getPort();
+
+    if (!heldNotes.process(midiInput.getInterfaceType(),
+                           port,
+                           type,
+                           channel,
+                           data1,
+                           data2,
+                           millis())) {
+        return;
+    }
+
+    /* the held notes are everyone's (updated above); the triggers each
+     * context's: every one that waits for notes, foreground first */
+    PresetContexts &contexts = presetContexts();
+    std::vector<PresetContext *> order;
+    order.push_back(&contexts.foreground());
+    for (PresetContext *other : contexts.all()) {
+        if (other != order.front()) {
+            order.push_back(other);
+        }
+    }
+    for (PresetContext *context : order) {
+        const auto &all = contexts.all();
+        if (std::find(all.begin(), all.end(), context) == all.end()) {
+            continue;
+        }
+        lua_State *L = context->L;
+        if (!L || !context->preset || !context->state
+            || (triggersOf(L).getCount() == 0)) {
+            continue;
+        }
+        dispatchContext(L, port, channel, type, data1, data2);
     }
 }

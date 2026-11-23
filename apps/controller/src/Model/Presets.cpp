@@ -104,13 +104,24 @@ void Presets::sendList(uint8_t port)
  */
 bool Presets::loadPreset(LocalFile file)
 {
-    PROFILE_BEGIN(PresetLoad);
-    const char *presetFile = file.getFilepath();
-
     // Free current preset
     reset();
     /* and its context: the preset is loaded into a new one */
     renewContext();
+
+    return (parseInto(*context,
+                      file.getFilepath(),
+                      (currentBankNumber * NumPresetsInBank) + currentSlot));
+}
+
+/* The preset file into a context's (empty) preset and map: the parse, the
+ * initial values, the map's state. Any context, the foreground's or one
+ * loaded in the background (pin). */
+bool Presets::parseInto(PresetContext &c, const char *presetFile, uint8_t presetId)
+{
+    PROFILE_BEGIN(PresetLoad);
+    Preset *preset = c.preset;
+    PresetContext *context = &c;
 
     if (Hardware::sdcard.exists(presetFile)) {
         if (preset->load(presetFile) == true) {
@@ -128,12 +139,12 @@ bool Presets::loadPreset(LocalFile file)
             }
             context->map->compact();
 
-            if (Hardware::ram.adj_free() > 62000) {
+            /* The mk1's memory holds one preset: the check is for that. With
+             * other presets in memory (pinned, an mk2 feature) the model
+             * has no figure to check against, and the load goes ahead. */
+            if ((presetContexts().all().size() > 1)
+                || (Hardware::ram.adj_free() > 62000)) {
                 context->map->setProjectId(preset->getProjectId());
-
-                uint8_t presetId =
-                    (currentBankNumber * NumPresetsInBank) + currentSlot;
-
                 /* The slot's name in the preset list is the file's, read at
                  * start-up and after an upload. A file written behind the
                  * firmware's back (a card edited elsewhere, the host's
@@ -253,8 +264,22 @@ void Presets::removePreset(uint16_t slotId)
  */
 void Presets::reset(void)
 {
+    teardown(*context, true);
+}
+
+/* A context's preset and script ended: onLeave (when @p leave, and only
+ * if it was entered) and onExit, then everything it set up, its Lua state,
+ * map and preset. The context itself stays (renewContext or destroy free
+ * it). */
+void Presets::teardown(PresetContext &c, bool leave)
+{
+    PresetContext *context = &c;
+    Preset *preset = c.preset;
+
     // Nothing of the preset going away is due as a value-change event
-    valueEvents.clear();
+    if (&c == &foregroundContext()) {
+        valueEvents.clear();
+    }
 
     // Disable the ParameterMap sync
     context->map->disable();
@@ -265,15 +290,17 @@ void Presets::reset(void)
     /* The preset is left and destroyed in one step: this model keeps no
      * preset in memory to come back to. Both while it is still whole. */
     if (context->L) {
-        preset_onLeave(*context);
+        if (leave) {
+            preset_onLeave(*context);
+        }
         preset_onExit(*context);
     }
 
     // The preset's timer ends with it
     timer_reset(*context);
 
-    // Reset Lua callbacks
-    resetMidiCallbacks();
+    // its MIDI callbacks
+    resetMidiCallbacks(*context);
 
     /* The Lua objects and callbacks the controls were given. lua_close frees
      * the registry itself; what has to go is the map of references into it,
@@ -285,6 +312,7 @@ void Presets::reset(void)
     schedule_reset(*context);
     pipe_reset(*context);
     midi_resetPending(*context);
+    midi_releaseSounding(*context);
     transport_reset(*context);
 
     // Reset Lua
@@ -343,10 +371,47 @@ bool Presets::loadPresetById(uint8_t presetId)
     // Remember the preset for the next startup
     System::runtimeInfo.setLastActivePreset(presetId);
 
+    PresetContexts &contexts = presetContexts();
+    PresetContext *old = context;
+    PresetContext *pinned = contexts.find(currentBankNumber, currentSlot);
+    resumed = false;
+
+    if (pinned && (pinned != old)) {
+        /* A pinned preset comes forward: it kept running, its Lua state,
+         * map and page as they were - onEnter only. The one leaving is told
+         * onLeave, and ends unless it is pinned too. */
+        leaveForeground(*old);
+        context = pinned;
+        preset = pinned->preset;
+        contexts.setForeground(pinned);
+        if (!old->pinned) {
+            contexts.destroy(old);
+        }
+        pinned->map->enable();
+        preset_onEnter(*pinned);
+        resumed = true;
+        System::tasks.enableRepaintGraphics();
+        readyForPresetSwitch = true;
+        return (true);
+    }
+
     // Try to load the preset
     bool status = false;
+    bool loaded = false;
 
-    if (loadPreset(file)) {
+    if (old->pinned && (pinned != old)) {
+        /* a pinned preset goes to the background, the new one is loaded
+         * into a context of its own */
+        leaveForeground(*old);
+        context = contexts.create(currentBankNumber, currentSlot);
+        preset = context->preset;
+        contexts.setForeground(context);
+        loaded = parseInto(*context, file.getFilepath(), presetId);
+    } else {
+        loaded = loadPreset(file);
+    }
+
+    if (loaded) {
         System::logger.write(LOG_INFO,
                              "loadPresetById: preset loaded: name='%s'",
                              preset->getName());
@@ -394,6 +459,15 @@ void Presets::runUploadedLuaScript(void)
  */
 void Presets::runPresetLuaScript(void)
 {
+    runLuaIn(*context, System::context.getCurrentLuaFile());
+}
+
+/* A context's script (re)started: the old state ended (onExit), the file's
+ * run, onLoad; onReady and onEnter come from the map's next pass. */
+void Presets::runLuaIn(PresetContext &c, const char *luaFile)
+{
+    PresetContext *context = &c;
+
     /* A script replaced under a running preset is told it is ending, as the
      * mk2 tells it - onExit, without onLeave, since the preset stays. On a
      * load reset() has already closed the state and there is none here. */
@@ -405,17 +479,18 @@ void Presets::runPresetLuaScript(void)
     schedule_reset(*context);
     pipe_reset(*context);
     midi_resetPending(*context);
+    midi_releaseSounding(*context);
     transport_reset(*context);
     closeLua(*context);
 
-    if (isLuaValid(System::context.getCurrentLuaFile())) {
+    if (isLuaValid(luaFile)) {
         lua_State *L = initLua(*context);
         loadLuaLibs(L);
         /* persist()'s file is this script's slot, even when it is called
          * from onExit while the next preset is already being loaded */
-        mk2_bindDataFile(L, System::context.getCurrentLuaFile());
+        mk2_bindDataFile(L, luaFile);
 
-        executeElectraLua(L, System::context.getCurrentLuaFile());
+        executeElectraLua(L, luaFile);
 
         // Assign Lua callbacks
         assignLuaCallbacks(L);
@@ -428,6 +503,87 @@ void Presets::runPresetLuaScript(void)
     }
 }
 
+/* The foreground going to the background, pinned: told onLeave, and its
+ * map processing on again (the page view switched it off when it went). */
+void Presets::leaveForeground(PresetContext &c)
+{
+    if (&c == &foregroundContext()) {
+        valueEvents.clear();
+    }
+    if (!c.pinned) {
+        teardown(c, true);
+        return;
+    }
+    if (c.L) {
+        preset_onLeave(c);
+    }
+    c.map->enable();
+}
+
+/* A slot pinned: its preset loaded in a context of its own in the
+ * background (when it is not the one on screen), running from now on -
+ * main chunk, onLoad, initial values, onReady; onEnter when it comes
+ * forward. False when the slot is empty or the contexts are all in use. */
+bool Presets::pin(uint8_t presetId)
+{
+    const uint8_t bank = presetId / NumPresetsInBank;
+    const uint8_t slot = presetId % NumPresetsInBank;
+    PresetContexts &contexts = presetContexts();
+
+    if (PresetContext *live = contexts.find(bank, slot)) {
+        live->pinned = true;
+        return (true);
+    }
+    if (contexts.all().size() >= MaxContexts) {
+        System::logger.write(LOG_ERROR, "pin: no room for another preset in memory (%d)",
+                             MaxContexts);
+        return (false);
+    }
+
+    char presetFile[MAX_FILENAME_LENGTH + 1];
+    char luaFile[MAX_FILENAME_LENGTH + 1];
+    System::context.formatPresetFilename(presetFile, MAX_FILENAME_LENGTH, presetId);
+    System::context.formatLuaFilename(luaFile, MAX_FILENAME_LENGTH, presetId);
+    if (!Hardware::sdcard.exists(presetFile)) {
+        System::logger.write(LOG_ERROR, "pin: no preset in slot %d", presetId + 1);
+        return (false);
+    }
+
+    PresetContext *c = contexts.create(bank, slot);
+    c->pinned = true;
+
+    if (!parseInto(*c, presetFile, presetId)) {
+        teardown(*c, false);
+        contexts.destroy(c);
+        return (false);
+    }
+    if (isLuaValid(luaFile)) {
+        runLuaIn(*c, luaFile);
+    }
+    c->map->enable(true);
+    System::logger.write(LOG_INFO, "pin: slot %d pinned: name='%s'", presetId + 1,
+                         c->preset->getName());
+    return (true);
+}
+
+/* Unpinned: one in the background ends (onExit; it was told onLeave when
+ * it went), the one on screen stays until it is switched away. */
+bool Presets::unpin(uint8_t presetId)
+{
+    PresetContexts &contexts = presetContexts();
+    PresetContext *c = contexts.find(presetId / NumPresetsInBank, presetId % NumPresetsInBank);
+
+    if (!c || !c->pinned) {
+        return (false);
+    }
+    c->pinned = false;
+    if (c != &contexts.foreground()) {
+        teardown(*c, false);
+        contexts.destroy(c);
+    }
+    return (true);
+}
+
 /* A new context for the slot being loaded, brought forward (the UI rebinds
  * to it), and the old one - torn down by reset() already - freed. */
 void Presets::renewContext(void)
@@ -436,6 +592,8 @@ void Presets::renewContext(void)
     PresetContexts &contexts = presetContexts();
 
     context = contexts.create(currentBankNumber, currentSlot);
+    /* a pinned slot reloaded stays pinned */
+    context->pinned = old->pinned;
     preset = context->preset;
     contexts.setForeground(context);
     contexts.destroy(old);

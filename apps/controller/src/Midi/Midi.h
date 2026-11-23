@@ -38,6 +38,27 @@ public:
     {
         model = newPreset;
     }
+
+    /** For as long as it lives, the MIDI is another preset context's: what
+     *  arrives is that preset's devices', what goes out (a background
+     *  context's map changing) is sent with them. */
+    class PresetScope
+    {
+    public:
+        PresetScope(Midi &newMidi, const Preset *preset)
+            : midi(newMidi), saved(newMidi.model)
+        {
+            midi.model = preset;
+        }
+        ~PresetScope()
+        {
+            midi.model = saved;
+        }
+
+    private:
+        Midi &midi;
+        const Preset *saved;
+    };
     virtual ~Midi() = default;
 
     /** Sends @p message carrying @p midiValue. The value is an argument

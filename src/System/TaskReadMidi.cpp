@@ -284,8 +284,8 @@ void runOptionalCallbacks(MidiInput midiInput,
 {
     // \todo optional callbacks (Replace with an indexed table???)
     if (type == MidiMessage::Type::Clock) {
-        /* for transport.getBpm(), with or without a callback */
-        transport_noteClock(midiInput);
+        /* getBpm()'s measuring and the callbacks: the dispatcher's, for
+         * every preset context (apps' MidiCallbacks.cpp) */
         if (MidiInputCallback::onMidiClockCallback) {
             MidiInputCallback::onMidiClockCallback(midiInput);
         }

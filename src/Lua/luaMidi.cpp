@@ -27,6 +27,8 @@
 #include "System.h"
 #include "luaExtensionBase.h"
 #include "luaContext.h"
+#include <map>
+#include <set>
 
 /*
  * midi.at(time), the mk2's (documented): every message the script sends
@@ -64,6 +66,43 @@ namespace
     HeldMessage held[maxHeld];
     volatile size_t heldCount = 0;
 
+    /*
+     * The notes each context's script left sounding, a key per interface,
+     * port, channel and note: a note-on adds, a note-off (or a note-on at
+     * velocity 0) takes away. At the context's end the rest get a note-off
+     * (midi_releaseSounding): a note whose end was scheduled with
+     * schedule.after(), dropped with the context, does not hang.
+     */
+    std::map<PresetContext *, std::set<uint32_t>> sounding;
+
+    uint32_t noteKey(MidiInterface::Type interface, uint8_t port, uint8_t channel, uint8_t note)
+    {
+        return (((uint32_t)interface << 24) | ((uint32_t)port << 16) | ((uint32_t)channel << 8)
+                | note);
+    }
+
+    void track(PresetContext *owner,
+               MidiInterface::Type interface,
+               uint8_t port,
+               MidiMessage::Type type,
+               uint8_t channel,
+               uint8_t data1,
+               uint8_t data2)
+    {
+        if (!owner) {
+            return;
+        }
+        if ((type == MidiMessage::Type::NoteOn) && (data2 > 0)) {
+            sounding[owner].insert(noteKey(interface, port, channel, data1));
+        } else if ((type == MidiMessage::Type::NoteOff)
+                   || (type == MidiMessage::Type::NoteOn)) {
+            auto it = sounding.find(owner);
+            if (it != sounding.end()) {
+                it->second.erase(noteKey(interface, port, channel, data1));
+            }
+        }
+    }
+
     bool holdMessage(MidiInterface::Type interface,
                      uint8_t port,
                      MidiMessage::Type type,
@@ -72,6 +111,14 @@ namespace
                      uint8_t data2)
     {
         bool taken = false;
+
+        /* every send of a script passes here (heldSend): its notes noted */
+        track(holdOwner, interface, port, type, channel, data1, data2);
+
+        if (!holdOwner || !holdOwner->midiHolding
+            || ((int32_t)(holdOwner->midiHoldUntil - millis()) <= 0)) {
+            return (false);
+        }
 
         __disable_irq();
         if (heldCount < maxHeld) {
@@ -92,13 +139,8 @@ namespace
     {
         lua_CFunction send = lua_tocfunction(L, lua_upvalueindex(1));
 
-        PresetContext &context = ctx(L);
-
-        if (!context.midiHolding || ((int32_t)(context.midiHoldUntil - millis()) <= 0)) {
-            return (send(L));
-        }
-
-        /* Called protected, so that an error in the arguments does not
+        /* Every send goes through the hook (its notes are tracked; held when
+         * midi.at is in force). Called protected, so that an error in the arguments does not
          * leave the hold set: it is raised again once it is cleared. */
         int count = lua_gettop(L);
         lua_pushcfunction(L, send);
@@ -203,6 +245,31 @@ void midi_sendDue(uint32_t now)
  * sequencer schedules its gate ends this way (Euclidean); dropped, the
  * synth was left holding the notes that were sounding.
  */
+void midi_releaseSounding(PresetContext &context)
+{
+    auto it = sounding.find(&context);
+
+    if (it == sounding.end()) {
+        return;
+    }
+    const std::set<uint32_t> notes = it->second;
+    sounding.erase(it);
+
+    for (uint32_t key : notes) {
+        const auto interface = (MidiInterface::Type)((key >> 24) & 0xFF);
+        const uint8_t port = (key >> 16) & 0xFF;
+        const uint8_t channel = (key >> 8) & 0xFF;
+        const uint8_t note = key & 0xFF;
+
+        for (uint8_t attempt = 0; attempt < 50; attempt++) {
+            if (MidiOutput::sendNow(interface, port, MidiMessage::Type::NoteOff, channel, note, 0)) {
+                break;
+            }
+            delay(1);
+        }
+    }
+}
+
 void midi_resetPending(PresetContext &context)
 {
     /* the context's note-offs out of the queue, its other messages dropped,

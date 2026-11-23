@@ -126,6 +126,8 @@ void midi_sendDue(uint32_t now);
 /** Nothing held, for the next preset (its state is about to close). */
 struct PresetContext;
 void midi_resetPending(PresetContext &context);
+/* note-offs for the notes the context's script left sounding (its end) */
+void midi_releaseSounding(PresetContext &context);
 
 static const luaL_Reg midi_functions[] = {
     { "sendMessage", midi_sendMessage },

@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "ContextState.h"
 #include "SurfaceOrigin.h"
 #include "luaSurface.h"
 #include "luaMk2.h"
@@ -973,6 +974,14 @@ void MainWindow::switchPreset(uint8_t bankNumber, uint8_t slot)
                 LOG_ERROR,
                                 "MainWindow::switchPreset: cannot initialize snapshot storage");
         }
+    }
+    if (presets.wasResumed() && preset->context && preset->context->state) {
+        /* a pinned preset back on screen: the page, control set and info
+         * text it had, or set from its script meanwhile */
+        const BackgroundDelegate &kept = preset->context->state->background;
+        setInfoText(kept.getInfoText());
+        switchPage(kept.getCurrentPageId(), kept.getCurrentControlSetId());
+        return;
     }
     switchPage(1, getEntryControlSet(1));
 }

@@ -45,6 +45,17 @@ public:
      *  (the sandbox, the change hook). */
     std::function<void(PresetContext &)> onCreate;
 
+    /** Pinning (Presets::pin, unpin), set once the application can: a
+     *  0-based preset id (bank * 12 + slot). */
+    std::function<bool(uint8_t)> pin;
+    std::function<bool(uint8_t)> unpin;
+
+    /** The window: the foreground's delegate. */
+    MainDelegate *foregroundDelegate = nullptr;
+
+    /** @brief The live context of a slot (0-based), or nullptr. */
+    PresetContext *find(uint8_t bank, uint8_t slot) const;
+
     /** Called when the foreground changes, with the new one. */
     std::function<void(PresetContext &)> onForeground;
 

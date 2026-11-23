@@ -53,13 +53,29 @@ public:
     PresetContext *context;
     Preset *preset;
 
+    /* pinned presets (docs/per-preset-contexts.md 7.3) */
+    bool pin(uint8_t presetId);
+    bool unpin(uint8_t presetId);
+    /* the last switch brought a pinned preset forward (no load) */
+    bool wasResumed(void) const
+    {
+        return (resumed);
+    }
+    /* presets in memory at most, the one on screen among them */
+    static constexpr uint8_t MaxContexts = 8;
+
     static constexpr uint8_t NumPresetsInBank = 12;
     static constexpr uint8_t NumBanks = 6;
     static constexpr uint16_t NumSlots = NumBanks * NumPresetsInBank;
 
 private:
     void setDefaultFiles(uint8_t newBankNumber, uint8_t newSlot);
+    bool resumed = false;
     void renewContext(void);
+    void leaveForeground(PresetContext &c);
+    bool parseInto(PresetContext &c, const char *presetFile, uint8_t presetId);
+    void teardown(PresetContext &c, bool leave);
+    void runLuaIn(PresetContext &c, const char *luaFile);
 
     const char *appSandbox;
 

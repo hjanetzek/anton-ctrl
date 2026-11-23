@@ -23,6 +23,13 @@ PresetContext &foregroundContext(void)
     return (presetContexts().foreground());
 }
 
+void forEachContext(void (*call)(PresetContext &context))
+{
+    for (PresetContext *context : presetContexts().all()) {
+        call(*context);
+    }
+}
+
 PresetContext *PresetContexts::create(uint8_t bank, uint8_t slot)
 {
     PresetContext *context = new PresetContext;
@@ -33,7 +40,9 @@ PresetContext *PresetContexts::create(uint8_t bank, uint8_t slot)
     context->preset->context = context;
     context->map = new ParameterMap;
     context->map->context = context;
-    context->state = new ContextState;
+    context->state = new ContextState(*context->preset);
+    /* the background's until it is brought forward */
+    context->delegate = &context->state->background;
     contexts.push_back(context);
 
     if (onCreate) {
@@ -61,6 +70,16 @@ void PresetContexts::destroy(PresetContext *context)
     delete context;
 }
 
+PresetContext *PresetContexts::find(uint8_t bank, uint8_t slot) const
+{
+    for (PresetContext *context : contexts) {
+        if ((context->bank == bank) && (context->slot == slot)) {
+            return (context);
+        }
+    }
+    return (nullptr);
+}
+
 PresetContext &PresetContexts::foreground(void)
 {
     if (!foregroundContext) {
@@ -74,7 +93,21 @@ void PresetContexts::setForeground(PresetContext *context)
     if (!context || (context == foregroundContext)) {
         return;
     }
+    if (PresetContext *old = foregroundContext) {
+        /* what the window had of it, kept for when it comes back */
+        if (foregroundDelegate) {
+            old->state->background.adopt(foregroundDelegate->getCurrentPageId(),
+                                         foregroundDelegate->getCurrentControlSetId(),
+                                         foregroundDelegate->getInfoText(),
+                                         foregroundDelegate->getControlPort(),
+                                         foregroundDelegate->getSubscribedEvents());
+        }
+        old->delegate = &old->state->background;
+    }
     foregroundContext = context;
+    if (foregroundDelegate) {
+        context->delegate = foregroundDelegate;
+    }
     if (onForeground) {
         onForeground(*context);
     }

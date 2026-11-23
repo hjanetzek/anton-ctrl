@@ -40,4 +40,8 @@ void onMidiMessage(MidiInput &midiInput, MidiMessage &midiMessage);
 
 struct lua_State;
 void assignLuaCallbacks(lua_State *L);
-void resetMidiCallbacks(void);
+struct PresetContext;
+/* the context's midi.onX forgotten (its script ends) */
+void resetMidiCallbacks(PresetContext &context);
+/* the MidiInputCallback pointers set to the dispatchers, once */
+void installMidiDispatch(void);
