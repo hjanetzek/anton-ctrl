@@ -74,11 +74,16 @@ in the pinned instance, pipes over UDP, a process per pinned preset. Removed wit
   25 ms task over every enabled map), GC. MIDI out from any context goes out of the same
   ports (`Midi::PresetScope`: its own preset's devices). Pipes: one registry, keyed by bank,
   slot and name.
-- Lifecycle: `Presets::pin`/`unpin` (`--pin SLOT`, the control port's `pin`/`unpin`); a
-  switch to a pinned slot resumes it (`onEnter`), a switch away from it keeps it
-  (`onLeave`); unpinned it ends (`onExit`, the clean-switch teardown, then note-offs for the
-  notes its script left sounding). The mk1's preset-size check applies only when no other
-  preset is in memory.
+- Lifecycle (since P2 of `docs/pinning-performance-plan.md`, the mk2's): a preset left is
+  kept - pinned it runs on, not pinned it is **suspended** (`PresetContext::suspended`: the
+  MIDI dispatch, the map pass, the timer, the schedule, pipe deliveries and the clock skip
+  it; its `midi.at` note-offs, sounding notes and a running clock are stopped at
+  suspension). A switch to a slot in memory resumes it (`onEnter`, no reload); `onExit`
+  only when it ends: a reload, a removal, an upload, an eviction (beyond
+  `PresetContexts::maxSuspended`, `--max-suspended`, the least recently shown).
+  `Presets::pin`/`unpin` (`--pin SLOT`, the control port's `pin`/`unpin`, PIN PRESET):
+  unpinned in the background, suspended. The mk1's preset-size check applies only when no
+  other preset is in memory.
 
 ### 1.5 How the mk2 most likely does pipes (inferred)
 

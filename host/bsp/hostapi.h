@@ -147,8 +147,11 @@ void hostRequestRow(int row);
  * hostRequestPin: at the firmware's first poll after it has started
  * (--pin); hostPin and hostUnpin: now, on the firmware thread (the control
  * port), false when refused; hostDescribeContexts: one line per preset in
- * memory, "context BANK SLOT [foreground] [pinned] NAME" */
+ * memory, "context BANK SLOT [foreground] [pinned] [suspended] NAME" */
 void hostRequestPin(int slot);
+/* how many suspended presets (left, not pinned) stay in memory
+ * (--max-suspended; 0: a preset left ends) */
+void hostSetMaxSuspended(int count);
 bool hostPin(int slot);
 bool hostUnpin(int slot);
 std::string hostDescribeContexts(void);

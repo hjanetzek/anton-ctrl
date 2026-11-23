@@ -1,11 +1,14 @@
 # options: --load tests/fixtures/contexts/bee.epr --slot 2 --load tests/fixtures/contexts/aye.epr --slot 1 --pin 2
-# Per-preset contexts (docs/per-preset-contexts.md S2): AYE on screen in
+# Per-preset contexts (docs/per-preset-contexts.md S2, the lifecycle of
+# docs/pinning-performance-plan.md P2): AYE on screen in
 # slot 1, BEE pinned in slot 2 (--pin 2), both in this one process. BEE's
 # timer and internal clock run in the background and it reports them on
 # its pipes, which AYE hears; MIDI in reaches both; AYE's pipe reaches
 # BEE; BEE's own changes stay its own (not the screen's, not 02 52, 7E 62,
 # 7E 63); switching to BEE brings it forward (onEnter only, kept running),
-# switching back leaves it (onLeave only); unpinned it ends (onExit).
+# switching back leaves it (onLeave only); AYE, left unpinned, is
+# suspended and resumed as it was; unpinned, BEE is suspended (no onExit)
+# and pinned again runs on.
 expect log App initialisation completed
 expect log preset loaded: name='AYE'
 expect log pin: slot 2 pinned: name='BEE'
@@ -23,6 +26,9 @@ send port1 B0 14 40
 wait 300
 send ctrl F0 00 21 45 08 0D 'report("R2")' F7
 expect log lua: R2 AYE sees ticks=[0-9]+ clocks=[0-9]+ ccs=1 heard=0 own=1 value=64
+# BEE's map heard it too (its own control 1, its own device)
+expect reply lua 2 print("BEE value=" .. controls.get(1):getValue():getValue()) = ^ok
+expect log lua: BEE value=64
 # one value-change event: the screen's control, not BEE's
 expect count ctrl 1 1 F0 00 21 45 7E 63 ~ "controlId":1,"valueId":"value","value":64
 # an external clock: AYE's transport.onClock without transport.enable()
@@ -48,12 +54,12 @@ expect no ctrl F0 00 21 45 7E 62
 send ctrl F0 00 21 45 02 41 F7
 expect ctrl F0 00 21 45 01 41 ~ "projectId":"contexts-aye"
 # switch to slot 2: BEE comes forward - onEnter only, no new load - and
-# shows its own name and info text; AYE (not pinned) ends
+# shows its own name and info text; AYE (not pinned) is suspended
 send ctrl F0 00 21 45 09 08 00 01 F7
-expect log lua: AYE exit
+expect log lua: AYE leave
 expect log lua: BEE enter
 expect ctrl F0 00 21 45 7E 62 01 F7
-expect reply contexts = ^context 1 2 foreground pinned BEE$
+expect reply contexts = ^context 1 1 suspended AYE\ncontext 1 2 foreground pinned BEE$
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "projectId":"contexts-bee","page":{"id":1,"name":"BEE PAGE"}
 send ctrl F0 00 21 45 02 52 F7
@@ -61,19 +67,27 @@ expect ctrl F0 00 21 45 01 52 ~ "name":"BEE RENAMED"
 # kept running: its counts went on from where they were
 send ctrl F0 00 21 45 08 0D 'report("R4")' F7
 expect log lua: R4 BEE has ticks=[1-9][0-9]+ clocks=[1-9][0-9]+ ccs=1 heard=2
-# back to slot 1: AYE loaded again (it hears BEE's ticks and clock anew),
-# BEE to the background (onLeave only)
+# back to slot 1: AYE resumed as it was (onEnter; what it heard and its own
+# count kept, BEE's ticks heard again), BEE to the background (onLeave only)
 send ctrl F0 00 21 45 09 08 00 00 F7
 expect log lua: BEE leave
+expect log lua: AYE enter
 expect reply contexts = ^context 1 1 foreground AYE\ncontext 1 2 pinned BEE$
 wait 500
 send ctrl F0 00 21 45 08 0D 'report("R5")' F7
-expect log lua: R5 AYE sees ticks=[1-9][0-9]+ clocks=[1-9][0-9]+ ccs=0 heard=0 own=0
-# unpinned: BEE ends (onExit), only AYE is left
+expect log lua: R5 AYE sees ticks=[1-9][0-9]+ clocks=[1-9][0-9]+ ccs=1 heard=2 own=1 value=64 ext=3
+# unpinned: BEE suspended (no onExit): its timer stops
 expect reply unpin 2 = ^ok
-expect log lua: BEE exit
-expect reply contexts = ^context 1 1 foreground AYE$
+expect reply contexts = ^context 1 1 foreground AYE\ncontext 1 2 suspended BEE$
 expect reply unpin 2 = ^error
-# pinned again at run time: loaded anew in the background
+expect reply lua 2 b0=ticks = ^ok
+wait 300
+expect reply lua 2 print("BEE frozen=" .. tostring(ticks == b0)) = ^ok
+expect log lua: BEE frozen=true
+expect reply logsearch lua: BEE exit = ^none
+# pinned again at run time: it runs on in the background (no reload)
 expect reply pin 2 = ^ok
 expect reply contexts = ^context 1 1 foreground AYE\ncontext 1 2 pinned BEE$
+wait 300
+expect reply lua 2 print("BEE running=" .. tostring(ticks > b0)) = ^ok
+expect log lua: BEE running=true

@@ -701,3 +701,16 @@ firmware thread.
 - Evidence: see the commit; 31 sims, realworld, alsa, pipes.sh, plain and ASan; TSan clean on
   contexts, clean-switch, model, events, surface-view, sysex, valueevents, surface-input,
   usbhost and pipes.sh.
+
+### After S2 (`docs/pinning-performance-plan.md`)
+
+- P1: pinning on screen (PIN PRESET, the pinned icon, `isPinned` in `02 04`/`02 08`, an
+  upload ending a pin, `togglePinPreset`).
+- P2: the lifecycle of §7.2 replaced by the mk2's: a preset left that is not pinned is
+  **suspended**, not ended (`PresetContext::suspended`), and resumed with `onEnter` only;
+  `onExit` when it ends (reload, removal, upload, eviction beyond `maxSuspended`, default 4,
+  `--max-suspended`); `unpin` suspends a preset in the background. `MaxContexts` 16. Every
+  running context's map hears MIDI in now (S2 fed only the foreground's map; the background
+  ones got only their scripts' `midi.onX`), each with its own NRPN/14-bit CC detectors
+  (`ContextState`). Risk kept: the display's string and bitmap pools are reset only when one
+  preset is in memory, which with suspended presets is rarely; eviction bounds how many.

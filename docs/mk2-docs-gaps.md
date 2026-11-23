@@ -42,9 +42,9 @@ and the byte breakdown are taken over the header line.
 
 | # | Gap | Status | Evidence |
 | --- | --- | --- | --- |
-| A1 | **Loaded presets stay in memory, suspended.** The mk2 loads and initialises a preset the first time it is used; switching back "does not reinitialize" it; unselected presets are suspended (no MIDI, timers, callbacks or pipes) unless pinned. We destroy every unpinned preset on a switch (`onLeave`, `onExit`) and reload it from scratch on return | **differs** | UG p32, p72-73; LX p6 ("switching back to it later will not re-initialize it"); ours `docs/per-preset-contexts.md` §7.2, `Presets.cpp:270-296` |
-| A2 | **`preset.onExit` on a switch.** LX: onExit "is not called when user switches to another preset". We call it on every switch away from an unpinned preset (Euclidean's and Cartesian's `onExit` silence their sequencers there) | **differs** | LX p64; `LUA-API.md:193-215` |
-| A3 | **`transport.onClock` without `transport.enable()`.** LX: the callbacks run "once the transport is enabled" and not "until it is enabled again"; the transport "is disabled by default". We run them regardless (assumption 5 in `docs/mk2-lua-gaps.md`), which Send LFO relies on (it never calls `enable`) | **differs** (deliberately; newer firmware assumed) | LX p72-73; `docs/mk2-lua-gaps.md` §"Assumptions", item 5 |
+| A1 | **Loaded presets stay in memory, suspended.** The mk2 loads and initialises a preset the first time it is used; switching back "does not reinitialize" it; unselected presets are suspended (no MIDI, timers, callbacks or pipes) unless pinned. **Done (P2):** a preset left, not pinned, is suspended (MIDI in, timer, schedule, pipes and clock skipped; its sounding notes and a running clock stopped at suspension, the clock continued at resume) and resumed with `onEnter` only; at most `--max-suspended` (default 4) are kept, the least recently shown evicted with `onExit` | **implemented** | UG p32, p72-73; LX p6; `LUA-API.md` "preset"; `tests/lifecycle.sim`, `tests/contexts.sim`, `tests/realworld.sh` (Euclidean and Cartesian resume playing) |
+| A2 | **`preset.onExit` on a switch.** LX: onExit "is not called when user switches to another preset". **Done (P2):** a switch calls `onLeave` only; `onExit` comes at a reload, a removal, an upload into the slot or an eviction | **implemented** | LX p64; `LUA-API.md` "preset"; `tests/lifecycle.sim` |
+| A3 | **`transport.onClock` without `transport.enable()`.** LX: the callbacks run "once the transport is enabled" and not "until it is enabled again"; the transport "is disabled by default". We run them regardless (assumption 5 in `docs/mk2-lua-gaps.md`), which Send LFO relies on (it never calls `enable`) | **differs**, deliberately and kept: the 5.x presets (Send LFO) rely on it, newer firmware assumed (2026-11-23) | LX p72-73; `docs/mk2-lua-gaps.md` §"Assumptions", item 5 |
 | A4 | **Device `interfaces`** (`"interfaces":["midiUsbDev"]` on Cartesian's SEQ OUT device). **Done:** parsed (`Preset::parseDevice`: `midiIo`, `midiUsbDev`, `midiUsbHost`; none or all three: every interface, as before); a device's messages (controls, SysEx templates) go out on those interfaces only (`Midi::sendMessage`). Lua sends name their interface themselves; no `Device:getInterfaces` in LX, none added | **implemented** | `data/CARTESIAN 1.0 mk2.epr`; not in PF; `tests/interfaces.sim`, `tests/realworld.sh` |
 | A5 | **Persisted data, device overrides and performance as slot files** (`data.json`, `devices.json`, `performance.json`) and their SysEx (`02/01 12`, `02/01 0F`, `02/01 11`). `persist`/`recall` work, but into our own file (`ctrlv2/pNNN.json`), which no host can read or write | **missing** | SX p12-17, p28-29; FT p3; `SYSEX-API.md` "Not answered" |
 
@@ -221,7 +221,7 @@ The codes of `docs/surface-link.md` §6a-6c and `firmware-mk1/SYSEX-API.md`:
 
 | Module (LX pages) | Status | Notes |
 | --- | --- | --- |
-| Script structure, init order (p3-6) | implemented, **differs** on re-entry | Order main chunk, `onLoad`, value functions with defaults, `onReady`, then events: ours too. Re-entry without re-init: A1 |
+| Script structure, init order (p3-6) | implemented | Order main chunk, `onLoad`, value functions with defaults, `onReady`, then events: ours too. Re-entry without re-init: A1 (P2) |
 | `controls`, `Control` (p6-14) | implemented | `setSlot(slot[, page])`, callbacks, `repaint`, `print` all present. Variant numbers: C3. Our `controls.get` raises for a missing control; LX says nothing about missing ids |
 | `controller` (p14-16) | implemented | `getModel` answers `'mk2'`/`'mini'` (and `mk1` with `--model mk1`). `MODEL_ANY`, `MODEL_MINI_MK1` missing (C3) |
 | `pipe` (p16-17) | implemented, superset | Confirmed: `acquire(name)` → number, `send(id, float)` "delivered to all presets that are listening", `release(id)` frees it "for other presets". **`subscribe`/`unsubscribe` are not in LX**: the documented listener is the performance page's `dataPipe` mode (PERF p7-8). Pipe names up to 14 characters in PERF; ours 31. PERF addresses the sender with `bankNumber` 0..5 and `slot` 0..11; our `pipe.subscribe` (from Euclidean) takes 1-based bank and slot |
@@ -239,7 +239,7 @@ The codes of `docs/surface-link.md` §6a-6c and `firmware-mk1/SYSEX-API.md`:
 | `pages`, `Page` (p56-59) | implemented | |
 | `parameterMap` (p59-62) | implemented | `modulate(dev, type, num, -1..1, depth 0..100)`: "sent, but it is not saved in the Parameter Map or processed by Lua callbacks" (p60) - present (`luaParameterMap.h:57`), the primitive the performance page's macros need |
 | `patch` (p62-64) | implemented | |
-| `preset` (p64-65) | **differs** | LX documents `onLoad`, `onReady`, `onExit` only; `onExit` "is not called when user switches to another preset" (A2). `onEnter`/`onLeave` are not in LX (presets use them). `preset.userFunctions` (`pot1`..`pot12`, `call`, `name`, `close`) implemented (`luaHooks.cpp:400-440`) |
+| `preset` (p64-65) | implemented | LX documents `onLoad`, `onReady`, `onExit` only; `onExit` "is not called when user switches to another preset" (A2, done in P2). `onEnter`/`onLeave` are not in LX (presets use them). `preset.userFunctions` (`pot1`..`pot12`, `call`, `name`, `close`) implemented (`luaHooks.cpp:400-440`) |
 | SysEx byte functions, `SysexBlock` (p65-69) | implemented | |
 | System: `persist`, `recall`, `yield`, `delay` (p69-70) | **partial** | `persist`/`recall` present; stored as the slot's `data.json` on the mk2 (SX p14, FT p3), ours `ctrlv2/pNNN.json` (A5). `yield()` and global `delay(ms)` missing (C3) |
 | `timer` (p70-72) | implemented | Confirmed: disabled by default, "starting rate is 120 BPM" (= 500 ms, which our new contexts use), period 10..60000 ms. `onTick()` has no argument in LX; ours passes `ticks` (Cartesian uses it) |
@@ -271,7 +271,7 @@ The codes of `docs/surface-link.md` §6a-6c and `firmware-mk1/SYSEX-API.md`:
 | The active value: knob touch + tap or next/previous | UG p17: hold the knob, tap the control, or press [SECTION 2] (next) / [SECTION 3] (previous) | **confirmed** (our `14 56` next/prev, `switchHandleNext/Prev`) |
 | Persist file one per slot | `data.json` per slot (SX p14, FT p3) | **confirmed** (name and place differ, A5) |
 | `controls.get` raises for a missing id | not stated | unconfirmed |
-| Lifecycle as for "a preset the mk2 does not keep in memory" (`LUA-API.md:195`) | every preset stays in memory once loaded (UG p32, LX p6) | **contradicted** (A1, A2) |
+| Lifecycle as for "a preset the mk2 does not keep in memory" (`LUA-API.md:195`, before P2) | every preset stays in memory once loaded (UG p32, LX p6) | was contradicted (A1, A2); `LUA-API.md` rewritten in P2 |
 | `timer.setPeriod` accepts fractions | "number … (10..60000)" | unconfirmed |
 
 ---
@@ -345,7 +345,7 @@ Summarised here; the plan is `docs/pinning-performance-plan.md`.
 | Control detail by long touch or knob + [LEFT-TOP]; lock icon; double-tap reset (p14-17) | yes | implemented |
 | Active value of envelopes by knob hold + tap or SECTION 2/3 (p17) | yes | implemented |
 | Preset selection: 6 banks × 12, tap or knob touch, bank buttons (p31-33) | yes | implemented |
-| Loaded presets kept, suspended (p32) | destroyed on switch | **differs** (A1) |
+| Loaded presets kept, suspended (p32) | kept, suspended (P2) | implemented (A1) |
 | Pinned icon in the preset selection (p32, p73) | none (`PresetButton::setFlag` draws a three-bar mark at the top left, but no window uses `PresetButton`) | **missing** (B1) |
 | Page selection with PERFORMANCE and PIN PRESET buttons (p33-34) | PIN PRESET (P1); no PERFORMANCE yet | **partial** (B2) |
 | Main menu (p30-31) | none | **missing** (B4) |

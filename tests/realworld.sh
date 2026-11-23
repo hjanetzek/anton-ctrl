@@ -137,6 +137,18 @@ for row in "${table[@]}"; do
 			if "$REPO/tests/tools/switch_notes.py" --port "$PORT" --play 500 \
 				> "$WORK/$name-$model-switch.out" 2>&1; then
 				playing="$playing, switched away clean"
+				# and back: kept in memory, suspended, it resumes as it was
+				# (docs/pinning-performance-plan.md P2) - no reload, playing
+				# on (its clock continues)
+				read -r set x y note <<< "$run"
+				printf 'send ctrl F0 00 21 45 09 08 00 00 F7\nexpect log resume: slot 1 resumed\nwait 2500\nexpect din1 %s\n' \
+					"$note" > "$WORK/$name-resume.sim"
+				if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-resume.sim" \
+					> "$WORK/$name-$model-resume.out" 2>&1; then
+					playing="$playing, resumed playing"
+				else
+					result="FAIL (switched back: not resumed playing, $WORK/$name-$model-resume.out)"
+				fi
 			else
 				result="FAIL (switched away: $(tail -1 "$WORK/$name-$model-switch.out"))"
 			fi

@@ -93,15 +93,16 @@ Euclidean 1.2 and Cartesian 1.0 expect of it (their comments say a lot):
 10. `midi.at` is as documented, but held sends are released by the 1 ms scheduler task, so
     they can come up to a main-loop pass late. The documented quantisation past 4.6 hours of
     uptime is not modelled.
-11. **The preset's end** (a switch, a reload of its script, a refused load), after its
-    `onLeave`/`onExit`: what `midi.at` still holds is dropped, except the note-offs (a note-off,
+11. **The preset's end or suspension** (a switch suspends it, a reload of its script or a
+    refused load ends it), after its `onLeave` (and `onExit` when it ends): what `midi.at` still holds is dropped, except the note-offs (a note-off,
     or a note-on with velocity 0), which go out at once on their ports, so a note whose end was
     queued does not hang; and a running internal clock sends `Stop` to its outputs (without
     `transport.onStop`, the state is going). A clock the script stopped itself gets no second
     `Stop`. Assumed: what the mk2 does with held messages on a switch is not documented.
     `tests/clean-switch.sim`; `tests/realworld.sh` switches Euclidean away mid-note (it ends
-    its notes in `onExit` itself as well). A note ended by `schedule.after()` is not covered:
-    the switch drops the callback (Cartesian, TODO.md).
+    its notes in `onExit` itself as well). A note ended by `schedule.after()` is covered by the
+    note tracking: the notes a context's script left sounding get note-offs at its end or
+    suspension. Resumed, a clock stopped at the suspension sends `Continue`.
 
 ## Sources
 
@@ -368,9 +369,10 @@ What that gives (and the separate instance did not):
   preset's devices. Send LFO's SYNC follows the clock (`tests/realworld.sh`).
 - **Pipes:** one registry for every context, keyed by the sender's bank and slot and the name,
   the 64-sample queue per subscription kept; two pinned presets hear each other.
-- **Lifecycle:** switching to a pinned preset's slot brings it forward as it was (`onEnter`,
-  no reload); switching away sends it back (`onLeave`, kept running); `unpin` ends it
-  (`onExit`, the clean-switch teardown). At most 8 presets in memory.
+- **Lifecycle:** switching to a preset in memory brings it forward as it was (`onEnter`,
+  no reload); switching away sends it back (`onLeave`): pinned it keeps running, not pinned
+  it is suspended (the mk2's lifecycle, `docs/pinning-performance-plan.md` P2); `unpin`
+  suspends it; it ends (`onExit`) when reloaded, removed, replaced or evicted.
 - **The same slot on screen and pinned** is one context: no second copy.
 - **Still open:** the mk2's pinning UI and SysEx (NACKed here, TODO.md; S4); pinning is a
   command-line option and a control-port command.
@@ -404,7 +406,10 @@ collects the datagrams: `expect pipe BANK SLOT NAME [MIN MAX]`.
   preset (set up with the control port's `lua 2 ...`).
 - `tests/contexts.sim`: two contexts, MIDI in to both, a background timer and clock running
   across switches, pipes both ways, the background's changes kept out of the screen, `02 52`,
-  `02 41`, `7E 62` and `7E 63`, onEnter/onLeave/onExit, unpin and pin at run time.
+  `02 41`, `7E 62` and `7E 63`, onEnter/onLeave, AYE suspended and resumed as it was, BEE
+  unpinned (suspended, frozen) and pinned again (running on). `tests/lifecycle.sim`: the
+  suspended state (no MIDI, timer, pipes; notes and clock stopped, Continue on resume),
+  eviction with `onExit`, an upload ending a suspended preset.
 - `tests/realworld.sh`, "pipes": Send LFO pinned in slot 2 with its pipe named `lfo1` (typed
   into its text box with `lua 2 ...`), Euclidean on screen with MOD SLOT 2. Euclidean's
   `modRawValues[1]` swings the LFO's full -1..1 within 1.5 s, and its `applyModulation` turns

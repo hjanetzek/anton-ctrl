@@ -37,6 +37,11 @@ void hostRequestPin(int slot)
     requestedPins.push_back(slot);
 }
 
+void hostSetMaxSuspended(int count)
+{
+    presetContexts().maxSuspended = (uint8_t)count;
+}
+
 bool hostPin(int slot)
 {
     PresetContexts &contexts = presetContexts();
@@ -78,12 +83,13 @@ std::string hostDescribeContexts(void)
         char line[96];
         snprintf(line,
                  sizeof line,
-                 "%scontext %u %u%s%s %s",
+                 "%scontext %u %u%s%s%s %s",
                  text.empty() ? "" : "\n",
                  context->bank + 1,
                  context->slot + 1,
                  (context == shown) ? " foreground" : "",
                  context->pinned ? " pinned" : "",
+                 context->suspended ? " suspended" : "",
                  context->preset ? context->preset->getName() : "");
         text += line;
     }

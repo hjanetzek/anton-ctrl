@@ -155,11 +155,16 @@ The control port: `button row1`…`row6 [down|up]` the row buttons, `row` the ac
   keeps running in the background while another preset is shown - its timer, schedule,
   clock, MIDI in and out, and its data pipes both ways (`pipe.subscribe(bank, slot, name,
   f)`). Switching to its slot brings it forward as it was (`onEnter`); switching away again
-  sends it back (`onLeave`); unpinned it ends (`onExit`). At most 8 presets in memory. The
+  sends it back (`onLeave`); unpinned it is suspended, as every preset left that is not
+  pinned (see `--max-suspended`). At most 16 presets in memory. The
   control port's `pin SLOT`/`unpin SLOT` do the same at run time; on the panel, the PIN
   PRESET button in the page selection and the preset menu pins or unpins the preset on
   screen (the `togglePinPreset` command), and the preset selection marks pinned slots.
   `docs/per-preset-contexts.md`, `docs/mk2-lua-gaps.md` "Data pipes".
+- `--max-suspended N`: presets left (not pinned) stay in memory, suspended - no MIDI,
+  timer, pipes or clock - and come back as they were when shown again (`onEnter`, no
+  reload), as on the mk2; at most N of them (0-15, default 4), the least recently shown
+  ending (`onExit`) beyond that. 0: a preset left ends at once (`onLeave`, `onExit`).
 - `--model mk1|mk2`: what the info reply (`01 7F`) and Lua's `controller.getModel()` report
   (default mk2, the target since 2026-11-21). `mk1` changes only that: the mk2 Lua API and
   everything else stay.
@@ -184,7 +189,7 @@ tools/electra_ctl.py button rightBottom # leftTop ... rightBottom, [down|up]
 tools/electra_ctl.py pipe list      # the data pipes and subscriptions of the running preset
 tools/electra_ctl.py pipe send 1 2 lfo1 0.5   # a sample, as if the preset in bank 1 slot 2 sent it
 tools/electra_ctl.py pin 2          # slot 2 pinned: running in the background (unpin 2)
-tools/electra_ctl.py contexts       # the presets in memory: bank, slot, foreground, pinned
+tools/electra_ctl.py contexts       # the presets in memory: bank, slot, foreground, pinned, suspended
 tools/electra_ctl.py lua 2 'print(x)'   # Lua in the state of slot 2's preset (a pinned one too)
 tools/electra_ctl.py quit
 ```

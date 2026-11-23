@@ -21,6 +21,14 @@ function preset.onReady()
     print("AYE ready")
 end
 
+function preset.onEnter()
+    print("AYE enter")
+end
+
+function preset.onLeave()
+    print("AYE leave")
+end
+
 function preset.onExit()
     print("AYE exit")
 end

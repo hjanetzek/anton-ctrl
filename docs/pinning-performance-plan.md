@@ -1,7 +1,11 @@
 # Plan: the PIN PRESET button and the performance page
 
 Status: 2026-11-23, a plan; P0 done (the doc fixes, the value event moved to `7E 63`), P1 done
-(pinning on screen: `tests/pinning.sim`; no `files` in `02 08`, no `7E 05` after a pin change). It refines step S4 of
+(pinning on screen: `tests/pinning.sim`; no `files` in `02 08`, no `7E 05` after a pin change),
+P2 done (suspended contexts: `tests/lifecycle.sim`; choices in §5 answered as bracketed, except
+question 3: sounding notes released and a running clock **stopped** at suspension - Stop to its
+outputs, no callback - and continued at resume, `Continue`; followers would otherwise hang on a
+clock whose pulses stopped; the default cap of suspended presets is 4, `--max-suspended`). It refines step S4 of
 `docs/per-preset-contexts.md` (S0-S2 done) and adds the performance page. Sources: the official
 v4.0 documentation in `data/` (page references as in `docs/mk2-docs-gaps.md`: **UG** user
 guide, **SX** `API-SysEx.pdf`, **FT** `API-FileTransfer.pdf`, **LX** `API-LuaExtension.pdf`,

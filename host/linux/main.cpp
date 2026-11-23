@@ -68,7 +68,10 @@ static void usage(const char *program)
             "  --pin SLOT                 a pinned preset (1-72, repeatable): loaded in the\n"
             "                             background once the firmware has started, running\n"
             "                             while another preset is shown (the control port's\n"
-            "                             \"pin SLOT\" does the same at any time)\n",
+            "                             \"pin SLOT\" does the same at any time)\n"
+            "  --max-suspended N          presets left (not pinned) kept in memory, suspended,\n"
+            "                             resumed as they were when shown again (0-15,\n"
+            "                             default 4; 0: a preset left ends, onExit)\n",
             program);
 }
 
@@ -268,6 +271,13 @@ int main(int argc, char **argv)
                 return 2;
             }
             hostRequestPin(slot);
+        } else if (option == "--max-suspended") {
+            int count = atoi(value());
+            if (count < 0 || count > 15) {
+                fprintf(stderr, "%s: --max-suspended N, N 0-15\n", argv[0]);
+                return 2;
+            }
+            hostSetMaxSuspended(count);
         } else if (option == "--port") {
             port = (unsigned)atoi(value());
         } else if (option == "--ram-model") {

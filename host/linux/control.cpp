@@ -57,11 +57,11 @@
  *                     (NAME: %XX for a space, a control character or %)
  *   pin SLOT       -> the preset in SLOT (1-72) pinned: loaded in the
  *                     background, running while another is shown
- *   unpin SLOT     -> unpinned (one in the background ends)
+ *   unpin SLOT     -> unpinned (one in the background is suspended)
  *   lua SLOT TEXT  -> Lua run in the state of the preset of SLOT (1-72) in
  *                     memory, a pinned one too (its print() to the log)
  *   contexts       -> the presets in memory, a line each: "context BANK SLOT
- *                     [foreground] [pinned] NAME"
+ *                     [foreground] [pinned] [suspended] NAME"
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
