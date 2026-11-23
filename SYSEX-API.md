@@ -79,6 +79,20 @@ as it reads a preset. The shape is the map's own state file's (what
 | `05 0C [bank] [slot]` | Remove a script |
 | `08 0D` | Run a line of Lua. `08 0C` is accepted too |
 
+### Performance
+
+The slot's performance (the mk2's `performance.json`, JSON-PerformanceFormat
+v1), kept beside the preset as `ctrlv2/pNNN.prf`.
+
+| Message | What it does |
+| --- | --- |
+| `01 11 {json}` | Upload a performance into the selected slot. Checked first: malformed JSON or a document that is not a performance (version 1, references with `controlSetId` 1-3, `potId` 1-12, either `controlId` or 1-16 `valueRefs` with a `name`, modes `setValue`/`modulate` (with `depth`)/`dataPipe` (with `pipe`), groups with `name` and `bounds`) is refused with a NACK, and what the slot had stays. Read again at once by the preset in memory from that slot |
+| `02 11 [bank] [slot]` | Fetch a performance (`01 11 {json}`). Without the two bytes, the loaded slot's; a NACK when there is none |
+| `05 11 bank slot` | Remove a slot's performance (this firmware's; v4.0 names no message for it); a NACK when there is none |
+
+Removing a preset (`05 01`, `05 08`) removes its performance too. Reloading a
+slot (`08 08`) reads it again. The Transfer API takes `slots` + `performance`.
+
 Uploading a preset deletes the slot's script, so a host writing both has to
 send the preset first.
 
@@ -335,8 +349,8 @@ The commit names where each file goes and what it should hash to:
 ]}
 ```
 
-Three destinations, which is what this model keeps: `slots` + `preset`,
-`slots` + `lua`, and `root` + `config`. The locations the newer firmware also
+Four destinations, which is what this model keeps: `slots` + `preset`,
+`slots` + `lua`, `slots` + `performance`, and `root` + `config`. The locations the newer firmware also
 serves - preloaded modules, asset packs, firmware images - have nowhere to go
 here and are refused rather than guessed at.
 
@@ -408,11 +422,11 @@ Recorded MIDI, with its own bank and slot storage. Out of scope.
 Attach, breakpoints, stepping, stack and variable inspection, all as
 sub-commands of one object. A debugger, not a message.
 
-### Device overrides, performance and persisted data — `0F`, `11`, `12`
+### Device overrides and persisted data — `0F`, `12`
 
-Three files a newer preset slot carries and this one does not: per-preset device
-overrides, a performance layout, and a Lua data file. Each needs the model to
-gain a file, not the API to gain a call.
+Two files a newer preset slot carries and this one does not: per-preset device
+overrides and a Lua data file. Each needs the model to gain a file, not the API
+to gain a call. (The performance, `11`, is answered: "Performance" above.)
 
 ### Snapshot banks — `02 38`, `04 37`, `05 37`, `05 38`
 

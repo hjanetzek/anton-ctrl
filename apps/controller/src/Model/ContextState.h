@@ -14,6 +14,7 @@
 #include "BackgroundDelegate.h"
 #include "RpnDetector.h"
 #include "Cc14Detector.h"
+#include "Performance.h"
 
 class Preset;
 
@@ -35,4 +36,6 @@ struct ContextState {
      * (every running context hears the same messages) */
     RpnDetector rpnDetector;
     Cc14Detector cc14Detector;
+    /* the slot's performance (performance.json), if it has one */
+    Performance performance;
 };

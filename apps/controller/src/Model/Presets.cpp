@@ -140,6 +140,13 @@ bool Presets::parseInto(PresetContext &c, const char *presetFile, uint8_t preset
 
         // Display the preset if valid.
         if (preset->isValid()) {
+            /* its performance, if the slot has one */
+            if (c.state) {
+                char performanceFile[MAX_FILENAME_LENGTH + 1];
+                System::context.formatPerformanceFilename(
+                    performanceFile, MAX_FILENAME_LENGTH, presetId);
+                c.state->performance.load(performanceFile);
+            }
             // Initialise the parameterMap
             for (auto &control : preset->controls) {
                 for (auto &value : control.values) {
@@ -672,6 +679,22 @@ bool Presets::pin(uint8_t presetId)
 
 /* Unpinned: one in the background ends (onExit; it was told onLeave when
  * it went), the one on screen stays until it is switched away. */
+void Presets::reloadPerformance(uint8_t presetId)
+{
+    PresetContext *c = presetContexts().find(presetId / NumPresetsInBank,
+                                             presetId % NumPresetsInBank);
+
+    if (!c || !c->state) {
+        return;
+    }
+    char performanceFile[MAX_FILENAME_LENGTH + 1];
+    System::context.formatPerformanceFilename(performanceFile, MAX_FILENAME_LENGTH, presetId);
+    c->state->performance.load(performanceFile);
+    if ((c == &presetContexts().foreground()) && c->delegate) {
+        c->delegate->performanceChanged();
+    }
+}
+
 void Presets::slotReplaced(uint8_t presetId)
 {
     PresetContext *c = presetContexts().find(presetId / NumPresetsInBank,

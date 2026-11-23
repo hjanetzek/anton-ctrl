@@ -69,6 +69,8 @@ public:
         Function = 0x0D,
         Value = 0x0E,
         UsbHostList = 0x10,
+        /* the slot's performance file (v4.0, SX p15, p29) */
+        FilePerformance = 0x11,
         /* A named thing the instrument can be told to do - see Commands.inc.
          * Free in the published table, which runs Datafile at 0x12 and picks
          * up again at FileFirmware. */
@@ -169,6 +171,8 @@ public:
             return (Object::Value);
         } else if (objectByte == 0x10) {
             return (Object::UsbHostList);
+        } else if (objectByte == 0x11) {
+            return (Object::FilePerformance);
         } else if (objectByte == 0x41) {
             return (Object::ParameterMap);
         } else if (objectByte == 0x50) {

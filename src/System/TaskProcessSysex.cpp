@@ -258,6 +258,15 @@ void processSysexMemory(uint8_t port, const SysexBlock &sysexBlock)
                         sysexBlock, cmd, filename, sizeof(filename)),
                     object,
                     "lua");
+            } else if (object == ElectraCommand::Object::FilePerformance) {
+                /* 02 11 [bank slot]: the slot's performance, or the loaded
+                 * slot's; a NACK when it has none */
+                char filename[MAX_FILENAME_LENGTH];
+                const uint16_t presetId =
+                    namesASlot(sysexBlock) ? (cmd.getByte1() * 12) + cmd.getByte2()
+                                           : System::context.getCurrentPresetId();
+                System::context.formatPerformanceFilename(filename, sizeof(filename), presetId);
+                answerFileRequest(port, filename, object, "performance");
             } else if (object == ElectraCommand::Object::FileConfig) {
                 answerFileRequest(port,
                                   System::context.getCurrentConfigFile(),
@@ -356,6 +365,13 @@ void processSysexMemory(uint8_t port, const SysexBlock &sysexBlock)
                         fileToRemove,
                         (status == true) ? "OK" : "fail");
                 }
+                /* its performance belongs to the preset */
+                System::context.formatPerformanceFilename(
+                    filename, MAX_FILENAME_LENGTH, fileNumber);
+                if (Hardware::sdcard.exists(filename)) {
+                    Hardware::sdcard.deleteFile(filename);
+                }
+                fileToRemove = filename;
                 MidiOutput::sendPresetSlotChanged(
                     MidiInterface::Type::MidiUsbDev, port);
             } else if (object == ElectraCommand::Object::FileLua) {
@@ -371,6 +387,24 @@ void processSysexMemory(uint8_t port, const SysexBlock &sysexBlock)
                         (status == true) ? "OK" : "fail");
                     MidiOutput::sendPresetSlotChanged(
                         MidiInterface::Type::MidiUsbDev, port);
+                }
+            } else if (object == ElectraCommand::Object::FilePerformance) {
+                /* 05 11 bank slot (this firmware's; v4.0 names no removal of
+                 * a performance alone): the slot's performance file */
+                System::context.formatPerformanceFilename(
+                    filename, MAX_FILENAME_LENGTH, fileNumber);
+                fileToRemove = filename;
+                if (Hardware::sdcard.exists(fileToRemove)) {
+                    Hardware::sdcard.deleteFile(fileToRemove);
+                    System::logger.write(
+                        LOG_INFO, "processElectraSysex: removing file %s", fileToRemove);
+                } else {
+                    fileToRemove = nullptr;
+                    System::logger.write(LOG_ERROR,
+                                         "processElectraSysex: no performance in slot %d",
+                                         fileNumber + 1);
+                    MidiOutput::sendNack(MidiInterface::Type::MidiUsbDev, port);
+                    return;
                 }
             } else if (object == ElectraCommand::Object::FileConfig) {
                 /* The config, which has no slot. Removing it leaves the

@@ -101,11 +101,18 @@ public:
     // \todo this is not OK
     void setCurrentFile(uint16_t presetId)
     {
+        currentPresetId = presetId;
         if (appName) {
             formatPresetFilename(
                 currentPresetFile, MAX_FILENAME_LENGTH, presetId);
             formatLuaFilename(currentLuaFile, MAX_FILENAME_LENGTH, presetId);
         }
+    }
+
+    /* the slot of the current files (0-based, bank * 12 + slot) */
+    uint16_t getCurrentPresetId(void) const
+    {
+        return (currentPresetId);
     }
 
     char *getCurrentPresetFile(void)
@@ -138,6 +145,12 @@ public:
         snprintf(buffer, maxSize - 1, "%s/p%03d.lua", appName, fileNumber);
     }
 
+    /* the slot's performance (the mk2's performance.json, 02 11/01 11) */
+    void formatPerformanceFilename(char *buffer, size_t maxSize, uint16_t fileNumber)
+    {
+        snprintf(buffer, maxSize - 1, "%s/p%03d.prf", appName, fileNumber);
+    }
+
     /**
      * @brief Where a staged upload puts a file until its transaction commits.
      *
@@ -168,6 +181,7 @@ public:
     }
 
 private:
+    uint16_t currentPresetId = 0;
     char currentPresetFile[MAX_FILENAME_LENGTH];
     char currentLuaFile[MAX_FILENAME_LENGTH];
     char currentConfigFile[MAX_FILENAME_LENGTH];

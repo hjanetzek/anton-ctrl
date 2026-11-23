@@ -59,6 +59,9 @@ public:
     /* the slot's preset file was replaced or removed (an upload, a staged
      * commit, 05 01): its pin ends (UG p73); one in the background ends */
     void slotReplaced(uint8_t presetId);
+    /* the slot's performance file was written or removed: read again by
+     * the preset in memory from that slot (and the page rebuilt) */
+    void reloadPerformance(uint8_t presetId);
     /* the mk2's lifecycle (docs/pinning-performance-plan.md P2): a preset
      * left, not pinned, is suspended - its sounding notes and clock
      * stopped, its Lua state kept - and resumed when shown again */

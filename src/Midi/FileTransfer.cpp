@@ -49,6 +49,7 @@ namespace
     constexpr const char *rootLocation = "root";
     constexpr const char *presetType = "preset";
     constexpr const char *luaType = "lua";
+    constexpr const char *performanceType = "performance";
     constexpr const char *configType = "config";
 
     constexpr int numberOfBanks = 6;
@@ -149,6 +150,11 @@ namespace
 
         if (strcmp(type, luaType) == 0) {
             System::context.formatLuaFilename(path, size, fileNumber);
+            return (true);
+        }
+
+        if (strcmp(type, performanceType) == 0) {
+            System::context.formatPerformanceFilename(path, size, fileNumber);
             return (true);
         }
 

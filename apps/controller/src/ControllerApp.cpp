@@ -1,5 +1,6 @@
 #include "ControllerApp.h"
 #include "PresetContexts.h"
+#include "ContextState.h"
 #include "MidiCallbacks.h"
 #include <algorithm>
 #include <vector>
@@ -186,6 +187,29 @@ bool Controller::handleCtrlFileReceived(uint8_t port,
 
     if (fileType == ElectraCommand::Object::FileConfig) {
         status = applyChangesToConfig(file);
+    } else if (fileType == ElectraCommand::Object::FilePerformance) {
+        /* 01 11: checked, then the selected slot's performance (SX p29) */
+        const char *reason = "";
+        if (!Performance::validateFile(file.getFilepath(), &reason)) {
+            System::logger.write(LOG_ERROR,
+                                 "performance: the uploaded performance is not valid (%s): "
+                                 "refused",
+                                 reason);
+            Hardware::sdcard.deleteFile(file.getFilepath());
+            return (false);
+        }
+        const uint8_t presetId = model.presets.getPresetId();
+        char performanceFile[MAX_FILENAME_LENGTH + 1];
+        System::context.formatPerformanceFilename(performanceFile, MAX_FILENAME_LENGTH, presetId);
+        if (Hardware::sdcard.exists(performanceFile)) {
+            Hardware::sdcard.deleteFile(performanceFile);
+        }
+        if (!Hardware::sdcard.renameFile(file.getFilepath(), performanceFile)) {
+            return (false);
+        }
+        System::logger.write(LOG_INFO, "performance: stored in slot %d", presetId + 1);
+        model.presets.reloadPerformance(presetId);
+        status = true;
     } else {
         status = sysexApi.process(port, file, fileType);
 
@@ -203,6 +227,7 @@ bool Controller::handleCtrlFileReceived(uint8_t port,
 void Controller::handleFileReplaced(const char *path)
 {
     std::vector<uint8_t> replaced;
+    std::vector<uint8_t> performances;
 
     for (PresetContext *context : presetContexts().all()) {
         const uint8_t presetId = (context->bank * Presets::NumPresetsInBank) + context->slot;
@@ -213,6 +238,14 @@ void Controller::handleFileReplaced(const char *path)
         if ((strcmp(path, presetFile) == 0) || (strcmp(path, luaFile) == 0)) {
             replaced.push_back(presetId);
         }
+        char performanceFile[MAX_FILENAME_LENGTH + 1];
+        System::context.formatPerformanceFilename(performanceFile, MAX_FILENAME_LENGTH, presetId);
+        if (strcmp(path, performanceFile) == 0) {
+            performances.push_back(presetId);
+        }
+    }
+    for (uint8_t presetId : performances) {
+        model.presets.reloadPerformance(presetId);
     }
     for (uint8_t presetId : replaced) {
         model.presets.slotReplaced(presetId);
@@ -250,6 +283,10 @@ bool Controller::handleCtrlFileRemoved(uint8_t bankNumber,
     /* The config has no slot, and removing it must not touch the preset list.
      * It used to reach here and clear whatever slot the bank and slot bytes of
      * a message that does not carry them happened to name. */
+    if (fileType == ElectraCommand::Object::FilePerformance) {
+        model.presets.reloadPerformance((bankNumber * Presets::NumPresetsInBank) + slot);
+        return (true);
+    }
     if ((fileType != ElectraCommand::Object::FilePreset)
         && (fileType != ElectraCommand::Object::PresetSlot)
         && (fileType != ElectraCommand::Object::FileLua)) {

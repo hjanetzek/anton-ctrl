@@ -118,6 +118,16 @@ public:
     virtual void
         sendPresetSlotInfo(uint8_t port, uint8_t bankNumber, uint8_t slot) = 0;
     virtual void reloadPreset(void) = 0;
+    /** The preset's performance was read again: the page follows. */
+    virtual void performanceChanged(void)
+    {
+    }
+    /** Toggle Performance: the preset's performance page shown, or the
+     *  last preset page again; false when the preset has none. */
+    virtual bool togglePerformance(void)
+    {
+        return (false);
+    }
     /** A preset was pinned or unpinned: what shows it repaints. */
     virtual void presetPinChanged(void)
     {
