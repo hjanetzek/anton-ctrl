@@ -43,18 +43,14 @@ presets are all mk2 by now.
       E runtime, or give a teardown a way to run pending note-off callbacks.
 - [ ] ~~**MIDI and clock for pinned instances**~~ dropped 2026-11-23: the direction is a
       sequencer runtime, docs/architecture.md option E.
-- [ ] **Several sequencer presets running at once:** `docs/architecture.md`. Direction: a
-      sequencer runtime on its own thread with the few existing sequencer presets ported to it
-      (option E, steps E0–E3; check each preset's licence before committing a port). The
-      multi-context path (B/C, S0–S4; the item below is S0) only if unmodified presets must
-      run in the background.
-- [ ] **In-process pinning, step 0 (a pure refactor):** the Lua bindings find their preset
-      through a context pointer in the Lua state's extra space (`lua_getextraspace`)
-      instead of the global `luaDelegate` (~60 uses) and `parameterMap` (~26 uses), still
-      with one context. Then background contexts without UI (model, parameter map, Lua,
-      timers), then full contexts: one `PresetContext` per preset, MIDI in fanned out, MIDI
-      out merged, one foreground context with the UI. Only if pinning becomes important;
-      the process-per-pinned-preset approach covers it until then.
+- [ ] **Per-preset contexts, with pipes on top (the direction since 2026-11-23):**
+      `docs/per-preset-contexts.md` steps S0 (the context pointer in the Lua state's extra
+      space; the globals `L`, `luaDelegate`, `luaPreset` gone), S1 (contexts as objects, one
+      at a time), S2 (background contexts in one process: MIDI fan-out, pipes across
+      contexts, `--pin`/`pinned.cpp`/the peer link removed), S4 (mk2-style pinning UI and
+      SysEx). The sequencer runtime (option E) and the process-per-pinned-preset approach
+      are dropped.
+- [ ] (Covered by the per-preset contexts item above: S0 is this refactor.)
 - [ ] Data pipes against a real mk2: a preset hearing its own pipes, the limits (16 pipes, 32
       subscriptions, 64 queued, 31-character names), what `send`/`release` answer.
 - [ ] Overlay `setItem`, `removeItem`, `clear`.

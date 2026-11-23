@@ -195,7 +195,16 @@ number of unmodified presets (B/C).
 Replace Lua sequencers by a C++ engine with presets as parameter sets. Not considered: the
 whole point is to run the community presets as they are.
 
-## 4. Recommendation and steps
+## 4. Decision (2026-11-23)
+
+The owner chose **option B: per-preset contexts**, with data pipes built on top of them, in
+one process. Option E (the sequencer runtime, E0 started and stopped) and the
+process-per-pinned-preset approach (`--pin`) are dropped; `--pin`, `pinned.cpp` and the
+peer link are removed when S2 lands. The detailed analysis, inventory and step plan are in
+`docs/per-preset-contexts.md`; the steps S0–S2 (and S4 for the pinning UI) are the work. The
+recommendation below is history.
+
+## 4a. Earlier recommendation (superseded)
 
 Short term: A, finishing what's there (MIDI and clock for pinned instances, the clean preset
 switch). It makes one or two background sequencers usable now, with unmodified presets.
