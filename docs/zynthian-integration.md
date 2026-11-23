@@ -88,6 +88,79 @@ encoders, rather than holding its own copy of the values:
 - A real mk2 lacks the emulator's extensions (`14 55` values, `7E 63`, §6b/§6c): the driver can
   fall back to `14 07`/`14 0E` and value CCs, with less fidelity.
 
+### 2.4 Chains as groups (the target, 2026-11-24)
+
+The owner's direction: **each zynthian chain is a group on the Electra**, the thing the
+firmware calls a preset bank today. It builds on the per-preset contexts
+(`docs/per-preset-contexts.md`, S0-S2 done) and on pinning, suspension and the performance page
+(`docs/pinning-performance-plan.md`, P1-P5 done).
+
+**Today [V].** Banks are fixed: 6 banks × 12 slots (`CommandManager.cpp:37-38`,
+`Presets.cpp:210`), each slot a file `ctrlv2/pNNN.epr` (+ `.lua`, `.prf`, `.json`). Several
+presets can be in memory: the foreground, up to 4 suspended (resumed with `onEnter` only, their
+Lua globals and values intact; `--max-suspended`) and pinned ones (running in the background),
+at most 16 contexts. Switching events: `7E 02` preset switched, `7E 08` preset bank switched.
+
+**The mapping.**
+
+| zynthian | Electra |
+| --- | --- |
+| a chain (id, name, MIDI channel) | a **group**: name, colour |
+| the chain's processors, in chain order (MIDI effects, the synth, audio effects) | the group's **slots**, one preset per processor, generated from its zctrls (`tools/lv2/electra_layout.py`, any engine) |
+| the chain's mixer strip (level, pan, mute, solo, sends) | slot 1 of the group: a "Chain" preset, plus the group's **performance page** with macros over the processors' main controls (proposal) |
+| the active chain | the current group |
+| the selected processor | the foreground preset |
+| a controller screen | an Electra page (or a 2×2 block of one, §2.2) |
+| chain added, removed, renamed, moved (`S_CHAIN_MAN`) | the group list updated |
+
+**Contexts.** Entering a group loads its processors' presets as contexts: the selected one in
+the foreground, the others suspended, so switching processors within the chain is a resume
+(instant, page and values kept). Leaving a group suspends them; the suspension cap evicts the
+oldest. A chain the user wants live while another is on screen (an Electra sequencer, an LFO
+feeding pipes) is pinned. Values for a suspended preset are pushed by the driver when it comes
+forward (`7E 02`), so only the foreground needs live `14 55`/`14 0E` updates.
+
+**Sync both ways.**
+- zynthian → Electra: active chain → switch group; processor selected → switch slot;
+  controller screen → page (`09 0A`); chain list changes → group list.
+- Electra → zynthian: group switched (event) → `chain_manager.set_active_chain`; preset
+  switched (`7E 02`) → select the processor; page switched (`7E 06`) → the controller screen.
+- The origin byte (as in §6b of `surface-link.md`) avoids echo loops.
+
+**What the firmware needs (an emulator extension, codes to be allocated as in
+`surface-link.md`).**
+1. **Groups as a second preset source, beside the card's banks.** A host defines them; the
+   user's own 6×12 card slots stay as they are. Proposed: a group table set by SysEx
+   (`{groups:[{id, name, color, slots:[{name, presetRef}]}]}`), a "switch group" message and a
+   "group switched" event with origin, and a group-aware preset selection window (group buttons
+   instead of bank buttons, paged when there are more than 6; slot tiles named after the
+   processors).
+2. **Preset delivery without filling the card.** Generated presets go to a cache keyed by
+   content (`presetRef` = a hash, or plugin URI + version), not to `pNNN` slots: the staged
+   upload with a new location (e.g. `"groups"`), or a store on the host side the firmware reads
+   (the emulator's card directory, `ctrlv2/groups/<ref>.epr`). Two chains running the same
+   plugin share one cached preset and differ only in values.
+3. **Contexts keyed by group and slot**, not only by card bank/slot: `PresetContexts` gets the
+   group as a key; suspension and pinning work the same.
+4. **A group's performance page** (later): macros referencing controls in *several* presets of
+   the group (today a performance file references controls of its own preset). This is the
+   natural "chain macros" page.
+
+**What the driver does.** On start and on `S_CHAIN_MAN` signals it sends the group table;
+for each processor it builds the preset from the zctrls (cached by engine/URI and its controller
+list) and delivers it when missing; it follows and drives the active chain and processor as
+above; turns stay relative CCs → `zctrl.nudge` (§2.2), mapped through the foreground preset's
+knob map (`02 52` gives the encoder map).
+
+**Open questions for the owner.**
+1. Groups beside the card's banks (a GROUPS/BANKS switch in the preset selection), or groups
+   replacing the banks while a zynthian is connected?
+2. Slot 1 as the chain's strip and macros page, or processors only?
+3. How many chains keep live contexts: only the active chain's processors (plus pinned), or
+   the last few chains?
+4. Should the group table also come from a snapshot when no zynthian is connected (an Electra
+   "set" file that recreates the groups offline)?
+
 ## 3. L2: the sequencer loop
 
 - **Automation playback.** zynseq plays CC automation into the router's `step_in`
