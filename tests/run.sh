@@ -20,6 +20,9 @@ ELECTRA=${ELECTRA:-$REPO/build/electra}
 PORT=${PORT:-5100}
 WORK=${WORK:-"$HERE/build"}
 mkdir -p "$WORK"
+# the scripts write their screenshots to tests/build (repository paths),
+# whatever WORK is: there in a fresh checkout too
+mkdir -p "$HERE/build"
 # relative paths in the scripts (screenshot FILE) are the repository's
 cd "$REPO"
 [ $# -gt 0 ] || set -- "$HERE"/*.sim
