@@ -52,7 +52,7 @@ and the byte breakdown are taken over the header line.
 
 | # | Gap | Status | Evidence |
 | --- | --- | --- | --- |
-| B1 | **Pinning UI:** PIN PRESET in the page selection and the preset menu, the pinned icon in the preset selection, `isPinned` in `02 04`/`02 08` (hard-coded `false`, absent from `02 04`) | **missing** (model done: S2) | UG p32-34, p72-73; `Presets.cpp:67-90, 228` |
+| B1 | **Pinning UI:** PIN PRESET in the page selection and the preset menu, the pinned icon in the preset selection, `isPinned` in `02 04`/`02 08`. **Done (P1):** both buttons (blue with an outline while pinned), the icon (`PresetButton`), `current`/`hasLua`/`isPinned` in `02 04` and `isPinned` in `02 08`, an upload into the slot ends its pin, `togglePinPreset` (ours) for `08 13`, buttons and Lua | **implemented** | UG p32-34, p71-73; SX p19-21; `tests/pinning.sim` |
 | B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **missing** | UG p68-70; PERF; SX p15-17, p29 |
 | B3 | **Swipe gestures:** down from the right (main menu), centre (performance), left (preset menu); up (bottom menu with page buttons) | **missing** | UG p6-7, p30, p70, p74; no swipe handling in `apps/controller/src/Windows` [V] |
 | B4 | **Main menu** (PRESETS, PAGES, DEVICES, SNAPSHOTS, CAPTURES, PATCH REQUEST, ROUTER, USB HOST, SETTINGS, REBOOT, SLEEP) | **missing** | UG p30-31 (screenshot) |
@@ -93,8 +93,8 @@ Op/resource as in SX p3. "Ours" refers to `firmware-mk1/SYSEX-API.md` unless a f
 | `02 12 [bank slot]` persisted data | p14-15 | NACK | **missing** (the data exists, in `ctrlv2/pNNN.json`) |
 | `02 11 [bank slot]` performance | p15-17 | NACK | **missing** |
 | `02 02` configuration | p17-18 | yes | implemented (our config is the mk1's v2 shape; `configv4.cfg` keys such as `midiControl` partly) |
-| `02 04` preset list | p18-20: `current`, and per preset `hasLua`, `isPinned` | `slot`, `bankNumber`, `name`, `projectId` only (`Presets.cpp:67-90`) | **partial** |
-| `02 08 bank slot` slot info | p20-21: `isPinned`, `files` [name, md5] | no `files`; `isPinned` always false (`Presets.cpp:224-228`) | **partial** |
+| `02 04` preset list | p18-20: `current`, and per preset `hasLua`, `isPinned` | all of them (P1) | implemented |
+| `02 08 bank slot` slot info | p20-21: `isPinned`, `files` [name, md5] | `isPinned` (P1); no `files` | **partial** |
 | `02 05 {projectId}` snapshot list | p21-22 | yes | implemented |
 | `02 03 {projectId,bank,slot}` snapshot | p22-24 | yes | implemented |
 | `02 31`, `02 30` captures | p24-26 | NACK | **missing** |
@@ -347,7 +347,7 @@ Summarised here; the plan is `docs/pinning-performance-plan.md`.
 | Preset selection: 6 banks × 12, tap or knob touch, bank buttons (p31-33) | yes | implemented |
 | Loaded presets kept, suspended (p32) | destroyed on switch | **differs** (A1) |
 | Pinned icon in the preset selection (p32, p73) | none (`PresetButton::setFlag` draws a three-bar mark at the top left, but no window uses `PresetButton`) | **missing** (B1) |
-| Page selection with PERFORMANCE and PIN PRESET buttons (p33-34) | page buttons only | **missing** (B1, B2) |
+| Page selection with PERFORMANCE and PIN PRESET buttons (p33-34) | PIN PRESET (P1); no PERFORMANCE yet | **partial** (B2) |
 | Main menu (p30-31) | none | **missing** (B4) |
 | Devices / device overrides (p34-36) | none | **missing** (B6) |
 | Snapshots: LOAD, LOAD & STAY, SHOW BANKS, REMOVE, SAVE CURRENT; 6×6 grid with "bank-slot" labels (p36-38) | yes | implemented |

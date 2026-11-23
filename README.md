@@ -156,7 +156,9 @@ The control port: `button row1`…`row6 [down|up]` the row buttons, `row` the ac
   clock, MIDI in and out, and its data pipes both ways (`pipe.subscribe(bank, slot, name,
   f)`). Switching to its slot brings it forward as it was (`onEnter`); switching away again
   sends it back (`onLeave`); unpinned it ends (`onExit`). At most 8 presets in memory. The
-  control port's `pin SLOT`/`unpin SLOT` do the same at run time.
+  control port's `pin SLOT`/`unpin SLOT` do the same at run time; on the panel, the PIN
+  PRESET button in the page selection and the preset menu pins or unpins the preset on
+  screen (the `togglePinPreset` command), and the preset selection marks pinned slots.
   `docs/per-preset-contexts.md`, `docs/mk2-lua-gaps.md` "Data pipes".
 - `--model mk1|mk2`: what the info reply (`01 7F`) and Lua's `controller.getModel()` report
   (default mk2, the target since 2026-11-21). `mk1` changes only that: the mk2 Lua API and

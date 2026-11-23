@@ -1,0 +1,74 @@
+# options: --pin 3
+# Pinning from the screen (docs/pinning-performance-plan.md P1; UG p32-34,
+# p71-73): the PIN PRESET button in the page selection and in the preset
+# menu, the pinned icon in the preset selection, isPinned (and current,
+# hasLua) in 02 04 and 02 08, the togglePinPreset command (08 13), and an
+# upload into a pinned slot ending its pin. The card: COMPAT TEST in slot
+# 1 (on screen), STRESS MAX in 2, STRESS MIXED in 3 (pinned, --pin 3).
+expect log App initialisation completed
+expect log pin: slot 3 pinned: name='STRESS MIXED'
+# 02 04: the current slot, and per preset hasLua and isPinned
+send ctrl F0 00 21 45 02 04 F7
+expect ctrl F0 00 21 45 01 04 ~ {"version":1,"current":{"bankNumber":0,"slot":0},"presets":[{"slot":0,"bankNumber":0,"name":"COMPAT TEST","projectId":"compat-harness","hasLua":true,"isPinned":false}
+send ctrl F0 00 21 45 02 04 F7
+expect ctrl F0 00 21 45 01 04 ~ {"slot":2,"bankNumber":0,"name":"STRESS MIXED","projectId":"stress-mixed","hasLua":true,"isPinned":true}
+# 02 08: isPinned of one slot
+send ctrl F0 00 21 45 02 08 00 02 F7
+expect ctrl F0 00 21 45 01 08 ~ "name":"STRESS MIXED","projectId":"stress-mixed","hasLua":true,"isPinned":true}
+send ctrl F0 00 21 45 02 08 00 00 F7
+expect ctrl F0 00 21 45 01 08 ~ "isPinned":false}
+# the page selection: PIN PRESET in the action row's last cell, dark
+send ctrl F0 00 21 45 08 13 '{"command":"openPagesMenu"}' F7
+wait 500
+expect pixel 870 380 262626 8
+# tapped: COMPAT TEST pinned, the button blue with a light grey outline
+touch 930 365 100
+expect reply contexts = ^context 1 1 foreground pinned COMPAT TEST\ncontext 1 3 pinned STRESS MIXED$
+expect pixel 870 380 1550A8 8
+expect pixel 852 365 B0B0B0 12
+send ctrl F0 00 21 45 02 08 00 00 F7
+expect ctrl F0 00 21 45 01 08 ~ "name":"COMPAT TEST","projectId":"compat-harness","hasLua":true,"isPinned":true}
+expect screenshot pinning-pages 2
+send ctrl F0 00 21 45 08 13 '{"command":"closePopupWindow"}' F7
+wait 300
+# the preset menu: PIN PRESET there too, blue now; tapped, unpinned
+send ctrl F0 00 21 45 08 13 '{"command":"openPresetMenu"}' F7
+wait 500
+expect pixel 870 375 1550A8 8
+expect screenshot pinning-menu 2
+touch 930 365 100
+expect reply contexts = ^context 1 1 foreground COMPAT TEST\ncontext 1 3 pinned STRESS MIXED$
+expect pixel 870 375 262626 8
+send ctrl F0 00 21 45 08 13 '{"command":"closePopupWindow"}' F7
+wait 300
+# the command (08 13 togglePinPreset): pinned again
+send ctrl F0 00 21 45 08 13 '{"command":"togglePinPreset"}' F7
+expect ctrl F0 00 21 45 7E 01
+expect reply contexts = ^context 1 1 foreground pinned COMPAT TEST\ncontext 1 3 pinned STRESS MIXED$
+# the preset selection: the pinned icon on slots 1 and 3, not on 2
+send ctrl F0 00 21 45 08 13 '{"command":"openPresetsMenu"}' F7
+wait 500
+# (the three-bar mark at the top left of the button, PresetButton's flag)
+expect pixel 26 414 837173 12
+expect pixel 362 414 837173 12
+expect screenshot pinning-presets 2
+send ctrl F0 00 21 45 08 13 '{"command":"closePopupWindow"}' F7
+wait 300
+# switch to slot 2: COMPAT TEST, pinned, stays in the background
+send ctrl F0 00 21 45 09 08 00 01 F7
+expect log preset loaded: name='STRESS MAX'
+expect reply contexts = ^context 1 1 pinned COMPAT TEST\ncontext 1 2 foreground STRESS MAX\ncontext 1 3 pinned STRESS MIXED$
+# a new preset uploaded into slot 3 (selected with 14 08): its pin ends,
+# the pinned STRESS MIXED is gone, the new one is loaded and on screen
+send ctrl F0 00 21 45 14 08 00 02 F7
+expect ctrl F0 00 21 45 7E 01
+send ctrl F0 00 21 45 01 01 '{"version":2,"name":"NEW ONE","projectId":"pinning-new","pages":[{"id":1,"name":"P"}],"devices":[{"id":1,"name":"D","port":1,"channel":1}],"controls":[{"id":1,"type":"fader","name":"ONE","color":"FFFFFF","bounds":[20,28,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":1,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"message":{"deviceId":1,"type":"cc7","parameterNumber":1,"min":0,"max":127}}]}]}' F7
+expect ctrl F0 00 21 45 7E 01
+expect log pin: slot 3 replaced, unpinned
+expect log preset loaded: name='NEW ONE'
+expect reply contexts = ^context 1 1 pinned COMPAT TEST\ncontext 1 3 foreground NEW ONE$
+send ctrl F0 00 21 45 02 08 00 02 F7
+expect ctrl F0 00 21 45 01 08 ~ "name":"NEW ONE","projectId":"pinning-new","hasLua":false,"isPinned":false}
+# the control port's pin and unpin stay: COMPAT TEST unpinned ends
+expect reply unpin 1 = ^ok
+expect reply contexts = ^context 1 3 foreground NEW ONE$

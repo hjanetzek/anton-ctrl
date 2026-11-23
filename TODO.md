@@ -24,8 +24,10 @@ presets are all mk2 by now.
       (`--pin SLOT`, per-preset contexts S2): Send LFO pinned in slot 2 modulates Euclidean
       on screen and follows the clock (`tests/realworld.sh`); `tests/pipes.sim`,
       `tests/pipes.sh`, `tests/contexts.sim`.
-- [ ] Pinned presets, the rest: the mk2's pinning UI and SysEx (per-preset contexts S4). The
-      MIDI, the clock and pipes between pinned presets came with S2 (in process).
+- [x] Pinned presets, the rest: the mk2's pinning UI (`docs/pinning-performance-plan.md`
+      P1): PIN PRESET in the page selection and the preset menu, the icon in the preset
+      selection, `isPinned` in `02 04`/`02 08`, an upload ending the pin, `togglePinPreset`
+      (`tests/pinning.sim`). The MIDI, the clock and pipes came with S2 (in process).
 - [x] **A clean preset switch for sequencers.** On a switch the firmware runs `onLeave`/
       `onExit`, then drops everything: `midi_resetPending()` discards what `midi.at` still
       holds, so a note-off queued for a sounding note (Euclidean schedules its gate ends that
