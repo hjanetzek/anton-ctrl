@@ -91,6 +91,14 @@ public:
     int16_t getIndex(void) const;
     const char *getId(void) const;
     void setDefault(int16_t newDefaultValue);
+    void setDefaultGiven(bool given)
+    {
+        defaultGiven = given;
+    }
+    bool isDefaultGiven(void) const
+    {
+        return (defaultGiven);
+    }
     int16_t getDefault(void) const;
     void setMin(int16_t newMin);
     int16_t getMin(void) const;
@@ -226,6 +234,8 @@ private:
          * asked of the store, because a painter tests this before deciding
          * to fetch and the test must not itself cost a transfer. */
         bool labelSet : 1;
+        /* the preset gave a defaultValue (SET DEFAULTS resets only these) */
+        bool defaultGiven : 1;
     };
 
     /* The knob rate factor, encoded - see setSensitivity(). Zero means the

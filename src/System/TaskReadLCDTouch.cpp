@@ -101,10 +101,43 @@ void readLCDTouch(void)
                 }
                 if (touchEvent.getEvent() == TouchPoint::End) {
                     originatingWindow->resetActiveComponent(id);
+                    detectSwipe(touchPoint);
                 }
             }
         }
     }
+}
+
+/*
+ * A vertical swipe (UG p30: the status bar's dots mark the left, centre and
+ * right zones): at least 120 px up or down, at most half as far sideways,
+ * within 800 ms, never a long hold. A tap, a long press and a fader's
+ * sideways drag are not swipes; the touch's own events went out first.
+ */
+void detectSwipe(const TouchPoint &touchPoint)
+{
+    constexpr int16_t minTravel = 120;
+    constexpr uint32_t maxDuration = 800;
+
+    const int16_t dx = (int16_t)touchPoint.x - (int16_t)touchPoint.xStart;
+    const int16_t dy = (int16_t)touchPoint.y - (int16_t)touchPoint.yStart;
+    const int16_t travel = (dy < 0) ? -dy : dy;
+    const int16_t sideways = (dx < 0) ? -dx : dx;
+
+    if (touchPoint.longHold || (travel < minTravel) || (sideways * 2 > travel)
+        || ((millis() - touchPoint.tsStart) > maxDuration)) {
+        return;
+    }
+    const uint8_t zone = (touchPoint.xStart < 341) ? 0 : ((touchPoint.xStart < 683) ? 1 : 2);
+    System::logger.write(LOG_INFO,
+                         "touch: swipe %s, zone %d (%d,%d -> %d,%d)",
+                         (dy > 0) ? "down" : "up",
+                         zone,
+                         touchPoint.xStart,
+                         touchPoint.yStart,
+                         touchPoint.x,
+                         touchPoint.y);
+    App::get()->handleSwipe(dy > 0, zone);
 }
 
 void triggerComponentCallbacks(Window *window,

@@ -91,6 +91,14 @@ public:
      * it is loses its pin (UG p73).
      */
     virtual void handleFileReplaced(const char *path);
+
+    /**
+     * @brief A vertical swipe on the touchscreen (UG p30, p70, p74): down
+     * (true) or up, starting in the left, centre or right third (0, 1, 2).
+     * Seen when the touch ends; its touch events went to the components
+     * as usual.
+     */
+    virtual void handleSwipe(bool down, uint8_t zone);
     virtual void runUserTask(void);
 
     /**

@@ -31,6 +31,7 @@
 #include "Window.h"
 
 void readLCDTouch(void);
+void detectSwipe(const TouchPoint &touchPoint);
 void triggerComponentCallbacks(Window *window,
                                Component *component,
                                const TouchEvent &touchEvent);

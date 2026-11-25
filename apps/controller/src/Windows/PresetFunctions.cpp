@@ -43,8 +43,9 @@ PresetFunctions::PresetFunctions(CommandManager &newCommandManager,
       uiApi(newUiApi),
       presetName(newPresetName),
       sendCurrentButton(nullptr),
-      requestPatchButton(nullptr),
       defaultsButton(nullptr),
+      allDefaultsButton(nullptr),
+      randomizeButton(nullptr),
       restartButton(nullptr),
       pinButton(nullptr)
 {
@@ -67,6 +68,8 @@ PresetFunctions::PresetFunctions(CommandManager &newCommandManager,
         }
 
         button[i]->setLabel(label[i]);
+        /* an assigned function is blue (UG p73) */
+        button[i]->setColours(0x1550A8, 0x1D64CC);
         button[i]->onClick = [this, i]() {
             commandManager.run(UiCommand::Type::RunUserFunction,
                                (int16_t)(i + 1));
@@ -105,15 +108,16 @@ ActionButton *PresetFunctions::addAction(uint16_t id,
 }
 
 /*
- * The four that apply to any preset, script or no script, so that the window
- * is worth opening on a preset that declares no functions of its own. Each is
- * run through the command manager rather than through the delegate, so that
- * what the screen does and what a button or a host asks for are the same
- * thing.
+ * The mk2's row (UG p71-72): SEND CONTROLS, SET DEFAULTS, SET ALL DEFAULTS,
+ * RANDOMIZE, and PIN PRESET in the last cell (addPinButton). The fifth cell,
+ * empty on the mk2, holds RESTART (this firmware's: the preset reloaded);
+ * the mk2's patch request is in the main menu (PATCH REQUEST). Each is run
+ * through the command manager, so what the screen does and what a button
+ * or a host asks for are the same thing.
  */
 void PresetFunctions::addActions(void)
 {
-    sendCurrentButton = addAction(sendCurrentId, "SEND VALUES", 0x162800, 0x1d3300);
+    sendCurrentButton = addAction(sendCurrentId, "SEND CONTROLS", 0x262626, 0x3A3A3A);
 
     if (sendCurrentButton) {
         sendCurrentButton->onClick = [this]() {
@@ -122,31 +126,40 @@ void PresetFunctions::addActions(void)
         };
     }
 
-    requestPatchButton = addAction(requestPatchId, "REQUEST", 0x07021a, 0x00053c);
-
-    if (requestPatchButton) {
-        requestPatchButton->onClick = [this]() {
-            commandManager.run(UiCommand::Type::RequestPatch);
-            uiApi.presetFunctions_close();
-        };
-    }
-
-    defaultsButton = addAction(defaultsId, "DEFAULTS", 0x270800, 0x300a00);
+    defaultsButton = addAction(defaultsId, "SET DEFAULTS", 0xA32F2F, 0xC03838);
 
     if (defaultsButton) {
         defaultsButton->onClick = [this]() {
+            commandManager.run(UiCommand::Type::SetDefaultValues);
+        };
+    }
+
+    allDefaultsButton = addAction(allDefaultsId, "SET ALL DEFAULTS", 0xA32F2F, 0xC03838);
+
+    if (allDefaultsButton) {
+        allDefaultsButton->onClick = [this]() {
             commandManager.run(UiCommand::Type::SetAllDefaultValues);
         };
     }
 
-    restartButton = addAction(restartId, "RESTART", 0x270800, 0x300a00);
+    randomizeButton = addAction(randomizeId, "RANDOMIZE", 0xA32F2F, 0xC03838);
+
+    if (randomizeButton) {
+        randomizeButton->onClick = [this]() {
+            commandManager.run(UiCommand::Type::RandomizeValues);
+        };
+    }
+
+    restartButton = addAction(restartId, "RESTART", 0x262626, 0x3A3A3A);
 
     if (restartButton) {
         restartButton->onClick = [this]() {
             /* The window belongs to the preset that is about to be thrown
-             * away, so it goes first. */
+             * away, so it goes first - and this with it: the manager is
+             * taken before (it was read from the freed window, ASan) */
+            CommandManager &manager = commandManager;
             uiApi.presetFunctions_close();
-            commandManager.run(UiCommand::Type::ReloadPreset);
+            manager.run(UiCommand::Type::ReloadPreset);
         };
     }
 }
@@ -186,19 +199,16 @@ void PresetFunctions::resized(void)
      * belong to, and the four actions take the row above. */
     Selection::resized();
 
-    constexpr uint16_t actionWidth = 154;
     constexpr uint16_t actionHeight = 40;
     constexpr uint16_t actionY = 36;
 
-    ActionButton *actions[] = { sendCurrentButton,
-                                requestPatchButton,
-                                defaultsButton,
-                                restartButton };
+    /* one to a column, as the knobs' buttons below */
+    ActionButton *actions[] = { sendCurrentButton, defaultsButton, allDefaultsButton,
+                                randomizeButton,   restartButton };
 
-    for (uint8_t i = 0; i < 4; i++) {
+    for (uint8_t i = 0; i < 5; i++) {
         if (actions[i]) {
-            actions[i]->setBounds(
-                12 + (i * (actionWidth + 15)), actionY, actionWidth, actionHeight);
+            actions[i]->setBounds(button[i]->getX(), actionY, button[i]->getWidth(), actionHeight);
         }
     }
     if (pinButton) {

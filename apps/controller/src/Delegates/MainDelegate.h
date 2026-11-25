@@ -120,6 +120,28 @@ public:
     virtual void
         sendPresetSlotInfo(uint8_t port, uint8_t bankNumber, uint8_t slot) = 0;
     virtual void reloadPreset(void) = 0;
+    /** The main menu (UG p30-31). */
+    virtual void openMainMenu(void)
+    {
+    }
+    virtual void closeMainMenu(void)
+    {
+    }
+    /** A vertical swipe (UG p30, p70, p74): down or up, from the left,
+     *  centre or right third. */
+    virtual void handleSwipe(bool down, uint8_t zone)
+    {
+        (void)down;
+        (void)zone;
+    }
+    /** SET DEFAULTS: the values the preset gave a default reset to it. */
+    virtual void setDefaultValues(void)
+    {
+    }
+    /** RANDOMIZE: every value of the preset set at random (UG p72). */
+    virtual void randomizeValues(void)
+    {
+    }
     /** The preset's performance was read again: the page follows. */
     virtual void performanceChanged(void)
     {

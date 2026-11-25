@@ -55,8 +55,9 @@ private:
      * above the functions. Ids are above the twelve the knobs take. */
     enum ActionId {
         sendCurrentId = 100,
-        requestPatchId,
         defaultsId,
+        allDefaultsId,
+        randomizeId,
         restartId,
         pinId
     };
@@ -78,8 +79,9 @@ private:
     char label[numUserFunctions][maxLabelLength + 1];
 
     ActionButton *sendCurrentButton;
-    ActionButton *requestPatchButton;
     ActionButton *defaultsButton;
+    ActionButton *allDefaultsButton;
+    ActionButton *randomizeButton;
     ActionButton *restartButton;
     PinButton *pinButton;
 };

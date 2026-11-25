@@ -1790,6 +1790,7 @@ ControlValue Preset::parseValue(Control *control,
         value.setSensitivity(jValue["sensitivity"].as<float>());
     }
 
+    value.setDefaultGiven(!jValue["defaultValue"].isNull());
     return (value);
 }
 

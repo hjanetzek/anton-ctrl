@@ -46,7 +46,7 @@ private:
                       activeColour),
           uiApi(newUiApi)
     {
-        setName("FUNCTIONS");
+        setName("PRESET MENU");
 
         /* Taller than the page and preset menus: the twelve sit where those
          * put them, under the knobs, and the row of actions goes above. */

@@ -151,6 +151,11 @@ void UiApi::presetFunctions_close(void)
     delegate.closePresetFunctions();
 }
 
+void UiApi::mainMenu_close(void)
+{
+    delegate.closeMainMenu();
+}
+
 void UiApi::snapshots_close(void)
 {
     delegate.closeSnapshots();

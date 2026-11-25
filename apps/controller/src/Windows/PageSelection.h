@@ -31,4 +31,7 @@ private:
     UiApi &uiApi;
     PageSelectionWindowDelegate &delegate;
     PinButton *pinButton;
+    /* PERFORMANCE, in the cell before PIN PRESET, when the preset has a
+     * performance (UG p33) */
+    ActionButton *performanceButton;
 };

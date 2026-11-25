@@ -31,7 +31,8 @@ in `CommandManager.cpp`; nothing else.
 | `openPagesMenu` | Open pages | — |
 | `openUsbHost` | Open USB host | — |
 | `openSnapshots` | Open snapshots | — |
-| `openPresetMenu` | Open preset functions | — |
+| `openPresetMenu` | Open preset functions (the preset menu) | — |
+| `openMainMenu` | Open the main menu (UG p30-31) | — |
 | `closePopupWindow` | Close window | — |
 | `openDetail` | Open detail | `control id`, or none for the knob in hand |
 | `closeDetail` | Close detail | — |
@@ -55,6 +56,8 @@ in `CommandManager.cpp`; nothing else.
 | `requestPatch` | Request patch | — |
 | `sendCurrent` | Send all values | — |
 | `setAllDefaultValues` | Set all default values | — |
+| `setDefaultValues` | Set default values: only the values the preset gave a `defaultValue` (UG p72, SET DEFAULTS) | — |
+| `randomizeValues` | Randomize values: faders and numbers anywhere in range, lists an item, pads on or off (UG p72, RANDOMIZE) | — |
 | `runUserFunction` | Run a preset function | `function, 1 to 12` |
 | `togglePerformance` | Toggle performance: the preset's performance page in place of the page shown (an orange bottom bar titled Performance), or back to that page. Refused (false) when the preset has no performance (UG p62, p70) | — |
 | `togglePinPreset` | Pin preset: the preset on screen pinned (kept running in the background after a switch), or unpinned. This firmware's name; the mk2's docs name no command for the PIN PRESET button | — |
@@ -178,22 +181,46 @@ the instrument has - a mistake in the script rather than a thing that happened.
 
 ---
 
-## The FUNCTIONS window
+## The PRESET MENU window
 
-`openPresetMenu` opens it. Twelve buttons, one under each knob, holding what
-the preset itself offers, and a row above them of the things that apply to
-any preset:
+`openPresetMenu`, or a swipe down from the left third of the screen, opens it
+(UG p71-74). Twelve buttons, one under each knob, holding what the preset
+itself offers (blue where the script put a function), and a row above them,
+one to a column, of the things that apply to any preset - the mk2's:
 
 | Button | Command |
 | --- | --- |
-| SEND VALUES | `sendCurrent` |
-| REQUEST | `requestPatch` |
-| DEFAULTS | `setAllDefaultValues` |
-| RESTART | `reloadPreset` |
-| PIN PRESET (the last cell; blue with an outline while pinned) | `togglePinPreset` |
+| SEND CONTROLS | `sendCurrent` |
+| SET DEFAULTS | `setDefaultValues` |
+| SET ALL DEFAULTS | `setAllDefaultValues` |
+| RANDOMIZE | `randomizeValues` |
+| RESTART (this firmware's, in the cell the mk2 leaves empty) | `reloadPreset` |
+| PIN PRESET (blue with an outline while pinned) | `togglePinPreset` |
 
-The page selection (`openPagesMenu`) has PIN PRESET too, in the last cell of
-the row above its page buttons (UG p33).
+The mk2's preset menu has no patch request: it is PATCH REQUEST in the main
+menu. The page selection (`openPagesMenu`, or a swipe up) has PIN PRESET too,
+in the last cell of the row above its page buttons, and PERFORMANCE beside it
+when the preset has a performance (UG p33).
+
+## The MAIN MENU window
+
+`openMainMenu`, or a swipe down from the right third (UG p30-31): PRESETS
+(`openPresetsMenu`), PAGES (`openPagesMenu`), SNAPSHOTS (`openSnapshots`),
+PATCH REQUEST (`requestPatch`), USB HOST (`openUsbHost`), REBOOT (`reboot`),
+SLEEP (`sleep`). DEVICES, CAPTURES, ROUTER and SETTINGS are shown dimmed: this
+model has no window for them (device overrides, captures, the router and the
+settings screens).
+
+## Swipes
+
+A vertical swipe - at least 120 px up or down, at most half as far sideways,
+within 800 ms, never after a long hold - in the left, centre or right third
+of the screen (UG p30): down from the left the preset menu, from the centre
+Toggle Performance, from the right the main menu; a swipe down with a window
+open closes it. Up: the page selection (the mk2 shows a bottom menu of page
+buttons there instead, not modelled). The touch's own events reach the
+controls as usual, so a fader's sideways drag, a tap and a long press are not
+swipes.
 
 The twelve come from the script, which declares them as `preset.userFunctions`:
 

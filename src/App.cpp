@@ -120,6 +120,10 @@ void App::handleFileReplaced([[maybe_unused]] const char *path)
 {
 }
 
+void App::handleSwipe([[maybe_unused]] bool down, [[maybe_unused]] uint8_t zone)
+{
+}
+
 void App::handleStagedFilesApplied([[maybe_unused]] uint8_t port,
                                    [[maybe_unused]] bool currentSlotWritten)
 {

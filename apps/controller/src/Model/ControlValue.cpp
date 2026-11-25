@@ -64,6 +64,7 @@ ControlValue::ControlValue()
       relative(false),
       accelerated(false),
       labelSet(false),
+      defaultGiven(false),
       labelHandle(VramStore::invalidHandle),
       value(defaultValue)
 {
@@ -93,6 +94,7 @@ ControlValue::ControlValue(Control *newControl,
       overlay(newOverlay),
       nextDestination(nullptr),
       labelSet(false),
+      defaultGiven(false),
       labelHandle(VramStore::invalidHandle),
       value(defaultValue)
 {

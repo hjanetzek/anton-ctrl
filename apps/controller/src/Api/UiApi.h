@@ -42,6 +42,7 @@ public:
     void snapshots_close(void);
 
     void presetFunctions_close(void);
+    void mainMenu_close(void);
 
     void usbHost_close(void);
     void usbHost_openPresetSelection(void);

@@ -8,6 +8,7 @@
 #include "SnapshotsWindow.h"
 #include "UsbHostWindow.h"
 #include "PresetFunctionsWindow.h"
+#include "MainMenuWindow.h"
 #include "PageView.h"
 #include "MainDelegate.h"
 #include "Model.h"
@@ -41,6 +42,11 @@ public:
     void openPresetSelection(void) override;
     void closePresetSelection(void) override;
     void presetPinChanged(void) override;
+    void openMainMenu(void) override;
+    void closeMainMenu(void) override;
+    void handleSwipe(bool down, uint8_t zone) override;
+    void setDefaultValues(void) override;
+    void randomizeValues(void) override;
     bool togglePerformance(void) override;
     void applyPerformanceMacro(PerformanceReference &reference) override;
     /* one value reference of a macro: what its mode makes of the macro's
@@ -445,6 +451,7 @@ private:
     SnapshotsWindow *snapshotsWindow;
     UsbHostWindow *usbHostWindow;
     PresetFunctionsWindow *presetFunctionsWindow;
+    MainMenuWindow *mainMenuWindow = nullptr;
 
     // Current state
     uint8_t currentPageId;

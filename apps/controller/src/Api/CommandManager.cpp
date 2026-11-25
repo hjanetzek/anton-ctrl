@@ -335,6 +335,26 @@ bool CommandManager::togglePerformance([[maybe_unused]] int16_t parameter)
     return (delegate.togglePerformance());
 }
 
+bool CommandManager::openMainMenu([[maybe_unused]] int16_t parameter)
+{
+    delegate.openMainMenu();
+    return (true);
+}
+
+/* SET DEFAULTS (UG p72): only the values the preset gave a default */
+bool CommandManager::setDefaultValues([[maybe_unused]] int16_t parameter)
+{
+    delegate.setDefaultValues();
+    return (true);
+}
+
+/* RANDOMIZE (UG p72) */
+bool CommandManager::randomizeValues([[maybe_unused]] int16_t parameter)
+{
+    delegate.randomizeValues();
+    return (true);
+}
+
 bool CommandManager::setAllDefaultValues([[maybe_unused]] int16_t parameter)
 {
     delegate.setAllDefaultValues();

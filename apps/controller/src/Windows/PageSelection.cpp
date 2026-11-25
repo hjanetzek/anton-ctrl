@@ -1,6 +1,7 @@
 #include "PageSelection.h"
 #include "Window.h"
 #include "Model/PresetContexts.h"
+#include "Model/ContextState.h"
 
 PageSelection::PageSelection(PageSelectionWindowDelegate &newDelegate,
                              Pages newPages,
@@ -12,7 +13,8 @@ PageSelection::PageSelection(PageSelectionWindowDelegate &newDelegate,
       delegate(newDelegate),
       pages(newPages),
       uiApi(newUiApi),
-      pinButton(new PinButton())
+      pinButton(new PinButton()),
+      performanceButton(nullptr)
 {
     setName("PageSelection");
 
@@ -23,6 +25,23 @@ PageSelection::PageSelection(PageSelectionWindowDelegate &newDelegate,
             pinButton->repaint();
         };
         addAndMakeVisible(pinButton);
+    }
+
+    const PresetContext &shown = foregroundContext();
+    if (shown.state && shown.state->performance.isPresent()) {
+        performanceButton = new ActionButton();
+        if (performanceButton) {
+            performanceButton->setId(201);
+            performanceButton->setName("PERFORMANCE");
+            performanceButton->setLabel("PERFORMANCE");
+            performanceButton->setColours(0x8C4A0E, 0xA65A14);
+            performanceButton->onClick = []() {
+                if (MainDelegate *window = foregroundContext().delegate) {
+                    window->togglePerformance();
+                }
+            };
+            addAndMakeVisible(performanceButton);
+        }
     }
 
     for (uint8_t i = 0; i < 12; i++) {
@@ -52,6 +71,12 @@ void PageSelection::resized(void)
                              button[5]->getY() - actionGap - actionHeight,
                              button[5]->getWidth(),
                              actionHeight);
+    }
+    if (performanceButton) {
+        performanceButton->setBounds(button[4]->getX(),
+                                     button[4]->getY() - actionGap - actionHeight,
+                                     button[4]->getWidth(),
+                                     actionHeight);
     }
 }
 

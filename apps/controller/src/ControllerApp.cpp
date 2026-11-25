@@ -252,6 +252,12 @@ void Controller::handleFileReplaced(const char *path)
     }
 }
 
+/** A swipe on the touchscreen: what it opens is the window's business. */
+void Controller::handleSwipe(bool down, uint8_t zone)
+{
+    delegate.handleSwipe(down, zone);
+}
+
 /** Staged transaction applied.
  *  The files are already on the card; what is left is telling the rest of the
  *  application about them.

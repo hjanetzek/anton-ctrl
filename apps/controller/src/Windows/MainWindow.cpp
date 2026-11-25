@@ -419,6 +419,105 @@ void MainWindow::performanceChanged(void)
     }
 }
 
+void MainWindow::openMainMenu(void)
+{
+    if (!commandManager || mainMenuWindow) {
+        return;
+    }
+    mainMenuWindow = MainMenuWindow::createMainMenuWindow(*commandManager, uiApi);
+}
+
+void MainWindow::closeMainMenu(void)
+{
+    if (mainMenuWindow) {
+        Window::close(mainMenuWindow);
+        mainMenuWindow = nullptr;
+        repaintPage();
+    }
+}
+
+/*
+ * The swipes of UG p30, p70, p74: down from the left the preset menu, from
+ * the centre the performance page, from the right the main menu - each a
+ * toggle: a swipe down with a window open closes it (UG p30: "swipe down
+ * again to close it"). Up: the page selection, in place of the mk2's bottom
+ * menu of page buttons [I].
+ */
+void MainWindow::handleSwipe(bool down, uint8_t zone)
+{
+    const bool windowOpen = detailWindow || presetSelectionWindow || pageSelectionWindow
+                            || usbHostWindow || snapshotsWindow || presetFunctionsWindow
+                            || mainMenuWindow;
+
+    if (!down) {
+        if (!windowOpen) {
+            openPageSelection();
+        }
+        return;
+    }
+    if (windowOpen) {
+        closeAllWindows();
+        return;
+    }
+    if (zone == 0) {
+        openPresetFunctions();
+    } else if (zone == 1) {
+        togglePerformance();
+    } else {
+        openMainMenu();
+    }
+}
+
+void MainWindow::setDefaultValues(void)
+{
+    for (auto &control : preset->controls) {
+        for (auto &value : control.values) {
+            if (value.isDefaultGiven()) {
+                control.setDefaultValue(value, true);
+            }
+        }
+    }
+}
+
+/*
+ * RANDOMIZE (UG p72): a fader or number anywhere in its range, a list one of
+ * its items, a pad on or off - each value set as a knob sets it (MIDI, the
+ * function, 7E 63). Relative values have no value to set and are left.
+ */
+void MainWindow::randomizeValues(void)
+{
+    for (auto &control : preset->controls) {
+        for (auto &cv : control.values) {
+            const Message &message = cv.message;
+
+            if (cv.isRelative() || (message.getType() == Message::Type::relcc)
+                || (message.getType() == Message::Type::none)
+                || (control.getType() == Control::Type::Relative)
+                || (control.getType() == Control::Type::Custom)
+                || (control.getType() == Control::Type::TextBox)) {
+                continue;
+            }
+            int32_t display;
+            if (control.getType() == Control::Type::List) {
+                const Overlay *overlay = cv.getOverlay();
+                if (!overlay || (overlay->getNumItems() == 0)) {
+                    continue;
+                }
+                display = rand() % (overlay->getMaxIndex() + 1);
+            } else if (control.getType() == Control::Type::Pad) {
+                display = (rand() & 1) ? cv.getMax() : cv.getMin();
+            } else {
+                display = cv.getMin() + (rand() % (cv.getMax() - cv.getMin() + 1));
+            }
+            foregroundMap().setValue(message.getDeviceId(),
+                                     message.getType(),
+                                     message.getParameterNumber(),
+                                     cv.translateValue((int16_t)display),
+                                     Origin::internal);
+        }
+    }
+}
+
 void MainWindow::presetPinChanged(void)
 {
     if (pageSelectionWindow) {
@@ -1578,6 +1677,7 @@ void MainWindow::closeAllWindows(void)
     closeUsbHostPorts();
     closeSnapshots();
     closePresetFunctions();
+    closeMainMenu();
 }
 
 void MainWindow::sendAllControls(void)
