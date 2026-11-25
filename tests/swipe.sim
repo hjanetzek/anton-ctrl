@@ -1,0 +1,106 @@
+# options: --load tests/fixtures/performance/synth.epr --slot 1
+# Swipe gestures (docs/pinning-performance-plan.md P6; UG p30, p70, p74):
+# down from the centre the performance page, from the left the preset
+# menu, from the right the main menu - each a toggle, a swipe down closing
+# what is open; up the page selection (with PERFORMANCE when the preset
+# has one). Not swipes: a fader's sideways drag, a long press, a short
+# drag. Threshold: 120 px up or down, at most half as far sideways, 800 ms.
+expect log App initialisation completed
+expect log preset loaded: name='PERF SYNTH'
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":3}]}' F7
+expect ctrl F0 00 21 45 7E 01
+# down from the centre: the performance page (the orange bar), and back
+touchdown 500 150
+touchmove 500 200
+touchmove 502 260
+touchmove 503 330
+touchup
+expect log touch: swipe down, zone 1 \(500,150 -> 503,330\)
+expect log performance: shown
+expect pixel 300 578 8C4908 6
+touchdown 510 150
+touchmove 510 230
+touchmove 510 320
+touchup
+expect log performance: left, back to the page
+expect pixel 300 578 212021 6
+# down from the right: the main menu
+touchdown 850 150
+touchmove 850 220
+touchmove 852 320
+touchup
+expect log touch: swipe down, zone 2
+expect screenshot main-menu 2
+# its PRESETS: the preset selection in its place
+touch 252 344 100
+wait 500
+expect screenshot swipe-presets 2
+# a swipe down closes it
+touchdown 520 100
+touchmove 520 180
+touchmove 520 260
+touchup
+wait 300
+expect screenshot swipe-closed-1 2
+# down from the left: the preset menu, and closed by another
+touchdown 100 150
+touchmove 100 230
+touchmove 101 320
+touchup
+expect log touch: swipe down, zone 0
+wait 300
+expect pixel 30 378 262626 6
+touchdown 120 100
+touchmove 120 200
+touchmove 120 260
+touchup
+wait 300
+expect screenshot swipe-closed-2 2
+# up: the page selection, PERFORMANCE in it (the preset has one); tapped,
+# the performance page
+touchdown 500 500
+touchmove 500 420
+touchmove 500 330
+touchup
+expect log touch: swipe up, zone 1
+wait 300
+expect screenshot swipe-pages 2
+touch 762 365 100
+expect log performance: shown
+expect pixel 300 578 8C4908 6
+send ctrl F0 00 21 45 08 13 '{"command":"togglePerformance"}' F7
+expect ctrl F0 00 21 45 7E 01
+# not swipes: a sideways drag on the CUTOFF fader (it moves the fader)
+touchdown 31 61
+wait 40
+touchmove 60 62
+wait 40
+touchmove 140 64
+wait 40
+touchmove 200 66
+wait 40
+touchup
+expect port1 B0 4A
+expect reply logsearch swipe.*\(31,61 = ^none
+# a long press, then down: the detail view, no swipe
+touchdown 41 71
+wait 1500
+touchmove 41 160
+touchmove 41 250
+touchup
+expect reply logsearch swipe.*\(41,71 = ^none
+send ctrl F0 00 21 45 08 13 '{"command":"closePopupWindow"}' F7
+wait 300
+# a short drag (80 px): no swipe
+touchdown 600 151
+touchmove 600 190
+touchmove 600 231
+touchup
+expect reply logsearch swipe.*\(600,151 = ^none
+# a diagonal one (more sideways than down/2): no swipe
+touchdown 300 152
+touchmove 400 200
+touchmove 500 282
+touchup
+expect reply logsearch swipe.*\(300,152 = ^none
+expect screenshot swipe-closed-3 2

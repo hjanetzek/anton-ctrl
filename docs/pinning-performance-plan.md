@@ -31,7 +31,15 @@ pipe is a listener in the firmware (`pipe_listen`), the file's 0-based bank and 
 the registry's 1-based ones plus one; a sample is applied at once while the preset is the
 foreground, whichever page is shown, and only kept while it is in the background (question
 10). A base value changed meanwhile goes out unmodulated until the macro or the pipe next
-moves (question 7). It refines step S4 of
+moves (question 7).
+P6 done (`tests/swipe.sim`, `tests/swipe-window.sim`, `tests/presetmenu.sim`): swipes found when
+a touch ends (`detectSwipe`: 120 px up or down, at most half as far sideways, 800 ms, no long
+hold [I]); down left the preset menu, centre Toggle Performance, right the main menu (new, the
+UG p31 layout; DEVICES, CAPTURES, ROUTER, SETTINGS dimmed), a swipe down closing what is open;
+up the page selection in place of the mk2's bottom menu [I]; PERFORMANCE in the page selection;
+the mk2's preset menu (SEND CONTROLS, SET DEFAULTS - values with a `defaultValue` only, SET ALL
+DEFAULTS, RANDOMIZE, RESTART ours in the fifth cell, PIN PRESET; user functions blue; the patch
+request in the main menu); the Qt window's key P toggles the performance page. It refines step S4 of
 `docs/per-preset-contexts.md` (S0-S2 done) and adds the performance page. Sources: the official
 v4.0 documentation in `data/` (page references as in `docs/mk2-docs-gaps.md`: **UG** user
 guide, **SX** `API-SysEx.pdf`, **FT** `API-FileTransfer.pdf`, **LX** `API-LuaExtension.pdf`,

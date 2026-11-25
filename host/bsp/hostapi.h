@@ -96,7 +96,7 @@ static const int hostKnobStep = 128;
 static const int hostKnobFineStep = 16;
 
 struct HostInputEvent {
-    enum Type { TouchDown, TouchMove, TouchUp, Pot, PotTouch, Button } type;
+    enum Type { TouchDown, TouchMove, TouchUp, Pot, PotTouch, Button, TogglePerformance } type;
     int a; /* x, or the knob (0-11) or button (0-5) */
     int b; /* y, or the counts, or down/touched */
     int c; /* Pot: touch the knob for a while (as a hand does) */

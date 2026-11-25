@@ -1,0 +1,46 @@
+# options: --load tests/fixtures/menu/menu.epr --slot 1
+# The mk2's preset menu (docs/pinning-performance-plan.md P6; UG p71-73):
+# SEND CONTROLS, SET DEFAULTS (only the values the preset gave a default),
+# SET ALL DEFAULTS, RANDOMIZE, RESTART (this firmware's, in the empty fifth
+# cell), PIN PRESET; the user functions blue. WITH DEFAULT (CC 1) has 50,
+# NO DEFAULT (CC 2) none, ALSO DEFAULT (CC 3) 20.
+expect log App initialisation completed
+expect log preset loaded: name='MENU TEST'
+send ctrl F0 00 21 45 08 0D 'for i = 1, 3 do controls.get(i):getValue():setValue(100) end print("set")' F7
+expect ctrl F0 00 21 45 7F 00 ~ set
+expect port1 B0 02 64
+send ctrl F0 00 21 45 08 13 '{"command":"openPresetMenu"}' F7
+wait 500
+expect screenshot preset-menu 2
+# SET DEFAULTS: CC 1 to 50, CC 3 to 20, CC 2 left at 100
+touch 260 365 100
+expect port1 B0 01 32
+expect port1 B0 03 14
+wait 300
+expect no port1 B0 02
+send ctrl F0 00 21 45 08 0D 'print("values=" .. controls.get(1):getValue():getValue() .. "," .. controls.get(2):getValue():getValue() .. "," .. controls.get(3):getValue():getValue())' F7
+expect ctrl F0 00 21 45 7F 00 ~ values=50,100,20
+# SET ALL DEFAULTS: CC 2 too, to 0
+touch 428 365 100
+expect port1 B0 02 00
+# RANDOMIZE: every value set (MIDI for each)
+touch 596 365 100
+expect port1 B0 01
+expect port1 B0 02
+expect port1 B0 03
+# a user function (blue): HELLO
+touch 90 438 100
+expect log lua: hello called
+# SEND CONTROLS: every value out again, the menu closed
+touch 90 365 100
+expect port1 B0 01
+expect port1 B0 02
+expect port1 B0 03
+# RESTART: the preset loaded again
+send ctrl F0 00 21 45 08 13 '{"command":"openPresetMenu"}' F7
+wait 500
+touch 764 365 100
+expect log preset loaded: name='MENU TEST'
+wait 500
+send ctrl F0 00 21 45 08 0D 'print("restarted=" .. controls.get(1):getValue():getValue())' F7
+expect ctrl F0 00 21 45 7F 00 ~ restarted=50

@@ -91,6 +91,8 @@ to any size, the panel keeping its aspect. `--scale F` sizes it (1304 × 870 × 
 | `F1` `F2` `F3` | left top, middle, bottom button (control sets 1, 2, 3) |
 | `F4` `F5` `F6` | right top (request patches), middle (snapshots), bottom (pages) |
 | `F12` | `window-N.png` (in the working directory, or `$ELECTRA_SCREENSHOT_DIR`) |
+| `P` | Toggle Performance (the preset's performance page, or back; an emulator convenience) |
+| drag down on the screen | a swipe: from the left the preset menu, the centre the performance page, the right the main menu; up: the page selection |
 | `Ctrl+Q` or closing the window | quit |
 
 Without a display, `QT_QPA_PLATFORM=offscreen` runs it, and the control port's `winput`

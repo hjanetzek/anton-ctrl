@@ -54,9 +54,9 @@ and the byte breakdown are taken over the header line.
 | --- | --- | --- | --- |
 | B1 | **Pinning UI:** PIN PRESET in the page selection and the preset menu, the pinned icon in the preset selection, `isPinned` in `02 04`/`02 08`. **Done (P1):** both buttons (blue with an outline while pinned), the icon (`PresetButton`), `current`/`hasLua`/`isPinned` in `02 04` and `isPinned` in `02 08`, an upload into the slot ends its pin, `togglePinPreset` (ours) for `08 13`, buttons and Lua | **implemented** | UG p32-34, p71-73; SX p19-21; `tests/pinning.sim` |
 | B2 | **Performance page** (file, SysEx, page, references, macros, toggling) | **implemented** but the swipe and the PERFORMANCE button (P6): the file and its SysEx (P3), the page with simple references, Toggle Performance, the orange bar (P4), macros with setValue, modulate and dataPipe (P5; arithmetic inferred, `docs/pinning-performance-plan.md`) | UG p68-70; PERF; SX p15-17, p29; `tests/performance-file.sim`, `tests/performance.sim`, `tests/performance-macro.sim` |
-| B3 | **Swipe gestures:** down from the right (main menu), centre (performance), left (preset menu); up (bottom menu with page buttons) | **missing** | UG p6-7, p30, p70, p74; no swipe handling in `apps/controller/src/Windows` [V] |
-| B4 | **Main menu** (PRESETS, PAGES, DEVICES, SNAPSHOTS, CAPTURES, PATCH REQUEST, ROUTER, USB HOST, SETTINGS, REBOOT, SLEEP) | **missing** | UG p30-31 (screenshot) |
-| B5 | **Preset menu contents:** the mk2 has SEND CONTROLS, SET DEFAULTS (explicit defaults only), SET ALL DEFAULTS, RANDOMIZE, PIN PRESET; ours SEND VALUES, REQUEST, DEFAULTS, RESTART | **differs** | UG p71-72 (screenshot); `PresetFunctions.cpp:114`, `COMMANDS.md` "The FUNCTIONS window" |
+| B3 | **Swipe gestures:** down from the right (main menu), centre (performance), left (preset menu); up (bottom menu with page buttons). **Done (P6)** but the bottom menu: a swipe up opens the page selection instead [I]; threshold 120 px, at most half sideways, 800 ms (ours, [I]) | **implemented** (bottom menu: differs) | UG p6-7, p30, p70, p74; `TaskReadLCDTouch.cpp` `detectSwipe`; `tests/swipe.sim`, `tests/swipe-window.sim` |
+| B4 | **Main menu** (PRESETS, PAGES, DEVICES, SNAPSHOTS, CAPTURES, PATCH REQUEST, ROUTER, USB HOST, SETTINGS, REBOOT, SLEEP). **Done (P6)**: the layout of UG p31; DEVICES, CAPTURES, ROUTER, SETTINGS dimmed (no window for them on this model) | **partial** | UG p30-31 (screenshot); `Windows/MainMenu.cpp` |
+| B5 | **Preset menu contents:** the mk2 has SEND CONTROLS, SET DEFAULTS (explicit defaults only), SET ALL DEFAULTS, RANDOMIZE, PIN PRESET. **Done (P6)**, plus RESTART (ours) in the empty fifth cell; REQUEST moved to the main menu (PATCH REQUEST); user functions blue | **implemented** | UG p71-72 (screenshot); `PresetFunctions.cpp`; `tests/presetmenu.sim` |
 | B6 | **Devices window** (device overrides: port and channel per device, swap on clash) | **missing** | UG p34-36 |
 | B7 | **Snapshot morphing and randomisation** (sliders under the top two rows, two knobs each) | **missing** | UG p38-40; `SnapshotsView.cpp` has LOAD, LOAD & STAY, SHOW BANKS, REMOVE, SAVE only |
 | B8 | **Settings screens** (Interface, Preset Banks, Remote Knobs, MIDI Control, Buttons with Alt mode, System Info) and the options behind them that the config file lacks: control set mode Global/Local/Custom (we have `activeControlSetType`), pot-touch selections, double-tap and long-touch actions, brightness, Alt mode, default-layout switch | **missing** (UI); **partial** (config) | UG p51-67; `Config/Config.cpp`, `Config/UiFeatures.h` |
@@ -347,8 +347,8 @@ Summarised here; the plan is `docs/pinning-performance-plan.md`.
 | Preset selection: 6 banks × 12, tap or knob touch, bank buttons (p31-33) | yes | implemented |
 | Loaded presets kept, suspended (p32) | kept, suspended (P2) | implemented (A1) |
 | Pinned icon in the preset selection (p32, p73) | none (`PresetButton::setFlag` draws a three-bar mark at the top left, but no window uses `PresetButton`) | **missing** (B1) |
-| Page selection with PERFORMANCE and PIN PRESET buttons (p33-34) | PIN PRESET (P1); no PERFORMANCE yet | **partial** (B2) |
-| Main menu (p30-31) | none | **missing** (B4) |
+| Page selection with PERFORMANCE and PIN PRESET buttons (p33-34) | both (P1, P6) | implemented |
+| Main menu (p30-31) | the window, four items dimmed (P6) | **partial** (B4) |
 | Devices / device overrides (p34-36) | none | **missing** (B6) |
 | Snapshots: LOAD, LOAD & STAY, SHOW BANKS, REMOVE, SAVE CURRENT; 6×6 grid with "bank-slot" labels (p36-38) | yes | implemented |
 | Snapshot morphing and randomisation (p38-40) | none | **missing** (B7) |

@@ -1,0 +1,45 @@
+# window
+# options: --scale 1 --load tests/fixtures/performance/synth.epr --slot 1
+# Swipes in the window (docs/pinning-performance-plan.md P6): a mouse drag
+# on the screen is a touch with moves, so a drag down from the screen's
+# centre toggles the performance page, from the right opens the main menu;
+# the key P is Toggle Performance (an emulator convenience). Panel logical
+# coordinates: the screen at 140,40.
+expect log App initialisation completed
+expect log preset loaded: name='PERF SYNTH'
+send ctrl F0 00 21 45 01 11 '{"version":1,"references":[{"controlSetId":1,"potId":1,"controlId":3}]}' F7
+expect ctrl F0 00 21 45 7E 01
+# a drag down from the centre (screen 500,150 -> 500,330)
+winput press 640 190
+winput move 640 240
+winput move 641 300
+winput move 642 370
+winput release 642 370
+expect log touch: swipe down, zone 1
+expect log performance: shown
+expect pixel 300 578 8C4908 6
+# P: back
+winput key P
+expect log performance: left, back to the page
+expect pixel 300 578 212021 6
+# P again: shown
+winput key P
+wait 300
+expect pixel 300 578 8C4908 6
+winput key P
+wait 300
+# a drag down from the right: the main menu
+winput press 990 190
+winput move 990 260
+winput move 991 330
+winput move 992 380
+winput release 992 380
+expect log touch: swipe down, zone 2
+wait 300
+expect pixel 140 330 262626 6
+# a sideways drag over CUTOFF is no swipe (and the menu stays)
+winput press 360 120
+winput move 420 121
+winput move 500 122
+winput release 500 122
+expect reply logsearch swipe.*\(220,80 = ^none

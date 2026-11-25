@@ -219,6 +219,9 @@ void hostInputPoll(void)
             case HostInputEvent::Button:
                 hostInputButton(e.a, e.b != 0);
                 break;
+            case HostInputEvent::TogglePerformance:
+                hostTogglePerformance();
+                break;
         }
     }
 

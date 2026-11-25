@@ -39,8 +39,13 @@ presets are all mk2 by now.
       page with simple references, Toggle Performance (`togglePerformance`, the control
       port's `performance`), the orange bar (`tests/performance.sim`). P5 done: macros
       (setValue, modulate, dataPipe; `tests/performance-macro.sim`). Open: the swipe and
-      the PERFORMANCE button (P6), Remote Knobs on the page, checking the macro arithmetic
-      against a unit.
+      the PERFORMANCE button (P6, done), Remote Knobs on the page, checking the macro
+      arithmetic against a unit.
+- [x] Swipes and the mk2's menus (`docs/pinning-performance-plan.md` P6): swipes down
+      (left preset menu, centre performance, right main menu) and up (page selection), the
+      main menu, the mk2's preset menu, PERFORMANCE in the page selection, key P in the
+      window. Open: the mk2's bottom menu of page buttons (a swipe up opens the page
+      selection instead); DEVICES, CAPTURES, ROUTER and SETTINGS windows (dimmed).
 - [x] Pinned presets, the rest: the mk2's pinning UI (`docs/pinning-performance-plan.md`
       P1): PIN PRESET in the page selection and the preset menu, the icon in the preset
       selection, `isPinned` in `02 04`/`02 08`, an upload ending the pin, `togglePinPreset`

@@ -206,7 +206,7 @@ bool PanelBackend::key(int key, int modifiers, bool down, bool autoRepeat)
     }
     if (!down) {
         return key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Left
-               || key == Qt::Key_Right || key == Qt::Key_F12;
+               || key == Qt::Key_Right || key == Qt::Key_F12 || key == Qt::Key_P;
     }
     if (key == Qt::Key_Up || key == Qt::Key_Right) {
         knobTurn(selected, step(fine), true);
@@ -218,6 +218,14 @@ bool PanelBackend::key(int key, int modifiers, bool down, bool autoRepeat)
     }
     if (key == Qt::Key_F12) {
         emit screenshotRequested();
+        return true;
+    }
+    /* P: Toggle Performance (the togglePerformance command, an emulator
+     * convenience: the mk2 has a swipe and assignable buttons for it) */
+    if (key == Qt::Key_P) {
+        if (!autoRepeat) {
+            queue(HostInputEvent::TogglePerformance, 0, 0);
+        }
         return true;
     }
     return false;
