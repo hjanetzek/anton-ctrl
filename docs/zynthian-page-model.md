@@ -1,0 +1,188 @@
+# Plan: an Electra-like UI in zynthian, Electra sources and modulation bindings
+
+Status: plan (2026-12-02), nothing built. Decided by the owner (relayed through the zynthian-ui
+widgets session "plugin-widgets", 2026-12-02, and confirmed in this session):
+- **Path C of `docs/zynthian-electra-ui-brainstorm.md`:** the Electra-like UI is native in
+  zynthian's Qt UI (Tk is not needed); the Electra emulator runs headless only as the runtime of
+  Electra-native sequencer and modulation sources.
+- **Not limited to LV2:** everything is built on zynthian's controllers (zctrls), which every
+  engine has (jalv, OSC, MIDI CC engines: ZynAddSubFX, FluidSynth, sfizz, setBfree, Pianoteq,
+  Aeolus, LinuxSampler, …). The Electra runtime is a **native zynthian engine**, not an LV2
+  plugin.
+- The owner's earlier decisions stand (`docs/zynthian-integration.md` §2.4): a group is a whole
+  chain plus its Electra sources; sources are pinned (keep running); the chain model lives in
+  zynthian.
+- DrivenByMoss (the JAM through the surface link) is left out for now; the input API below is
+  shaped so a surface-link provider can wrap it later (step M6).
+
+Who does what: the zynthian-ui side (M1, M2, M4, M5) by the "plugin-widgets" session in the
+user's zynthian-ui fork; the emulator side (M3) and the shared layout rules in this repository.
+
+## 1. Overview
+
+```
+ zynthian UI process (Python + Qt)
+ ├─ chain manager, processors, zctrls (every engine)
+ ├─ ElectraModel (new)          groups = chains, slots = processors, 6×6 pages, cells, rows
+ │    ▲ polls dirty zctrls        ▼ input: turn / press / touch / select / row / page
+ ├─ Qt "Electra" screen (QML, zynwidgets cells)
+ ├─ ModulationManager (new)     bindings: source lane → zctrl, base + depth × source
+ └─ zynthian_engine_electra (new, one processor per source)
+        │ UDP control port, lanes over UDP          │ MIDI (notes, clock) via JACK/ALSA
+        ▼                                            ▼
+   electra emulator, headless (one process per source processor; Electra-native presets pinned)
+```
+
+## 2. The page model (`ElectraModel`, zynthian-ui)
+
+A Python object in zyngine (e.g. `zyngine/zynthian_electra_model.py`), UI-independent, shared by
+the Qt screen and later providers.
+
+**Groups.** One per chain, in zynthian's chain order: chain id, name, colour (from the chain or a
+palette), MIDI channel. Rebuilt on `S_CHAIN_MAN` signals (chain added, removed, renamed, moved,
+processor added or removed).
+
+**Slots of a group.** The chain's processors in chain order: MIDI processors, the engine, audio
+effects; then the mixer strip (the chain's mixer controllers); then the chain's Electra sources
+(processors of `zynthian_engine_electra`, §4).
+
+**Pages of a slot.** Built from the processor's controller screens
+(`processor.get_ctrl_screens()`, `zyngine/zynthian_processor.py:640`; screens of up to 4 zctrls)
+with the layout rules already implemented in this repository for LV2 presets
+(`tools/lv2/electra_layout.py`, `docs/lv2-to-electra.md` §4):
+- one zynthian screen = a 2×2 block of the 6×6 grid, in zynthian's knob order;
+- three blocks per knob row (one control set = two rows = 12 knobs), nine blocks per page;
+- consecutive screens sharing a name prefix (" - ", ": ", " | " or the first word) form a
+  section, packed in order, not split if they fit on a page; page names from the sections;
+- an A/D/S/R (or A/D/R) screen becomes one envelope cell spanning its block.
+
+The rules take a neutral list of controls, so they work from zctrls as from LV2 ports. To share
+them: copy the module into zynthian-ui (`zyngine/electra_layout.py`, with an origin note) or
+make it a tiny package both import; decide in M1.
+
+**Cells.** Per cell: the zctrl (processor id, symbol), name (shortened), colour (section
+colour), kind (fader, bipolar fader, list with `labels`, toggle, trigger, envelope part),
+value (normalised and the zctrl's own), value text (the zctrl's own formatting), enabled.
+From the zctrl's `value_min/max`, `labels`/`ticks`, `is_toggle`, `is_integer`,
+`is_logarithmic` (`zyngine/zynthian_controller.py:80-171`).
+
+**State.** Current group (follows zynthian's active chain), current slot (follows the selected
+processor), current page (follows the controller screen shown), rows 1-6 (three control sets
+of two rows), the selected cell.
+
+**Change notification.** zynthian has no per-value signal; the model polls `is_dirty` of the
+zctrls on the current page (and the selected one) every 50 ms, as the Qt control screen does,
+and emits `cellChanged(group, slot, page, cell)`; structural changes emit `modelChanged`.
+
+**Input API** (what the screen calls, and a later surface-link provider wraps; the names follow
+`docs/surface-link.md` §3):
+- `turn(cell, delta, fine)` → `zctrl.nudge(delta)` (zynthian's own steps: log, enum, integer);
+- `set(cell, value)` (absolute, for touch faders), `press(cell)`, `release(cell)`,
+  `touch(cell, on)`;
+- `select(cell)`, `row_select(r)`, `page_select(n)`, `slot_select(i)`, `group_select(i)` (→
+  `chain_manager.set_active_chain`, processor selection, controller screen);
+- `selected_turn(delta, fine)`, `selected_reset()` (the zctrl's default).
+
+## 3. The Qt screen (zynthian-ui)
+
+A screen of its own in the Qt UI (`zynqt/`), not a per-plugin widget:
+- a group bar (chains, scrollable), slot tiles (processors, mixer, sources) for the current
+  group, the 6×6 grid of the current page, a row indicator, the selected cell large;
+- cells drawn with zynwidgets components (faders, knobs, steppers, toggles, envelope),
+  themed, multitouch;
+- long press: a detail view (bigger control, the zctrl's MIDI learn and modulation bindings,
+  §5);
+- **encoders:** zynthian's 4 V5 encoders drive the selected 2×2 block, which is one zynthian
+  controller screen, so the hardware and the grid line up; touching a block selects it;
+  encoder pushes as zynthian's own (the control screen's conventions);
+- entry: a main-menu item and/or a mode of the control screen (zynthian-ui decides).
+
+## 4. The Electra source engine (`zynthian_engine_electra`, zynthian-ui)
+
+A native engine like the setBfree or Aeolus wrappers (`zyngine/zynthian_engine_*.py`).
+
+- **Process:** one emulator per source processor (simple, isolated; a shared process with
+  several pinned presets is a later optimisation): `electra --headless --port N --card DIR
+  --load PRESET` with the instance's own card directory under zynthian's data dir and its own
+  control port; started and stopped by the engine (`end_process` semantics).
+- **Presets:** Electra-native presets (Euclidean, Cartesian, Send LFO, community presets) as
+  the engine's "presets"; the bank list from a directory of `.eproj`/`.epr` files; loading
+  uses the control port's `load FILE SLOT` (`README.md` "Loading presets").
+- **MIDI:** the emulator's notes and clock go down the chain like any MIDI-producing engine's:
+  its port connected by autoconnect to the next processor (needs a JACK MIDI port named
+  after the processor, M3). zynseq's clock comes in on the same path; the source's transport
+  follows it (the mk2 shims' `transport.onClock`).
+- **Controllers:** the source preset's own parameters as zctrls of the processor, generated
+  from the emulator's page view (`02 52`, `docs/surface-link.md` §6c): one zctrl per control
+  value; `set_value` → `14 55` (or `14 53` for relative), feedback from the value events
+  (`7E 63`). So a source's parameters show on zynthian's screens and in the Electra screen
+  like any processor's, can be learned and automated by zynseq, and are saved in ZS3s as
+  values.
+- **Lanes (outputs):** a source's modulation outputs. The emulator already has data pipes
+  (`pipe.send` in Lua; Send LFO publishes its LFO on a pipe; the control port has `pipe list`,
+  `pipe send`, `host/linux/control.cpp:49-53`). M3 adds a **lane tap**: the engine subscribes
+  to named pipes and receives each sample over UDP (`lane <name> <value>`, latest value,
+  coalesced at a set rate, e.g. 200 Hz). Each lane becomes a modulation source of the engine
+  (§5). A source preset can also put out lanes as MIDI CC/NRPN; the engine may accept those too.
+- **State:** the engine's own state hooks (processor `get_state`/`set_state`, the engine's
+  extra state, saved in snapshots and ZS3s): the loaded preset (by reference or embedded),
+  its Lua persisted data and values (fetched over the control port at save time: M3's `state
+  get`/`state set`), the lanes offered. On load, the engine starts the emulator and restores.
+- **Pinned:** each source runs while its processor exists, whichever group is shown (the
+  owner's decision 3).
+
+## 5. Modulation bindings (`ModulationManager`, zynthian-ui)
+
+Learned MIDI CCs set a zctrl absolutely; a modulation source should move it around its base.
+
+- **Binding:** source (engine lane id, or a MIDI address on a device), target zctrl
+  (processor id, symbol), depth (−1…1 of the zctrl's range), mode `modulate` (default) or
+  `set`, optional curve and range limits.
+- **Applying:** effective value = clamp(base + depth × source × range); `base` is the zctrl's
+  stored value (what the user sets, what ZS3s save); the effective value is sent to the engine
+  without overwriting `base` (a new zctrl path: e.g. `send_value(effective)` while `value`
+  stays the base; the UI shows the base with a modulation indicator). `set` mode writes the
+  source value as the value (like a learned CC).
+- **Rate:** on each lane sample (UDP from the source engine), coalesced per target to a
+  maximum rate (e.g. 100 Hz) to protect slow control channels (jalv stdin, OSC); MIDI-CC
+  engines get CCs at most at that rate.
+- **Storage:** in the chain state (ZS3/snapshot), next to the chain's MIDI learn.
+- **Learn UX:** from the Electra screen's detail view (pick a lane from a list of the chain's
+  sources, set depth) and from zynthian's own MIDI-learn flow (a "learn modulation" mode:
+  touch the target, then move or select the source).
+- Works for every engine's zctrls, also beyond the Electra (any MIDI source could be a lane:
+  a useful zynthian core feature).
+
+## 6. What the emulator needs (M3, this repository)
+
+| Item | Why |
+| --- | --- |
+| A JACK MIDI backend option (or ALSA client and port names set from the command line, e.g. `--client-name`) | autoconnect connects the source like any engine; one client per processor |
+| Headless instances with an instance directory (card, EEPROM, no user slots touched) and no window | one emulator per source processor |
+| The lane tap: subscribe to pipes over the control port, samples pushed over UDP (rate-limited, latest value) | modulation sources without MIDI |
+| `state get` / `state set` over the control port: the loaded preset, its Lua persisted data, its values (`02 41` content), as one JSON | the engine's snapshot state |
+| A "ready" handshake (the control port's `ping` after boot is enough, document it) | the engine waits for the emulator |
+| The control port's 64 KB datagram limit checked against `state get` sizes; a file path variant if needed | large presets |
+
+## 7. Steps
+
+| Step | What | Where | Done when |
+| --- | --- | --- | --- |
+| M1 | `ElectraModel` + the Qt screen, processors and mixer only; shared layout rules | zynthian-ui (+ the rules from this repo) | every chain shows as a group, every processor's controllers on 6×6 pages, encoders and touch drive them, active chain/processor/screen in sync |
+| M2 | `ModulationManager` with bindings on zctrls, tested with a simple built-in source (an LFO inside zynthian, or a MIDI CC as source) | zynthian-ui | a binding modulates a parameter of an LV2 and of a non-LV2 engine around its base; ZS3 save/load keeps bindings and bases |
+| M3 | The emulator items of §6 | electra-one | an engine-like client can start an instance, load a source, read lanes over UDP, save and restore its state |
+| M4 | `zynthian_engine_electra`: process, presets, MIDI to the chain, zctrls from `02 52`, lanes as modulation sources, state in snapshots | zynthian-ui | Euclidean plays the chain's synth in zynseq's tempo; Send LFO's lane modulates a synth parameter; a snapshot restores both |
+| M5 | Learn UX in the Electra screen (detail view, lane picker, depth) and in zynthian's learn flow; sources as slots of their group | zynthian-ui | a user binds a lane to any chain parameter from the Electra screen in three touches |
+| M6 (later) | A surface-link provider over `ElectraModel` for DrivenByMoss (the JAM), the chain's group-wide macros page, the real/emulated Electra as a surface | zynthian-ui, DBM | with DrivenByMoss |
+
+## 8. Open points
+
+1. The layout rules: copied into zynthian-ui, or a shared package?
+2. One emulator process per source (planned) or one shared process with several pinned presets
+   (the per-preset contexts allow 16): memory on a Pi vs isolation.
+3. The zctrl change for modulation (effective value sent, base kept): where in
+   `zynthian_controller` and how each engine type sends it (jalv `set`, OSC, MIDI CC).
+4. Lane rate vs control-channel cost (jalv stdin, OSC, MIDI CC), per engine type.
+5. Where the Electra screen sits in zynthian's Qt navigation.
+6. A source preset's own pages: shown from `02 52` in zynthian's screen (planned), or also the
+   emulator's own screen for editing (the frame socket, `docs/qt-frontend-plan.md` Q6).

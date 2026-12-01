@@ -474,6 +474,11 @@ DrivenByMoss. The emulator side:
       zynthian-ui fork): presets generated from zynthian's controller model for any engine,
       relative CC turns → `zctrl.nudge`, values and zynthian's texts back via `14 55`/`14 0E`,
       page ↔ controller screen sync, active-chain following, CUIA buttons.
+- [ ] **Electra-like UI in zynthian (path C, decided 2026-12-02):** `docs/zynthian-page-model.md`
+      steps M1-M6; zynthian-ui side (model, Qt screen, modulation bindings, Electra source
+      engine) by the plugin-widgets session; here M3 (JACK/client naming, headless instances,
+      a lane tap over UDP, `state get`/`set`) and the shared layout rules. Supersedes the
+      firmware steps Z1/Z5 below.
 - [ ] **Chains as groups** (`docs/zynthian-integration.md` §2.4, decided 2026-11-24): mk2 mode
       vs DAW mode (zynthian first); a group = the whole chain (MIDI processors, engine, audio
       FX, mixer strip) plus Electra sequencers and modulation sources (pinned by default),
