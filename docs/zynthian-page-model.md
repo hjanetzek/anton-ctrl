@@ -1,6 +1,6 @@
 # Plan: an Electra-like UI in zynthian, Electra sources and modulation bindings
 
-Status: plan (2026-12-02), nothing built. Decided by the owner (relayed through the zynthian-ui
+Status: plan (2026-12-02), nothing built; reviewed by the zynthian-ui widgets session the same day, its changes in §9, which supersedes the sections above where they differ. Decided by the owner (relayed through the zynthian-ui
 widgets session "plugin-widgets", 2026-12-02, and confirmed in this session):
 - **Path C of `docs/zynthian-electra-ui-brainstorm.md`:** the Electra-like UI is native in
   zynthian's Qt UI (Tk is not needed); the Electra emulator runs headless only as the runtime of
@@ -186,3 +186,75 @@ Learned MIDI CCs set a zctrl absolutely; a modulation source should move it arou
 5. Where the Electra screen sits in zynthian's Qt navigation.
 6. A source preset's own pages: shown from `02 52` in zynthian's screen (planned), or also the
    emulator's own screen for editing (the frame socket, `docs/qt-frontend-plan.md` Q6).
+
+## 9. Review changes (plugin-widgets, 2026-12-02)
+
+These supersede the sections above where they differ.
+
+**§2 ElectraModel**
+- **No `is_dirty`:** it's a single-consumer flag the existing screens clear
+  (`zynqt/screens/control.py:133,264,274,282`, and Tk). The model keeps a value snapshot per
+  shown cell and compares every 50 ms (cheap at 36 cells).
+- **The chain/mixer slot** uses the fork's existing "Chain Controllers" (positions and named
+  pages; `docs/upstream-candidates.md` "Features: Chain Controllers …" in zynthian-ui) instead
+  of a new list.
+- `turn` → `zctrl.nudge(val, send, fine)` (`zyngine/zynthian_controller.py:403`).
+
+**§3 the screen: a layout of the existing chain control screen, not a new screen**
+- The Qt UI has `ZYNTHIAN_QT_CONTROL_LAYOUT` = list / grid4x6 / grid8x6 (`zynqt/qml/ControlGrid.qml`:
+  grid model, page groups, encoder cursor, learn/options overlays, plugin widgets over it). An
+  **"electra" 6×6 layout** reuses navigation, encoder pushes, MIDI learn, the side chain and the
+  widget overlay; encoders → the selected 2×2 block works as grid8x6 already drives a block.
+- The group bar and slot tiles are that layout's header. Entry: the usual chain control path
+  (plus a main-menu shortcut if wanted). Answers open point 5; M1 shrinks.
+
+**§4 the source engine**
+- **A MIDI processor ("MIDI Tool" type) placed before the synth:** the chain routing feeds its
+  MIDI out to the synth (`zyngine/zynthian_chain.py` `_rebuild_midi_routes`), and since
+  zynthian-ui `0efc35162` also to audio effects with MIDI inputs. No autoconnect special case.
+- **Clock via JACK transport, not MIDI clock:** the chain MIDI path passes notes and pedal CCs,
+  not clock (unverified for MIDI-tool slots); zynseq is the JACK timebase master, so the
+  emulator as a JACK client follows transport, tempo and bar position directly.
+- **Controllers per preset:** copy `zyngine/zynthian_engine_sfizz.py`'s pattern (regenerate the
+  processor's zctrls and screens on preset load).
+- **State:** `get_extended_config` / `set_extended_config` (base in `zyngine/zynthian_engine.py`,
+  used by setBfree and Aeolus) carry the emulator's `state get` JSON.
+- **A JACK MIDI client named after the processor's jackname** (M3), so autoconnect and the
+  chain routing treat it like any engine.
+
+**§5 modulation**
+- Engines read `zctrl.value` in `send_controller_value` (`zyngine/zynthian_engine.py:876`,
+  jalv `zynthian_engine_jalv.py:718`). So:
+  - `zctrl.get_send_value()`: default `self.value`; modulated: clamp(base + depth × src × range);
+  - `zctrl.send_effective()`: calls the engine without touching `value`;
+  - engines migrate to `get_send_value()` one by one (jalv, the MIDI-CC engines via
+    `get_ctrl_midi_val`, OSC/ZynAddSubFX); others report `supports_modulation = False` and the
+    UI doesn't offer modulation for them.
+- **Echo trap:** jalv parses `#CTR>` lines into the zctrl (`zynthian_engine_jalv.py:386`
+  `zctrl.set_value(val, False)`); a modulated send echoed back would overwrite the base. Ignore
+  `#CTR` for modulated zctrls, or values equal to the last effective value sent.
+- **Rate:** 100 Hz per target, plus a cap per jalv process (one stdin, one parser): coalesce
+  per engine per tick. 100-200 Hz in from lanes, at most 100 Hz out.
+- **Order of sources:** the user, MIDI learn, zynseq automation and ZS3 loads move the **base**;
+  modulation sits on top.
+
+**§8 answers**
+1. Layout rules: copied into zynthian-ui as `zyngine/electra_layout.py` with an origin note,
+   plus a test fixture whose expected pages come from this repository's tool, so the copies
+   can't drift silently.
+2. One process per source to start; measure RSS on a Duet/Pi 4 with 4 sources before
+   optimising.
+3. As in §5 above.
+4. As in §5 above.
+5. A layout of the chain control screen (§3 above).
+6. A source preset's pages from `02 52` in zynthian's screen; the emulator's own screen for
+   desktop editing.
+
+**Order:** M1 and M2 don't need M3 and can start at once (the zynthian-ui side confirms with the
+owner first). M4 needs M3. **M3, revised:**
+- a JACK MIDI client named after the processor's jackname (with JACK transport for tempo,
+  bar position and start/stop, feeding the transport shims);
+- headless instances with their own directory;
+- the ready handshake (documented `ping`);
+- `state get`/`state set`, with a file-path variant for large states;
+- the lane tap (pipe samples pushed over UDP, rate-limited, latest value).
