@@ -1,6 +1,6 @@
 # Brainstorm: an Electra-like UI inside zynthian, the JAM via DrivenByMoss
 
-Status: brainstorming (2026-11-24), for discussion between the owner, the DrivenByMoss agents
+Status: brainstorming (2026-11-24; option D added 2026-12-01), for discussion between the owner, the DrivenByMoss agents
 (drivenbymoss-rust, the surface link) and the zynthian agents (the zynthian-ui fork). Nothing
 decided or built. It questions the path in `docs/zynthian-integration.md` §2.4 ("chains as
 groups", with the Electra emulator as the UI and a zynthian ctrldev driver) and proposes an
@@ -151,6 +151,77 @@ the frame socket for editing a source's own pages).
 The Electra-native sources and their runtime (Lua 5.4 mk2 API, pipes, transport clock,
 `midi.at`), the community presets, and the emulator's SysEx extensions (§6b/§6c, `02 41`,
 `7E 63`) as the control path for sources.
+
+## 5a. Option D: the emulator as an LV2 plugin at the top of a chain
+
+Proposed by the owner (2026-12-01): the Electra host packaged as an LV2 plugin at the top of a
+zynthian chain, running Electra-native sequencer and modulation presets and controlling the
+other plugins of the chain; its UI a zyngui widget. Checked with the zynthian-ui widgets
+session ("plugin-widgets", 2026-12-01). Its answers:
+
+**Fits well (the runtime):**
+- One instance per jalv process (jalv runs one plugin per process), so the firmware's globals
+  are fine.
+- `run()` only moves MIDI atoms through lock-free rings to a firmware thread inside the
+  plugin; time and transport from `time:Position` (the user's jalv fork forwards JACK
+  transport; zynseq is the timebase master).
+- **LV2 State** for the card, presets and Lua persisted data: zynthian snapshots now embed a
+  plugin's LV2 state (zynthian-ui local `main`, `docs/snapshot-plugin-state.md`, through the
+  jalv fork's `save state`/`load state`; eDrumSynth is the first user). That is decision 4
+  (the chain model in zynthian) without extra work.
+- **Notes** go down the chain through zynthian's chain routing (also to audio effects with a
+  MIDI input; recently extended to chains without MIDI tools, zynthian-ui `0efc35162`).
+
+**Poor fit (the screen as a framebuffer widget):**
+- A widget is Python inside the zynthian UI process and could open its own shm/socket to the
+  plugin (keyed by the jalv jackname), but that is outside the widget extension's model: the
+  official data path is input control ports (jalv stdin) and output control ports (monitors,
+  polled on demand, `zynthian_engine_jalv.py:704`, about 15-30 Hz). There is no atom/patch
+  channel between widget and plugin today.
+- 1024×600 RGB565 at 30 fps is about 36 MB/s: fine through shm into a Qt texture, hopeless in
+  upstream's Tk UI. So a framebuffer widget would be **Qt-only**, as a "manual QML port" (the
+  zynwidgets mechanism, `zynqt/widget_shim.py` → zynwidgets `hook.py`, ports loaded by
+  `TkWidgetArea.qml` via `view.portUrl`); letting a plugin's bundle ship its own QML port is a
+  small extension. Not upstreamable.
+- Touch works for widgets (multitouch in zynwidgets/Qt); a widget can take the V5 encoders
+  while shown, but that is 4 encoders for 12 knobs (paging).
+
+**Controlling the other plugins' parameters:**
+- The only MIDI feedback path into zynthian's learn/zctrl code is `ZynMidiRouter:ctrl_in`,
+  used by setBfree (`zynthian_autoconnect.py:1079-1092`, processors with
+  `engine.options["ctrl_fb"]`, code not TTL-driven, one shared zmip): feedback semantics, not
+  a modulation source.
+- Preferred: the lanes as **LV2 output control ports** (or CV), mapped to zctrls by a new
+  zynthian **modulation binding** (base + depth × source). Limit: output ports are read only
+  on request (the `monitors` round trip, 15-30 Hz, only while a widget polls), so modulation
+  needs a dedicated poller (50-100 Hz) or a push path from the jalv fork (`#MON>` lines on
+  change). Control rate, not audio rate; audio-rate modulation needs CV into plugins with CV
+  inputs.
+
+**Precedent:** eDrumSynth (LXR drums, the mdt-lv2-plugins work): a firmware-like engine with
+an internal sequencer in an LV2 plugin, its project in LV2 State, and its "screen" re-expressed
+as **panel ports** (inputs to edit, `seq_out_*` monitors to read back) with a native zynwidgets
+SEQ page. Not a streamed framebuffer; no framebuffer-widget precedent in zynthian is known.
+
+**The widgets session's judgement:** the runtime as an LV2 plugin at the top of a chain is a
+good fit; the Electra screen as a framebuffer widget is not (Qt-only, a side channel, 12 knobs
+on 4 encoders, a second UI model). Recommended: **C done as D's runtime**:
+- the emulator headless as the source runtime, packaged as this LV2 plugin (or a sidecar);
+- the sources' parameters exposed as ports or panel ports, like eDrumSynth;
+- a native zynwidgets page per source (Tk and Qt, themed, multitouch);
+- lanes as output ports with modulation bindings in zynthian;
+- the full Electra screen kept for editing on a desktop or on the real device;
+- if the screen is wanted inside zynthian anyway: a Qt-only QML port in the plugin's widget
+  bundle, fed by shm frames (feasible, not upstreamable).
+
+**Questions this raises:**
+- How Electra-native presets map to ports: a fixed set of panel ports per plugin (e.g. 16
+  generic "macro" inputs and N lane outputs, named by the loaded preset), or ports generated
+  per preset (LV2 ports are fixed per plugin URI, so generated ports need several plugin URIs
+  or a generic set).
+- One plugin per source preset, or one plugin hosting several sources (the per-preset
+  contexts allow 16)?
+- The push path for output ports in the jalv fork, needed for usable modulation rates.
 
 ## 6. What changes in the plan
 
