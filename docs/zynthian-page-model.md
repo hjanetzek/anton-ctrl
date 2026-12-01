@@ -258,3 +258,17 @@ owner first). M4 needs M3. **M3, revised:**
 - the ready handshake (documented `ping`);
 - `state get`/`state set`, with a file-path variant for large states;
 - the lane tap (pipe samples pushed over UDP, rate-limited, latest value).
+
+## 10. Owner's change: one encoder row, no 2×2 mapping (2026-12-02)
+
+Supersedes the 2×2 block rule (§2 "Pages of a slot", §3 "encoders", §9 §3):
+- **Assume an 8×1 encoder row; use 6 of them for now.** The 6 encoders drive the **active row**
+  of the 6×6 grid (row selection as in the emulator's compact panel and `surface-link.md` §6b:
+  six rows, three control sets of two rows).
+- **Packing is row-wise:** a page is 6 rows of 6 cells; controls fill rows in zynthian's order
+  (its controller screens of 4 are no longer blocks). A section (screens sharing a name prefix)
+  starts on a new row; a page holds up to 36 controls; envelope cells take consecutive cells of
+  a row (one per stage) or one cell, to be decided in M1.
+- `tools/lv2/electra_layout.py` gets a row-packing mode next to the 2×2 one (the LV2 converter
+  keeps 2×2 by default), so the zynthian copy and its test fixture come from the same rules.
+- The V5's 4 encoders are investigated later.
