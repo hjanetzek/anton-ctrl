@@ -271,4 +271,8 @@ Supersedes the 2×2 block rule (§2 "Pages of a slot", §3 "encoders", §9 §3):
   a row (one per stage) or one cell, to be decided in M1.
 - `tools/lv2/electra_layout.py` gets a row-packing mode next to the 2×2 one (the LV2 converter
   keeps 2×2 by default), so the zynthian copy and its test fixture come from the same rules.
-- The V5's 4 encoders are investigated later.
+- The V5's 4 encoders, later: **emulate the Electra Mini's layout** (its `mini-4x2` grid:
+  4 columns × 2 rows per page, 800×480; `.eproj` projects already carry a Mini layout and
+  `tools/lv2/eproj_convert.py --layout mini` reads it), so the 4 encoders drive one row of 4,
+  as the 6 encoders drive a row of 6 on the mk2 grid. The page model then has two grids
+  (mk2 6×6, Mini 4×2) chosen by the hardware.
