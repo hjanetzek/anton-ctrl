@@ -464,7 +464,9 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   14 53-14 56 of docs/surface-link.md §6c as calls), lanes, state. Value events (7E 63) and
   view events carry their source's slot: page view changed and page switched (the screen's from
   7E 62, the others' from their page views), row and selection (7E 60/7E 61, the screen's),
-  "controls changed" per source (a hash of each one's controls, ten times a second). The state
+  "controls changed" per source (a hash of each one's controls and groups, ten times a
+  second). The page view lists the page's groups too (`groups`: label, colour, variant,
+  visibility, bounds, cell and span, live after Lua's changes). The state
   is M3's electra-state JSON of one source's preset; `ze_state_set` puts the state's
   foreground preset into that slot and leaves the other sources running.
 - **MIDI per source:** each source's JACK client carries only what its preset context sent

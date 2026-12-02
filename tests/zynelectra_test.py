@@ -43,6 +43,11 @@
   closing both JACK clients. Without JACK: ze_alive; the log levels of a
   Euclidean load (no errors, its probes at debug), print() at ZE_LOG_LUA, a
   Lua error at ZE_LOG_ERROR;
+- groups: Euclidean's frames in its page views (bounds, cells,
+  spans); the groups fixture (tests/fixtures/groups), whose script renames,
+  recolours, hides, moves and re-varies its groups from a value function:
+  the page view follows and ZE_VIEW_CONTROLS_CHANGED comes for its slot, in
+  the background and on screen;
 - the python3 children (a child runtime with wrapper tools): spawned, no
   descriptor of the parent beyond 0-2, their end and stderr in the log;
 - the log ring drained; nothing on stdout or stderr from the library (the
@@ -522,6 +527,38 @@ def test_euclidean(ze, work, lib):
     painted = [c["id"] for c in view["controls"] if c["hasPaint"]]
     check(painted and all(c["custom"] for c in view["controls"] if c["hasPaint"]),
           "Custom controls with a paint callback (the step grids): %s" % painted)
+    # its groups: the Modulation page's frames, cells and spans as
+    # the controls' (a frame is in the row of the controls it holds, a label
+    # bar in the row it heads); the Patterns page has none
+    check(view["page"]["id"] == 1 and view["groups"] == [],
+          "page view groups: none on Patterns (%s)" % view["groups"])
+    mod = ze.page_view(0, 6)
+    groups = {g["id"]: g for g in mod["groups"]}
+    dest = groups.get(621, {})
+    check(mod["page"]["name"] == "Modulation"
+          and dest == {"id": 621, "name": "MODULATION DEST / DEPTH", "color": "FFFFFF",
+                       "variant": "default", "visible": True, "bounds": [14, 96, 659, 81],
+                       "cell": {"row": 2, "column": 1}, "span": {"columns": 4, "rows": 1}},
+          "page view groups: Modulation's MODULATION DEST / DEPTH frame: %s" % dest)
+    check(groups.get(20, {}).get("cell") == {"row": 1, "column": 5}
+          and groups.get(20, {}).get("span") == {"columns": 2, "rows": 1}
+          and groups.get(20, {}).get("bounds") == [682, 6, 325, 16],
+          "page view groups: MOD SOURCE LOCATION, a label bar over row 1, columns 5-6: %s"
+          % groups.get(20))
+    check(len(groups) == 5 and [g["id"] for g in mod["groups"]] == sorted(groups)
+          and all(0 <= g["bounds"][0] and g["bounds"][0] + g["bounds"][2] <= 1024
+                  and 0 <= g["bounds"][1] and g["bounds"][1] + g["bounds"][3] <= 600
+                  and 1 <= g["cell"]["row"] <= 6 and 1 <= g["cell"]["column"] <= 6
+                  and g["cell"]["column"] + g["span"]["columns"] <= 7
+                  and g["cell"]["row"] + g["span"]["rows"] <= 7 and g["visible"]
+                  for g in mod["groups"]),
+          "page view groups: Modulation's five, in id order, on the screen and the grid: %s"
+          % [(g["name"], g["cell"], g["span"]) for g in mod["groups"]])
+    config = ze.page_view(0, 2)["groups"]
+    check(any(g["name"] == "PATTERN CONTROLS" and g["span"] == {"columns": 2, "rows": 2}
+              for g in config),
+          "page view groups: Config's PATTERN CONTROLS spans two rows: %s"
+          % [(g["name"], g["span"]) for g in config])
     for pot, steps in ((1, 12), (2, -20), (3, 30), (7, 15)):
         ze.turn_pot(0, pot, steps)
     time.sleep(0.5)
@@ -722,6 +759,94 @@ def test_two_sources(ze, work, jack):
               "slot %d's client stays" % euclid)
     ze.source_unload(euclid, timeout_ms=30000 * SLOW)
     check(ze.stats()["sources"] == [], "none left")
+
+
+GROUPS = HERE / "fixtures" / "groups" / "groups.epr"
+
+
+def view_events_of(ze, slot, kind, seconds):
+    """The view events of slot of that kind within seconds (stops at the first)."""
+    found = []
+
+    def poll():
+        events, _ = ze.read_view()
+        found.extend(e for e in events if e[0] == slot and e[1] == kind)
+        return found
+    wait_for(poll, seconds)
+    return found
+
+
+def test_groups(ze, work):
+    """The page view's groups, live, and ZE_VIEW_CONTROLS_CHANGED for a
+    script's group changes (the structure hash covers the groups)."""
+    print("-- groups (tests/fixtures/groups)")
+    slot = 40
+    ze.read_view()
+    ze.source_load(slot, GROUPS, timeout_ms=60000 * SLOW)
+    check(view_events_of(ze, slot, z.ZE_VIEW_CONTROLS_CHANGED, 2),
+          "the load: controls changed for slot %d" % slot)
+    time.sleep(0.3)
+    ze.read_view()
+
+    def groups(page=0):
+        return {g["id"]: g for g in ze.page_view(slot, page)["groups"]}
+
+    first = groups()
+    check(first == {
+        1: {"id": 1, "name": "OSC", "color": "FFFFFF", "variant": "default", "visible": True,
+            "bounds": [14, 96, 325, 81], "cell": {"row": 2, "column": 1},
+            "span": {"columns": 2, "rows": 1}},
+        2: {"id": 2, "name": "FILTER", "color": "F49500", "variant": "highlighted",
+            "visible": True, "bounds": [348, 96, 158, 16], "cell": {"row": 2, "column": 3},
+            "span": {"columns": 1, "rows": 1}}},
+        "the file's groups of page 1 (not page 2's): %s" % first)
+    check(list(groups(2)) == [3], "page 2: its own group")
+    check(not view_events_of(ze, slot, z.ZE_VIEW_CONTROLS_CHANGED, 0.4),
+          "no change, no controls changed")
+
+    def step(n, label, page=0):
+        ze.read_view()
+        ze.set_value(slot, 1, n, "value")
+        events = view_events_of(ze, slot, z.ZE_VIEW_CONTROLS_CHANGED, 2)
+        now = groups(page)
+        check(events, "%s (STEP %d): controls changed for slot %d" % (label, n, slot))
+        return now
+
+    now = step(1, "renamed and recoloured")
+    check(now[1]["name"] == "OSC 1" and now[1]["color"] == "FF0000" and now[1]["visible"]
+          and now[2] == first[2], "the view has it: %s" % now[1])
+    now = step(2, "hidden")
+    check(not now[1]["visible"] and now[1]["name"] == "OSC 1", "the view has it: %s" % now[1])
+    now = step(3, "setBounds")
+    check(now[2]["bounds"] == [521, 186, 325, 171] and now[2]["cell"] == {"row": 3, "column": 4}
+          and now[2]["span"] == {"columns": 2, "rows": 2}, "the view has it: %s" % now[2])
+    now = step(4, "setSlot(1, 1, 0) in the background")
+    check(now[2]["bounds"] == [14, 6, 158, 16] and now[2]["cell"] == {"row": 1, "column": 1}
+          and now[2]["span"] == {"columns": 1, "rows": 1}, "the view has it: %s" % now[2])
+    now = step(5, "another page's group renamed", page=2)
+    check(now[3]["name"] == "STILL FAR", "page 2's view has it: %s" % now[3])
+    # on screen: the window's setters (and its 7E 62: CHANGED too)
+    ze.source_foreground(slot, timeout_ms=10000 * SLOW)
+    time.sleep(0.3)
+    ze.read_view()
+    ze.set_value(slot, 1, 6, "value")
+    events = []
+
+    def poll():
+        got, _ = ze.read_view()
+        events.extend(e[1] for e in got if e[0] == slot)
+        return z.ZE_VIEW_CONTROLS_CHANGED in events and z.ZE_VIEW_CHANGED in events
+    wait_for(poll, 2)
+    now = groups()
+    check(z.ZE_VIEW_CONTROLS_CHANGED in events and z.ZE_VIEW_CHANGED in events
+          and now[2]["variant"] == "default",
+          "on screen, setVariant(0): controls changed and changed (%s), the view has it: %s"
+          % (sorted(set(events)), now[2]))
+    now = step(7, "on screen, shown again")
+    check(now[1]["visible"] and now[1]["name"] == "OSC 1", "the view has it: %s" % now[1])
+    ze.source_foreground(-1, timeout_ms=10000 * SLOW)
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    ze.read_view()
 
 
 def frame_of(ze, slot, control):
@@ -1384,6 +1509,8 @@ def main():
     check((work / "instance" / "card").is_dir(), "created in %.2f s: the card in the instance "
           "directory" % (time.time() - t))
     test_errors(ze)
+    if GROUPS.exists():
+        test_groups(ze, work)
     if SEND_LFO.exists() and EUCLIDEAN.exists():
         test_send_lfo(ze, work, lib, args.jack)
         test_euclidean(ze, work, lib)

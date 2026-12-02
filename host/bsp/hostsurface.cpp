@@ -448,6 +448,26 @@ void hashStructure(Hash &hash, const Preset &preset)
             }
         }
     }
+    /* the groups (the page view's "groups"), every page's: a script's
+     * group:setLabel, setColor, setVisible, setBounds, setSlot, the spans
+     * and setVariant are "controls changed" as a control's change is */
+    for (const auto &entry : preset.groups) {
+        const Group &group = entry.second;
+        if (!group.isValid()) {
+            continue;
+        }
+        const Rectangle bounds = group.getBounds();
+        hash.number(group.getId());
+        hash.number(group.getPageId());
+        hash.text(group.getLabel());
+        hash.number((int32_t)group.getColour());
+        hash.number((int32_t)group.getVariant());
+        hash.number(group.isVisible());
+        hash.number(bounds.getX());
+        hash.number(bounds.getY());
+        hash.number(bounds.getWidth());
+        hash.number(bounds.getHeight());
+    }
 }
 } // namespace
 

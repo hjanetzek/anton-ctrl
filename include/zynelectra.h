@@ -13,7 +13,9 @@
  * ze_destroy closing a dead runtime's JACK clients, the join at a bar, the
  * Electra's own SysEx dropped on the sources' inputs, ZE_LOG_DEBUG, the
  * page view's hasPotCallback/hasTouchCallback, ZE_POT_TURN and the knob
- * step scale ("Knob steps").
+ * step scale ("Knob steps"). Since then, without a new version (an added
+ * key, no new call or event): the page view's "groups", CONTROLS_CHANGED
+ * for group changes.
  *
  * Sources and slots
  *   A source is a preset in a slot of the runtime's card, 0-71 (bank
@@ -238,13 +240,26 @@ int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms);
  *      "midiValue","text","message":{...},"items":[{"value","label"}]}],
  *      "custom":bool,"hasPaint":bool,"hasPotCallback":bool,
  *      "hasTouchCallback":bool}],
+ *    "groups":[{"id","name","color","variant","visible","bounds":[x,y,w,h],
+ *      "cell":{"row","column"},"span":{"columns","rows"}}],
  *    "knobs":[{"potId","controlId","valueId"} x 12]}
  * bounds are Electra pixels (1024 x 600 screen); custom: a Custom control;
  * hasPaint: it has a Lua paint callback (a widget, L3); hasPotCallback:
  * its script set setPotCallback or setPotTouchCallback (ze_pot_control
  * reaches it); hasTouchCallback: setTouchCallback (ze_touch_control) (API
  * 4). Every control of
- * the page, hidden ones included. For a page other than the current one
+ * the page, hidden ones included.
+ * groups: the page's groups (the labelled frames and label bars around
+ * controls), in id order, hidden ones included, from the firmware's live
+ * group objects: a script's group:setLabel, setColor, setVisible,
+ * setBounds, setSlot, setHorizontalSpan, setVerticalSpan and setVariant
+ * show (the preset file does not have them). name is the label (a group
+ * whose label Lua empties is hidden, as on the unit); color RGB hex;
+ * variant "default", "highlighted" or "buttonlike" (the preset's names);
+ * cell and span as a control's (the cell the top left corner is nearest:
+ * a frame is in the row of the controls it holds, a label bar, 16 pixels
+ * high, in the row of the controls under it; a span at least 1). A change
+ * to a group gives CONTROLS_CHANGED (below). For a page other than the current one
  * "knobs" names no controls. ZE_EREFUSED: no such page.
  * A source not on screen: its current page and control set are the ones
  * its script chose; "row" 1, "selectedControlId" 0; a knob is the first
@@ -378,13 +393,19 @@ int ze_lanes(ze_runtime *rt, int slot, char **json, int timeout_ms);
  * once; the others' CHANGED and PAGE_SWITCHED from their page views
  * (structure, page, control set, colours, variants, active values) polled
  * ten times a second; CONTROLS_CHANGED for every source from the same
- * poll. Values are not part of them: those are value events. */
+ * poll: a hash of the preset's structure (every page's pages, controls -
+ * names, visibility, bounds, inputs, ranges, overlays - and groups - label,
+ * colour, variant, visibility, bounds), so a change made any way (Lua,
+ * SysEx, any page) is seen; no hooks in the setters. A group change of the
+ * source on screen's current page also gives the window's CHANGED (7E 62).
+ * Values are not part of them: those are value events. */
 #define ZE_VIEW_CHANGED 1          /* re-read the page view of page */
 #define ZE_VIEW_PAGE_SWITCHED 2    /* the current page is now page */
-#define ZE_VIEW_CONTROLS_CHANGED 3 /* the preset's controls changed (Lua
-                                      renamed, hid, moved, re-ranged; a
-                                      load): regenerate what is made of
-                                      them; page 0 */
+#define ZE_VIEW_CONTROLS_CHANGED 3 /* the preset's controls or groups
+                                      changed (Lua renamed, recoloured,
+                                      hid, moved, re-ranged; a load):
+                                      regenerate what is made of them;
+                                      page 0 */
 #define ZE_VIEW_ROW_CHANGED 4      /* 7E 60: arg the active row (1-6); the
                                       source on screen only */
 #define ZE_VIEW_SELECTION 5        /* 7E 61: arg the selected control (0:
