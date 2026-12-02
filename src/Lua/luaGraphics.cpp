@@ -35,6 +35,19 @@ namespace
     bool paintingCustomControl = false;
 } // namespace
 
+#ifdef ELECTRA_HOST
+LuaGraphicsRecorder *luaGraphicsRecorder = nullptr;
+
+/* the call goes to the host's recorder when one is installed */
+#define RECORDED(call)                                                         \
+    if (luaGraphicsRecorder) {                                                 \
+        luaGraphicsRecorder->call;                                             \
+        return (0);                                                            \
+    }
+#else
+#define RECORDED(call)
+#endif
+
 LuaGraphicsScope::LuaGraphicsScope()
 {
     paintingCustomControl = true;
@@ -68,6 +81,11 @@ static bool graphicsCallAllowed(lua_State *L, const char *function)
     if (paintingCustomControl) {
         return (true);
     }
+#ifdef ELECTRA_HOST
+    if (luaGraphicsRecorder) {
+        return (true);
+    }
+#endif
 
     luaL_error(L,
                "graphics.%s: only allowed from a control's paint callback",
@@ -83,6 +101,7 @@ int graphics_setColour(lua_State *L)
     lua_settop(L, 1);
     int colour = luaL_checkinteger(L, -1);
 
+    RECORDED(setColour((uint32_t)colour & 0xFFFFFF));
     Hardware::screen.setColour(Colours888::toRGB565(colour));
     return (0);
 }
@@ -103,6 +122,7 @@ int graphics_setBackgroundColour(lua_State *L)
     lua_settop(L, 1);
     int colour = luaL_checkinteger(L, -1);
 
+    RECORDED(setBackgroundColour((uint32_t)colour & 0xFFFFFF));
     Hardware::screen.user().setTextBackgroundColour(
         Colours888::toRGB565(colour));
     return (0);
@@ -117,6 +137,7 @@ int graphics_drawPixel(lua_State *L)
     int x = luaL_checkinteger(L, -2);
     int y = luaL_checkinteger(L, -1);
 
+    RECORDED(pixel(x, y));
     Hardware::screen.drawPixel(x, y);
     return (0);
 }
@@ -132,6 +153,7 @@ int graphics_drawLine(lua_State *L)
     int x2 = luaL_checkinteger(L, -2);
     int y2 = luaL_checkinteger(L, -1);
 
+    RECORDED(line(x1, y1, x2, y2));
     Hardware::screen.drawLine(x1, y1, x2, y2);
     return (0);
 }
@@ -147,6 +169,7 @@ int graphics_drawRect(lua_State *L)
     int width = luaL_checkinteger(L, -2);
     int height = luaL_checkinteger(L, -1);
 
+    RECORDED(rect(false, x, y, width, height));
     Hardware::screen.drawRect(x, y, width, height);
     return (0);
 }
@@ -162,6 +185,7 @@ int graphics_fillRect(lua_State *L)
     int width = luaL_checkinteger(L, -2);
     int height = luaL_checkinteger(L, -1);
 
+    RECORDED(rect(true, x, y, width, height));
     Hardware::screen.fillRect(x, y, width, height);
     return (0);
 }
@@ -178,6 +202,7 @@ int graphics_drawRoundRect(lua_State *L)
     int height = luaL_checkinteger(L, -2);
     int radius = luaL_checkinteger(L, -1);
 
+    RECORDED(roundRect(false, x, y, width, height, radius));
     Hardware::screen.drawRoundRect(x, y, width, height, radius);
     return (0);
 }
@@ -194,6 +219,7 @@ int graphics_fillRoundRect(lua_State *L)
     int height = luaL_checkinteger(L, -2);
     int radius = luaL_checkinteger(L, -1);
 
+    RECORDED(roundRect(true, x, y, width, height, radius));
     Hardware::screen.fillRoundRect(x, y, width, height, radius);
     return (0);
 }
@@ -211,6 +237,7 @@ int graphics_drawTriangle(lua_State *L)
     int x3 = luaL_checkinteger(L, -2);
     int y3 = luaL_checkinteger(L, -1);
 
+    RECORDED(triangle(false, x1, y1, x2, y2, x3, y3));
     Hardware::screen.drawTriangle(x1, y1, x2, y2, x3, y3);
     return (0);
 }
@@ -228,6 +255,7 @@ int graphics_fillTriangle(lua_State *L)
     int x3 = luaL_checkinteger(L, -2);
     int y3 = luaL_checkinteger(L, -1);
 
+    RECORDED(triangle(true, x1, y1, x2, y2, x3, y3));
     Hardware::screen.fillTriangle(x1, y1, x2, y2, x3, y3);
     return (0);
 }
@@ -242,6 +270,7 @@ int graphics_drawCircle(lua_State *L)
     int centreY = luaL_checkinteger(L, -2);
     int radius = luaL_checkinteger(L, -1);
 
+    RECORDED(ellipse(false, centreX, centreY, radius, radius));
     Hardware::screen.drawCircle(centreX, centreY, radius);
     return (0);
 }
@@ -256,6 +285,7 @@ int graphics_fillCircle(lua_State *L)
     int centreY = luaL_checkinteger(L, -2);
     int radius = luaL_checkinteger(L, -1);
 
+    RECORDED(ellipse(true, centreX, centreY, radius, radius));
     Hardware::screen.fillCircle(centreX, centreY, radius);
     return (0);
 }
@@ -271,6 +301,7 @@ int graphics_drawEllipse(lua_State *L)
     int radiusX = luaL_checkinteger(L, -2);
     int radiusY = luaL_checkinteger(L, -1);
 
+    RECORDED(ellipse(false, x, y, radiusX, radiusY));
     Hardware::screen.drawElipse(x, y, radiusX, radiusY);
     return (0);
 }
@@ -286,6 +317,7 @@ int graphics_fillEllipse(lua_State *L)
     int radiusX = luaL_checkinteger(L, -2);
     int radiusY = luaL_checkinteger(L, -1);
 
+    RECORDED(ellipse(true, x, y, radiusX, radiusY));
     Hardware::screen.fillElipse(x, y, radiusX, radiusY);
     return (0);
 }
@@ -301,6 +333,7 @@ int graphics_fillCurve(lua_State *L)
     int radius = luaL_checkinteger(L, -2);
     int segment = luaL_checkinteger(L, -1);
 
+    RECORDED(curve(x, y, radius, segment));
     Hardware::screen.fillCurve(x, y, radius, segment);
     return (0);
 }
@@ -325,7 +358,8 @@ int graphics_print(lua_State *L)
 
     int x = luaL_checkinteger(L, 1);
     int y = luaL_checkinteger(L, 2);
-    const char *text = luaL_checkstring(L, 3);
+    size_t length = 0;
+    const char *text = luaL_checklstring(L, 3, &length);
     int width = luaL_checkinteger(L, 4);
     int align = luaL_checkinteger(L, 5);
 
@@ -358,6 +392,8 @@ int graphics_print(lua_State *L)
                 luaL_error(L, "graphics.print: unknown spacing: %d", spacing));
         }
     }
+
+    RECORDED(print(x, y, text, length, width, align, face, size, spacing));
 
     /* The layered renderer rather than the CGRAM one: anti-aliased, in the
      * colour graphics.setColor left behind, and with no text cursor to walk
@@ -560,6 +596,28 @@ int graphics_drawArc(lua_State *L)
         thickness = 1.0;
     }
 
+    RECORDED(arc(centreX, centreY, radius, fromDegrees, toDegrees, thickness));
+
+    luaGraphicsDrawArc(
+        centreX, centreY, radius, fromDegrees, toDegrees, thickness);
+    return (0);
+}
+
+void luaGraphicsDrawArc(double centreXArgument,
+                        double centreYArgument,
+                        double radiusArgument,
+                        double fromArgument,
+                        double toArgument,
+                        double thicknessArgument)
+{
+    /* in Lua's number type, as graphics.drawArc computed them */
+    const lua_Number centreX = (lua_Number)centreXArgument;
+    const lua_Number centreY = (lua_Number)centreYArgument;
+    const lua_Number radius = (lua_Number)radiusArgument;
+    const lua_Number fromDegrees = (lua_Number)fromArgument;
+    const lua_Number toDegrees = (lua_Number)toArgument;
+    const lua_Number thickness = (lua_Number)thicknessArgument;
+
     const lua_Number inner =
         (radius - (thickness / 2.0) < 0.0) ? 0.0 : radius - (thickness / 2.0);
     const lua_Number outer = radius + (thickness / 2.0);
@@ -664,5 +722,4 @@ int graphics_drawArc(lua_State *L)
             innerAx, innerAy, outerBx, outerBy, innerBx, innerBy);
     }
 
-    return (0);
 }

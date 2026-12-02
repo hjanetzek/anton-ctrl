@@ -41,6 +41,26 @@ void runPotTouchCallback(const Control &control,
                          const PotEvent &potEvent,
                          LuaPotEvent event);
 
+/**
+ * @brief The same three without the window's events (the host's widgets,
+ *        which have no component): the event table's fields as numbers,
+ *        touch coordinates the control's own, potId zero based.
+ */
+void runTouchCallback(const Control &control,
+                      int type,
+                      int id,
+                      int x,
+                      int y,
+                      int touchDownX,
+                      int touchDownY);
+void runPotCallback(const Control &control,
+                    uint8_t potId,
+                    LuaPotEvent event,
+                    int16_t delta);
+void runPotTouchCallback(const Control &control,
+                         uint8_t potId,
+                         LuaPotEvent event);
+
 /** Hands the switch in a knob to the script, as a knob event: a press is
  *  type 1, a release type 3. */
 void runSwitchCallback(const Control &control, uint8_t potId, bool pressed);

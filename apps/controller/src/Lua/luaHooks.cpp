@@ -258,6 +258,23 @@ void runPaintCallback(const Control &control)
 
 void runTouchCallback(const Control &control, const TouchEvent &touchEvent)
 {
+    runTouchCallback(control,
+                     (int)touchEvent.getEvent(),
+                     touchEvent.getId(),
+                     touchEvent.getX(),
+                     touchEvent.getY(),
+                     touchEvent.getTouchDownX(),
+                     touchEvent.getTouchDownY());
+}
+
+void runTouchCallback(const Control &control,
+                      int type,
+                      int id,
+                      int x,
+                      int y,
+                      int touchDownX,
+                      int touchDownY)
+{
     const ControlCallbacks *entry = findControlCallbacks(control);
     lua_State *L = controlLua(control);
 
@@ -266,12 +283,12 @@ void runTouchCallback(const Control &control, const TouchEvent &touchEvent)
     }
 
     lua_newtable(L);
-    luaLE_pushTableInteger(L, "type", (int)touchEvent.getEvent());
-    luaLE_pushTableInteger(L, "id", touchEvent.getId());
-    luaLE_pushTableInteger(L, "x", touchEvent.getX());
-    luaLE_pushTableInteger(L, "y", touchEvent.getY());
-    luaLE_pushTableInteger(L, "touchDownX", touchEvent.getTouchDownX());
-    luaLE_pushTableInteger(L, "touchDownY", touchEvent.getTouchDownY());
+    luaLE_pushTableInteger(L, "type", type);
+    luaLE_pushTableInteger(L, "id", id);
+    luaLE_pushTableInteger(L, "x", x);
+    luaLE_pushTableInteger(L, "y", y);
+    luaLE_pushTableInteger(L, "touchDownX", touchDownX);
+    luaLE_pushTableInteger(L, "touchDownY", touchDownY);
 
     call(L, "runTouchCallback", 2);
 }
@@ -280,23 +297,36 @@ void runPotCallback(const Control &control,
                     const PotEvent &potEvent,
                     LuaPotEvent event)
 {
+    runPotCallback(
+        control,
+        potEvent.getPotId(),
+        event,
+        (event == LuaPotEvent::change) ? potEvent.getAcceleratedChange() : 0);
+}
+
+void runPotCallback(const Control &control,
+                    uint8_t potId,
+                    LuaPotEvent event,
+                    int16_t delta)
+{
     const ControlCallbacks *entry = findControlCallbacks(control);
 
     if (!entry) {
         return;
     }
 
-    runKnobCallback(
-        control,
-        entry->pot,
-        "runPotCallback",
-        event,
-        potEvent.getPotId(),
-        (event == LuaPotEvent::change) ? potEvent.getAcceleratedChange() : 0);
+    runKnobCallback(control, entry->pot, "runPotCallback", event, potId, delta);
 }
 
 void runPotTouchCallback(const Control &control,
                          const PotEvent &potEvent,
+                         LuaPotEvent event)
+{
+    runPotTouchCallback(control, potEvent.getPotId(), event);
+}
+
+void runPotTouchCallback(const Control &control,
+                         uint8_t potId,
                          LuaPotEvent event)
 {
     const ControlCallbacks *entry = findControlCallbacks(control);
@@ -305,12 +335,8 @@ void runPotTouchCallback(const Control &control,
         return;
     }
 
-    runKnobCallback(control,
-                    entry->potTouch,
-                    "runPotTouchCallback",
-                    event,
-                    potEvent.getPotId(),
-                    0);
+    runKnobCallback(
+        control, entry->potTouch, "runPotTouchCallback", event, potId, 0);
 }
 
 void runSwitchCallback(const Control &control, uint8_t potId, bool pressed)

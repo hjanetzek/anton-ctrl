@@ -4,6 +4,12 @@
 #include "Preset.h"
 #include "MainDelegate.h"
 
+#ifdef ELECTRA_HOST
+/* host/bsp/hostwidgets.cpp: a script asked for the control's repaint (slot
+ * 1-72, the context's tag) */
+void hostControlRepaint(int slot, uint16_t controlId);
+#endif
+
 
 static Control *getControl(lua_State *L, uint8_t stackPosition)
 {
@@ -151,6 +157,11 @@ int control_repaint(lua_State *L)
         if (Component *component = control->getComponent()) {
             component->repaint();
         }
+#ifdef ELECTRA_HOST
+        /* the host's widgets: a control of any context, with or without a
+         * component (host/bsp/hostwidgets.cpp) */
+        hostControlRepaint(contextTag(ctx(L)), control->getId());
+#endif
         return (0);
     }
     return (luaL_error(L, "failed: not a valid control"));

@@ -33,6 +33,9 @@ extern "C" {
 #include "lualib.h"
 }
 
+#include <stddef.h>
+#include <stdint.h>
+
 int luaopen_graphics(lua_State *L);
 
 /**
@@ -49,6 +52,77 @@ public:
     LuaGraphicsScope();
     ~LuaGraphicsScope();
 };
+
+#ifdef ELECTRA_HOST
+/**
+ * @brief The host's recorder of a paint (the zynelectra library's Lua
+ *        widgets, host/bsp/hostwidgets.cpp).
+ *
+ * While one is installed the drawing calls go to it instead of the display,
+ * with the script's own arguments - the control's coordinates - once they
+ * have been checked, and they are allowed outside a LuaGraphicsScope: the
+ * recorder stands for the paint. Colours are the script's 24 bit ones. The
+ * measuring and colour functions are unchanged (they draw nothing).
+ */
+class LuaGraphicsRecorder
+{
+public:
+    virtual ~LuaGraphicsRecorder() = default;
+
+    virtual void setColour(uint32_t rgb) = 0;
+    virtual void setBackgroundColour(uint32_t rgb) = 0;
+    virtual void pixel(int x, int y) = 0;
+    virtual void line(int x1, int y1, int x2, int y2) = 0;
+    virtual void rect(bool fill, int x, int y, int width, int height) = 0;
+    virtual void roundRect(bool fill,
+                           int x,
+                           int y,
+                           int width,
+                           int height,
+                           int radius) = 0;
+    virtual void triangle(bool fill,
+                          int x1,
+                          int y1,
+                          int x2,
+                          int y2,
+                          int x3,
+                          int y3) = 0;
+    virtual void ellipse(bool fill, int x, int y, int radiusX, int radiusY) = 0;
+    virtual void curve(int x, int y, int radius, int segment) = 0;
+    virtual void arc(double x,
+                     double y,
+                     double radius,
+                     double fromDegrees,
+                     double toDegrees,
+                     double thickness) = 0;
+    virtual void print(int x,
+                       int y,
+                       const char *text,
+                       size_t length,
+                       int width,
+                       int align,
+                       int face,
+                       int size,
+                       int spacing) = 0;
+};
+
+/** The recorder, or nullptr: the display. */
+extern LuaGraphicsRecorder *luaGraphicsRecorder;
+
+#endif
+
+/**
+ * @brief graphics.drawArc's drawing once its arguments are checked (radius
+ *        positive, thickness at least 1): on the display, through the
+ *        active window. The host's 1x rasteriser of a recorded paint calls
+ *        it too.
+ */
+void luaGraphicsDrawArc(double centreX,
+                        double centreY,
+                        double radius,
+                        double fromDegrees,
+                        double toDegrees,
+                        double thickness);
 
 int graphics_setColour(lua_State *L);
 int graphics_setBackgroundColour(lua_State *L);
