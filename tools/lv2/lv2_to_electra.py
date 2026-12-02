@@ -5,6 +5,7 @@ One mk2 preset (docs/lv2-to-electra.md).
     tools/lv2/lv2_to_electra.py PLUGIN [--out DIR] [--name NAME] [--uri URI]
                                 [--midi zynthian|cc] [--channel N]
                                 [--colors HEX,HEX,...] [--color-by group|section|kind]
+                                [--packing blocks|rows]
     tools/lv2/lv2_to_electra.py --list [--source DIR] [--json]
 
 PLUGIN is an LV2 bundle (a directory of .ttl files), one .ttl file, or a
@@ -25,7 +26,9 @@ pages out and writes the project. Addressing (--midi zynthian, default): the
 NRPN number is the port index, 8192 + n for patch:writable parameters (n:
 their position sorted by symbol), on --channel; --midi cc: CCs channel by
 channel from --channel, for zynthian's MIDI learn (the .map.json carries a
-snapshot "midi_learn" fragment). Standard library only.
+snapshot "midi_learn" fragment). --packing blocks (default): a zynthian
+page a 2 x 2 block of the grid; rows: the controls in rows of 6, a section
+from a new row (docs/zynthian-page-model.md §10). Standard library only.
 """
 import argparse
 import json
@@ -89,20 +92,20 @@ def find_plugins(spec, source, uri=None):
     return plugins
 
 
-def summary(plugin):
+def summary(plugin, packing="blocks"):
     """The counts of the results table (docs/lv2-to-electra.md)."""
     scr = screens(plugin)
-    pages = layout.pages_of(scr)
-    blocks = [b for _, bl in pages for b, _, _ in bl]
+    pages = layout.pages_of(scr, packing)
+    cells = [c for page in pages for c in page.cells]
     shown = [c for _, _, _, cs in scr for c in cs]
-    mapped = [c for b in blocks for c in b.ports]
+    mapped = [p for c in cells for p in c.ports]
     return {
         "ports": len(plugin.ports), "params": len(plugin.params),
         "outputs": len(plugin.outputs),
         "hidden": sum(p.not_on_gui for p in plugin.controllers()),
         "controls": len(mapped), "zynthian_pages": len(scr),
         "pages": len(pages), "presets": math.ceil(len(pages) / layout.MAX_PAGES),
-        "envelopes": sum(1 for b in blocks if b.envelope),
+        "envelopes": sum(1 for c in cells if c.envelope),
         "lists": sum(1 for c in mapped if c.kind == "list"),
         "pads": sum(1 for c in mapped if c.kind in ("toggle", "trigger")),
         "log": sum(1 for c in mapped if layout.binding_kind(c) == layout.K_LOG),
@@ -119,10 +122,10 @@ def safe_filename(name):
 
 def convert(plugin, args):
     scr = screens(plugin)
-    if not layout.pages_of(scr):
+    if not layout.pages_of(scr, args.packing):
         print("%s: no controls to map, no preset" % plugin.name, file=sys.stderr)
         return []
-    options = layout.Options(args.midi, args.channel, args.colors, args.color_by)
+    options = layout.Options(args.midi, args.channel, args.colors, args.color_by, args.packing)
     description = ("%s <%s>, from zynthian's LV2 metadata by tools/lv2/lv2_to_electra.py"
                    % (plugin.name, plugin.uri))
     out = Path(args.out)
@@ -158,7 +161,7 @@ def midi_learn_fragment(controls):
     return entries
 
 
-def list_plugins(source, as_json):
+def list_plugins(source, as_json, packing="blocks"):
     rows = []
     for bundle in sorted(Path(source).glob("*.lv2"), key=lambda p: p.name.lower()):
         try:
@@ -170,7 +173,7 @@ def list_plugins(source, as_json):
             rows.append({"bundle": bundle.name, "plugin": None})
         for plugin in plugins:
             rows.append(dict(bundle=bundle.name, plugin=plugin.name, uri=plugin.uri,
-                             **summary(plugin)))
+                             **summary(plugin, packing)))
     if as_json:
         print(json.dumps(rows, indent=1))
         return
@@ -202,9 +205,11 @@ def main():
     parser.add_argument("--colors", help="palette, comma-separated hex (default %s)"
                         % ",".join(layout.PALETTE))
     parser.add_argument("--color-by", choices=("group", "section", "kind"), default="group")
+    parser.add_argument("--packing", choices=layout.PACKINGS, default="blocks",
+                        help="a zynthian page a 2x2 block (default), or rows of 6 controls")
     args = parser.parse_args()
     if args.list:
-        list_plugins(args.source, args.json)
+        list_plugins(args.source, args.json, args.packing)
         return 0
     if not args.plugin:
         parser.error("a plugin, or --list")

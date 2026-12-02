@@ -1,0 +1,275 @@
+/*
+ * jacktest.c - the other end of build/electra's JACK MIDI client, for
+ * tests/jack_test.py: a JACK client that
+ *   - reads TARGET:midi_out and prints every event with its frame (absolute
+ *     and on the transport) and whether the transport was rolling;
+ *   - writes into TARGET:Port 1 in (note actions);
+ *   - with --master BPM, is the timebase master (4/4, 1920 ticks a beat, BBT
+ *     from the transport's frame at a constant tempo) - as zynseq is;
+ *   - runs a script of actions at given times: start, stop, locate:FRAME,
+ *     note:NUMBER (a note on and off into Port 1 in).
+ *
+ *   jacktest TARGET [--master BPM] [--seconds S] [--trace] [T:ACTION ...]
+ *   jacktest TARGET --list      the target's MIDI ports: "out NAME", "in NAME"
+ *
+ * Output, one line each:
+ *   rate RATE period FRAMES
+ *   act ABSFRAME ACTION
+ *   ev ABSFRAME TRANSPORTFRAME ROLLING HEX...
+ *   tp ABSFRAME STATE FRAME BBTVALID BAR BEAT TICK BPM   (--trace: each cycle)
+ * Exit 2 when the ports cannot be found or connected, 3 without a server.
+ */
+#include <jack/jack.h>
+#include <jack/midiport.h>
+#include <jack/transport.h>
+
+#include <math.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static jack_client_t *client;
+static jack_port_t *in, *out;
+static double bpm = 120;
+
+/* events from the process thread to main, through a simple ring */
+#define MAXEV 65536
+struct Event {
+    jack_nframes_t frame;
+    jack_nframes_t transportFrame;
+    int rolling;
+    int length;
+    unsigned char bytes[8];
+};
+static struct Event events[MAXEV];
+static atomic_uint evHead, evTail;
+
+/* notes to send, from main to the process thread */
+static atomic_int noteToSend = -1;
+
+/* --trace: the transport each cycle (main prints it) */
+static int traceTransport = 0;
+#define MAXTP 8192
+struct Cycle {
+    jack_nframes_t frame;
+    int state;
+    jack_position_t pos;
+};
+static struct Cycle cyclesSeen[MAXTP];
+static atomic_uint tpHead, tpTail;
+
+static void timebase(jack_transport_state_t state, jack_nframes_t nframes, jack_position_t *pos,
+                     int newPosition, void *arg)
+{
+    (void)state;
+    (void)nframes;
+    (void)newPosition;
+    (void)arg;
+    double minutes = pos->frame / ((double)pos->frame_rate * 60.0);
+    double tpb = 1920;
+    long absTick = (long)(minutes * bpm * tpb);
+    long absBeat = absTick / (long)tpb;
+    pos->valid = JackPositionBBT;
+    pos->beats_per_bar = 4;
+    pos->beat_type = 4;
+    pos->ticks_per_beat = tpb;
+    pos->beats_per_minute = bpm;
+    pos->bar = (int32_t)(absBeat / 4);
+    pos->beat = (int32_t)(absBeat - pos->bar * 4 + 1);
+    pos->tick = (int32_t)(absTick - absBeat * (long)tpb);
+    pos->bar_start_tick = pos->bar * 4 * tpb;
+    pos->bar++;
+}
+
+static int process(jack_nframes_t nframes, void *arg)
+{
+    (void)arg;
+    jack_position_t pos;
+    jack_transport_state_t state = jack_transport_query(client, &pos);
+    int rolling = state == JackTransportRolling;
+    jack_nframes_t base = jack_last_frame_time(client);
+    if (traceTransport) {
+        unsigned head = atomic_load(&tpHead);
+        if (head - atomic_load(&tpTail) < MAXTP) {
+            cyclesSeen[head % MAXTP].frame = base;
+            cyclesSeen[head % MAXTP].state = state;
+            cyclesSeen[head % MAXTP].pos = pos;
+            atomic_store(&tpHead, head + 1);
+        }
+    }
+
+    void *ib = jack_port_get_buffer(in, nframes);
+    uint32_t count = jack_midi_get_event_count(ib);
+    for (uint32_t i = 0; i < count; i++) {
+        jack_midi_event_t e;
+        if (jack_midi_event_get(&e, ib, i) != 0) {
+            continue;
+        }
+        unsigned head = atomic_load(&evHead);
+        if (head - atomic_load(&evTail) >= MAXEV) {
+            continue;
+        }
+        struct Event *ev = &events[head % MAXEV];
+        ev->frame = base + e.time;
+        ev->transportFrame = pos.frame + (rolling ? e.time : 0);
+        ev->rolling = rolling;
+        ev->length = e.size < 8 ? (int)e.size : 8;
+        memcpy(ev->bytes, e.buffer, ev->length);
+        atomic_store(&evHead, head + 1);
+    }
+
+    void *ob = jack_port_get_buffer(out, nframes);
+    jack_midi_clear_buffer(ob);
+    int note = atomic_exchange(&noteToSend, -1);
+    if (note >= 0) {
+        unsigned char on[3] = { 0x90, (unsigned char)note, 100 };
+        unsigned char off[3] = { 0x80, (unsigned char)note, 0 };
+        jack_midi_event_write(ob, 0, on, 3);
+        jack_midi_event_write(ob, nframes / 2, off, 3);
+    }
+    return 0;
+}
+
+static void drain(void)
+{
+    while (atomic_load(&evTail) != atomic_load(&evHead)) {
+        struct Event *ev = &events[atomic_load(&evTail) % MAXEV];
+        printf("ev %u %u %d", ev->frame, ev->transportFrame, ev->rolling);
+        for (int i = 0; i < ev->length; i++) {
+            printf(" %02X", ev->bytes[i]);
+        }
+        printf("\n");
+        atomic_fetch_add(&evTail, 1);
+    }
+    while (atomic_load(&tpTail) != atomic_load(&tpHead)) {
+        struct Cycle *c = &cyclesSeen[atomic_load(&tpTail) % MAXTP];
+        printf("tp %u %d %u %d %d %d %d %.3f\n", c->frame, c->state, c->pos.frame,
+               (c->pos.valid & JackPositionBBT) ? 1 : 0, c->pos.bar, c->pos.beat, c->pos.tick,
+               c->pos.beats_per_minute);
+        atomic_fetch_add(&tpTail, 1);
+    }
+}
+
+static double now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        fprintf(stderr, "usage: jacktest TARGET [--master BPM] [--seconds S] [T:ACTION ...]\n");
+        return 1;
+    }
+    const char *target = argv[1];
+    double seconds = 5;
+    int master = 0;
+    struct {
+        double at;
+        char action[64];
+        int done;
+    } script[64];
+    int steps = 0;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--master") == 0 && i + 1 < argc) {
+            master = 1;
+            bpm = atof(argv[++i]);
+        } else if (strcmp(argv[i], "--trace") == 0) {
+            traceTransport = 1;
+        } else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
+            seconds = atof(argv[++i]);
+        } else if (steps < 64 && strchr(argv[i], ':')) {
+            script[steps].at = atof(argv[i]);
+            snprintf(script[steps].action, sizeof script[steps].action, "%s",
+                     strchr(argv[i], ':') + 1);
+            script[steps].done = 0;
+            steps++;
+        }
+    }
+
+    char name[64];
+    snprintf(name, sizeof name, "jacktest-%d", (int)getpid());
+    jack_status_t status;
+    client = jack_client_open(name, JackNoStartServer, &status);
+    if (!client) {
+        fprintf(stderr, "jacktest: no JACK server\n");
+        return 3;
+    }
+    if (argc > 2 && strcmp(argv[2], "--list") == 0) {
+        /* the target's MIDI ports, outputs then inputs, in JACK's order */
+        char pattern[256];
+        snprintf(pattern, sizeof pattern, "^%s:", target);
+        const char **outs = jack_get_ports(client, pattern, JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput);
+        const char **ins = jack_get_ports(client, pattern, JACK_DEFAULT_MIDI_TYPE, JackPortIsInput);
+        for (int i = 0; outs && outs[i]; i++) {
+            printf("out %s\n", outs[i]);
+        }
+        for (int i = 0; ins && ins[i]; i++) {
+            printf("in %s\n", ins[i]);
+        }
+        jack_free(outs);
+        jack_free(ins);
+        jack_client_close(client);
+        return 0;
+    }
+    in = jack_port_register(client, "in", JACK_DEFAULT_MIDI_TYPE, JackPortIsInput, 0);
+    out = jack_port_register(client, "out", JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
+    jack_set_process_callback(client, process, NULL);
+    if (jack_activate(client) != 0) {
+        fprintf(stderr, "jacktest: cannot activate\n");
+        return 3;
+    }
+    if (master && jack_set_timebase_callback(client, 0, timebase, NULL) != 0) {
+        fprintf(stderr, "jacktest: cannot be the timebase master\n");
+        return 2;
+    }
+    char from[256], to[256];
+    snprintf(from, sizeof from, "%s:midi_out", target);
+    snprintf(to, sizeof to, "%s:Port 1 in", target);
+    if (jack_connect(client, from, jack_port_name(in)) != 0
+        || jack_connect(client, jack_port_name(out), to) != 0) {
+        fprintf(stderr, "jacktest: cannot connect to %s's ports\n", target);
+        return 2;
+    }
+    printf("rate %u period %u\n", jack_get_sample_rate(client), jack_get_buffer_size(client));
+    fflush(stdout);
+
+    double start = now();
+    while (now() - start < seconds) {
+        double t = now() - start;
+        for (int i = 0; i < steps; i++) {
+            if (script[i].done || t < script[i].at) {
+                continue;
+            }
+            script[i].done = 1;
+            const char *a = script[i].action;
+            if (strcmp(a, "start") == 0) {
+                jack_transport_start(client);
+            } else if (strcmp(a, "stop") == 0) {
+                jack_transport_stop(client);
+            } else if (strncmp(a, "locate=", 7) == 0) {
+                jack_transport_locate(client, (jack_nframes_t)atol(a + 7));
+            } else if (strncmp(a, "note=", 5) == 0) {
+                atomic_store(&noteToSend, atoi(a + 5));
+            }
+            printf("act %u %s\n", jack_frame_time(client), a);
+        }
+        drain();
+        fflush(stdout);
+        usleep(2000);
+    }
+    drain();
+    if (master) {
+        jack_transport_stop(client);
+        jack_release_timebase(client);
+    }
+    jack_deactivate(client);
+    jack_client_close(client);
+    return 0;
+}

@@ -64,6 +64,25 @@
  *                     [foreground] [pinned] [suspended] NAME"
  *   performance    -> Toggle Performance: the preset's performance page, or back
  *                     to its page (an error when it has none)
+ *   lanes list     -> every data pipe the presets in memory acquired, a line
+ *                     each, "lane BANK SLOT NAME sent N min X max Y range R"
+ *                     (the values seen so far; R 0..1 or -1..1 when they fit,
+ *                     else raw; "range unknown" before any), and the subscriber
+ *                     ("subscriber HOST:PORT rate R datagrams N"); "none"
+ *   lanes subscribe [HOST:]PORT [RATE] -> the lane tap: each pipe's latest
+ *                     sample pushed to HOST:PORT (default 127.0.0.1) as a
+ *                     datagram "lane BANK SLOT NAME VALUE", at most RATE
+ *                     (1-2000, default 200) a second per pipe and only when a
+ *                     new sample came; one subscriber (a new one replaces it)
+ *   lanes unsubscribe
+ *   state get [FILE] -> the presets in memory, their files, Lua data and
+ *                     values as one JSON document (state.cpp); with FILE
+ *                     written there, the reply "ok FILE BYTES" (a state is
+ *                     larger than a datagram as soon as a script is)
+ *   state set FILE | state set {JSON} -> restored; the reply comes when the
+ *                     presets are up: "ok state restored foreground N pinned
+ *                     M", or an error
+ *   jack           -> the JACK client: rate, period, transport, tempo, counts
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -72,6 +91,10 @@
 #include "load.h"
 #include "midi.h"
 #include "panelmux.h"
+#include "state.h"
+#ifdef HOST_WITH_JACK
+#include "jackmidi.h"
+#endif
 #ifdef HOST_WITH_QTQUICK
 #include "qtfrontend.h"
 #endif
@@ -83,10 +106,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <errno.h>
+#include <fstream>
 #include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -136,24 +163,254 @@ static uint64_t monotonicMicros(void)
     return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 
-/* a sample a preset sent (pipe.send, firmware thread): to the watcher;
- * nothing is allocated */
-void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint32_t timeUs)
+/* a pipe's name for a text line: %XX for a space, a control character or % */
+static void escapeName(const char *name, char *escaped, size_t size)
 {
-    if (!pipeWatch || controlSocket < 0) {
-        return;
-    }
-    char escaped[3 * 32 + 1];
     size_t e = 0;
-    for (const char *p = name; *p && e + 4 < sizeof escaped; p++) {
+    for (const char *p = name; *p && e + 4 < size; p++) {
         unsigned char c = (unsigned char)*p;
         if (c <= ' ' || c == '%' || c >= 0x7F) {
-            e += snprintf(escaped + e, sizeof escaped - e, "%%%02X", c);
+            e += snprintf(escaped + e, size - e, "%%%02X", c);
         } else {
             escaped[e++] = (char)c;
         }
     }
     escaped[e] = '\0';
+}
+
+/* --- the lane tap ("lanes"): the latest sample of every pipe, pushed to a
+ * subscriber as datagrams "lane BANK SLOT NAME VALUE", at most RATE a
+ * second per pipe, only when a new sample came. All on the firmware thread:
+ * the samples (hostPipeOut) and the flush (controlPoll). --- */
+
+struct Lane {
+    bool used;
+    bool fresh;
+    uint8_t bank;
+    uint8_t slot;
+    char name[3 * 32 + 1]; /* escaped */
+    float value;
+};
+static const int maxLanes = 64;
+static Lane lanes[maxLanes];
+static bool lanesOn = false;
+static sockaddr_in lanesTarget;
+static double lanesRate = 200;
+static uint64_t lanesNext = 0;
+static uint64_t lanesSent = 0;
+
+static void laneSample(uint8_t bank, uint8_t slot, const char *escaped, float value)
+{
+    Lane *free = nullptr;
+    for (Lane &lane : lanes) {
+        if (lane.used && lane.bank == bank && lane.slot == slot
+            && strcmp(lane.name, escaped) == 0) {
+            lane.value = value;
+            lane.fresh = true;
+            return;
+        }
+        if (!lane.used && !free) {
+            free = &lane;
+        }
+    }
+    if (free) {
+        free->used = true;
+        free->fresh = true;
+        free->bank = bank;
+        free->slot = slot;
+        snprintf(free->name, sizeof free->name, "%s", escaped);
+        free->value = value;
+    }
+}
+
+static void lanesFlush(void)
+{
+    if (!lanesOn || controlSocket < 0) {
+        return;
+    }
+    const uint64_t now = monotonicMicros();
+    if (now < lanesNext) {
+        return;
+    }
+    const uint64_t period = (uint64_t)(1e6 / lanesRate);
+    lanesNext = lanesNext + period > now ? lanesNext + period : now + period;
+    for (Lane &lane : lanes) {
+        if (!lane.used || !lane.fresh) {
+            continue;
+        }
+        lane.fresh = false;
+        char text[192];
+        int n = snprintf(text, sizeof text, "lane %u %u %s %.9g", lane.bank, lane.slot, lane.name,
+                         (double)lane.value);
+        if (n > 0 && (size_t)n < sizeof text) {
+            sendto(controlSocket, text, (size_t)n, 0, (sockaddr *)&lanesTarget,
+                   sizeof lanesTarget);
+            lanesSent++;
+        }
+    }
+}
+
+static bool parseHostPort(const char *text, sockaddr_in &address)
+{
+    char host[64] = "127.0.0.1";
+    unsigned port = 0;
+    const char *colon = strrchr(text, ':');
+    if (colon) {
+        size_t n = (size_t)(colon - text);
+        if (n == 0 || n >= sizeof host) {
+            return false;
+        }
+        memcpy(host, text, n);
+        host[n] = '\0';
+        if (sscanf(colon + 1, "%u", &port) != 1) {
+            return false;
+        }
+    } else if (sscanf(text, "%u", &port) != 1) {
+        return false;
+    }
+    if (port == 0 || port > 65535) {
+        return false;
+    }
+    address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons((uint16_t)port);
+    if (strcmp(host, "localhost") == 0) {
+        snprintf(host, sizeof host, "127.0.0.1");
+    }
+    return inet_pton(AF_INET, host, &address.sin_addr) == 1;
+}
+
+/* every pipe's values seen so far (whether subscribed or not), for the
+ * range "lanes list" reports */
+struct LaneRange {
+    bool used;
+    uint8_t bank;
+    uint8_t slot;
+    char name[3 * 32 + 1];
+    float min;
+    float max;
+};
+static LaneRange laneRanges[maxLanes];
+
+static void laneObserve(uint8_t bank, uint8_t slot, const char *escaped, float value)
+{
+    LaneRange *free = nullptr;
+    for (LaneRange &r : laneRanges) {
+        if (r.used && r.bank == bank && r.slot == slot && strcmp(r.name, escaped) == 0) {
+            r.min = value < r.min ? value : r.min;
+            r.max = value > r.max ? value : r.max;
+            return;
+        }
+        if (!r.used && !free) {
+            free = &r;
+        }
+    }
+    if (free) {
+        free->used = true;
+        free->bank = bank;
+        free->slot = slot;
+        snprintf(free->name, sizeof free->name, "%s", escaped);
+        free->min = free->max = value;
+    }
+}
+
+/* "lane B S NAME sent N" + " min X max Y range 0..1|-1..1|raw", or
+ * " range unknown" before the first sample */
+static std::string withRanges(const std::string &lines)
+{
+    std::string out;
+    size_t start = 0;
+    while (start < lines.size()) {
+        size_t end = lines.find('\n', start);
+        if (end == std::string::npos) {
+            end = lines.size();
+        }
+        std::string line = lines.substr(start, end - start);
+        unsigned bank = 0, slot = 0;
+        char name[128] = "";
+        std::string extra = " range unknown";
+        if (sscanf(line.c_str(), "lane %u %u %127s", &bank, &slot, name) == 3) {
+            for (const LaneRange &r : laneRanges) {
+                if (r.used && r.bank == bank && r.slot == slot && strcmp(r.name, name) == 0) {
+                    const char *range = (r.min >= 0 && r.max <= 1)    ? "0..1"
+                                        : (r.min >= -1 && r.max <= 1) ? "-1..1"
+                                                                      : "raw";
+                    char text[96];
+                    snprintf(text, sizeof text, " min %.6g max %.6g range %s", (double)r.min,
+                             (double)r.max, range);
+                    extra = text;
+                }
+            }
+            line += extra;
+        }
+        out += (out.empty() ? "" : "\n") + line;
+        start = end + 1;
+    }
+    return out;
+}
+
+static std::string lanesCommand(const char *arguments, const sockaddr_in &sender)
+{
+    char verb[16] = "", target[96] = "";
+    double rate = 200;
+    int got = sscanf(arguments, "%15s %95s %lf", verb, target, &rate);
+    if (strcmp(verb, "list") == 0) {
+        std::string text = withRanges(hostDescribeLanes());
+        if (lanesOn) {
+            char line[160];
+            char host[INET_ADDRSTRLEN] = "";
+            inet_ntop(AF_INET, &lanesTarget.sin_addr, host, sizeof host);
+            snprintf(line, sizeof line, "%ssubscriber %s:%u rate %g datagrams %llu",
+                     text.empty() ? "" : "\n", host, ntohs(lanesTarget.sin_port), lanesRate,
+                     (unsigned long long)lanesSent);
+            text += line;
+        }
+        return text.empty() ? "none" : text;
+    }
+    if (strcmp(verb, "subscribe") == 0) {
+        sockaddr_in address;
+        if (got < 2 || !parseHostPort(target, address) || rate < 1 || rate > 2000) {
+            return "error: lanes subscribe [HOST:]PORT [RATE 1-2000, default 200]";
+        }
+        lanesTarget = address;
+        lanesRate = rate;
+        lanesNext = 0;
+        lanesSent = 0;
+        for (Lane &lane : lanes) {
+            lane.used = false;
+        }
+        lanesOn = true;
+        char reply[160];
+        char host[INET_ADDRSTRLEN] = "";
+        inet_ntop(AF_INET, &address.sin_addr, host, sizeof host);
+        snprintf(reply, sizeof reply, "ok lanes %s:%u rate %g", host, ntohs(address.sin_port),
+                 rate);
+        return reply;
+    }
+    if (strcmp(verb, "unsubscribe") == 0) {
+        lanesOn = false;
+        return "ok";
+    }
+    (void)sender;
+    return "error: lanes list | subscribe [HOST:]PORT [RATE] | unsubscribe";
+}
+
+/* a sample a preset sent (pipe.send, firmware thread): to the watcher and
+ * the lane tap; nothing is allocated */
+void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint32_t timeUs)
+{
+    char escaped[3 * 32 + 1];
+    escapeName(name, escaped, sizeof escaped);
+    laneObserve(bank, slot, escaped, value);
+    if (controlSocket < 0 || (!pipeWatch && !lanesOn)) {
+        return;
+    }
+    if (lanesOn) {
+        laneSample(bank, slot, escaped, value);
+    }
+    if (!pipeWatch) {
+        return;
+    }
     /* when it was sent, on CLOCK_MONOTONIC: the same clock in every
      * instance on this machine */
     const uint64_t time = monotonicMicros() - (uint32_t)(micros() - timeUs);
@@ -300,25 +557,28 @@ static std::string vmidiCommand(const char *arguments, const sockaddr_in &sender
     return "error: vmidi send CABLE HEX | vmidi log on|off";
 }
 
-bool controlOpen(unsigned port)
+unsigned controlOpen(unsigned port)
 {
     controlSocket = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (controlSocket < 0) {
         perror("control: socket");
-        return false;
+        return 0;
     }
     sockaddr_in address = {};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(controlSocket, (sockaddr *)&address, sizeof address) < 0) {
+    socklen_t length = sizeof address;
+    if (bind(controlSocket, (sockaddr *)&address, sizeof address) < 0
+        || getsockname(controlSocket, (sockaddr *)&address, &length) < 0) {
         fprintf(stderr, "control: cannot bind to UDP port %u: %s\n", port, strerror(errno));
         close(controlSocket);
         controlSocket = -1;
-        return false;
+        return 0;
     }
-    fprintf(stderr, "host: control port 127.0.0.1:%u\n", port);
-    return true;
+    unsigned bound = ntohs(address.sin_port);
+    fprintf(stderr, "host: control port 127.0.0.1:%u\n", bound);
+    return bound;
 }
 
 void controlClose(void)
@@ -341,6 +601,87 @@ static double uptimeSeconds(void)
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (now.tv_sec - startTime.tv_sec) + (now.tv_nsec - startTime.tv_nsec) / 1e9;
+}
+
+/* --- state get / state set (state.cpp) --- */
+
+/* a "state set" answered when the presets are up */
+static bool stateReplyPending = false;
+static sockaddr_in stateReplyTo;
+
+/* the largest reply a datagram carries */
+static const size_t maxReply = 65000;
+
+static std::string stateCommand(const char *arguments, const sockaddr_in &sender)
+{
+    while (*arguments == ' ') {
+        arguments++;
+    }
+    if (strncmp(arguments, "get", 3) == 0 && (arguments[3] == ' ' || arguments[3] == '\0')) {
+        const char *file = arguments + 3;
+        while (*file == ' ') {
+            file++;
+        }
+        std::string json;
+        std::string problem = stateCollect(&json);
+        if (!problem.empty()) {
+            return "error: state get: " + problem;
+        }
+        if (*file) {
+            FILE *out = fopen(file, "wb");
+            if (!out || fwrite(json.data(), 1, json.size(), out) != json.size()) {
+                if (out) {
+                    fclose(out);
+                }
+                return std::string("error: state get: cannot write ") + file;
+            }
+            fclose(out);
+            return std::string("ok ") + file + " " + std::to_string(json.size());
+        }
+        if (json.size() > maxReply) {
+            return "error: state get: the state is " + std::to_string(json.size())
+                   + " bytes, more than a datagram holds: use state get FILE";
+        }
+        return json;
+    }
+    if (strncmp(arguments, "set", 3) == 0 && arguments[3] == ' ') {
+        if (stateReplyPending) {
+            return "error: state set: one is under way";
+        }
+        const char *what = arguments + 4;
+        while (*what == ' ') {
+            what++;
+        }
+        std::string file = what;
+        if (*what == '{') {
+            /* the state itself, in the datagram */
+            std::string dir = std::string(hostCardRoot()) + "/ctrlv2";
+            mkdir(dir.c_str(), 0755);
+            dir += "/host";
+            mkdir(dir.c_str(), 0755);
+            file = dir + "/state-in.json";
+            FILE *out = fopen(file.c_str(), "wb");
+            size_t length = strlen(what);
+            if (!out || fwrite(what, 1, length, out) != length) {
+                if (out) {
+                    fclose(out);
+                }
+                return "error: state set: cannot write " + file;
+            }
+            fclose(out);
+        }
+        if (file.empty()) {
+            return "error: state set FILE | state set {JSON}";
+        }
+        std::string problem = stateRestoreBegin(file);
+        if (!problem.empty()) {
+            return "error: state set: " + problem;
+        }
+        stateReplyPending = true;
+        stateReplyTo = sender;
+        return ""; /* answered when done (controlPoll) */
+    }
+    return "error: state get [FILE] | state set FILE | state set {JSON}";
 }
 
 static std::string handle(const char *command, const sockaddr_in &sender)
@@ -583,6 +924,19 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     if (strcmp(word, "pipe") == 0) {
         return pipeCommand(command + strlen("pipe"), sender);
     }
+    if (strcmp(word, "lanes") == 0) {
+        return lanesCommand(command + strlen("lanes"), sender);
+    }
+    if (strcmp(word, "state") == 0) {
+        return stateCommand(command + strlen("state"), sender);
+    }
+    if (strcmp(word, "jack") == 0) {
+#ifdef HOST_WITH_JACK
+        return jackMidiDescribe();
+#else
+        return "error: jack: built without JACK";
+#endif
+    }
     if (strcmp(word, "pin") == 0 || strcmp(word, "unpin") == 0) {
         int slot = 0;
         if (sscanf(command, "%*s %d", &slot) != 1 || slot < 1 || slot > 72) {
@@ -623,6 +977,15 @@ void controlPoll(void)
     if (controlSocket < 0) {
         return;
     }
+    lanesFlush();
+    if (stateReplyPending) {
+        std::string reply;
+        if (stateRestorePoll(&reply) != 0) {
+            stateReplyPending = false;
+            sendto(controlSocket, reply.data(), reply.size(), 0, (sockaddr *)&stateReplyTo,
+                   sizeof stateReplyTo);
+        }
+    }
     for (;;) {
         /* a UDP datagram is at most 65507 bytes; MSG_TRUNC tells the real
          * length, so a longer one is refused rather than run cut short */
@@ -646,7 +1009,7 @@ void controlPoll(void)
         }
         std::string reply = handle(buffer, sender);
         if (reply.empty()) {
-            continue; /* a one-way datagram (pipe sample) */
+            continue; /* a one-way datagram (pipe sample), or answered later (state set) */
         }
         sendto(controlSocket, reply.data(), reply.size(), 0, (sockaddr *)&sender, senderLength);
     }

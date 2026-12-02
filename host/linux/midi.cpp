@@ -7,6 +7,9 @@
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
 #endif
+#ifdef HOST_WITH_JACK
+#include "jackmidi.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +17,17 @@
 
 bool midiTrace = false;
 bool midiAlsa = false;
+bool midiJack = false;
+bool midiDropClockIn = false;
+
+/* a whole transport message: Clock, Start, Continue, Stop, or Song Position */
+static bool isTransportMessage(const uint8_t *bytes, size_t length)
+{
+    if (length == 1) {
+        return bytes[0] == 0xF8 || bytes[0] == 0xFA || bytes[0] == 0xFB || bytes[0] == 0xFC;
+    }
+    return length == 3 && bytes[0] == 0xF2;
+}
 
 static void trace(const char *direction, int port, int cable, const uint8_t *bytes,
                   size_t length, const char *source)
@@ -39,8 +53,19 @@ static void trace(const char *direction, int port, int cable, const uint8_t *byt
 
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source)
 {
+    if (midiDropClockIn && isTransportMessage(bytes, length)) {
+        return;
+    }
     if (midiTrace) {
         trace("in ", port, 0, bytes, length, source);
+    }
+    hostMidiIn(port, bytes, length);
+}
+
+void midiFromTransport(int port, const uint8_t *bytes, size_t length)
+{
+    if (midiTrace) {
+        trace("in ", port, 0, bytes, length, "transport");
     }
     hostMidiIn(port, bytes, length);
 }
@@ -48,6 +73,9 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
 void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t length,
                            const char *source)
 {
+    if (midiDropClockIn && isTransportMessage(bytes, length)) {
+        return;
+    }
     if (midiTrace) {
         trace("in ", hostMidiHostPort1 + slot, cable, bytes, length, source);
     }
@@ -66,6 +94,11 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
         } else {
             alsaMidiSend(port, message, length);
         }
+    }
+#endif
+#ifdef HOST_WITH_JACK
+    if (midiJack && port < hostMidiHostPort1) {
+        jackMidiSend(port, message, length);
     }
 #endif
     controlVmidiOut(port, cable, message, length);

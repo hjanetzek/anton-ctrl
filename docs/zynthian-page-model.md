@@ -1,6 +1,6 @@
 # Plan: an Electra-like UI in zynthian, Electra sources and modulation bindings
 
-Status: plan (2026-12-02), nothing built; reviewed by the zynthian-ui widgets session the same day, its changes in §9, which supersedes the sections above where they differ. Decided by the owner (relayed through the zynthian-ui
+Status: plan (2026-12-02); M2 done (§11), M3 built (§12); reviewed by the zynthian-ui widgets session the same day, its changes in §9, which supersedes the sections above where they differ. Decided by the owner (relayed through the zynthian-ui
 widgets session "plugin-widgets", 2026-12-02, and confirmed in this session):
 - **Path C of `docs/zynthian-electra-ui-brainstorm.md`:** the Electra-like UI is native in
   zynthian's Qt UI (Tk is not needed); the Electra emulator runs headless only as the runtime of
@@ -303,3 +303,70 @@ bindings of its restored processors.
 
 **Engines that modulate:** jalv, generic OSC/MIDI CC, ZynAddSubFX, FluidSynth, setBfree, sfizz.
 Aeolus, the mixers and a few others don't, and aren't offered.
+
+## 12. M3 status: the emulator's interface as built (2026-12-02)
+
+Branch `m3` (firmware `electra-host-m3`). The reference is README.md "Running as a zynthian
+engine"; this is the summary for the engine's author.
+
+**Starting an instance** (one per source processor):
+
+```sh
+electra --instance DIR --midi jack --client-name JACKNAME [--port N] \
+        [--load PRESET [--slot N]] [--pin SLOT]
+```
+
+- `--instance DIR`: card `DIR/card`, EEPROM `DIR/card.eeprom`, headless, a free control port
+  (`--port 0`) unless `--port N`; nothing written outside DIR. Several instances never share
+  anything.
+- `--midi jack --client-name JACKNAME`: a JACK client of exactly that name (a name in use:
+  exit 1). Ports in registration order: `midi_out` (what the presets send on Port 1; the
+  first output), `Port 1 in` (the first input), then `Port 1 out`, `Port 2 in/out`,
+  `CTRL in/out`, `MIDI 1 in/out`, `MIDI 2 in/out`. Autoconnect's `get_ports(jackname)[0]`
+  therefore picks `midi_out` and `Port 1 in`; a MIDI Tool processor's output reaches the next
+  processor with no special case. `--jack-out din1|merge|…` changes what `midi_out` carries.
+  Note: `get_ports` takes a regular expression, so `electra_1` also matches `electra_10`'s
+  ports: give jacknames that are not prefixes of each other (or anchor them).
+- `--client-name` names the ALSA client too (`--midi alsa`, the default).
+
+**Ready:** one line on stdout, `ready port=PORT midi=jack transport=jack pid=PID
+client=JACKNAME`, when the presets loaded at the start have run `onReady`. Read it with
+Popen/pexpect; the port is the control port (UDP, 127.0.0.1).
+
+**Transport** (`--transport jack`, the default with `--midi jack`): JACK transport (zynseq,
+the timebase master) becomes the clock the presets follow, as MIDI arriving on MIDI IO port 1
+(`--clock-port`): Start (rolling from frame 0 or a bar's first beat) or Song Position +
+Continue (elsewhere), 24 ppq clock phase-locked to the BBT position at its tempo, Stop. A jump
+while rolling: Stop, Song Position, Continue. `transport.getTempo()` and the internal clocks
+follow `beats_per_minute`; `getBpm()` answers it exactly. MIDI clock arriving on any input is
+dropped. Euclidean (CLK SRC external, MIDI IO 1 by default), Cartesian (ALL port 1) and Send
+LFO (follows any) follow it without configuration. Measured with pipewire-jack: beats within
+1 ms of the grid, latency two JACK periods.
+
+**Lanes:** `lanes list` → `lane BANK SLOT NAME sent N min X max Y range 0..1|-1..1|raw|unknown`
+per pipe (the range is what has been seen: pipes declare none; values are the raw floats the
+script sends; Send LFO's is -1..1 by its convention, so `bipolar=True`); `lanes subscribe
+[HOST:]PORT [RATE]` → datagrams `lane BANK SLOT NAME VALUE` (latest sample per pipe, at most
+RATE/s, default 200, only when a new one came); `lanes unsubscribe`. Send LFO: `lane 1 1
+output VALUE` at 50/s, -1..1.
+
+**State:** `state get FILE` → `ok FILE BYTES` (JSON `{"format": "electra-state", "version":
+1, "foreground", "presets": [{slot, name, foreground, pinned, suspended, epr, lua, data,
+performance, values}]}`; inline `state get` only while it fits a datagram, which a preset with
+a script does not); `state set FILE` (or `state set {JSON}`) → `ok state restored foreground
+N pinned M` once the presets are up again. For `get_extended_config`/`set_extended_config`:
+write to a file in the instance directory, store the JSON. Values come back before the script
+runs and again after its `onReady` (Euclidean resets its values in `onReady`); Lua data
+(`persist`/`persistJson`, `ctrlv2/pNNN.json`) before it. Not in the state: the Electra's own
+snapshots.
+
+**Tests:** `tests/engine_test.py` (instances, ready, lanes with the fixture and Send LFO,
+state round trips with the fixture, a pinned preset, Send LFO and Euclidean: same values, same
+data, same screen and LFO), `tests/jack_test.py` (ports, name, MIDI in, transport, tempo;
+skipped without a JACK server).
+
+**Layout rules:** `tools/lv2/electra_layout.py` `pages_of(screens, packing="blocks"|"rows")`
+and `layout_json(...)` (§10: rows of 6, a section on a new row, 36 a page, an envelope one cell
+a stage in one row); `lv2_to_electra.py --packing rows`; the fixture for the zynthian copy:
+`tests/fixtures/layout-rows/` (`controls.json`, `expected-rows.json`, `expected-blocks.json`;
+`tests/lv2_test.py --update-layout-fixture` writes them again).

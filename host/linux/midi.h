@@ -10,11 +10,21 @@
 
 /* --midi-trace: every message in and out on stderr */
 extern bool midiTrace;
-/* ALSA in use (not --no-alsa) */
+/* ALSA in use (--midi alsa, the default) */
 extern bool midiAlsa;
+/* JACK in use (--midi jack) */
+extern bool midiJack;
+/* --transport jack or internal: MIDI clock, Start, Stop, Continue and Song
+ * Position that arrive on any input (ALSA, JACK, the control port's virtual
+ * cables) are dropped; the firmware's transport hears only the JACK
+ * transport's (jack) or nothing from outside (internal) */
+extern bool midiDropClockIn;
 
 /* bytes from the outside into a port (any thread); source for the trace */
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source);
+/* the host transport's own clock, Start, Stop, Continue, Song Position into
+ * a port (any thread): not dropped by midiDropClockIn */
+void midiFromTransport(int port, const uint8_t *bytes, size_t length);
 /* bytes from a cable (0-15) of the device in USB host socket slot (0, 1) */
 void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t length,
                            const char *source);

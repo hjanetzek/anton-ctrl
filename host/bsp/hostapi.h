@@ -163,6 +163,37 @@ bool hostRunLua(int slot, const char *text);
  * on screen has no performance */
 bool hostTogglePerformance(void);
 
+/* the state restore and save (the control port's "state get"/"state set"),
+ * on the firmware thread. Slots 1-72; card paths relative to the card's
+ * root (as the firmware names files, e.g. "ctrlv2/host/p001.map").
+ * hostSaveMap: the parameter map of the slot's preset in memory written to
+ * the file, in the map's own state format (ParameterMap::save), false when
+ * none is in memory. hostRequestMapRestore: the next load of the slot (on
+ * screen or pinned) recalls its values from the file, once; "" cancels.
+ * hostSlotReplaced: the slot's files were written behind the firmware's
+ * back: names read again, a context of the slot in the background ends.
+ * hostPresetsSettled: every preset in memory has run its onReady, no
+ * restore is pending and no switch is under way; *foreground: the slot on
+ * screen (1-72), 0 for none */
+bool hostSaveMap(int slot, const char *file);
+void hostRequestMapRestore(int slot, const char *file);
+/* the values of the file set into the map of the slot's preset in memory
+ * now, as if they came in (no MIDI out; the values' functions and
+ * parameterMap.onChange run for the ones that change): for a script that
+ * sets its values in onReady. False when none is in memory */
+bool hostApplyMap(int slot, const char *file);
+void hostSlotReplaced(int slot);
+bool hostPresetsSettled(int *foreground);
+/* every data pipe the presets in memory acquired, a line each, "lane BANK
+ * SLOT NAME sent N" */
+std::string hostDescribeLanes(void);
+
+/* the host's transport (JACK transport, --transport jack): its tempo (0:
+ * none) and the port (0-4) the clock it feeds arrives on; the firmware's
+ * transport.getTempo/getBpm and the internal clock follow it. Firmware
+ * thread. */
+void hostSetTransportClock(float bpm, int port);
+
 /* the dimming of the controls outside the active control set
  * (uiFeatures.activeControlSetType in setup.cfg): -1 as configured,
  * otherwise the type the host imposes (0 none, 1 dim, 2 bars, 3
