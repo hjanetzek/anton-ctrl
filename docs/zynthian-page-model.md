@@ -298,12 +298,41 @@ is a copy of the file; the same for LV2 ports and zctrls):
    prefix when the page holds that section alone).
 7. Page names: `name_pages()`, the same for both packings: a page of one section its name ("Name
    2" for its second part), several joined by "/" (`page_title`), same names numbered.
+8. **Spans** (2026-12-03, for zynthian's Lua widget cells: Electra Custom controls with a paint
+   callback). `Control(span=(columns, rows))`, default (1, 1); zynthian derives it from the
+   widget's Electra bounds (the mk2's 6 × 6 cells over 1024 × 600, about 170 × 100 px a cell:
+   Euclidean's PATTERNS 6 × 4, QUICK MODE and RUN 1 × 1, Cartesian's 16 STEP cells 1 × 1).
+   Spans are clamped to the grid (a 6 × 4 on the Mini's 4 × 2 is 4 × 2).
+   - One row high, wider than a column: placed like an envelope (rule 4): on the row when the rest
+     of it holds it, else at column 0 of the next row. 1 × 1 widgets are ordinary cells and flow.
+   - Taller than a row: starts a row at column 0 (`RowCell.rows` = its height) and **takes its rows
+     whole**: the rows under its first are `ReservedRow`s (an empty list subclass: iterating it
+     gives no cells, so `for cell in row` code needs no change, and a row's index stays its grid
+     row; `len(RowPage.rows)` counts them). Nothing joins them or the tall cell's own row: the
+     short-section rule (3) counts them full; labels (6) skip them; the section's next control
+     starts the row after them. This holds for a narrow tall cell too (a 2 × 2 leaves 4 columns
+     of its rows empty): one active row of encoders then always drives one thing (the widget's
+     columns, or a row of controls), never a mix that changes as the active row moves, the rule
+     stays simple and deterministic, and it is what zynthian's own placement (`place_widgets`)
+     did. Real widgets taller than a row are full width anyway (PATTERNS).
+   - Page breaks never fall inside a tall cell's rows: a section that holds one and fits on a
+     page is not split (rule 2, the reserved rows count), and in a section larger than a page a
+     tall cell that doesn't fit the rest of the page starts the next one (its height is at most
+     the grid's, so it fits there).
+   - Output: `RowCell.rows`; `row_page()` gives `Cell.vspan = rows - 1` (`Cell.rows` = vspan + 1,
+     as for the 2 × 2 envelopes); `layout_json()` carries it as each cell's `"rows"`.
+   - The 2 × 2 blocks (`pages_of`'s default, the LV2 converter's) ignore spans: a block is a
+     zynthian screen of up to 4 one-cell controls, and the converter's Controls have none. The
+     project builder draws a spanned control in its top-left cell (no widget tiles: zynthian draws
+     widgets itself).
 
 `pages_of(screens, packing, columns, rows)` and `layout_json()` give both packings as `Page`s of
 `Cell`s (what the project builder and the fixtures use). Fixtures: `tests/fixtures/layout-rows/`
-(made-up controls, both packings) and `tests/fixtures/layout-zynthian/` (zynthian-ui's fixture
-input: ZynAddSubFX, FluidSynth, setBfree, mixer, Helm, Obxd, amsynth, Nekobi, padthv1; rows on
-6 × 6 and 4 × 2); `tests/lv2_test.py --update-layout-fixture` writes the expected files.
+(made-up controls, both packings) and `tests/fixtures/layout-zynthian/` (`screens.json`:
+zynthian-ui's fixture input, ZynAddSubFX, FluidSynth, setBfree, mixer, Helm, Obxd, amsynth, Nekobi,
+padthv1; `widgets.json`: made-up screens with spanned widget controls, Euclidean-like and
+Cartesian-like; rows on 6 × 6 and 4 × 2 in `expected-rows.json`); `tests/lv2_test.py
+--update-layout-fixture` writes the expected files.
 - The V5's 4 encoders, later: **emulate the Electra Mini's layout** (its `mini-4x2` grid:
   4 columns × 2 rows per page, 800×480; `.eproj` projects already carry a Mini layout and
   `tools/lv2/eproj_convert.py --layout mini` reads it), so the 4 encoders drive one row of 4,
