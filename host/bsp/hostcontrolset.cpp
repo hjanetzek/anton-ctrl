@@ -177,6 +177,18 @@ bool hostPresetsSettled(int *foreground)
     return (settled);
 }
 
+bool hostSlotRunning(int slot)
+{
+    if ((slot < 1) || (slot > 72)) {
+        return (false);
+    }
+    const PresetContext *context =
+        presetContexts().find((uint8_t)((slot - 1) / 12), (uint8_t)((slot - 1) % 12));
+    return (context && context->preset && context->preset->isValid() && context->map
+            && !context->suspended && !context->map->isReadyPending()
+            && (mapRestores.find((uint8_t)(slot - 1)) == mapRestores.end()));
+}
+
 std::string hostDescribeLanes(void)
 {
     static char text[8192];

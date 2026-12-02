@@ -12,6 +12,7 @@
 #   ze = zynelectra.zynelectra()                    # loads the library
 #   ze.create("/zynthian/zynthian-my-data/electra") # one runtime per process
 #   ze.source_load(0, "Send LFO.eproj", jackname="electra-01")
+#   ze.source_load(1, "Euclidean 1.2.eproj", jackname="electra-02")  # up to 16
 #   ze.read_lanes()  -> [(slot, name, value, seq)]
 #   ze.page_view(0)  -> dict (01 52's document)
 #   ze.destroy()
@@ -24,7 +25,7 @@ import ctypes
 import json
 import os
 
-ZE_API_VERSION = 1
+ZE_API_VERSION = 2
 
 ZE_OK = 0
 ZE_EINVAL = -1
@@ -283,7 +284,8 @@ class zynelectra:
 	def source_load(self, slot, preset, lua=None, jackname=None, jack_out=ZE_PORT_PORT1,
 			timeout_ms=30000):
 		"""A preset (.epr with lua, or the .lua beside it; or an .eproj) as the
-		source in slot (0-71), its JACK client named jackname (None: none)."""
+		source in slot (0-71), its JACK client named jackname (None: none); the
+		other sources run on. Runs python3 on this thread: not the UI's."""
 		return self._check("ze_source_load", self.libze.ze_source_load(
 			self.rt, slot, _bytes(str(preset)), _bytes(lua and str(lua)), _bytes(jackname),
 			jack_out, timeout_ms))
@@ -292,6 +294,7 @@ class zynelectra:
 		return self._check("ze_source_unload", self.libze.ze_source_unload(self.rt, slot, timeout_ms))
 
 	def source_foreground(self, slot, timeout_ms=1000):
+		"""The source on the firmware's screen (-1: none)."""
 		return self._check("ze_source_foreground", self.libze.ze_source_foreground(
 			self.rt, slot, timeout_ms))
 

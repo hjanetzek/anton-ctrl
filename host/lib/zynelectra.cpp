@@ -1,6 +1,15 @@
 /*
  * zynelectra.cpp - the C API of libzynelectra.so (include/zynelectra.h) on
- * the core (host/core/runtime.h), L1: one source.
+ * the core (host/core/runtime.h), L2: several sources in one runtime.
+ *
+ * Sources: each a preset in a slot of the runtime's card, loaded as a
+ * pinned preset context in the background (the firmware keeps up to 16
+ * presets live, docs/per-preset-contexts.md). The firmware's screen stays
+ * on an empty slot (the "park") unless ze_source_foreground brings a
+ * source forward; a load into the slot on screen first moves the screen to
+ * the park. Every call's slot selects that source's context
+ * (host/bsp/hostsurface.cpp): the one on screen through the window, the
+ * others through their models.
  *
  * Threads:
  *   - the firmware thread (runtimeRunFirmware): the firmware, and the
@@ -11,15 +20,25 @@
  *     restore). The caller waits on the command's condition variable, at
  *     most timeout_ms; a command whose caller stopped waiting still runs,
  *     its answer is dropped (commands are shared_ptrs).
- *   - the JACK client's threads (host/linux/jackmidi.cpp), as in M3.
+ *   - the JACK clients' threads (host/linux/jackmidi.cpp): one client per
+ *     source, the transport follower in one of them.
  *   - the callers: any thread. They never touch the firmware's state; they
  *     read the rings and the lane table, which have their own locks (the
  *     firmware thread holds them only to copy an entry in or out; the JACK
- *     process thread never takes them).
- * Events: the firmware's 7E 60-7E 63 on its control port (CTRL), which the
- * runtime subscribes to at the boot (hostSurfaceSubscribe), are taken from
- * what the firmware sends (a MIDI output tap) into the value and view
- * rings; they also go out of the JACK client's CTRL out, as on the unit.
+ *     process threads never take them). A load's and a state restore's
+ *     python3 child runs on the caller's thread, into a staging card; the
+ *     firmware thread only moves the files.
+ * Events: the firmware's 7E 63 (every context's, each sent for its context:
+ * the MIDI output's owner tag says whose, hostMidiOutputOwner) and the
+ * screen's 7E 60-7E 62 (the window's, for the source on screen) are taken
+ * from what the firmware sends on its control port (a MIDI output tap)
+ * into the value and view rings; the view events of the sources in the
+ * background, and "controls changed" of every source, come from hashes of
+ * their page views polled ten times a second.
+ * MIDI out: the same tap sends each message to the JACK client of the
+ * source that sent it (its owner tag), filtered by that client's jack_out;
+ * the firmware's own (no owner) goes to the client of the source on
+ * screen, if any.
  */
 #include "zynelectra.h"
 
@@ -32,12 +51,15 @@
 #include "jackmidi.h"
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <ctype.h>
 #include <deque>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <functional>
 #include <math.h>
 #include <memory>
@@ -59,6 +81,17 @@
 
 #define ZE_EXPORT extern "C" __attribute__((visibility("default")))
 
+#ifndef HOST_WITH_JACK
+/* without JACK: nothing to send to, no transport */
+class JackMidiClient
+{
+public:
+    void send(int, const uint8_t *, size_t)
+    {
+    }
+};
+#endif
+
 namespace
 {
 
@@ -79,8 +112,15 @@ uint64_t monotonicMillis(void)
     return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
+uint64_t monotonicMicros(void)
+{
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
 /* --- the rings: fixed size, the oldest entry dropped when full (the
- * overflow flag is set) --- */
+ * overflow flag is set); the lock is held to copy an entry in or out --- */
 
 template <typename T, size_t N> class EventRing
 {
@@ -155,9 +195,13 @@ struct Command {
     std::string output;
 
     /* what the poll keeps */
+    int phase = 0;
     unsigned loadsBefore = 0;
     uint64_t startedMs = 0;
-    int slot = 0;
+    uint64_t phaseMs = 0;
+    int slot = 0;       /* 0-71 */
+    int park = 0;       /* 1-72: where the screen goes */
+    std::string mapFile;
 
     int failWith(int code, const std::string &message)
     {
@@ -194,17 +238,35 @@ struct LaneEntry {
 };
 const int maxLanes = 64;
 
+/* the firmware's limit of presets in memory (Presets::MaxContexts) */
+const int maxSources = 16;
+
+/* a source, as the callers see it (sourceLock) */
 struct Source {
-    bool loaded = false;
-    int slot = -1;
+    bool used = false;   /* in the table: loading or loaded */
+    bool loaded = false; /* loaded: has run its onReady */
+    int slot = -1;       /* 0-71 */
     std::string jackname;
     int jackOut = 0;
+};
+
+/* a slot, as the firmware thread keeps it */
+struct SlotState {
+    bool source = false;
+    JackMidiClient *jack = nullptr;
+    /* the view events polled */
+    uint32_t structureHash = 0;
+    uint32_t viewHash = 0;
+    int viewPage = -1;
+    bool wasShown = false;
+    /* the loads seen to have run their onReady (the transport's joins) */
+    unsigned readyLoads = 0;
 };
 
 } // namespace
 
 struct ze_runtime {
-    std::string dir, card, eeprom;
+    std::string dir, card, eeprom, stage;
     int transport = ZE_TRANSPORT_JACK;
     int laneRate = 200;
     int clockPort = ZE_PORT_DIN1;
@@ -227,7 +289,7 @@ struct ze_runtime {
     std::atomic<bool> busy{ false };
 
     std::mutex sourceLock;
-    Source source;
+    Source sources[maxSources];
 
     EventRing<ze_value_event, 1024> values;
     EventRing<ze_view_event, 256> view;
@@ -239,11 +301,11 @@ struct ze_runtime {
     uint64_t lanesOverflows = 0;
 
     /* the firmware thread's */
+    SlotState slots[72];
     bool subscribed = false;
     uint64_t nextLaneFlushUs = 0;
     uint64_t nextHashMs = 0;
-    uint32_t structureHash = 0;
-    int lastViewPage = -1;
+    int lastViewPage = -1; /* the screen's, from 7E 62 */
     std::atomic<int> foregroundSlot{ 0 }; /* 1-72, 0: none */
 };
 
@@ -253,11 +315,28 @@ namespace
 std::atomic<ze_runtime *> current{ nullptr };
 std::atomic<bool> everCreated{ false };
 
-uint64_t monotonicMicros(void)
+/* --- the source table (sourceLock held) --- */
+
+Source *findSource(ze_runtime *rt, int slot)
 {
-    timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+    for (Source &source : rt->sources) {
+        if (source.used && source.slot == slot) {
+            return &source;
+        }
+    }
+    return nullptr;
+}
+
+/* the screen's park: the highest slot that is no source's and not avoid */
+int parkSlot(ze_runtime *rt, int avoid)
+{
+    std::lock_guard<std::mutex> guard(rt->sourceLock);
+    for (int slot = 71; slot >= 0; slot--) {
+        if (slot != avoid && !findSource(rt, slot)) {
+            return slot + 1;
+        }
+    }
+    return 0;
 }
 
 /* --- the log ring (the host's log sink: any thread) --- */
@@ -341,9 +420,20 @@ void flushLanes(ze_runtime *rt)
     }
 }
 
-/* --- the events: what the firmware sends on its control port (a MIDI
- * output tap: firmware thread, also from the output timer inside a
- * repaint, so nothing of the firmware's is touched here) --- */
+/* a source gone: its lanes leave the table */
+void dropLanes(ze_runtime *rt, int slot)
+{
+    std::lock_guard<std::mutex> guard(rt->lanesLock);
+    for (LaneEntry &lane : rt->lanes) {
+        if (lane.used && (lane.bank - 1) * 12 + (lane.bankSlot - 1) == slot) {
+            lane = LaneEntry();
+        }
+    }
+}
+
+/* --- the events and the MIDI out: what the firmware sends (a MIDI output
+ * tap: firmware thread, also from the output timer inside a repaint, so
+ * nothing of the firmware's is touched here) --- */
 
 /* the raw value after "key": in a flat JSON object, or "" */
 std::string jsonRaw(const std::string &json, const char *key)
@@ -410,10 +500,10 @@ int originOf(const std::string &name)
     return ZE_ORIGIN_INTERNAL;
 }
 
-void pushView(ze_runtime *rt, int kind, int page, int arg)
+void pushView(ze_runtime *rt, int slot, int kind, int page, int arg)
 {
     ze_view_event event;
-    event.slot = rt->foregroundSlot - 1;
+    event.slot = slot;
     event.kind = kind;
     event.page = page;
     event.arg = arg;
@@ -423,16 +513,37 @@ void pushView(ze_runtime *rt, int kind, int page, int arg)
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
 {
     ze_runtime *rt = current;
-    if (!rt || port != 2 || length < 8 || message[0] != 0xF0 || message[1] != 0x00
+    if (!rt || port < 0) {
+        return;
+    }
+    const int owner = hostMidiOutputOwner(); /* 1-72, 0: the firmware's own */
+    /* the slot on screen now (the window's events come while it changes) */
+    const int shown = hostShownSlot();
+
+    /* the music and the events to the JACK client of the source that sent
+     * them; the firmware's own to the screen's source */
+    if (port < hostMidiPorts) {
+        const int to = owner ? owner : shown;
+        if (to >= 1 && to <= 72 && rt->slots[to - 1].jack) {
+            rt->slots[to - 1].jack->send(port, message, length);
+        }
+    }
+
+    if (port != 2 || length < 8 || message[0] != 0xF0 || message[1] != 0x00
         || message[2] != 0x21 || message[3] != 0x45 || message[4] != 0x7E
         || message[length - 1] != 0xF7) {
         return;
     }
     const uint8_t kind = message[5];
     if (kind == 0x63) {
+        /* a value of the context it was sent for */
+        const int from = owner ? owner : shown;
+        if (from < 1 || from > 72 || !rt->slots[from - 1].source) {
+            return;
+        }
         std::string json((const char *)message + 6, length - 7);
         ze_value_event event = {};
-        event.slot = rt->foregroundSlot - 1;
+        event.slot = from - 1;
         event.control = atoi(jsonRaw(json, "controlId").c_str());
         event.value = atof(jsonRaw(json, "value").c_str());
         std::string midi = jsonRaw(json, "midiValue");
@@ -442,23 +553,99 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
                  jsonUnquote(jsonRaw(json, "valueId")).c_str());
         copyText(event.text, sizeof event.text, jsonUnquote(jsonRaw(json, "text")).c_str());
         rt->values.push(event);
-    } else if (kind == 0x62) {
+        return;
+    }
+    /* the window's: the source on screen's */
+    if (shown < 1 || !rt->slots[shown - 1].source) {
+        return;
+    }
+    if (kind == 0x62) {
         const int page = message[6];
         if (page != rt->lastViewPage) {
             if (rt->lastViewPage >= 0) {
-                pushView(rt, ZE_VIEW_PAGE_SWITCHED, page, 0);
+                pushView(rt, shown - 1, ZE_VIEW_PAGE_SWITCHED, page, 0);
             }
             rt->lastViewPage = page;
         }
-        pushView(rt, ZE_VIEW_CHANGED, page, 0);
+        pushView(rt, shown - 1, ZE_VIEW_CHANGED, page, 0);
     } else if (kind == 0x60) {
-        pushView(rt, ZE_VIEW_ROW_CHANGED, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
+        pushView(rt, shown - 1, ZE_VIEW_ROW_CHANGED, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
                  message[6]);
     } else if (kind == 0x61 && length >= 9) {
-        pushView(rt, ZE_VIEW_SELECTION, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
+        pushView(rt, shown - 1, ZE_VIEW_SELECTION, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
                  message[6] | (message[7] << 7));
     }
     (void)cable;
+}
+
+/* ten times a second: each source's controls ("controls changed"), and for
+ * the ones in the background what their page views show (the window tells
+ * the screen's, 7E 62) */
+void pollViews(ze_runtime *rt)
+{
+    const int shown = rt->foregroundSlot;
+    for (int slot = 0; slot < 72; slot++) {
+        SlotState &state = rt->slots[slot];
+        if (!state.source) {
+            continue;
+        }
+        const uint32_t structure = hostStructureHash(slot + 1);
+        if (structure != state.structureHash) {
+            state.structureHash = structure;
+            if (structure) {
+                pushView(rt, slot, ZE_VIEW_CONTROLS_CHANGED, 0, 0);
+            }
+        }
+        const bool isShown = shown == slot + 1;
+        if (isShown != state.wasShown) {
+            state.wasShown = isShown;
+            state.viewHash = 0;
+            state.viewPage = -1;
+            if (isShown) {
+                rt->lastViewPage = -1;
+            }
+        }
+        if (isShown) {
+            continue;
+        }
+        uint32_t hash = 0;
+        int page = 0;
+        if (!hostViewState(slot + 1, &hash, &page)) {
+            continue;
+        }
+        if (hash != state.viewHash) {
+            const bool first = state.viewPage < 0;
+            if (!first && page != state.viewPage) {
+                pushView(rt, slot, ZE_VIEW_PAGE_SWITCHED, page, 0);
+            }
+            if (!first) {
+                pushView(rt, slot, ZE_VIEW_CHANGED, page, 0);
+            }
+            state.viewHash = hash;
+            state.viewPage = page;
+        }
+    }
+}
+
+/* every pass: a source that has (again) run its onReady joins a rolling
+ * transport (Song Position and Continue for it alone) */
+void pollJoins(ze_runtime *rt)
+{
+    for (int slot = 0; slot < 72; slot++) {
+        SlotState &state = rt->slots[slot];
+        if (!state.source) {
+            continue;
+        }
+        const unsigned loads = hostPresetLoads(slot + 1);
+        if (loads != state.readyLoads && hostSlotRunning(slot + 1)) {
+            state.readyLoads = loads;
+#ifdef HOST_WITH_JACK
+            if (rt->transport == ZE_TRANSPORT_JACK) {
+                jackTransportJoin(slot + 1);
+            }
+#endif
+        }
+    }
 }
 
 /* --- the firmware thread's hooks --- */
@@ -527,16 +714,12 @@ void betweenPasses(void)
     }
 
     flushLanes(rt);
+    pollJoins(rt);
 
-    /* the controls' structure, ten times a second: "controls changed" */
     const uint64_t now = monotonicMillis();
     if (now >= rt->nextHashMs) {
         rt->nextHashMs = now + 100;
-        const uint32_t hash = hostStructureHash();
-        if (hash != rt->structureHash) {
-            rt->structureHash = hash;
-            pushView(rt, ZE_VIEW_CONTROLS_CHANGED, 0, 0);
-        }
+        pollViews(rt);
     }
 }
 
@@ -638,7 +821,8 @@ int checkSource(ze_runtime *rt, int slot)
         return fail(ZE_EINVAL, "slots are 0-71");
     }
     std::lock_guard<std::mutex> guard(rt->sourceLock);
-    if (!rt->source.loaded || rt->source.slot != slot) {
+    Source *source = findSource(rt, slot);
+    if (!source || !source->loaded) {
         return fail(ZE_ENOSOURCE, "no source in slot " + std::to_string(slot));
     }
     return ZE_OK;
@@ -680,23 +864,74 @@ std::string slotFileStem(int slot)
     return name;
 }
 
-#ifdef HOST_WITH_JACK
-/* firmware thread: the source's JACK client as asked (none for an empty
- * name); "" when done, or what went wrong */
-std::string setJackClient(ze_runtime *rt, const std::string &jackname, int jackOut, bool force)
+const char *const presetExtensions[] = { ".epr", ".lua", ".json", ".prf" };
+
+/* the staging card (ze_source_load's and ze_state_set's files, written by
+ * the tools before the slot's old context ends): emptied */
+void clearStage(ze_runtime *rt)
 {
-    const JackMidiStats running = jackMidiStats();
-    if (!force && running.running == !jackname.empty() && jackMidiClientName() == jackname) {
-        /* the same client; jack_out may differ */
-        std::lock_guard<std::mutex> guard(rt->sourceLock);
-        if (rt->source.jackOut == jackOut || jackname.empty()) {
-            return "";
+    const std::string dir = rt->stage + "/ctrlv2";
+    for (const std::string &sub : { dir + "/host", dir }) {
+        if (DIR *d = opendir(sub.c_str())) {
+            while (dirent *entry = readdir(d)) {
+                if (entry->d_name[0] != '.') {
+                    unlink((sub + "/" + entry->d_name).c_str());
+                }
+            }
+            closedir(d);
         }
     }
-    if (running.running) {
-        jackMidiStop();
-        midiJack = false;
-        hostSetTransportClock(0, rt->clockPort);
+    mkdir(rt->stage.c_str(), 0755);
+    mkdir(dir.c_str(), 0755);
+}
+
+/* firmware thread: the staged files of slot into the card (its old context
+ * has ended). everything: a state's (a file it has not is removed from the
+ * card, its values file kept for the load: *mapFile); else a load's (the
+ * preset and its script; the slot's data and performance stay) */
+void installStaged(ze_runtime *rt, int slot, bool everything, std::string *mapFile)
+{
+    const std::string stem = slotFileStem(slot);
+    for (const char *extension : presetExtensions) {
+        const bool data = strcmp(extension, ".json") == 0 || strcmp(extension, ".prf") == 0;
+        const std::string from = rt->stage + "/" + stem + extension;
+        const std::string to = rt->card + "/" + stem + extension;
+        struct stat info;
+        if (stat(from.c_str(), &info) == 0) {
+            rename(from.c_str(), to.c_str());
+        } else if (everything || !data) {
+            unlink(to.c_str());
+        }
+    }
+    if (mapFile) {
+        mapFile->clear();
+        char name[64];
+        snprintf(name, sizeof name, "ctrlv2/host/restore-p%03d.map", slot);
+        const std::string from = rt->stage + "/" + name;
+        const std::string hostDir = rt->card + "/ctrlv2/host";
+        mkdir(hostDir.c_str(), 0755);
+        struct stat info;
+        if (stat(from.c_str(), &info) == 0 && rename(from.c_str(), (rt->card + "/" + name).c_str()) == 0) {
+            *mapFile = name;
+        }
+    }
+}
+
+#ifdef HOST_WITH_JACK
+/* firmware thread: the JACK client of slot as asked (none for an empty
+ * name); "" when done, or what went wrong. The routing (slots[].jack) is
+ * changed before a client stops and after one has started. */
+std::string setJackClient(ze_runtime *rt, int slot, const std::string &jackname, int jackOut)
+{
+    SlotState &state = rt->slots[slot];
+    if (state.jack && state.jack->running() && state.jack->name() == jackname
+        && state.jack->options().mainOut == jackOut) {
+        return "";
+    }
+    if (JackMidiClient *old = state.jack) {
+        state.jack = nullptr;
+        old->stop();
+        delete old;
     }
     if (jackname.empty()) {
         return "";
@@ -706,14 +941,97 @@ std::string setJackClient(ze_runtime *rt, const std::string &jackname, int jackO
     options.transport = rt->transport == ZE_TRANSPORT_JACK;
     options.clockPort = rt->clockPort;
     options.mainOut = jackOut;
-    if (!jackMidiStart(options)) {
+    options.tagged = true;
+    options.tag = slot + 1;
+    options.ctrlIn = false;
+    JackMidiClient *client = new JackMidiClient;
+    if (!client->start(options)) {
+        delete client;
         return "the JACK client \"" + jackname
                + "\" could not be made (no JACK server, or the name is taken; see the log)";
     }
-    midiJack = true;
+    state.jack = client;
     return "";
 }
 #endif
+
+/* firmware thread: a source's record and routing gone */
+void forgetSource(ze_runtime *rt, int slot)
+{
+#ifdef HOST_WITH_JACK
+    setJackClient(rt, slot, "", 0);
+#endif
+    rt->slots[slot] = SlotState();
+    {
+        std::lock_guard<std::mutex> guard(rt->sourceLock);
+        if (Source *source = findSource(rt, slot)) {
+            *source = Source();
+        }
+    }
+    dropLanes(rt, slot);
+}
+
+/* firmware thread: a load or restore that failed leaves no source in the
+ * slot: its preset ends, its files leave the card */
+void abandonSlot(ze_runtime *rt, int slot)
+{
+    hostRequestMapRestore(slot + 1, "");
+    if (hostShownSlot() != slot + 1) {
+        hostSlotReplaced(slot + 1);
+    }
+    const std::string stem = rt->card + "/" + slotFileStem(slot);
+    for (const char *extension : presetExtensions) {
+        unlink((stem + extension).c_str());
+    }
+    hostSlotReplaced(slot + 1);
+    forgetSource(rt, slot);
+}
+
+/* the phases of a command that changes what a slot holds: the screen moved
+ * off the slot first (to the park), the slot's old context ended, then the
+ * command's own step */
+enum Phase { phaseStart = 0, phaseParking, phaseLoading, phaseSettling };
+
+/* firmware thread: true when the screen is off the slot (or is moving off:
+ * then the command polls until it is) */
+bool screenOffSlot(Command &self)
+{
+    if (hostShownSlot() != self.slot + 1) {
+        return true;
+    }
+    if (self.phase != phaseParking) {
+        self.phase = phaseParking;
+        self.phaseMs = monotonicMillis();
+        hostSwitchPreset(self.park);
+    }
+    return false;
+}
+
+/* firmware thread: the slot loaded as a pinned context (its old context
+ * ended first); false when refused */
+bool pinSlot(Command &self)
+{
+    hostSlotReplaced(self.slot + 1);
+    self.loadsBefore = hostPresetLoads(self.slot + 1);
+    self.phase = phaseLoading;
+    self.phaseMs = monotonicMillis();
+    return hostPin(self.slot + 1);
+}
+
+/* firmware thread: the pinned load has run its onReady (ZE_OK), is still
+ * coming (pending), or failed */
+int loaded(Command &self, ze_runtime *rt)
+{
+    const unsigned loads = hostPresetLoads(self.slot + 1);
+    const uint64_t elapsed = monotonicMillis() - self.phaseMs;
+    if (loads != self.loadsBefore && hostSlotRunning(self.slot + 1)) {
+        return ZE_OK;
+    }
+    if ((loads == self.loadsBefore && elapsed > 5000) || elapsed > 60000) {
+        return self.failWith(ZE_EIO, "the preset did not load (see the log)");
+    }
+    return pending;
+}
 
 std::string toolsDirectory(const char *asked)
 {
@@ -735,6 +1053,27 @@ std::string toolsDirectory(const char *asked)
         }
     }
     return "/usr/share/electra-one/tools";
+}
+
+/* the card's presets of an earlier life of the instance: gone (the sources
+ * are loaded each time; the firmware's screen comes up on an empty slot) */
+void clearCardPresets(const std::string &card)
+{
+    const std::string dir = card + "/ctrlv2";
+    DIR *d = opendir(dir.c_str());
+    if (!d) {
+        return;
+    }
+    while (dirent *entry = readdir(d)) {
+        const char *name = entry->d_name;
+        const size_t length = strlen(name);
+        if (name[0] == 'p' && length >= 6 && isdigit((unsigned char)name[1])
+            && isdigit((unsigned char)name[2]) && isdigit((unsigned char)name[3])
+            && name[4] == '.') {
+            unlink((dir + "/" + name).c_str());
+        }
+    }
+    closedir(d);
 }
 
 } // namespace
@@ -762,7 +1101,7 @@ ZE_EXPORT int ze_api_version(void)
 
 ZE_EXPORT const char *ze_version(void)
 {
-    return "0.1.0 (" ZE_BUILD_DESCRIPTION ")";
+    return "0.2.0 (" ZE_BUILD_DESCRIPTION ")";
 }
 
 ZE_EXPORT int ze_last_error(ze_runtime *, char *buf, int len)
@@ -782,7 +1121,8 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
 {
     ze_options options;
     ze_options_init(&options);
-    if (!given || given->struct_size < (int)(offsetof(ze_options, dir) + sizeof(char *)) || !given->dir || !given->dir[0]) {
+    if (!given || given->struct_size < (int)(offsetof(ze_options, dir) + sizeof(char *))
+        || !given->dir || !given->dir[0]) {
         fail(ZE_EINVAL, "ze_create needs options with struct_size and dir");
         return nullptr;
     }
@@ -832,11 +1172,13 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     }
     rt->card = rt->dir + "/card";
     rt->eeprom = rt->card + ".eeprom";
+    rt->stage = rt->dir + "/stage";
     rt->transport = options.transport;
     rt->laneRate = options.lane_rate;
     rt->clockPort = options.clock_port;
     rt->logTrace = options.log_trace != 0;
     rt->createdMs = monotonicMillis();
+    clearCardPresets(rt->card);
 
     current = rt;
     hostSetLogSink(logSink);
@@ -846,6 +1188,8 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     hostSetRamModel(HostRamModel::Unlimited);
     hostSetControllerModel(model);
     hostSetRestartHandler(onRestart);
+    /* the sources are pinned; nothing else is ever shown but the park */
+    hostSetMaxSuspended(0);
     midiDropClockIn = options.transport != ZE_TRANSPORT_MIDI;
     hostMidiStart();
     midiAddOutputTap(outputTap);
@@ -886,10 +1230,13 @@ ZE_EXPORT void ze_destroy(ze_runtime *rt)
         return;
     }
 #ifdef HOST_WITH_JACK
-    /* the JACK client first, on the firmware thread (its sink sends to it) */
+    /* the JACK clients first, on the firmware thread (its tap sends to
+     * them) */
     if (!rt->dead) {
         CommandPtr c = command([rt](Command &) {
-            setJackClient(rt, "", 0, true);
+            for (int slot = 0; slot < 72; slot++) {
+                setJackClient(rt, slot, "", 0);
+            }
             return ZE_OK;
         });
         submit(rt, c, 5000);
@@ -903,7 +1250,14 @@ ZE_EXPORT void ze_destroy(ze_runtime *rt)
     }
 #ifdef HOST_WITH_JACK
     if (!rt->dead) {
-        jackMidiStop();
+        /* what the command above did not get to (it timed out) */
+        for (SlotState &state : rt->slots) {
+            if (JackMidiClient *client = state.jack) {
+                state.jack = nullptr;
+                client->stop();
+                delete client;
+            }
+        }
     }
 #endif
     failAll(rt, ZE_EDEAD, "the runtime has been destroyed");
@@ -931,8 +1285,9 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
     if (jack_out < ZE_JACK_OUT_MERGE || jack_out > ZE_PORT_DIN2) {
         return fail(ZE_EINVAL, "jack_out: ZE_PORT_* or ZE_JACK_OUT_MERGE");
     }
+    const std::string name = jackname ? jackname : "";
 #ifndef HOST_WITH_JACK
-    if (jackname && jackname[0]) {
+    if (!name.empty()) {
         return fail(ZE_EJACK, "built without JACK");
     }
 #endif
@@ -942,59 +1297,101 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
     }
     {
         std::lock_guard<std::mutex> guard(rt->sourceLock);
-        if (rt->source.loaded && rt->source.slot != slot) {
+        int used = 0;
+        for (const Source &source : rt->sources) {
+            used += source.used ? 1 : 0;
+            if (source.used && source.slot != slot && !name.empty() && source.jackname == name) {
+                rt->busy = false;
+                return fail(ZE_EJACK, "the JACK name \"" + name + "\" is slot "
+                                          + std::to_string(source.slot) + "'s");
+            }
+        }
+        if (!findSource(rt, slot) && used >= maxSources) {
             rt->busy = false;
-            return fail(ZE_EBUSY, "one source at a time in this version (L1): slot "
-                                      + std::to_string(rt->source.slot) + " has it");
+            return fail(ZE_EBUSY, "16 sources run already (the firmware's limit)");
         }
     }
-    /* the files into the card, checked (tools/load_preset.py), here on the
-     * caller's thread: the firmware reads them at the switch below */
+    /* the files, checked (tools/load_preset.py), here on the caller's
+     * thread into the staging card: the firmware thread moves them into
+     * the card once the slot's old preset has ended */
+    clearStage(rt);
     std::string problemText =
-        loadPreset(epr_path, slot + 1, lua_path ? lua_path : "", rt->card, "");
+        loadPreset(epr_path, slot + 1, lua_path ? lua_path : "", rt->stage, "");
     if (!problemText.empty()) {
         rt->busy = false;
         return fail(ZE_EIO, problemText);
     }
-    const std::string name = jackname ? jackname : "";
-    CommandPtr c = command([rt, slot, name, jack_out](Command &self) {
+    const int park = parkSlot(rt, slot);
+    CommandPtr c = command([rt, slot, name, jack_out, park](Command &self) {
+        self.slot = slot;
+        self.park = park;
+        self.startedMs = monotonicMillis();
+        /* the record, the client before the preset starts */
+        {
+            std::lock_guard<std::mutex> guard(rt->sourceLock);
+            Source *source = findSource(rt, slot);
+            if (!source) {
+                for (Source &free : rt->sources) {
+                    if (!free.used) {
+                        source = &free;
+                        break;
+                    }
+                }
+            }
+            if (!source) {
+                return self.failWith(ZE_EBUSY, "16 sources run already");
+            }
+            source->used = true;
+            source->loaded = false;
+            source->slot = slot;
+            source->jackname = name;
+            source->jackOut = jack_out;
+        }
+        rt->slots[slot].source = true;
 #ifdef HOST_WITH_JACK
-        std::string jack = setJackClient(rt, name, jack_out, false);
+        std::string jack = setJackClient(rt, slot, name, jack_out);
         if (!jack.empty()) {
             return self.failWith(ZE_EJACK, jack);
         }
 #endif
-        {
-            std::lock_guard<std::mutex> guard(rt->sourceLock);
-            rt->source.jackname = name;
-            rt->source.jackOut = jack_out;
-        }
-        hostSlotReplaced(slot + 1);
-        self.slot = slot + 1;
-        self.loadsBefore = hostPresetLoads(slot + 1);
-        self.startedMs = monotonicMillis();
-        if (!hostSwitchPreset(slot + 1)) {
-            return self.failWith(ZE_EIO, "the firmware cannot switch presets yet");
-        }
-        return pending;
+        return self.poll(self);
     });
     c->poll = [rt](Command &self) {
-        int foreground = 0;
-        const bool settled = hostPresetsSettled(&foreground);
-        const unsigned loads = hostPresetLoads(self.slot);
-        const uint64_t elapsed = monotonicMillis() - self.startedMs;
-        if (settled && foreground == self.slot && loads != self.loadsBefore) {
+        if (self.phase <= phaseParking) {
+            if (!screenOffSlot(self)) {
+                if (monotonicMillis() - self.phaseMs > 10000) {
+                    return self.failWith(ZE_EIO, "the screen did not leave the slot");
+                }
+                return pending;
+            }
+            /* the old preset ends (its onExit may persist), then the new
+             * files, then the new preset */
+            hostSlotReplaced(self.slot + 1);
+            installStaged(rt, self.slot, false, nullptr);
+            hostRequestMapRestore(self.slot + 1, "");
+            rt->slots[self.slot].readyLoads = hostPresetLoads(self.slot + 1);
+            if (!pinSlot(self)) {
+                return self.failWith(ZE_EIO, "the preset could not be loaded (see the log)");
+            }
+            return pending;
+        }
+        int result = loaded(self, rt);
+        if (result == ZE_OK) {
             std::lock_guard<std::mutex> guard(rt->sourceLock);
-            rt->source.loaded = true;
-            rt->source.slot = self.slot - 1;
-            return ZE_OK;
+            if (Source *source = findSource(rt, self.slot)) {
+                source->loaded = true;
+            }
         }
-        if ((settled && loads == self.loadsBefore && elapsed > 5000) || elapsed > 60000) {
-            return self.failWith(ZE_EIO, "the preset did not load (see the log)");
-        }
-        return pending;
+        return result;
     };
-    c->done = [rt](int) { rt->busy = false; };
+    c->done = [rt, slot](int result) {
+        /* no source in the slot after a failed load (a dead runtime's
+         * thread is not the firmware's: nothing touched) */
+        if (result != ZE_OK && result != ZE_EDEAD) {
+            abandonSlot(rt, slot);
+        }
+        rt->busy = false;
+    };
     return submit(rt, c, timeout_ms);
 }
 
@@ -1008,38 +1405,46 @@ ZE_EXPORT int ze_source_unload(ze_runtime *rt, int slot, int timeout_ms)
     if (!rt->busy.compare_exchange_strong(idle, true)) {
         return fail(ZE_EBUSY, "a load, an unload or a state restore is under way");
     }
-    CommandPtr c = command([rt, slot](Command &self) {
-#ifdef HOST_WITH_JACK
-        setJackClient(rt, "", 0, true);
-#endif
+    const int park = parkSlot(rt, slot);
+    CommandPtr c = command([rt, slot, park](Command &self) {
+        self.slot = slot;
+        self.park = park;
+        self.startedMs = monotonicMillis();
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);
-            rt->source = Source();
+            if (Source *source = findSource(rt, slot)) {
+                source->loaded = false;
+            }
         }
-        const std::string stem = rt->card + "/" + slotFileStem(slot);
-        for (const char *extension : { ".epr", ".lua", ".json", ".prf" }) {
-            unlink((stem + extension).c_str());
-        }
-        hostRequestMapRestore(slot + 1, "");
-        hostSlotReplaced(slot + 1);
-        self.slot = slot + 1;
-        self.startedMs = monotonicMillis();
-        if (!hostSwitchPreset(slot + 1)) {
-            return self.failWith(ZE_EIO, "the firmware cannot switch presets yet");
-        }
-        return pending;
+        return self.poll(self);
     });
-    c->poll = [](Command &self) {
-        int foreground = 0;
-        const bool settled = hostPresetsSettled(&foreground);
-        const uint64_t elapsed = monotonicMillis() - self.startedMs;
-        if (settled && foreground != self.slot && elapsed > 50) {
-            return ZE_OK;
+    c->poll = [rt](Command &self) {
+        if (self.phase <= phaseParking) {
+            if (!screenOffSlot(self)) {
+                if (monotonicMillis() - self.phaseMs > 10000) {
+                    return self.failWith(ZE_EIO, "the screen did not leave the slot");
+                }
+                return pending;
+            }
+            /* the preset ends (onExit, its sounding notes ended), then its
+             * files leave the card */
+            hostSlotReplaced(self.slot + 1);
+            const std::string stem = rt->card + "/" + slotFileStem(self.slot);
+            for (const char *extension : presetExtensions) {
+                unlink((stem + extension).c_str());
+            }
+            hostRequestMapRestore(self.slot + 1, "");
+            hostSlotReplaced(self.slot + 1);
+            self.phase = phaseSettling;
+            self.phaseMs = monotonicMillis();
+            return pending;
         }
-        if (elapsed > 30000) {
-            return self.failWith(ZE_EIO, "the slot did not empty (see the log)");
+        /* what it sent last out of its JACK client, then the client goes */
+        if (monotonicMillis() - self.phaseMs < 60) {
+            return pending;
         }
-        return pending;
+        forgetSource(rt, self.slot);
+        return ZE_OK;
     };
     c->done = [rt](int) { rt->busy = false; };
     return submit(rt, c, timeout_ms);
@@ -1047,8 +1452,29 @@ ZE_EXPORT int ze_source_unload(ze_runtime *rt, int slot, int timeout_ms)
 
 ZE_EXPORT int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms)
 {
-    (void)timeout_ms;
-    return checkSource(rt, slot);
+    int problem = slot == -1 ? checkRuntime(rt) : checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    const int target = slot == -1 ? parkSlot(rt, -1) : slot + 1;
+    CommandPtr c = command([target](Command &self) {
+        self.startedMs = monotonicMillis();
+        if (hostShownSlot() != target && !hostSwitchPreset(target)) {
+            return self.failWith(ZE_EREFUSED, "the firmware cannot switch presets yet");
+        }
+        return self.poll(self);
+    });
+    const bool park = slot == -1;
+    c->poll = [target, park](Command &self) {
+        if (hostShownSlot() == target && (park || hostSlotRunning(target))) {
+            return ZE_OK;
+        }
+        if (monotonicMillis() - self.startedMs > 10000) {
+            return self.failWith(ZE_EIO, "the screen did not change");
+        }
+        return pending;
+    };
+    return submit(rt, c, timeout_ms);
 }
 
 /* --- page views and input --- */
@@ -1062,11 +1488,11 @@ ZE_EXPORT int ze_page_view(ze_runtime *rt, int slot, int page, char **json, int 
     if (page < 0 || page > 255) {
         return fail(ZE_EINVAL, "page: 0 (the current one) or 1-255");
     }
-    CommandPtr c = command([page](Command &self) {
+    CommandPtr c = command([slot, page](Command &self) {
         std::string view;
-        if (!hostPageView(page, &view)) {
+        if (!hostPageView(slot + 1, page, &view)) {
             return self.failWith(ZE_EREFUSED, page ? "no page " + std::to_string(page)
-                                                   : std::string("no preset on screen"));
+                                                   : std::string("no preset in the slot"));
         }
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = view;
@@ -1081,10 +1507,10 @@ ZE_EXPORT int ze_pages(ze_runtime *rt, int slot, char **json, int timeout_ms)
     if (problem) {
         return problem;
     }
-    CommandPtr c = command([](Command &self) {
+    CommandPtr c = command([slot](Command &self) {
         std::string pages;
-        if (!hostPages(&pages)) {
-            return self.failWith(ZE_EREFUSED, "no preset on screen");
+        if (!hostPages(slot + 1, &pages)) {
+            return self.failWith(ZE_EREFUSED, "no preset in the slot");
         }
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = pages;
@@ -1104,12 +1530,12 @@ static int valueChange(ze_runtime *rt, int slot, int control, const char *value_
         return fail(ZE_EINVAL, "control ids are 1-16383");
     }
     const std::string valueId = value_id ? value_id : "";
-    CommandPtr c = command([control, valueId, kind, amount](Command &self) {
-        if (!hostSurfaceSetValue(control, valueId.empty() ? nullptr : valueId.c_str(), kind,
-                                 amount)) {
+    CommandPtr c = command([slot, control, valueId, kind, amount](Command &self) {
+        if (!hostSurfaceSetValue(slot + 1, control, valueId.empty() ? nullptr : valueId.c_str(),
+                                 kind, amount)) {
             const std::string what = "control " + std::to_string(control)
                                      + (valueId.empty() ? "" : " value " + valueId);
-            hostLogf("host: zynelectra: %s refused", what.c_str());
+            hostLogf("host: zynelectra: slot %d %s refused", slot, what.c_str());
             return self.failWith(ZE_EREFUSED,
                                  what + ": no such control or value, or the change means "
                                         "nothing to it");
@@ -1150,8 +1576,9 @@ ZE_EXPORT int ze_turn_pot(ze_runtime *rt, int slot, int pot, int delta, int flag
     if (pot < 1 || pot > 12 || delta < -8192 || delta > 8191 || (flags & ~3)) {
         return fail(ZE_EINVAL, "pot 1-12, delta -8192..8191, flags ZE_POT_*");
     }
-    CommandPtr c = command([pot, delta, flags](Command &self) {
-        if (!hostSurfaceTurnPot(pot - 1, delta, flags & ZE_POT_FINE, flags & ZE_POT_WITH_TOUCH)) {
+    CommandPtr c = command([slot, pot, delta, flags](Command &self) {
+        if (!hostSurfaceTurnPot(slot + 1, pot - 1, delta, flags & ZE_POT_FINE,
+                                flags & ZE_POT_WITH_TOUCH)) {
             return self.failWith(ZE_EREFUSED, "the turn was refused");
         }
         return ZE_OK;
@@ -1168,8 +1595,8 @@ ZE_EXPORT int ze_touch_pot(ze_runtime *rt, int slot, int pot, int on, int timeou
     if (pot < 1 || pot > 12) {
         return fail(ZE_EINVAL, "pot 1-12");
     }
-    CommandPtr c = command([pot, on](Command &self) {
-        if (!hostSurfaceTouchPot(pot - 1, on != 0)) {
+    CommandPtr c = command([slot, pot, on](Command &self) {
+        if (!hostSurfaceTouchPot(slot + 1, pot - 1, on != 0)) {
             return self.failWith(ZE_EREFUSED, "the touch was refused");
         }
         return ZE_OK;
@@ -1188,8 +1615,8 @@ ZE_EXPORT int ze_set_active_value(ze_runtime *rt, int slot, int control, const c
         return fail(ZE_EINVAL, "control 1-16383 and a value id");
     }
     const std::string valueId = value_id;
-    CommandPtr c = command([control, valueId](Command &self) {
-        if (!hostSurfaceSetActiveValue(control, valueId.c_str())) {
+    CommandPtr c = command([slot, control, valueId](Command &self) {
+        if (!hostSurfaceSetActiveValue(slot + 1, control, valueId.c_str())) {
             return self.failWith(ZE_EREFUSED, "control " + std::to_string(control) + " value "
                                                   + valueId
                                                   + ": not one of the current page's handles");
@@ -1209,8 +1636,8 @@ ZE_EXPORT int ze_step_active_value(ze_runtime *rt, int slot, int control, int di
     if (control <= 0 || control >= 0x4000 || direction == 0) {
         return fail(ZE_EINVAL, "control 1-16383 and a direction");
     }
-    CommandPtr c = command([control, direction](Command &self) {
-        if (!hostSurfaceStepActiveValue(control, direction)) {
+    CommandPtr c = command([slot, control, direction](Command &self) {
+        if (!hostSurfaceStepActiveValue(slot + 1, control, direction)) {
             return self.failWith(ZE_EREFUSED, "control " + std::to_string(control)
                                                   + ": not a multi-value control of the "
                                                     "current page");
@@ -1332,6 +1759,23 @@ ZE_EXPORT int ze_lanes(ze_runtime *rt, int slot, char **json, int timeout_ms)
         /* every pipe acquired ("lane BANK SLOT NAME sent N"), with what the
          * lane table has seen of it */
         const std::string lines = hostDescribeLanes();
+        struct Seen {
+            unsigned bank, bankSlot;
+            std::string name;
+            uint64_t samples;
+            float min, max;
+        };
+        std::vector<Seen> seen;
+        {
+            /* the table copied, the lock let go */
+            std::lock_guard<std::mutex> guard(rt->lanesLock);
+            for (const LaneEntry &lane : rt->lanes) {
+                if (lane.used) {
+                    seen.push_back({ lane.bank, lane.bankSlot, lane.name, lane.samples, lane.min,
+                                     lane.max });
+                }
+            }
+        }
         std::string out = "[";
         size_t start = 0;
         while (start < lines.size()) {
@@ -1354,15 +1798,12 @@ ZE_EXPORT int ze_lanes(ze_runtime *rt, int slot, char **json, int timeout_ms)
             const std::string name = unescapeName(escaped);
             uint64_t samples = 0;
             float min = 0, max = 0;
-            {
-                std::lock_guard<std::mutex> guard(rt->lanesLock);
-                for (const LaneEntry &lane : rt->lanes) {
-                    if (lane.used && lane.bank == bank && lane.bankSlot == bankSlot
-                        && name.compare(0, sizeof lane.name - 1, lane.name) == 0) {
-                        samples = lane.samples;
-                        min = lane.min;
-                        max = lane.max;
-                    }
+            for (const Seen &lane : seen) {
+                if (lane.bank == bank && lane.bankSlot == bankSlot
+                    && name.compare(0, sizeof(LaneEntry::name) - 1, lane.name) == 0) {
+                    samples = lane.samples;
+                    min = lane.min;
+                    max = lane.max;
                 }
             }
             const char *range = samples == 0                 ? "unknown"
@@ -1396,24 +1837,39 @@ ZE_EXPORT int ze_state_get(ze_runtime *rt, int slot, const char *path, int timeo
     if (!path || !path[0]) {
         return fail(ZE_EINVAL, "ze_state_get: a file");
     }
-    const std::string file = path;
-    CommandPtr c = command([slot, file](Command &self) {
+    if (timeout_ms == 0) {
+        return fail(ZE_EINVAL, "ze_state_get writes the file on the caller's thread: "
+                               "timeout_ms 0 is refused");
+    }
+    /* the document made on the firmware thread, written here */
+    CommandPtr c = command([slot](Command &self) {
         std::string json;
         std::string problemText = stateCollect(&json, slot + 1);
         if (!problemText.empty()) {
             return self.failWith(ZE_EIO, problemText);
         }
-        FILE *out = fopen(file.c_str(), "wb");
-        bool written = out && fwrite(json.data(), 1, json.size(), out) == json.size();
-        if (out && fclose(out) != 0) {
-            written = false;
-        }
-        if (!written) {
-            return self.failWith(ZE_EIO, "cannot write " + file);
-        }
+        std::lock_guard<std::mutex> guard(self.lock);
+        self.output = json;
         return ZE_OK;
     });
-    return submit(rt, c, timeout_ms);
+    int result = submit(rt, c, timeout_ms);
+    if (result != ZE_OK) {
+        return result;
+    }
+    std::string json;
+    {
+        std::lock_guard<std::mutex> guard(c->lock);
+        json.swap(c->output);
+    }
+    FILE *out = fopen(path, "wbe");
+    bool written = out && fwrite(json.data(), 1, json.size(), out) == json.size();
+    if (out && fclose(out) != 0) {
+        written = false;
+    }
+    if (!written) {
+        return fail(ZE_EIO, std::string("cannot write ") + path);
+    }
+    return ZE_OK;
 }
 
 ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms)
@@ -1431,35 +1887,100 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
     }
     {
         std::lock_guard<std::mutex> guard(rt->sourceLock);
-        if (rt->source.loaded && rt->source.slot != slot) {
+        int used = 0;
+        for (const Source &source : rt->sources) {
+            used += source.used ? 1 : 0;
+        }
+        if (!findSource(rt, slot) && used >= maxSources) {
             rt->busy = false;
-            return fail(ZE_EBUSY, "one source at a time in this version (L1): slot "
-                                      + std::to_string(rt->source.slot) + " has it");
+            return fail(ZE_EBUSY, "16 sources run already (the firmware's limit)");
         }
     }
-    const std::string file = path;
-    CommandPtr c = command([slot, file](Command &self) {
-        std::string problemText = stateRestoreBegin(file, slot + 1);
-        if (!problemText.empty()) {
-            return self.failWith(ZE_EIO, problemText);
+    /* the state's files for the slot, on the caller's thread into the
+     * staging card */
+    clearStage(rt);
+    std::string problemText = stateStageSlot(path, slot + 1, rt->stage);
+    if (!problemText.empty()) {
+        rt->busy = false;
+        return fail(ZE_EIO, problemText);
+    }
+    const int park = parkSlot(rt, slot);
+    CommandPtr c = command([rt, slot, park](Command &self) {
+        self.slot = slot;
+        self.park = park;
+        self.startedMs = monotonicMillis();
+        std::lock_guard<std::mutex> guard(rt->sourceLock);
+        Source *source = findSource(rt, slot);
+        if (!source) {
+            /* a source of its own, without a JACK client (ze_source_load
+             * gives it one) */
+            for (Source &free : rt->sources) {
+                if (!free.used) {
+                    source = &free;
+                    source->used = true;
+                    source->slot = slot;
+                    source->jackname.clear();
+                    source->jackOut = 0;
+                    break;
+                }
+            }
         }
+        if (!source) {
+            return self.failWith(ZE_EBUSY, "16 sources run already");
+        }
+        source->loaded = false;
+        rt->slots[slot].source = true;
         return pending;
     });
-    c->poll = [rt, slot](Command &self) {
-        std::string reply;
-        int state = stateRestorePoll(&reply);
-        if (state == 0) {
+    c->poll = [rt](Command &self) {
+        if (self.phase <= phaseParking) {
+            if (!screenOffSlot(self)) {
+                if (monotonicMillis() - self.phaseMs > 10000) {
+                    return self.failWith(ZE_EIO, "the screen did not leave the slot");
+                }
+                return pending;
+            }
+            /* the old preset ends (its onExit may persist), then the
+             * state's files, then the preset with the state's values */
+            hostSlotReplaced(self.slot + 1);
+            installStaged(rt, self.slot, true, &self.mapFile);
+            hostRequestMapRestore(self.slot + 1, self.mapFile.c_str());
+            rt->slots[self.slot].readyLoads = hostPresetLoads(self.slot + 1);
+            if (!pinSlot(self)) {
+                hostRequestMapRestore(self.slot + 1, "");
+                return self.failWith(ZE_EIO, "the state's preset could not be loaded (see the "
+                                             "log)");
+            }
             return pending;
         }
-        if (state < 0) {
-            return self.failWith(ZE_EIO, reply);
+        if (self.phase == phaseLoading) {
+            int result = loaded(self, rt);
+            if (result != ZE_OK) {
+                return result;
+            }
+            /* the values again, now that it has run its onReady (a script
+             * that sets its values there, as Euclidean does); their
+             * functions run in the maps' next pass */
+            stateApplyValues(self.slot + 1);
+            self.phase = phaseSettling;
+            self.phaseMs = monotonicMillis();
+            return pending;
+        }
+        if (monotonicMillis() - self.phaseMs < 150) {
+            return pending;
         }
         std::lock_guard<std::mutex> guard(rt->sourceLock);
-        rt->source.loaded = true;
-        rt->source.slot = slot;
+        if (Source *source = findSource(rt, self.slot)) {
+            source->loaded = true;
+        }
         return ZE_OK;
     };
-    c->done = [rt](int) { rt->busy = false; };
+    c->done = [rt, slot](int result) {
+        if (result != ZE_OK && result != ZE_EDEAD) {
+            abandonSlot(rt, slot);
+        }
+        rt->busy = false;
+    };
     return submit(rt, c, timeout_ms);
 }
 
@@ -1474,11 +1995,12 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
     CommandPtr c = command([rt](Command &self) {
         std::string out = "{\"api\":" + std::to_string(ZE_API_VERSION)
                           + ",\"version\":" + jsonText(ze_version());
-        char text[256];
+        char text[512];
         snprintf(text, sizeof text,
                  ",\"firmware\":{\"running\":true,\"passes\":%llu,\"longestPassUs\":%u,"
-                 "\"load\":%.3f}",
-                 (unsigned long long)loopStats.passes, loopStats.longestPassUs, runtimeLoad());
+                 "\"load\":%.3f,\"shownSlot\":%d}",
+                 (unsigned long long)loopStats.passes, loopStats.longestPassUs, runtimeLoad(),
+                 hostShownSlot() - 1);
         out += text;
         size_t queued;
         uint64_t lost;
@@ -1500,30 +2022,77 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
             out += ",\"lanes\":{\"count\":" + std::to_string(count)
                    + ",\"overflows\":" + std::to_string(rt->lanesOverflows) + "}}";
         }
+        uint64_t taken = 0, dropped = 0;
+        hostMidiTaggedStats(&taken, &dropped);
+        out += ",\"midiIn\":{\"tagged\":" + std::to_string(taken)
+               + ",\"dropped\":" + std::to_string(dropped) + "}";
 #ifdef HOST_WITH_JACK
-        const JackMidiStats jack = jackMidiStats();
+        const JackTransportStats transport = jackTransportStats();
+        int clients = 0;
+        uint64_t xruns = 0;
+        for (const SlotState &state : rt->slots) {
+            if (state.jack && state.jack->running()) {
+                clients++;
+                xruns += state.jack->stats().xruns;
+            }
+        }
         snprintf(text, sizeof text,
-                 ",\"jack\":{\"running\":%s,\"shutDown\":%s,\"xruns\":%llu,\"cycles\":%llu,"
-                 "\"eventsIn\":%llu,\"eventsOut\":%llu,\"droppedIn\":%llu,\"droppedOut\":%llu,"
-                 "\"bpm\":%.3f,\"rolling\":%s,\"client\":",
-                 jack.running ? "true" : "false", jack.shutDown ? "true" : "false",
-                 (unsigned long long)jack.xruns, (unsigned long long)jack.cycles,
-                 (unsigned long long)jack.eventsIn, (unsigned long long)jack.eventsOut,
-                 (unsigned long long)jack.droppedIn, (unsigned long long)jack.droppedOut,
-                 (double)jack.bpm, jack.rolling ? "true" : "false");
-        out += text + jsonText(jackMidiClientName()) + "}";
+                 ",\"jack\":{\"running\":%s,\"clients\":%d,\"xruns\":%llu,\"following\":%s,"
+                 "\"bpm\":%.3f,\"rolling\":%s,\"quarter\":%.4f,\"pulses\":%llu,\"starts\":%llu,"
+                 "\"stops\":%llu,\"continues\":%llu,\"relocations\":%llu,\"joins\":%llu,"
+                 "\"interpolatedCycles\":%llu,\"stalls\":%llu,\"client\":",
+                 clients ? "true" : "false", clients, (unsigned long long)xruns,
+                 transport.following ? "true" : "false", (double)transport.bpm,
+                 transport.rolling ? "true" : "false", transport.quarter,
+                 (unsigned long long)transport.pulses, (unsigned long long)transport.starts,
+                 (unsigned long long)transport.stops, (unsigned long long)transport.continues,
+                 (unsigned long long)transport.relocations, (unsigned long long)transport.joins,
+                 (unsigned long long)transport.interpolatedCycles,
+                 (unsigned long long)transport.stalls);
+        out += text + jsonText(transport.client) + "}";
 #else
-        out += ",\"jack\":{\"running\":false}";
+        out += ",\"jack\":{\"running\":false,\"clients\":0}";
 #endif
+        std::vector<Source> sources;
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);
-            out += ",\"sources\":[";
-            if (rt->source.loaded) {
-                out += "{\"slot\":" + std::to_string(rt->source.slot)
-                       + ",\"jackname\":" + jsonText(rt->source.jackname) + "}";
+            for (const Source &source : rt->sources) {
+                if (source.used) {
+                    sources.push_back(source);
+                }
             }
-            out += "]}";
         }
+        std::sort(sources.begin(), sources.end(),
+                  [](const Source &a, const Source &b) { return a.slot < b.slot; });
+        out += ",\"sources\":[";
+        bool first = true;
+        for (const Source &source : sources) {
+            out += first ? "{" : ",{";
+            first = false;
+            out += "\"slot\":" + std::to_string(source.slot)
+                   + ",\"jackname\":" + jsonText(source.jackname)
+                   + ",\"jackOut\":" + std::to_string(source.jackOut)
+                   + ",\"loaded\":" + (source.loaded ? "true" : "false")
+                   + ",\"foreground\":"
+                   + (rt->foregroundSlot == source.slot + 1 ? "true" : "false");
+#ifdef HOST_WITH_JACK
+            if (const JackMidiClient *client = rt->slots[source.slot].jack) {
+                const JackMidiStats jack = client->stats();
+                snprintf(text, sizeof text,
+                         ",\"jack\":{\"running\":%s,\"shutDown\":%s,\"xruns\":%llu,"
+                         "\"cycles\":%llu,\"eventsIn\":%llu,\"eventsOut\":%llu,"
+                         "\"droppedIn\":%llu,\"droppedOut\":%llu,\"client\":",
+                         jack.running ? "true" : "false", jack.shutDown ? "true" : "false",
+                         (unsigned long long)jack.xruns, (unsigned long long)jack.cycles,
+                         (unsigned long long)jack.eventsIn, (unsigned long long)jack.eventsOut,
+                         (unsigned long long)jack.droppedIn,
+                         (unsigned long long)jack.droppedOut);
+                out += text + jsonText(client->name()) + "}";
+            }
+#endif
+            out += "}";
+        }
+        out += "]}";
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = out;
         return ZE_OK;

@@ -37,7 +37,11 @@ void usb_midi_flush_output(void);
  * packets the firmware sent. Without a consumer, sent packets are taken
  * and dropped, as by a computer that reads its MIDI port and ignores it. */
 int usb_host_receive(const uint32_t *packets, size_t count);
-size_t usb_host_take_transmitted(uint32_t *packets, size_t maxPackets);
+/* owners (may be NULL): each packet's tag (MidiOwner.h: the preset context
+ * it was sent for, hostMidiOwnerTag() when the firmware stored it) */
+size_t usb_host_take_transmitted(uint32_t *packets, uint8_t *owners, size_t maxPackets);
+/* the firmware's current MIDI owner (host/bsp/hostmidi.cpp) */
+uint8_t hostMidiOwnerTag(void);
 void usb_host_set_consumer(int attached);
 uint64_t usb_host_packets_sent(void);
 

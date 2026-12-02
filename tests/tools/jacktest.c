@@ -5,11 +5,17 @@
  *     and on the transport) and whether the transport was rolling;
  *   - writes into TARGET:Port 1 in (note actions);
  *   - with --master BPM, is the timebase master (4/4, 1920 ticks a beat, BBT
- *     from the transport's frame at a constant tempo) - as zynseq is;
- *   - runs a script of actions at given times: start, stop, locate:FRAME,
- *     note:NUMBER (a note on and off into Port 1 in).
+ *     from the transport's frame at a constant tempo) - as zynseq is; with
+ *     --stall as well, its tick does not advance within a beat (it stays 0
+ *     while bar and beat move on), as stock zynseq's does;
+ *   - runs a script of actions at given times: start, stop, locate=FRAME,
+ *     note=NUMBER (a note on and off into Port 1 in), cc=NUMBER,VALUE (a
+ *     control change on channel 1 into Port 1 in).
  *
- *   jacktest TARGET [--master BPM] [--seconds S] [--trace] [T:ACTION ...]
+ *   jacktest TARGET [--master BPM [--stall]] [--seconds S] [--wait S] [--trace] [T:ACTION ...]
+ *
+ * --wait S: the target's ports may come up to S seconds later (a client
+ * being made); connected as soon as they are there.
  *   jacktest TARGET --list      the target's MIDI ports: "out NAME", "in NAME"
  *
  * Output, one line each:
@@ -48,8 +54,11 @@ struct Event {
 static struct Event events[MAXEV];
 static atomic_uint evHead, evTail;
 
-/* notes to send, from main to the process thread */
+/* notes and control changes to send, from main to the process thread */
 static atomic_int noteToSend = -1;
+static atomic_int ccToSend = -1; /* number << 8 | value */
+/* --stall: the tick stays at the beat's start */
+static int stallTick = 0;
 
 /* --trace: the transport each cycle (main prints it) */
 static int traceTransport = 0;
@@ -80,7 +89,7 @@ static void timebase(jack_transport_state_t state, jack_nframes_t nframes, jack_
     pos->beats_per_minute = bpm;
     pos->bar = (int32_t)(absBeat / 4);
     pos->beat = (int32_t)(absBeat - pos->bar * 4 + 1);
-    pos->tick = (int32_t)(absTick - absBeat * (long)tpb);
+    pos->tick = stallTick ? 0 : (int32_t)(absTick - absBeat * (long)tpb);
     pos->bar_start_tick = pos->bar * 4 * tpb;
     pos->bar++;
 }
@@ -131,6 +140,12 @@ static int process(jack_nframes_t nframes, void *arg)
         jack_midi_event_write(ob, 0, on, 3);
         jack_midi_event_write(ob, nframes / 2, off, 3);
     }
+    int cc = atomic_exchange(&ccToSend, -1);
+    if (cc >= 0) {
+        unsigned char change[3] = { 0xB0, (unsigned char)((cc >> 8) & 0x7F),
+                                    (unsigned char)(cc & 0x7F) };
+        jack_midi_event_write(ob, nframes - 1, change, 3);
+    }
     return 0;
 }
 
@@ -164,11 +179,13 @@ static double now(void)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: jacktest TARGET [--master BPM] [--seconds S] [T:ACTION ...]\n");
+        fprintf(stderr, "usage: jacktest TARGET [--master BPM [--stall]] [--seconds S] [--wait S] "
+                        "[T:ACTION ...]\n");
         return 1;
     }
     const char *target = argv[1];
     double seconds = 5;
+    double waitFor = 0;
     int master = 0;
     struct {
         double at;
@@ -180,8 +197,12 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--master") == 0 && i + 1 < argc) {
             master = 1;
             bpm = atof(argv[++i]);
+        } else if (strcmp(argv[i], "--stall") == 0) {
+            stallTick = 1;
         } else if (strcmp(argv[i], "--trace") == 0) {
             traceTransport = 1;
+        } else if (strcmp(argv[i], "--wait") == 0 && i + 1 < argc) {
+            waitFor = atof(argv[++i]);
         } else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
             seconds = atof(argv[++i]);
         } else if (steps < 64 && strchr(argv[i], ':')) {
@@ -232,8 +253,15 @@ int main(int argc, char **argv)
     char from[256], to[256];
     snprintf(from, sizeof from, "%s:midi_out", target);
     snprintf(to, sizeof to, "%s:Port 1 in", target);
-    if (jack_connect(client, from, jack_port_name(in)) != 0
-        || jack_connect(client, jack_port_name(out), to) != 0) {
+    double waitStart = now();
+    while (jack_connect(client, from, jack_port_name(in)) != 0) {
+        if (now() - waitStart >= waitFor) {
+            fprintf(stderr, "jacktest: cannot connect to %s's ports\n", target);
+            return 2;
+        }
+        usleep(1000);
+    }
+    if (jack_connect(client, jack_port_name(out), to) != 0) {
         fprintf(stderr, "jacktest: cannot connect to %s's ports\n", target);
         return 2;
     }
@@ -257,6 +285,8 @@ int main(int argc, char **argv)
                 jack_transport_locate(client, (jack_nframes_t)atol(a + 7));
             } else if (strncmp(a, "note=", 5) == 0) {
                 atomic_store(&noteToSend, atoi(a + 5));
+            } else if (strncmp(a, "cc=", 3) == 0 && strchr(a, ',')) {
+                atomic_store(&ccToSend, (atoi(a + 3) << 8) | atoi(strchr(a, ',') + 1));
             }
             printf("act %u %s\n", jack_frame_time(client), a);
         }

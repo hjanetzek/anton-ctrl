@@ -8,6 +8,8 @@
 
 #include <mutex>
 
+extern "C" uint8_t hostMidiOwnerTag(void);
+
 static std::mutex uartLock;
 
 Uart Serial1(1);
@@ -80,6 +82,7 @@ size_t Uart::write(uint8_t c)
         tx_buffer_tail = (tx_buffer_tail + 1) % SERIAL_TX_BUFFER_SIZE;
     }
     tx_buffer[tx_buffer_head] = c;
+    tx_owner[tx_buffer_head] = hostMidiOwnerTag();
     tx_buffer_head = head;
     return 1;
 }
@@ -97,11 +100,14 @@ void Uart::hostReceive(const uint8_t *data, size_t length)
     }
 }
 
-size_t Uart::hostTakeTransmitted(uint8_t *data, size_t maxLength)
+size_t Uart::hostTakeTransmitted(uint8_t *data, size_t maxLength, uint8_t *owners)
 {
     std::lock_guard<std::mutex> guard(uartLock);
     size_t n = 0;
     while (n < maxLength && tx_buffer_tail != tx_buffer_head) {
+        if (owners) {
+            owners[n] = tx_owner[tx_buffer_tail];
+        }
         data[n++] = tx_buffer[tx_buffer_tail];
         tx_buffer_tail = (tx_buffer_tail + 1) % SERIAL_TX_BUFFER_SIZE;
     }
