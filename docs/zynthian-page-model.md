@@ -404,3 +404,32 @@ skipped without a JACK server).
 built"); `lv2_to_electra.py --packing rows`; fixtures `tests/fixtures/layout-rows/` and
 `tests/fixtures/layout-zynthian/` (`tests/lv2_test.py --update-layout-fixture` writes them
 again).
+
+## 13. M1, M4 and M5 status (zynthian-ui, reported 2026-12-02)
+
+All on the user's zynthian-ui fork, not pushed; the combined branch `electra-ui` = M2 + M4 + M1
++ M5, its full suite green in the Qt VM.
+- **M1** (`electra-layout`, `2e63b495e`): the "electra" layout of chain control, `ElectraModel`
+  (`zyngui/zynthian_electra_model.py`), grid size a parameter (6×6, `electra4x2` experimental),
+  this repository's `electra_layout.py` copied whole (`ac9d993`, hash `2d7a91df…`).
+- **M4** (`electra-engine`; `docs/electra-engine.md`): engine `EL`, one emulator per processor
+  (jackname `electra-NN`, `--midi jack --port 0 --jack-out din1`), controllers from `02 52`
+  (pages via `09 0A`, 0-based), set via `14 55`, `7E 63` back; SysEx through a small JACK bridge
+  on the CTRL ports (the control port's `vmidi` cuts at 21000 bytes); state as the processor's
+  plugin state. Checked: Euclidean plays Nekobi in zynseq's tempo (100 BPM: 0.6001 s, sd 0.6 ms),
+  Send LFO's lane modulates Nekobi's cutoff around its base, a snapshot restores values, lane and
+  binding, also while rolling. zynseq's JACK position (BBT) fixed on their side.
+- **M5** (`docs/qt-electra-layout.md` "Modulation", `docs/modulation.md` "UX"): bind a lane in
+  three touches (long press a cell → pick a source → close; depth +0.50, modulate), modulation
+  markers on cells, a learn-modulation mode (auto-picks the single moving lane), a "Lanes" page
+  in an Electra source's slot with "bind to…".
+
+**Open requests to this repository (from M4):**
+1. Song Position + Continue to a preset whose `onReady` runs while the transport rolls (instead
+   of zynseq repositioning).
+2. Keep the clock running when the master's tick doesn't advance within a beat (interpolate
+   from frames).
+3. `vmidi log` without the 21000-byte cut, or a control-port SysEx command, to drop the bridge.
+4. Bundled presets we may ship and an install target (binary plus `tools/`).
+Not ours: Euclidean's `getValue("port")` on a single-value control returns its first value, as
+the mk2 documents for an unknown value id (a bug in the third-party preset).
