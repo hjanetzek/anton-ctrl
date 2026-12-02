@@ -92,6 +92,8 @@ void hostSetLogSink(HostLogSink sink)
     logSink = sink;
 }
 
+static int hostLogLevel(const char *message);
+
 void hostLogf(const char *format, ...)
 {
     char text[1024];
@@ -100,7 +102,7 @@ void hostLogf(const char *format, ...)
     vsnprintf(text, sizeof text, format, arguments);
     va_end(arguments);
     if (HostLogSink sink = logSink) {
-        sink(5, text);
+        sink(hostLogLevel(text), text);
     } else {
         fprintf(stderr, "%s\n", text);
     }
@@ -125,6 +127,20 @@ static bool says(const char *message, const char *const *words)
     return false;
 }
 
+static int firmwareLogLevel(uint8_t level, const char *message);
+
+/* the host's own lines (hostLogf): an error when a child failed or the line
+ * says so, a warning when something was missing or ignored, else debug
+ * (clients made, a child exiting with 0) */
+static int hostLogLevel(const char *message)
+{
+    if (strstr(message, "killed by signal") || strstr(message, " ended (status")
+        || (strstr(message, "exited with ") && !strstr(message, "exited with 0 "))) {
+        return 0;
+    }
+    return firmwareLogLevel(0, message);
+}
+
 static int firmwareLogLevel(uint8_t level, const char *message)
 {
     static const char *const errors[] = { "error",       "fail",         "cannot",
@@ -138,6 +154,8 @@ static int firmwareLogLevel(uint8_t level, const char *message)
                                             "not implemented", "not available",
                                             "not supported",   "dropped",     "ignored",
                                             "still busy",      "not present", nullptr };
+    /* expected on a fresh card, not a failure */
+    static const char *const routine[] = { "cannot open setup file", nullptr };
     if (level == 4) {
         /* LOG_LUA: the scripts' own lines ("lua: ...", print and
          * logger.write) stay Lua's whatever they say; the firmware's about a
@@ -148,9 +166,14 @@ static int firmwareLogLevel(uint8_t level, const char *message)
         }
         return 0;
     }
-    if (level != 0) {
+    if (says(message, routine)) {
+        return 6;
+    }
+    if (level != 0 && level != 2) {
         return level < 5 ? level : 0;
     }
+    /* LOG_ERROR and LOG_INFO: sorted by what they say; routine info (a
+     * preset loaded, "lua: transport enabled") is debug like the rest */
     if (says(message, errors)) {
         return 0;
     }

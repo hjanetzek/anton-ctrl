@@ -331,7 +331,9 @@ int ze_step_active_value(ze_runtime *rt, int slot, int control, int direction,
  * error; *overflow, when not NULL, gets 1 if entries were lost since the
  * last read, and the flag is cleared). A dead runtime's values, lanes and
  * view rings hand out what is left, then answer ZE_EDEAD; ze_read_log keeps
- * working, so the cause can be read (API 4). --- */
+ * working, so the cause can be read (API 4). Each ring drains on its own:
+ * one poll may still get entries from one ring while another already
+ * answers ZE_EDEAD (use ze_alive for the runtime's state). --- */
 
 /* the origin of a value change (7E 63's "origin") */
 #define ZE_ORIGIN_INTERNAL 0 /* the panel, the surface calls */
@@ -406,13 +408,18 @@ int ze_read_view(ze_runtime *rt, ze_view_event *events, int max, int *overflow);
  *                   saying failed/cannot/invalid/refused, a JACK client
  *                   shut down)
  *   ZE_LOG_WARNING  warning: something missing or ignored
- *   ZE_LOG_INFO     info: the firmware's own info lines (a preset loaded)
- *   ZE_LOG_HOST     info: the host's lines (clients made, the python3
- *                   children, SysEx ignored)
- *   ZE_LOG_DEBUG    debug: the firmware's routine output (it writes nearly
+ *   ZE_LOG_INFO     info: no longer used (the firmware's info lines are
+ *                   sorted like its error-level lines since API 4)
+ *   ZE_LOG_HOST     info: no longer used (the host's lines are sorted too:
+ *                   a failed child is an error, SysEx ignored a warning,
+ *                   the rest debug)
+ *   ZE_LOG_DEBUG    debug: routine output: the firmware's (it writes nearly
  *                   everything at its "error" level, the one its logger
  *                   always shows: a Euclidean load gives about 500 lines,
- *                   its script probing for controls) (API 4)
+ *                   its script probing for controls), its info lines (a
+ *                   preset loaded, "lua: transport enabled"), the host's
+ *                   (clients made, a child exiting with 0) and the missing
+ *                   setup file of a fresh card (API 4)
  *   ZE_LOG_LUA      debug: the scripts' print(), logger.write() and Lua's
  *                   own writes ("lua: ...")
  *   ZE_LOG_TRACE    debug: the firmware's trace lines (only with

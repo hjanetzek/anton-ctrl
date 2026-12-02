@@ -226,7 +226,11 @@ def run_child(lib, mode, args):
     elif mode == "quiet":
         # the library's whole life, for the check that it writes nothing to
         # stdout or stderr
-        ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_INTERNAL, timeout_ms=120000)
+        ze.create(str(work / "instance-quiet"), transport=z.ZE_TRANSPORT_INTERNAL,
+                  timeout_ms=120000)
+        # a fresh card: its creation logs no errors (no setup file is routine)
+        result["createErrors"] = [line[2] for line in ze.read_log()[0]
+                                  if line[0] == z.ZE_LOG_ERROR]
         ze.source_load(0, args[1], timeout_ms=120000)
         time.sleep(1)
         ze.page_view(0, timeout_ms=10000)
@@ -1272,6 +1276,10 @@ def test_log_levels(ze, work):
           and levels.get(z.ZE_LOG_DEBUG, 0) >= 100,
           "Euclidean's load: no error lines, %d debug (its %d control probes): %s"
           % (levels.get(z.ZE_LOG_DEBUG, 0), len(probes), levels))
+    routine = [(level, text) for level, _, text in lines
+               if level in (z.ZE_LOG_INFO, z.ZE_LOG_HOST)]
+    check(not routine, "Euclidean's load: no info/host lines (routine output is debug): %s"
+          % routine[:5])
     ze.source_unload(16, timeout_ms=30000 * SLOW)
     bad = work / "bad.lua"
     bad.write_text("print('fixture print')\n"
@@ -1406,6 +1414,9 @@ def main():
         check(status == 0 and out == "" and err == "",
               "a whole life in a child process writes nothing to stdout or stderr "
               "(exit %d, stdout %r, stderr %r)" % (status, out[-500:], err[-2000:]))
+        quiet = json.loads((work / "child-quiet.json").read_text())
+        check(quiet["createErrors"] == [],
+              "a fresh card's ze_create logs no errors: %s" % quiet["createErrors"])
     else:
         print("SKIP the presets: no %s (set ELECTRA_DATA)" % DATA)
     lines, overflow = ze.read_log()
