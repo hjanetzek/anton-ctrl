@@ -174,3 +174,64 @@ L1-L3 here, L4 on zynthian's side; L1's API is reviewed by electra-engine before
 4. The Lua widget cell's size and the encoder row: one widget may span several cells (a step
    grid); how `ElectraModel` places a spanning widget.
 5. Value events' text (`text`) length and the rings' sizes.
+
+## 8. Review changes (electra-engine, 2026-12-02)
+
+These supersede the sections above where they differ. With them, electra-engine agrees to the
+API shape; L1 can start. Their L4 can start on the library backend after L2 and needs L3 for
+the widget cells.
+
+**A. No Qt in the core.** Two libraries:
+- `libzynelectra.so` **without Qt**: runtime, MIDI, transport, lanes, values, state; the 1×
+  display memory the firmware needs (`host/ra8876`) works without Qt, as the headless build shows;
+- `libzynelectra-paint.so` (optional) for the Lua widget painter, linked against the **same Qt
+  PySide uses**: on Nura the system Qt 6.12; on ZynthianOS PySide6 comes from PyPI wheels with
+  their own Qt, so the painter is built against the wheel's Qt or skipped (the widget falls back
+  to a plain cell). Upstream's Tk UI has no Qt. Two Qt copies in one process must never happen.
+
+**B. No waiting on the UI thread.**
+- Every sync call takes `timeout_ms` and returns `ZE_EBUSY`/`ZE_ETIMEDOUT`; the engine calls
+  them from worker threads where possible.
+- Painting is asynchronous: `ze_request_paint(rt, slot, control, w, h, scale)`, a library-owned
+  double buffer per widget read with `ze_widget_frame(rt, slot, control, &ptr, &stride,
+  &generation)`, and a view event "frame ready". A sync variant stays for tests.
+- No callbacks into Python: rings only (ctypes releases the GIL during calls).
+
+**C. MIDI in per source.** Each source's JACK client's `Port 1 in` feeds **only its own
+context**, not all contexts.
+
+**D. API details.**
+- `ze_api_version()` (int) for the wrapper's check.
+- Negative error codes; `ze_last_error(rt, buf, len)`.
+- `ze_stats(rt)` (JSON): ring overflows, firmware thread load, JACK xruns.
+- An **overflow flag per ring**: on overflow the engine re-reads page views instead of trusting
+  events.
+- `ze_pages(rt, slot)`: page ids, names, visibility in one call.
+- A view event **"controls changed"** (Lua changed names, visibility or ranges after the load),
+  so the engine regenerates its zctrls (M4's open point).
+- Lane samples carry a sequence number; `ze_read_lanes` stays latest-per-lane.
+- **Log lines** into a ring (`ze_read_log`) or a file in the instance directory; nothing on
+  stderr.
+- `ze_create` may take a while: the engine creates the runtime once, lazily, on a worker thread
+  when the first Electra processor is added.
+
+**§7 answers.**
+1. One JACK client per source (autoconnect and chain routing address processors by client
+   name; `get_ports(jackname)` is a regex, `[0]`); zero-padded jacknames `electra-NN`.
+2. One process-wide setting `ZYNTHIAN_ELECTRA_BACKEND=process|library`; default `process` until
+   L4 passes and the fuzzing is done, then `library`; automatic fallback to `process` (log line,
+   one-time UI notice) if the library or `ze_create` fails.
+3. A nura-builds package `electra-one` built from this repository: `/usr/lib/libzynelectra.so`
+   (+ `-paint.so`), the standalone `/usr/bin/electra` and its `tools/`, bundled presets in the
+   system bank `<zynthian-data>/presets/electra`; zynthian-ui carries only
+   `zynlibs/zynelectra/zynelectra.py`. Alpine: `cmake samurai g++ zlib-dev alsa-lib-dev
+   pipewire-jack-dev`, `qt6-qtbase-dev` only for the painter.
+4. Spanning widgets: ElectraModel adds row spans to its column spans; a Custom control's Electra
+   bounds map to (columns, rows) of the grid (mk2: about width/170, height/100, rounded, at
+   least 1×1); the packer treats a widget as its own section starting a row; the widget gets the
+   encoders of the columns it spans in the active row (`ze_pot_control` with that index);
+   touches in the control's logical coordinates. **The page view JSON gains each control's
+   bounds (x, y, w, h in Electra pixels) and a `custom`/`hasPaint` flag.**
+5. Sizes: `value_id[32]`, `text[48]`, lane `name[64]` (unescaped); value-event ring 1024 entries
+   per runtime, view-event ring 256, log ring 256 lines × 160 bytes; lanes as a latest-value
+   table, up to 64 per runtime; overflow sets the flag.
