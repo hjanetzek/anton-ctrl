@@ -86,6 +86,12 @@ void transport_reset(PresetContext &context);
 void transport_suspend(PresetContext &context);
 void transport_resume(PresetContext &context);
 void transport_noteClock(PresetContext &context, MidiInput midiInput);
+/* The host's transport (ELECTRA_HOST: JACK transport, the host build's
+ * --transport jack): its tempo, and where the clock it feeds arrives
+ * (interface, port). getTempo() and the internal clock follow the host's
+ * tempo while there is one; getBpm() answers it for a context that follows
+ * that input. bpm 0: none (the firmware's own behaviour). Main loop. */
+void transport_setHostClock(float bpm, uint8_t interface, uint8_t port);
 /* MIDI clock and transport in, for one context */
 void transport_onMidi(PresetContext &context, MidiMessage::Type type, MidiInput midiInput, int value);
 

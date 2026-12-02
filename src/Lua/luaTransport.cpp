@@ -66,6 +66,12 @@ namespace
     /* the contexts whose internal clock is armed, for the interrupt: a
      * fixed table, changed with interrupts masked */
     constexpr uint8_t maxClocks = 16;
+
+    /* the host's transport (transport_setHostClock): its tempo, 0 for
+     * none, and the input its clock arrives on */
+    volatile float hostBpm = 0;
+    uint8_t hostInterface = 0;
+    uint8_t hostPort = 0;
     PresetContext *clocks[maxClocks];
     uint8_t clockCount = 0;
 
@@ -105,9 +111,16 @@ namespace
         return (interfaceMatches && (t.source.port == midiInput.getPort()));
     }
 
+    /* the internal clock's tempo: the host transport's while it has one */
+    float clockBpm(const TransportState &t)
+    {
+        float bpm = hostBpm;
+        return ((bpm > 0) ? bpm : t.clock.bpm);
+    }
+
     double pulseLength(const TransportState &t)
     {
-        return (60000000.0 / (24.0 * t.clock.bpm));
+        return (60000000.0 / (24.0 * clockBpm(t)));
     }
 
     void sendToOutputs(TransportState &t, MidiMessage::Type type)
@@ -282,8 +295,17 @@ int transport_setTempo(lua_State *L)
 int transport_getTempo(lua_State *L)
 {
     TransportState &t = ctx(L).transport;
-    lua_pushnumber(L, t.clock.bpm);
+    lua_pushnumber(L, clockBpm(t));
     return (1);
+}
+
+void transport_setHostClock(float bpm, uint8_t interface, uint8_t port)
+{
+    __disable_irq();
+    hostBpm = ((bpm >= 1) && (bpm <= 1000)) ? bpm : 0;
+    hostInterface = interface;
+    hostPort = port;
+    __enable_irq();
 }
 
 int transport_getBpm(lua_State *L)
@@ -292,6 +314,15 @@ int transport_getBpm(lua_State *L)
     const uint32_t now = micros();
     uint8_t newest = (t.pulseNext + measuredPulses - 1) % measuredPulses;
 
+    /* the host's transport, for a context that follows its input: its
+     * tempo, exact, also while it is stopped */
+    if ((hostBpm > 0)
+        && fromSource(t,
+                      MidiInput(static_cast<MidiInterface::Type>(hostInterface),
+                                hostPort))) {
+        lua_pushnumber(L, hostBpm);
+        return (1);
+    }
     if ((t.pulseCount >= measuredPulses) && ((now - t.pulseTimes[newest]) < 500000)) {
         uint32_t span = t.pulseTimes[newest] - t.pulseTimes[t.pulseNext];
         if (span > 0) {
@@ -300,7 +331,7 @@ int transport_getBpm(lua_State *L)
         }
     }
     if (t.clock.armed) {
-        lua_pushnumber(L, t.clock.bpm);
+        lua_pushnumber(L, clockBpm(t));
         return (1);
     }
     lua_pushnil(L);

@@ -126,6 +126,10 @@ void Controller::initialise(void)
     /* pinning, from now on (the host's --pin and control port) */
     presetContexts().pin = [this](uint8_t presetId) { return (model.presets.pin(presetId)); };
     presetContexts().unpin = [this](uint8_t presetId) { return (model.presets.unpin(presetId)); };
+    presetContexts().replaced = [this](uint8_t presetId) {
+        model.presets.assignPresetNames();
+        model.presets.slotReplaced(presetId);
+    };
 
     // Log free RAM (after the preset is loaded and the default page displayed)
     monitorFreeMemory();

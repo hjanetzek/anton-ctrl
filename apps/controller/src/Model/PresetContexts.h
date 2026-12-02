@@ -49,6 +49,10 @@ public:
      *  0-based preset id (bank * 12 + slot). */
     std::function<bool(uint8_t)> pin;
     std::function<bool(uint8_t)> unpin;
+    /** A slot's files replaced behind the firmware's back (the host's state
+     *  restore): the preset names read again, and a context of that slot in
+     *  the background ends (Presets::slotReplaced). */
+    std::function<void(uint8_t)> replaced;
 
     /** How many suspended presets (left, not pinned) stay in memory; the
      *  least recently shown beyond that is evicted (onExit). 0: none, a

@@ -550,3 +550,42 @@ size_t pipe_describe(char *buffer, size_t size)
     }
     return (used);
 }
+
+size_t pipe_describeAll(char *buffer, size_t size)
+{
+    size_t used = 0;
+
+    if (size == 0) {
+        return (0);
+    }
+    buffer[0] = '\0';
+    for (const Pipe &pipe : pipes) {
+        if (!pipe.used || !pipe.owner) {
+            continue;
+        }
+        char escaped[3 * MaxName + 1];
+        size_t e = 0;
+        for (const char *p = pipe.name; *p && (e + 4 < sizeof(escaped)); p++) {
+            unsigned char c = (unsigned char)*p;
+            if ((c <= ' ') || (c == '%') || (c >= 0x7F)) {
+                e += snprintf(escaped + e, sizeof(escaped) - e, "%%%02X", c);
+            } else {
+                escaped[e++] = (char)c;
+            }
+        }
+        escaped[e] = '\0';
+        int n = snprintf(buffer + used,
+                         size - used,
+                         "%slane %u %u %s sent %lu",
+                         used ? "\n" : "",
+                         bankOf(*pipe.owner),
+                         slotOf(*pipe.owner),
+                         escaped,
+                         (unsigned long)pipe.sent);
+        if ((n < 0) || ((size_t)n >= size - used)) {
+            break;
+        }
+        used += (size_t)n;
+    }
+    return (used);
+}

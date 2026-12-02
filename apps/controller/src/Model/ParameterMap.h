@@ -413,6 +413,12 @@ public:
      *  registered all of its values. */
     void compact(void);
 
+    /** onReady still to come (a preset loaded, its first pass not run). */
+    bool isReadyPending(void) const
+    {
+        return (onReadyPending);
+    }
+
 private:
     /**
      * @brief Find a LookupEntry by hash

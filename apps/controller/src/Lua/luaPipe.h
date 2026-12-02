@@ -84,3 +84,7 @@ void pipe_fromOutside(uint8_t bank,
 
 /** What there is, as text (the host's "pipe list"): one line each. */
 size_t pipe_describe(char *buffer, size_t size);
+/** Every pipe a preset in memory (any context, not only the one on screen)
+ *  has acquired, a line each: "lane BANK SLOT NAME sent N" (NAME with %XX
+ *  for a space, a control character or %); the host's "lanes list". */
+size_t pipe_describeAll(char *buffer, size_t size);
