@@ -120,6 +120,25 @@ static const LuaLazyGlobal baseGlobals[] = {
     LuaLazyGlobal::module("window", luaopen_window),
 };
 
+/* lua_pcall (lapi.c, ELECTRA_HOST): what the state's script sends is sent
+ * for its context (MidiOwner.h), whoever called it; the previous owner is
+ * given back when the call returns */
+extern "C" uint8_t electraLuaEnter(lua_State *L)
+{
+    const uint8_t saved = midiOwnerTag;
+    PresetContext *context = *static_cast<PresetContext **>(lua_getextraspace(L));
+
+    if (context) {
+        midiOwnerTag = contextTag(*context);
+    }
+    return (saved);
+}
+
+extern "C" void electraLuaLeave(uint8_t saved)
+{
+    midiOwnerTag = saved;
+}
+
 lua_State *initLua(PresetContext &context)
 {
     lua_State *lua = nullptr;

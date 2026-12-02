@@ -13,16 +13,12 @@
 #include "App.h"
 #include "SysexBlock.h"
 #include "ValueText.h"
+#include "PresetContexts.h"
 
 #include <stdio.h>
 #include <string.h>
 
 ValueEvents valueEvents;
-
-void ValueEvents::setPreset(Preset *newPreset)
-{
-    preset = newPreset;
-}
 
 void ValueEvents::setPort(uint8_t newPort)
 {
@@ -42,6 +38,27 @@ bool ValueEvents::isEnabled(void) const
     return (enabled);
 }
 
+void ValueEvents::setAllContexts(bool shouldBeAll)
+{
+    allContexts = shouldBeAll;
+}
+
+bool ValueEvents::isAllContexts(void) const
+{
+    return (allContexts);
+}
+
+void ValueEvents::clear(const PresetContext &context)
+{
+    const uint8_t tag = contextTag(context);
+
+    for (auto &slot : slots) {
+        if (slot.context == tag) {
+            slot = Slot();
+        }
+    }
+}
+
 void ValueEvents::clear(void)
 {
     for (auto &slot : slots) {
@@ -51,7 +68,8 @@ void ValueEvents::clear(void)
 
 /* the slot of a value, a free one, or the one longest idle; null when every
  * slot is waiting to send (the change then goes out at once) */
-ValueEvents::Slot *ValueEvents::slotFor(uint16_t controlId,
+ValueEvents::Slot *ValueEvents::slotFor(uint8_t context,
+                                        uint16_t controlId,
                                         uint8_t valueIndex,
                                         uint32_t nowMs)
 {
@@ -59,7 +77,7 @@ ValueEvents::Slot *ValueEvents::slotFor(uint16_t controlId,
     Slot *oldest = nullptr;
 
     for (auto &slot : slots) {
-        if (slot.used && slot.controlId == controlId
+        if (slot.used && slot.context == context && slot.controlId == controlId
             && slot.valueIndex == valueIndex) {
             return (&slot);
         }
@@ -79,6 +97,7 @@ ValueEvents::Slot *ValueEvents::slotFor(uint16_t controlId,
     if (slot) {
         *slot = Slot();
         slot->used = true;
+        slot->context = context;
         slot->controlId = controlId;
         slot->valueIndex = valueIndex;
         /* new: the first change goes out at once */
@@ -87,11 +106,12 @@ ValueEvents::Slot *ValueEvents::slotFor(uint16_t controlId,
     return (slot);
 }
 
-void ValueEvents::note(LookupEntry *entry, Origin origin, uint32_t nowMs)
+void ValueEvents::note(PresetContext &owner, LookupEntry *entry, Origin origin, uint32_t nowMs)
 {
-    if (!enabled || !entry || !preset) {
+    if (!enabled || !entry || !owner.preset) {
         return;
     }
+    const uint8_t context = contextTag(owner);
 
     for (ControlValue *value : entry->getDestinations()) {
         const Control *control = value->getControl();
@@ -116,17 +136,17 @@ void ValueEvents::note(LookupEntry *entry, Origin origin, uint32_t nowMs)
             continue;
         }
 
-        Slot *slot = slotFor(control->getId(), index, nowMs);
+        Slot *slot = slotFor(context, control->getId(), index, nowMs);
 
         if (!slot) {
-            send(control->getId(), index, origin);
+            send(context, control->getId(), index, origin);
             continue;
         }
         slot->origin = origin;
         if ((nowMs - slot->lastSent) >= intervalMs) {
             slot->lastSent = nowMs;
             slot->pending = false;
-            send(control->getId(), index, origin);
+            send(context, control->getId(), index, origin);
         } else {
             slot->pending = true;
         }
@@ -142,7 +162,7 @@ void ValueEvents::flush(uint32_t nowMs)
         if (slot.used && slot.pending && ((nowMs - slot.lastSent) >= intervalMs)) {
             slot.pending = false;
             slot.lastSent = nowMs;
-            send(slot.controlId, slot.valueIndex, slot.origin);
+            send(slot.context, slot.controlId, slot.valueIndex, slot.origin);
         }
     }
 }
@@ -167,12 +187,17 @@ static const char *originName(Origin origin)
 /* 7E 63 and a JSON document:
  * {"controlId":1,"valueId":"value","value":23,"midiValue":23,"origin":"midi",
  *  "text":"23"} */
-void ValueEvents::send(uint16_t controlId, uint8_t valueIndex, Origin origin)
+void ValueEvents::send(uint8_t context, uint16_t controlId, uint8_t valueIndex, Origin origin)
 {
-    if (!preset) {
+    /* the context as it is now: one that ended has nothing to tell */
+    const PresetContext *owner =
+        (context > 0) ? presetContexts().find((context - 1) / 12, (context - 1) % 12) : nullptr;
+
+    if (!owner || !owner->preset || !owner->map) {
         return;
     }
 
+    const Preset *preset = owner->preset;
     const Control &control = preset->getControl(controlId);
 
     if (!control.isValid() || valueIndex >= control.values.size()) {
@@ -181,7 +206,7 @@ void ValueEvents::send(uint16_t controlId, uint8_t valueIndex, Origin origin)
 
     const ControlValue &value = control.values[valueIndex];
     const Message &message = value.message;
-    const uint16_t midiValue = foregroundMap().getValue(message.getDeviceId(),
+    const uint16_t midiValue = owner->map->getValue(message.getDeviceId(),
                                                      message.getType(),
                                                      message.getParameterNumber());
     const bool set = (midiValue != MIDI_VALUE_DO_NOT_SEND);
@@ -228,5 +253,7 @@ void ValueEvents::send(uint16_t controlId, uint8_t valueIndex, Origin origin)
     SysexBlock sysexBlock = SysexBlock(App::get()->sysexPool.openMemoryBlock());
     sysexBlock.writeBytes(data, 7 + length);
     sysexBlock.close();
+    /* sent for its context (MidiOwner.h): the host tells them apart */
+    MidiOwnerScope sender(context);
     MidiOutput::sendSysEx(MidiInterface::Type::MidiUsbDev, port, sysexBlock);
 }

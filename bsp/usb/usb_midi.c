@@ -108,6 +108,10 @@ void usb_midi_write_packed (uint32_t n)
 	transmit_previous_timeout = 0;
 	index = tx_packet->index;
 	((uint32_t *) (tx_packet->buf))[index++] = n;
+#ifdef HOST_USB_MIDI_STORED
+	/* the host tags each event packet as it is stored (host/bsp/usb/usb_host.c) */
+	HOST_USB_MIDI_STORED (tx_packet, index - 1);
+#endif
 	if (index < MIDI_TX_SIZE / 4)
 	{
 		tx_packet->index = index;

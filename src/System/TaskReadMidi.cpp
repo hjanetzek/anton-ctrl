@@ -27,6 +27,13 @@
 #include "Trace.h"
 #include "luaTransport.h"
 #include "SysexCallbacks.h"
+#include "MidiOwner.h"
+
+#ifdef ELECTRA_HOST
+/* the host's tagged input (host/bsp/hostmiditag.cpp): the messages each
+ * meant for one preset context, or for all, into incomingQueueL2 */
+void hostReadTaggedMidi(void);
+#endif
 
 #define USB_MIDI_PORT_CTRL 2
 
@@ -68,6 +75,10 @@ void readMidi(void)
 {
     PROFILE_BEGIN(MidiInIsr);
 
+    /* an interrupt: what the router sends is no context's, whatever the
+     * main loop was doing (MidiOwner.h) */
+    MidiOwnerScope owner(0);
+
     /*
      * Not while a big SysEx is being streamed out, either - the main loop is
      * in that for as long as the file takes, and the controller has nothing
@@ -96,6 +107,10 @@ void readMidi(void)
         PROFILE_END(MidiInIsr);
         return;
     }
+
+#ifdef ELECTRA_HOST
+    hostReadTaggedMidi();
+#endif
 
     // Skip if the interface unifying queue is not empty
 
@@ -243,6 +258,10 @@ void processMidi(void)
                           message.getData2());
 
             MidiInput midiInput(message.getInterfaceType(), message.getPort());
+            /* a message meant for one context reaches only it, and what is
+             * sent in answer is sent for it (MidiOwner.h) */
+            MidiInTargetScope target(message.tag);
+            MidiOwnerScope owner(message.tag);
             MidiInputCallback::deviceManager.handleIncomingMidiMessage(
                 midiInput, message);
             runOptionalCallbacks(midiInput,

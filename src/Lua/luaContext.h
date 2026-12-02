@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "luaTransportState.h"
+#include "MidiOwner.h"
 
 extern "C" {
 #include "lua.h"
@@ -75,6 +76,20 @@ struct PresetContext {
 inline PresetContext &ctx(lua_State *L)
 {
     return (**static_cast<PresetContext **>(lua_getextraspace(L)));
+}
+
+/** @brief A context's tag for the MIDI it sends and the MIDI meant for it
+ *  (MidiOwner.h): 1 + bank * 12 + slot. */
+inline uint8_t contextTag(const PresetContext &context)
+{
+    return ((uint8_t)(1 + (context.bank * 12) + context.slot));
+}
+
+/** @brief Whether the MIDI message being handled now reaches @p context
+ *  (the host's tagged input: one context, or every one). */
+inline bool midiInReaches(const PresetContext &context)
+{
+    return ((midiInTarget == 0) || (midiInTarget == contextTag(context)));
 }
 
 /** @brief The context on screen (one at a time for now); there always is

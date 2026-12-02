@@ -20,6 +20,7 @@
 */
 
 #include "TaskSendMidi.h"
+#include "MidiOwner.h"
 #include "MidiOutput.h"
 
 /*
@@ -41,6 +42,9 @@ void sendMidi(void)
         if (message.invalid) {
             continue;
         }
+
+        /* for whom it was queued (MidiOwner.h) */
+        MidiOwnerScope owner(message.tag);
 
         if (message.getType() == MidiMessage::Type::SystemExclusive) {
             MidiOutput::send(

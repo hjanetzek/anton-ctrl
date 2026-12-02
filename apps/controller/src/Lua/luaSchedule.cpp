@@ -720,7 +720,7 @@ void schedule_onMidiMessage(MidiInput midiInput,
         }
         lua_State *L = context->L;
         if (!L || !context->preset || !context->state || context->suspended
-            || (triggersOf(L).getCount() == 0)) {
+            || !midiInReaches(*context) || (triggersOf(L).getCount() == 0)) {
             continue;
         }
         dispatchContext(L, port, channel, type, data1, data2);

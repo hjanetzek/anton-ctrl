@@ -1033,11 +1033,21 @@ static void f_call (lua_State *L, void *ud) {
 
 
 
+#ifdef ELECTRA_HOST
+/* the host's MIDI per preset context (src/Midi/MidiOwner.h): what a state's
+ * script sends is its context's (src/Lua/luaExtensionBase.cpp) */
+unsigned char electraLuaEnter (lua_State *L);
+void electraLuaLeave (unsigned char saved);
+#endif
+
 LUA_API int lua_pcallk (lua_State *L, int nargs, int nresults, int errfunc,
                         lua_KContext ctx, lua_KFunction k) {
   struct CallS c;
   int status;
   ptrdiff_t func;
+#ifdef ELECTRA_HOST
+  unsigned char hostOwner = electraLuaEnter(L);
+#endif
   lua_lock(L);
   api_check(L, k == NULL || !isLua(L->ci),
     "cannot use continuations inside hooks");
@@ -1078,6 +1088,9 @@ LUA_API int lua_pcallk (lua_State *L, int nargs, int nresults, int errfunc,
   }
   adjustresults(L, nresults);
   lua_unlock(L);
+#ifdef ELECTRA_HOST
+  electraLuaLeave(hostOwner);
+#endif
   return status;
 }
 

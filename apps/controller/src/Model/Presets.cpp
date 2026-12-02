@@ -305,9 +305,7 @@ void Presets::teardown(PresetContext &c, bool leave)
     Preset *preset = c.preset;
 
     // Nothing of the preset going away is due as a value-change event
-    if (&c == &foregroundContext()) {
-        valueEvents.clear();
-    }
+    valueEvents.clear(c);
 
     // Disable the ParameterMap sync
     context->map->disable();
@@ -552,8 +550,9 @@ void Presets::runLuaIn(PresetContext &c, const char *luaFile)
  * map processing on again (the page view switched it off when it went). */
 void Presets::leaveForeground(PresetContext &c)
 {
-    if (&c == &foregroundContext()) {
-        valueEvents.clear();
+    /* the screen's events end with it, unless every context has them */
+    if ((&c == &foregroundContext()) && !valueEvents.isAllContexts()) {
+        valueEvents.clear(c);
     }
     if (!c.pinned && (presetContexts().maxSuspended == 0)) {
         /* nothing kept: the preset ends (onLeave, onExit) */
@@ -660,7 +659,13 @@ bool Presets::pin(uint8_t presetId)
         return (true);
     }
     evictSuspended();
-    if (contexts.all().size() >= MaxContexts) {
+    /* presets in memory; an empty one on screen (the host's library keeps
+     * the screen on an empty slot) takes no room */
+    size_t loaded = 0;
+    for (const PresetContext *other : contexts.all()) {
+        loaded += (other->preset && other->preset->isValid()) ? 1 : 0;
+    }
+    if (loaded >= MaxContexts) {
         System::logger.write(LOG_ERROR, "pin: no room for another preset in memory (%d)",
                              MaxContexts);
         return (false);

@@ -26,6 +26,10 @@
 #include "Trace.h"
 #include "Profile.h"
 #include "MidiUsbHost.h"
+#include "MidiOwner.h"
+
+uint8_t midiOwnerTag = 0;
+uint8_t midiInTarget = 0;
 
 MidiOutput::Hold MidiOutput::hold = nullptr;
 
@@ -929,6 +933,8 @@ void MidiOutput::addToQueue(MidiInterface::Type interface,
                    message.getData1(),
                    message.getData2());
         MidiMessageTransport mmt(interface, port, message);
+    /* sent later, for whom it is sent now */
+    mmt.tag = midiOwnerTag;
 
     /* A full queue used to overwrite its oldest entry, so a script sending
      * a patch of more than sixty-four values in one go silently lost the

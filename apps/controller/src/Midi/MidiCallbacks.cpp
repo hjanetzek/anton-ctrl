@@ -66,12 +66,13 @@ namespace
         return (list);
     }
 
-    /* in memory and running (not suspended) */
+    /* in memory and running (not suspended), and the message being
+     * handled is meant for it (MidiOwner.h) */
     bool alive(PresetContext *context)
     {
         const auto &all = presetContexts().all();
         return ((std::find(all.begin(), all.end(), context) != all.end())
-                && !context->suspended);
+                && !context->suspended && midiInReaches(*context));
     }
 
     template <typename F>

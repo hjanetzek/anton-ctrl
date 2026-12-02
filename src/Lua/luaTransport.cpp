@@ -510,12 +510,15 @@ void transport_tick(void)
 {
     /* the interrupt: every context whose clock is armed */
     for (uint8_t i = 0; i < clockCount; i++) {
+        /* its pulses are its context's (MidiOwner.h) */
+        MidiOwnerScope owner(contextTag(*clocks[i]));
         tickClock(clocks[i]->transport);
     }
 }
 
 void transport_reset(PresetContext &context)
 {
+    MidiOwnerScope owner(contextTag(context));
     TransportState &t = context.transport;
 
     removeClock(&context);
@@ -540,6 +543,7 @@ void transport_reset(PresetContext &context)
 
 void transport_suspend(PresetContext &context)
 {
+    MidiOwnerScope owner(contextTag(context));
     TransportState &t = context.transport;
 
     removeClock(&context);
@@ -559,6 +563,7 @@ void transport_suspend(PresetContext &context)
 
 void transport_resume(PresetContext &context)
 {
+    MidiOwnerScope owner(contextTag(context));
     TransportState &t = context.transport;
 
     if (!t.clock.armed) {

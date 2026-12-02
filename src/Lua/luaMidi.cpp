@@ -219,6 +219,8 @@ void midi_sendDue(uint32_t now)
 
     while ((sent < heldCount) && ((int32_t)(now - held[sent].due) >= 0)) {
         const HeldMessage &message = held[sent];
+        /* an interrupt: for the context that held it (MidiOwner.h) */
+        MidiOwnerScope owner(message.owner ? contextTag(*message.owner) : 0);
         if (!MidiOutput::sendNow(message.interface,
                                  message.port,
                                  message.type,
@@ -247,6 +249,7 @@ void midi_sendDue(uint32_t now)
  */
 void midi_releaseSounding(PresetContext &context)
 {
+    MidiOwnerScope owner(contextTag(context));
     auto it = sounding.find(&context);
 
     if (it == sounding.end()) {
@@ -272,6 +275,7 @@ void midi_releaseSounding(PresetContext &context)
 
 void midi_resetPending(PresetContext &context)
 {
+    MidiOwnerScope owner(contextTag(context));
     /* the context's note-offs out of the queue, its other messages dropped,
      * everyone else's kept in order */
     static HeldMessage offs[maxHeld];

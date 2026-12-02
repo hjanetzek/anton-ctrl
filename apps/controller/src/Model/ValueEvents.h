@@ -12,6 +12,10 @@
  * Rate-limited per value: at most one event every intervalMs; a change
  * inside that interval is sent when it ends, with the value as it is then
  * (the latest wins), so the last change of a sweep always arrives.
+ *
+ * The screen's preset's values only, as on the unit; or every context's
+ * (setAllContexts: the host's zynelectra library), each event sent for its
+ * context (MidiOwner.h), so the host tells them apart.
  */
 
 #include "LookupEntry.h"
@@ -20,28 +24,36 @@
 #include <stdint.h>
 
 class Preset;
+struct PresetContext;
 
 class ValueEvents
 {
 public:
     static constexpr uint32_t intervalMs = 20;
 
-    void setPreset(Preset *newPreset);
     void setPort(uint8_t newPort);
     void setEnabled(bool shouldBeEnabled);
     bool isEnabled(void) const;
+    /** Every context's values, not only the screen's. */
+    void setAllContexts(bool shouldBeAll);
+    bool isAllContexts(void) const;
 
-    /** A parameter changed (ParameterMap's onChange): its values. */
-    void note(LookupEntry *entry, Origin origin, uint32_t nowMs);
+    /** A parameter of @p context's map changed (its onChange): its
+     *  values. */
+    void note(PresetContext &context, LookupEntry *entry, Origin origin, uint32_t nowMs);
 
     /** Every millisecond or so: what the rate limit held back. */
     void flush(uint32_t nowMs);
 
-    /** A preset went away: nothing of it is due any more. */
+    /** Nothing is due any more. */
     void clear(void);
+    /** A context went away: nothing of it is due any more. */
+    void clear(const PresetContext &context);
 
 private:
     struct Slot {
+        /* the context's tag (luaContext.h contextTag) */
+        uint8_t context;
         uint16_t controlId;
         uint8_t valueIndex;
         bool used;
@@ -52,13 +64,13 @@ private:
 
     static constexpr uint8_t numSlots = 64;
 
-    void send(uint16_t controlId, uint8_t valueIndex, Origin origin);
-    Slot *slotFor(uint16_t controlId, uint8_t valueIndex, uint32_t nowMs);
+    void send(uint8_t context, uint16_t controlId, uint8_t valueIndex, Origin origin);
+    Slot *slotFor(uint8_t context, uint16_t controlId, uint8_t valueIndex, uint32_t nowMs);
 
     Slot slots[numSlots] = {};
-    Preset *preset = nullptr;
     uint8_t port = 0;
     bool enabled = false;
+    bool allContexts = false;
 };
 
 extern ValueEvents valueEvents;

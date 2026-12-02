@@ -73,9 +73,10 @@ void Controller::initialise(void)
             const bool shown = (owner == &foregroundContext());
 
             /* the value-change event (7E 63), when a host asked for it:
-             * the screen's only */
-            if (shown) {
-                valueEvents.note(entry, origin, millis());
+             * the screen's only, or every context's (the zynelectra
+             * library) */
+            if (shown || valueEvents.isAllContexts()) {
+                valueEvents.note(*owner, entry, origin, millis());
             }
 
             TRACE_PMAP_CHANGE(origin,
@@ -87,7 +88,9 @@ void Controller::initialise(void)
             if (origin != Origin::midi && origin != Origin::file) {
                 // @todo taking the first message destination might not be ok
                 // in some situations
-                /* with the owner's devices (a background preset's too) */
+                /* with the owner's devices (a background preset's too),
+                 * sent for it (MidiOwner.h) */
+                MidiOwnerScope sender(contextTag(*owner));
                 Midi::PresetScope scope(midi, owner->preset);
                 midi.sendMessage(entry->getMessage(), entry->getMidiValue());
             }
@@ -109,9 +112,7 @@ void Controller::initialise(void)
         mainWindow.setPreset(context.preset);
         midi.setPreset(context.preset);
         midiLearn.setPreset(context.preset);
-        valueEvents.setPreset(context.preset);
     };
-    valueEvents.setPreset(model.presets.preset);
 
     // Initialise list of presets stored in the controller
     model.presets.assignPresetNames();
@@ -148,7 +149,12 @@ void Controller::initialise(void)
 void Controller::handleIncomingMidiMessage(const MidiInput &midiInput,
                                            const MidiMessage &midiMessage)
 {
-    if ((appConfig.router.usbDevToMidiControl == true)
+    PresetContexts &contexts = presetContexts();
+    /* a message the host meant for one context (MidiOwner.h): the screen's
+     * handling only when it is the one */
+    const bool toShown = midiInReaches(contexts.foreground());
+
+    if (toShown && (appConfig.router.usbDevToMidiControl == true)
         && (midiInput.getPort() == appConfig.router.midiControlPort)
         && ((appConfig.router.midiControlChannel == 0)
             || (midiMessage.getChannel()
@@ -160,18 +166,21 @@ void Controller::handleIncomingMidiMessage(const MidiInput &midiInput,
     }
 
     if (System::context.getMidiLearn()) {
-        midiLearn.process(midiInput, midiMessage);
+        if (toShown) {
+            midiLearn.process(midiInput, midiMessage);
+        }
     } else {
-        midi.process(midiInput, midiMessage);
+        if (toShown) {
+            midi.process(midiInput, midiMessage);
+        }
         /* every other running context's map hears it too, with its own
          * devices (a pinned preset responds to MIDI, UG p73) */
-        PresetContexts &contexts = presetContexts();
         const std::vector<PresetContext *> others(contexts.all().begin(), contexts.all().end());
         for (PresetContext *other : others) {
             const auto &all = contexts.all();
             if ((std::find(all.begin(), all.end(), other) != all.end())
                 && (other != &contexts.foreground()) && !other->suspended && other->preset
-                && other->state) {
+                && other->state && midiInReaches(*other)) {
                 Midi::PresetScope scope(midi, other->preset);
                 midi.process(midiInput, midiMessage);
             }

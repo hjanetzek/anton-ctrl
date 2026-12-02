@@ -78,4 +78,7 @@ public:
 
     uint32_t id;
     bool invalid;
+    /* the preset context (MidiOwner.h): out, the one it is sent for; in,
+     * the only one it reaches. 0: none, every one */
+    uint8_t tag = 0;
 };

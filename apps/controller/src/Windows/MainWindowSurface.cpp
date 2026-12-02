@@ -8,6 +8,7 @@
  */
 
 #include "MainWindow.h"
+#include "SurfaceView.h"
 #include "ControlComponent.h"
 #include "MultiValue.h"
 #include "ReplyWriter.h"
@@ -310,6 +311,38 @@ const char *MainWindow::getActiveValueId(uint16_t controlId)
  */
 void MainWindow::sendPageView(uint8_t port, uint8_t pageId)
 {
+    SurfaceViewSource source;
+
+    source.preset = preset;
+    source.map = &foregroundMap();
+    source.currentPageId = currentPageId;
+    source.currentControlSetId = currentControlSetId;
+    source.row = getRow();
+    source.selectedControlId = selectedControlId;
+    source.activeValueIndex = [this](const Control &control) {
+        return (activeValueIndex(control));
+    };
+    source.knobTarget = [this](uint8_t potId, const Control *&target, uint8_t &valueIndex) {
+        return (knobTarget(potId, target, valueIndex));
+    };
+    writeSurfaceView(port, pageId, source);
+}
+
+/* The document of 01 52 (above) from a source: the window's, or a preset in
+ * the background's (the zynelectra library, host/bsp/hostsurface.cpp). */
+void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &source)
+{
+    const Preset *preset = source.preset;
+    ParameterMap &map = *source.map;
+    const uint8_t currentPageId = source.currentPageId;
+    const uint8_t currentControlSetId = source.currentControlSetId;
+    auto activeValueId = [&source](const Control &control) -> const char * {
+        if (control.values.empty()) {
+            return (nullptr);
+        }
+        const uint8_t index = source.activeValueIndex(control);
+        return (control.translateValueId((index < control.values.size()) ? index : 0));
+    };
     ReplyWriter out(port);
     const uint8_t header[] = { 0xF0, 0x00, 0x21, 0x45, 0x01,
                                (uint8_t)ElectraCommand::Object::SurfaceView };
@@ -327,9 +360,9 @@ void MainWindow::sendPageView(uint8_t port, uint8_t pageId)
     out.text("},\"controlSetId\":");
     out.number(currentControlSetId + 1);
     out.text(",\"row\":");
-    out.number(getRow());
+    out.number(source.row);
     out.text(",\"selectedControlId\":");
-    out.number(selectedControlId);
+    out.number(source.selectedControlId);
     out.text(",\"pages\":[");
 
     bool firstPage = true;
@@ -416,16 +449,16 @@ void MainWindow::sendPageView(uint8_t port, uint8_t pageId)
             out.text("}");
         }
         out.text("],\"activeValueId\":");
-        writeOptionalId(out, getActiveValueId(control.getId()));
+        writeOptionalId(out, activeValueId(control));
         out.text(",\"values\":[");
 
         for (uint8_t i = 0; i < control.values.size(); i++) {
             const ControlValue &value = control.values[i];
             const Message &message = value.message;
             const uint16_t midiValue =
-                foregroundMap().getValue(message.getDeviceId(),
-                                      message.getType(),
-                                      message.getParameterNumber());
+                map.getValue(message.getDeviceId(),
+                             message.getType(),
+                             message.getParameterNumber());
             const bool set = (midiValue != MIDI_VALUE_DO_NOT_SEND);
             char text[ControlValue::MaxLabelLength + 1];
 
@@ -486,7 +519,7 @@ void MainWindow::sendPageView(uint8_t port, uint8_t pageId)
 
         out.text((potId == 0) ? "{\"potId\":" : ",{\"potId\":");
         out.number(potId + 1);
-        if (onScreen && knobTarget(potId, target, valueIndex)) {
+        if (onScreen && source.knobTarget && source.knobTarget(potId, target, valueIndex)) {
             out.text(",\"controlId\":");
             out.number(target->getId());
             out.text(",\"valueId\":");
@@ -522,9 +555,27 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
     if (!control.isValid() || control.values.empty()) {
         return (false);
     }
+    return (applySurfaceValueChange(
+        foregroundMap(), control, activeValueIndex(control), valueId, change, amount));
+}
 
-    uint8_t index = activeValueIndex(control);
+/* What 14 55 does to a value of a control (above) in a map: the window's,
+ * or a preset in the background's (host/bsp/hostsurface.cpp). activeIndex:
+ * the value valueId nullptr means. */
+bool applySurfaceValueChange(ParameterMap &map,
+                             const Control &control,
+                             uint8_t activeIndex,
+                             const char *valueId,
+                             MainDelegate::SurfaceValueChange change,
+                             int32_t amount)
+{
+    using SurfaceValueChange = MainDelegate::SurfaceValueChange;
 
+    if (!control.isValid() || control.values.empty()) {
+        return (false);
+    }
+
+    uint8_t index = activeIndex;
     if (valueId) {
         bool found = false;
 
@@ -554,7 +605,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
 
         const int16_t steps = (int16_t)clampTo(amount, -63, 63);
 
-        foregroundMap().setRelative(
+        map.setRelative(
             message.getDeviceId(),
             type,
             message.getParameterNumber(),
@@ -573,7 +624,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
 
         const int16_t steps = (int16_t)clampTo(amount, -63, 63);
 
-        foregroundMap().setValue(
+        map.setValue(
             message.getDeviceId(),
             type,
             message.getParameterNumber(),
@@ -593,7 +644,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
         if (control.getType() == Control::Type::List) {
             /* an item at a time, as a list's knob steps */
             const uint16_t live =
-                foregroundMap().getValue(message.getDeviceId(),
+                map.getValue(message.getDeviceId(),
                                       type,
                                       message.getParameterNumber());
             const int32_t current = (live == MIDI_VALUE_DO_NOT_SEND)
@@ -631,7 +682,7 @@ bool MainWindow::changeSurfaceValue(uint16_t controlId,
         displayValue = clampTo(displayValue, cv.getMin(), cv.getMax());
     }
 
-    foregroundMap().setValue(message.getDeviceId(),
+    map.setValue(message.getDeviceId(),
                           type,
                           message.getParameterNumber(),
                           cv.translateValue((int16_t)displayValue),
