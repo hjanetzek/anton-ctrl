@@ -520,6 +520,11 @@ DrivenByMoss. The emulator side:
         Lua's print as `ZE_LOG_LUA` (debug); the page view's `hasPotCallback`/
         `hasTouchCallback`; the knob step scale documented, `ZE_POT_TURN`(`_FINE`) for knob
         steps scaled as the unit's knob.
+  - [x] Groups in the page view (§14): `"groups"` (id, label, colour, variant, visibility,
+        bounds, cell, span) from the live group objects, in 02 52 and `ze_page_view` alike;
+        group changes in the structure hash (CONTROLS_CHANGED) and 7E 62 for the screen's
+        current page; `setSlot`/the spans in the background contexts (were no-ops there).
+        zynthian can drop its reading of the preset file's groups.
   - [ ] L4 feedback leftovers: the join waits up to a bar (2.4 s at 100 BPM) and lines up a
         Song-Position-ignoring preset only with sources that started at a bar, for patterns of
         whole bars (a source that started mid-song by Continue, or a 12-step pattern, cannot

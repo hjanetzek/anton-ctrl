@@ -7,7 +7,8 @@
 # a fader with a Lua formatter (3), a Custom control on three knobs (4),
 # a virtual value with a Lua function (5), a fader the script moves and
 # hides (6), a relative control (7), one in control set 2 (8) and one on
-# page 2 (9).
+# page 2 (9); groups: a label bar (1), a highlighted frame (2), one on
+# page 2 (3).
 expect log App initialisation completed
 wait 500
 send ctrl F0 00 21 45 02 7F F7
@@ -42,6 +43,13 @@ expect ctrl F0 00 21 45 01 52
 # the encoder map of set 1: what each knob turns (null: nothing)
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},{"potId":2,"controlId":null,"valueId":null},{"potId":3,"controlId":2,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"a"},{"potId":5,"controlId":4,"valueId":"b"},{"potId":6,"controlId":4,"valueId":"c"},{"potId":7,"controlId":null,"valueId":null},{"potId":8,"controlId":null,"valueId":null},{"potId":9,"controlId":3,"valueId":"value"},{"potId":10,"controlId":5,"valueId":"value"},{"potId":11,"controlId":6,"valueId":"value"},{"potId":12,"controlId":7,"valueId":"value"}]}
+# the page's groups, in id order, after the controls: cell and span as a
+# control's (a label bar is one row high), the variant; not page 2's
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "hasTouchCallback":false}],"groups":[{"id":1,"name":"ENVELOPE","color":"FFFFFF","variant":"default","visible":true,"bounds":[14,6,325,16],"cell":{"row":1,"column":1},"span":{"columns":2,"rows":1}},{"id":2,"name":"FILTER","color":"529DEC","variant":"highlighted","visible":true,"bounds":[348,96,158,81],"cell":{"row":2,"column":3},"span":{"columns":1,"rows":1}}],"knobs":[
+send ctrl F0 00 21 45 02 52 F7
+expect no ctrl F0 00 21 45 01 52 ~ "FAR AWAY"
+expect ctrl F0 00 21 45 01 52
 # not subscribed: a change sends no 7E 62
 send ctrl F0 00 21 45 08 0D 'controls.get(6):setColor(0x00FF00)' F7
 expect ctrl F0 00 21 45 7E 01
@@ -78,6 +86,28 @@ wait 100
 send ctrl F0 00 21 45 08 0D 'controls.get(9):setName("ELSEWHERE")' F7
 expect ctrl F0 00 21 45 7E 01
 expect no ctrl F0 00 21 45 7E 62
+# a group renamed and recoloured, hidden, moved by setSlot, shown and its
+# variant changed by Lua: 7E 62 [page] each time, the view has it
+wait 100
+send ctrl F0 00 21 45 08 0D 'changeGroup()' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "groups":[{"id":1,"name":"ENV GROUP","color":"FF0000","variant":"default","visible":true,
+wait 100
+send ctrl F0 00 21 45 08 0D 'hideGroup()' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"id":2,"name":"FILTER","color":"529DEC","variant":"highlighted","visible":false,
+wait 100
+send ctrl F0 00 21 45 08 0D 'moveGroup()' F7
+expect ctrl F0 00 21 45 7E 62 01 F7
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ {"id":2,"name":"FILTER","color":"529DEC","variant":"default","visible":true,"bounds":[348,96,325,171],"cell":{"row":2,"column":3},"span":{"columns":2,"rows":2}}],"knobs":[
+# a group of another page: no event
+wait 100
+send ctrl F0 00 21 45 08 0D 'groups.get(3):setLabel("STILL AWAY")' F7
+expect ctrl F0 00 21 45 7E 01
+expect no ctrl F0 00 21 45 7E 62
 # another page renamed and hidden by Lua: 7E 62 [current page] each time,
 # and the page list has it
 wait 100
@@ -112,9 +142,13 @@ expect ctrl F0 00 21 45 01 52 ~ "page":{"id":2,"name":"RENAMED"},"controlSetId":
 send ctrl F0 00 21 45 02 52 F7
 expect no ctrl F0 00 21 45 01 52 ~ "name":"ENV"
 expect ctrl F0 00 21 45 01 52
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "groups":[{"id":3,"name":"STILL AWAY","color":"FFFFFF","variant":"default","visible":true,"bounds":[14,6,158,16],"cell":{"row":1,"column":1},"span":{"columns":1,"rows":1}}],"knobs":[
 # a preset switch (the same slot again): 7E 62 [1], the file's view again
 wait 100
 send ctrl F0 00 21 45 09 08 00 00 F7
 expect ctrl F0 00 21 45 7E 62 01 F7
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "name":"SPARE","color":"F45C51","visible":true,"controlSetId":1,"bounds":[688,118,146,56]
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "groups":[{"id":1,"name":"ENVELOPE","color":"FFFFFF","variant":"default","visible":true,"bounds":[14,6,325,16]

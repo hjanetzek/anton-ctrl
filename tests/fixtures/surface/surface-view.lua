@@ -36,3 +36,22 @@ end
 function setHandle(id, valueId)
     print("SET " .. tostring(controls.get(id):setActiveValueId(valueId)))
 end
+
+-- the groups' changes (the page view's "groups", 7E 62 for the current
+-- page's)
+function changeGroup()
+    local g = groups.get(1)
+    g:setLabel("ENV GROUP")
+    g:setColor(0xFF0000)
+end
+
+function hideGroup()
+    groups.get(2):setVisible(false)
+end
+
+function moveGroup()
+    local g = groups.get(2)
+    g:setSlot(9, 2, 2)
+    g:setVisible(true)
+    g:setVariant(0)
+end

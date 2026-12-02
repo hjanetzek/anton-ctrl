@@ -3,7 +3,7 @@
 Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2 built
 (2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3 built
 (2026-12-02, §12: branch `l3`, firmware `electra-host-l3`; what L4 needs for a widget cell
-there); L4 to come;
+there); L4 to come; groups in the page view (2026-12-03, §14: branch `groups`);
 agreed with the zynthian-ui session
 "electra-engine" (which built M1, M2, M4, M5: `docs/zynthian-page-model.md` §11-§13). Decided by
 the owner in this session: go for the in-process integration instead of hardening the
@@ -870,3 +870,73 @@ view's `hasPotCallback`/`hasTouchCallback`; the value, view and lane rings answe
 `ZE_EDEAD` once a dead runtime's are drained; `ze_destroy` closes a dead runtime's clients;
 `ze_stats` `midiIn.sysexIgnored`; the join is at the next bar and the shared clock waits for
 it; the Electra's own SysEx is dropped on Port 1/2 in. No struct changed.
+
+## 14. Groups in the page view (2026-12-03)
+
+Branch `groups` (firmware `electra-host-groups`). zynthian draws Electra sources in their native
+placement and colours and needs the page's groups (the labelled frames and label bars around
+controls); it read them from the preset file, which misses Lua's changes. `ZE_API_VERSION`
+stays 4: a key added to the page view, no new call, event kind or struct.
+
+**The page view** (01 52 and `ze_page_view`, one implementation, `writeSurfaceView` in
+`MainWindowSurface.cpp`) gains `"groups"` after `"controls"`, before `"knobs"`: every group of
+the page shown, hidden ones included, in id order, from the firmware's live `Group` objects
+(the preset's `groups` map, which Lua's `group:setLabel`, `setColor`, `setVisible`,
+`setBounds`, `setSlot`, `setHorizontalSpan`, `setVerticalSpan` and `setVariant` change through
+the delegate):
+
+```json
+"groups":[{"id":621,"name":"MODULATION DEST / DEPTH","color":"FFFFFF","variant":"default",
+           "visible":true,"bounds":[14,96,659,81],"cell":{"row":2,"column":1},
+           "span":{"columns":4,"rows":1}}, …]
+```
+
+(Euclidean 1.2, page 6 "Modulation".) `name` is the label (a group whose label Lua empties is
+hidden, as on the unit); `color` RGB hex; `variant` the preset's names (`default`,
+`highlighted`, `buttonlike`: `Group::Variant`; the font is not reported, as a control's is
+not); `cell` and `span` from the same grid functions as the controls' (`gridRow`,
+`gridColumn`, `gridSpan`: the cell the top left corner is nearest, a span of at least 1 and
+never past the edge). Groups sit 6 pixels left of and 22 above the controls they frame (the
+unit's `controlSlotToBounds`), so a frame is in the row of the controls it holds and a label
+bar (16 pixels high) in the row of the controls under it: Euclidean's MODULATION DEST / DEPTH
+frame [14, 96, 659, 81] is row 2, columns 1-4; MOD SOURCE LOCATION [682, 6, 325, 16] a bar
+over row 1, columns 5-6; Config's PATTERN CONTROLS [682, 186, 325, 171] rows 3-4.
+
+**Announcing changes: the structure hash.** `hashStructure` (`host/bsp/hostsurface.cpp`), which
+gives every source's `ZE_VIEW_CONTROLS_CHANGED` (polled ten times a second per slot) and is
+part of the background sources' view hash (`CHANGED`), now also covers each group of every
+page: id, page, label, colour, variant, visibility, bounds. Chosen over hooking the setters
+because it catches every path (Lua, SysEx, a background context's delegate, a load) the same
+way the controls' changes are caught, and needs nothing in the firmware's setters for the
+library; the cost is a label read per group per poll (Access Virus's 60 groups: noise). For
+SysEx clients (and the library's screen source's `CHANGED`), `MainWindow`'s group setters now
+call `groupViewChanged`: `7E 62 [page]` for a group of the current page, as a control's change
+gives it.
+
+**Firmware, besides:** `BackgroundDelegate`'s `setGroupSlot`, `setGroupHorizontalSpan` and
+`setGroupVerticalSpan` were empty (a background source's `group:setSlot` did nothing); they now
+do what the window's do, through the slot arithmetic moved out of `MainWindow` into
+`helpers.cpp` (`groupSlotToBounds`, `groupBoundsWithWidth`, `groupBoundsWithHeight`; the
+window's methods use them too, and its stray `LOG_ERROR "slot: %d"` went). The window's group
+setters now go through `setGroupBounds`.
+
+**Tests:**
+- `tests/surface-view.sim`: the fixture (`tests/fixtures/surface/surface-view.epr`) gained a
+  label bar, a highlighted frame and a group on page 2; the page view lists page 1's two
+  (exact JSON) and not page 2's; Lua renames and recolours one, hides the other, moves it with
+  `setSlot(9, 2, 2)` (bounds [348, 96, 325, 171], cell 2/3, span 2x2), shows it and resets its
+  variant: `7E 62 01` each time and the view has it; a group of page 2 relabelled: no event,
+  page 2's view has it; a preset switch brings back the file's groups.
+  `tests/surface-view-grid.sim`: a page without groups has `"groups":[]`.
+- `tests/zynelectra_test.py`: Euclidean's groups (none on Patterns; Modulation's five, in id
+  order, on the screen and the grid; MODULATION DEST / DEPTH and MOD SOURCE LOCATION exactly;
+  Config's PATTERN CONTROLS two rows high). A new fixture, `tests/fixtures/groups`, whose
+  script changes its groups from a value function (STEP, a virtual value, driven with
+  `ze_set_value`): renamed and recoloured, hidden, `setBounds`, `setSlot(1, 1, 0)` in the
+  background, another page's group relabelled, then on screen `setVariant(0)` (CONTROLS_CHANGED
+  and CHANGED) and shown again: each time `ZE_VIEW_CONTROLS_CHANGED` for its slot and the page
+  view following; no event when nothing changed.
+
+All green: `tests/run.sh` 40/40, `tests/engine_test.py`, `tests/lv2_test.py`,
+`tests/jack_test.py`, `tests/widget_test.py`; `tests/zynelectra_test.py` 169 checks (was 145),
+with `--jack`, and under ASan + UBSan (`build-asan`), all ok.

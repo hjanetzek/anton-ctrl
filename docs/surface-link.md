@@ -214,7 +214,8 @@ extensions, possible upstream proposals later.
 
 **As implemented** (the exact bytes and shapes are in SYSEX-API.md):
 - `02 52` → `01 52 {"version":1,"projectId","page":{"id","name"},"controlSetId","row",
-  "selectedControlId","pages":[{"id","name","hidden"}],"controls":[…],"knobs":[…]}`.
+  "selectedControlId","pages":[{"id","name","hidden"}],"controls":[…],"groups":[…],
+  "knobs":[…]}`.
   `pages`: every page of the preset, live (Lua `setName`/`setHidden`), 1-based, in id order
   (added on request, firmware `5f425dc`). Per control: `id`, `type`, `variant`,
   `mode`, `name`, `color` (hex), `visible`, `controlSetId` (1-3), `bounds`, `cell`
@@ -223,11 +224,16 @@ extensions, possible upstream proposals later.
   (null if unset), `text`, `message` `{deviceId,type,parameterNumber}`, and `items`
   `[{value,label}]` for a value with an overlay. `knobs`: the 12 knobs of the active set,
   `{potId,controlId,valueId}` (nulls for none). Every control of the page, hidden ones and
-  other sets' included.
+  other sets' included. `groups` (2026-12-03): the page's groups (labelled frames and label
+  bars), live (Lua's `setLabel`, `setColor`, `setVisible`, `setBounds`, `setSlot`, the spans,
+  `setVariant`), in id order, hidden ones included: `id`, `name` (the label), `color`,
+  `variant` (`default`, `highlighted`, `buttonlike`), `visible`, `bounds`, and `cell`/`span`
+  as a control's.
 - `7E 62 [page id]` (1-based, as `02 52`'s `page.id`) on the event port with the
   control-set events (`14 79` bit 1), at most one per 50 ms, the last always sent; for a
   change to a control of the current page (Lua or SysEx: setVisible, setName, setColor,
-  setVariant, setPot, setBounds, setSlot, value labels, overlays, ranges), a handle switch
+  setVariant, setPot, setBounds, setSlot, value labels, overlays, ranges), or to a group
+  of the current page (its label, colour, visibility, bounds, variant), a handle switch
   (`14 56`, `setActiveValueId`, the next/previous buttons), any page renamed or hidden or
   shown (`7E 62` still carries the current page's id), a control set switch, a page
   switch and a preset switch.

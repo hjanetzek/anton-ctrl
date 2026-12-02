@@ -43,6 +43,45 @@
    ]
   }
  ],
+ "groups": [
+  {
+   "id": 1,
+   "pageId": 1,
+   "name": "ENVELOPE",
+   "color": "FFFFFF",
+   "bounds": [
+    14,
+    6,
+    325,
+    16
+   ]
+  },
+  {
+   "id": 2,
+   "pageId": 1,
+   "name": "FILTER",
+   "color": "529DEC",
+   "variant": "highlighted",
+   "bounds": [
+    348,
+    96,
+    158,
+    81
+   ]
+  },
+  {
+   "id": 3,
+   "pageId": 2,
+   "name": "FAR AWAY",
+   "color": "FFFFFF",
+   "bounds": [
+    14,
+    6,
+    158,
+    16
+   ]
+  }
+ ],
  "controls": [
   {
    "id": 1,

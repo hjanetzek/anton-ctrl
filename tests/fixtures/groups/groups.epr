@@ -1,0 +1,205 @@
+{
+ "version": 2,
+ "name": "GROUPS",
+ "projectId": "groups-fixture",
+ "pages": [
+  {
+   "id": 1,
+   "name": "FRAMES"
+  },
+  {
+   "id": 2,
+   "name": "OTHER"
+  }
+ ],
+ "groups": [
+  {
+   "id": 1,
+   "pageId": 1,
+   "name": "OSC",
+   "color": "FFFFFF",
+   "bounds": [
+    14,
+    96,
+    325,
+    81
+   ]
+  },
+  {
+   "id": 2,
+   "pageId": 1,
+   "name": "FILTER",
+   "color": "F49500",
+   "variant": "highlighted",
+   "bounds": [
+    348,
+    96,
+    158,
+    16
+   ]
+  },
+  {
+   "id": 3,
+   "pageId": 2,
+   "name": "FAR",
+   "color": "FFFFFF",
+   "bounds": [
+    14,
+    6,
+    158,
+    16
+   ]
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "SYNTH",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "STEP",
+   "color": "F49500",
+   "bounds": [
+    20,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 10,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 10
+     },
+     "function": "onStep"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "fader",
+   "name": "LEVEL",
+   "color": "F49500",
+   "bounds": [
+    187,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "inputs": [
+    {
+     "potId": 8,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "fader",
+   "name": "CUTOFF",
+   "color": "F49500",
+   "bounds": [
+    354,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "inputs": [
+    {
+     "potId": 9,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "fader",
+   "name": "AWAY",
+   "color": "F49500",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 1,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

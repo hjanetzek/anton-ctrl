@@ -15,6 +15,9 @@ send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "name":"R3C4",
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "name":"R6C6","color":"F45C51","visible":true,"controlSetId":3,"bounds":[855,478,146,56],"cell":{"row":6,"column":6},"span":{"columns":1,"rows":1},"inputs":[{"potId":12,"valueId":"value"}]
+# no groups on the page: an empty list
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "hasTouchCallback":false}],"groups":[],"knobs":[
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"value"},{"potId":2,"controlId":2,"valueId":"value"},{"potId":3,"controlId":3,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"value"},{"potId":5,"controlId":5,"valueId":"value"},{"potId":6,"controlId":6,"valueId":"value"},{"potId":7,"controlId":7,"valueId":"value"},{"potId":8,"controlId":8,"valueId":"value"},{"potId":9,"controlId":9,"valueId":"value"},{"potId":10,"controlId":10,"valueId":"value"},{"potId":11,"controlId":11,"valueId":"value"},{"potId":12,"controlId":12,"valueId":"value"}]}
 # a page of other controls is not in it
