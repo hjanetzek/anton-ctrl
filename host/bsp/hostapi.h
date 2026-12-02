@@ -247,6 +247,36 @@ uint32_t hostStructureHash(int slot);
  * the page's controls) as a hash, and the current page; false for none */
 bool hostViewState(int slot, uint32_t *hash, int *page);
 
+/* --- Lua widgets: Custom controls with a paint callback (hostwidgets.cpp;
+ * the zynelectra library's L3, docs/electra-display-list.md), of the preset
+ * context of a slot (1-72), on screen or not; firmware thread --- */
+struct HostWidgetFrame {
+    std::string list;    /* the display list */
+    int page = 0;        /* the control's page */
+    int ops = 0;         /* the drawing calls the paint made */
+    bool bitmap = false; /* over the op cap: one bitmap op */
+};
+/* the control's paint callback run against a recorder, its display list
+ * into *frame (over opCap drawing calls, > 0, the frame rasterised at 1x as
+ * one bitmap). 0; -1 no such control (or preset, or script), -2 it has no
+ * paint callback */
+int hostWidgetRecord(int slot, int controlId, int opCap, HostWidgetFrame *frame);
+/* the control's touch callback: type as Lua's (DOWN 1, MOVE 2, UP 3, 4 a
+ * long hold, CLICK 5, DOUBLECLICK 6), x, y the control's coordinates, id the
+ * touch; touchDownX/Y from the touch's DOWN. 0; -1; -2 no touch callback */
+int hostWidgetTouch(int slot, int controlId, int type, int x, int y, int id);
+/* the control's knob callbacks: pot 0-11, one of its inputs; event 1 touch
+ * down, 2 a turn of delta, 3 touch up (a pot touch callback takes the
+ * touches when there is one). 0; -1; -2 no callback for it; -3 not one of
+ * the control's knobs */
+int hostWidgetPot(int slot, int controlId, int pot, int event, int delta);
+/* a script asked for a control's repaint (control:repaint(), any context):
+ * the hook is called on the firmware thread; null for none */
+typedef void (*HostWidgetRepaintHook)(int slot, int controlId);
+void hostSetWidgetRepaintHook(HostWidgetRepaintHook hook);
+/* the 1x display memory (host/ra8876/hostshadow.cpp) */
+const uint8_t *hostDisplayMemory(void);
+
 /* the host's transport (JACK transport, --transport jack): its tempo (0:
  * none) and the port (0-4) the clock it feeds arrives on; the firmware's
  * transport.getTempo/getBpm and the internal clock follow it. Firmware

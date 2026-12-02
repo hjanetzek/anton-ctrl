@@ -411,7 +411,7 @@ tests/jack_test.py        # the JACK client and transport (skipped without a JAC
 ## The library (libzynelectra.so)
 
 The same core as a shared library for zynthian's process (docs/zynthian-inprocess-plan.md,
-steps L1 and L2 done): `build/libzynelectra.so` beside `build/electra`, its C API in
+steps L1, L2 and L3 done): `build/libzynelectra.so` beside `build/electra`, its C API in
 `include/zynelectra.h` (the reference, in the header's comments), a ctypes wrapper in
 `zynlibs/zynelectra/zynelectra.py` (for zynthian-ui to carry unchanged, in the style of
 zynseq.py). One runtime per process; up to 16 sources (presets in slots of the runtime's card)
@@ -427,6 +427,9 @@ ze.read_lanes()           # ([(0, "output", -0.94, seq)], overflowed)
 ze.page_view(1)           # 01 52's document of slot 1: controls with bounds, custom, hasPaint
 ze.set_value(0, 1, 53, "value"); ze.read_values()   # value events, each with its slot
 ze.state_get(1, "/tmp/euclid.json"); ze.state_set(1, "/tmp/euclid.json")  # slot 0 runs on
+ze.widget_watch(1, 1)     # a Lua widget (Euclidean's PATTERNS): FRAME_READY view events
+data, generation = ze.widget_frame(1, 1)            # its display list
+ze.touch_control(1, 1, zynelectra.ZE_TOUCH_CLICK, 10, 20)  # to its touch callback
 ze.source_unload(0); ze.read_log(); ze.destroy()
 ```
 
@@ -463,6 +466,18 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   a source that has run its `onReady` while the transport rolls gets Song Position and Continue
   for itself; a timebase master whose tick stalls within the beat (stock zynseq) is
   interpolated from the frames.
+- **Lua widgets (L3):** a Custom control with a paint callback (the page view's `hasPaint`) is
+  recorded, not rasterised: its paint callback runs in its source's context against a
+  recording `graphics` backend, and every call becomes an op of a display list in the control's
+  logical coordinates (docs/electra-display-list.md: versioned, per-op lengths, ARGB colours
+  with Electra's named colours as palette indexes, text with the firmware's glyph positions).
+  `ze_request_paint` records once; `ze_widget_watch` adds a widget to the visible set, which is
+  re-recorded when its values change or its script calls `repaint()`, at most `widget_rate`
+  (30) times a second; each frame is published with a generation and a `ZE_VIEW_FRAME_READY`
+  event, and read with `ze_widget_frame` (no copy). A frame of more than `widget_op_cap` (4096)
+  drawing calls is one 1x bitmap from the firmware's own renderer. Touches and knobs go to the
+  control's callbacks: `ze_touch_control` (DOWN, MOVE, UP, CLICK, DOUBLECLICK in logical
+  coordinates), `ze_pot_control`.
 - **Tools:** loads and state restores run `tools/load_preset.py` and `tools/state_tool.py`
   with python3, spawned (`posix_spawn`, never `fork`) with nothing of the process's
   descriptors but stdin, stdout and stderr; each one's end and stderr go to the log ring.
@@ -474,6 +489,28 @@ tests/zynelectra_test.py                                   # the harness (data/ 
 tests/zynelectra_test.py --jack                            # also JACK: clients, MIDI, transport
 tests/zynelectra_test.py --lib build-asan/libzynelectra.so # ASan + UBSan (cmake -DSANITIZE=ON)
 tests/zynelectra_test.py --lib build-tsan/libzynelectra.so # TSan (cmake -DSANITIZE_THREAD=ON)
+```
+
+The widgets are drawn by the `ElectraWidget` QML module (`build/qml/ElectraWidget`, a
+`QQuickPaintedItem` in C++, public Qt API only, built against Qt 6.12 with `-DWIDGET=ON`, the
+default when Qt 6.12 Quick is there; it links neither the library nor Lua) or, where it cannot
+be loaded, by the Python replayer (`zynlibs/zynelectra/zynelectra_widget.py`: `decode`,
+`to_json`, `render` into a QImage with PySide6's QPainter):
+
+```qml
+import ElectraWidget        // engine.addImportPath(".../build/qml")
+ElectraWidget {
+    frame: widgetFrame      // the bytes of ze_widget_frame (a QByteArray), replayed at the
+                            // item's size and device pixel ratio
+    theme: { "16": "transparent", "3": Theme.accent }   // palette index -> colour
+    onTouched: (event, x, y, id) => engine.touchControl(slot, control, event, x, y, id)
+}
+```
+
+```sh
+tests/widget_test.py                    # the item and the Python replayer against the
+                                        # emulator's hi-res frames (tests/build/widgets/)
+tests/widget_test.py --python VENV/bin/python   # also the module under a PySide6 wheel
 ```
 
 A sanitizer build of the library needs its runtime loaded before Python: the harness runs

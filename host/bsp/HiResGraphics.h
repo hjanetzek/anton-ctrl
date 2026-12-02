@@ -18,6 +18,12 @@
 
 #include "TextBase.h"
 
+struct FontFace;
+/* the vector face that stands for one of the firmware's (hosthires.h's
+ * hostHiResFont* family, the CSS weight, the rasteriser's pixel size on the
+ * unit); false for a face it does not know (hostshadow.cpp) */
+bool hostDescribeFace(const FontFace &face, int &family, int &weight, int &pixelSize);
+
 class HiResGraphics
 {
 public:

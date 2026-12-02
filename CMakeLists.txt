@@ -3,8 +3,9 @@
 #
 #   cmake -S . -B build -G Ninja && cmake --build build      -> build/electra
 #   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan), -DPROFILE=ON,
-#            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF
-#   also build/libzynelectra.so: the core as a library (include/zynelectra.h)
+#            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF, -DWIDGET=OFF
+#   also build/libzynelectra.so: the core as a library (include/zynelectra.h),
+#   and build/qml/ElectraWidget: the QML module that draws its Lua widgets
 #
 # The firmware's source lists and include paths are its Makefile's, as make
 # evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
@@ -296,4 +297,34 @@ if(HOST_LINUX_SOURCES)
 		message(WARNING "no Qt 6 (or HIRES off): building without the window (headless only)")
 	endif()
 	set_target_properties(electra PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
+
+# --- the ElectraWidget QML module (host/widget; docs/electra-display-list.md):
+# the item that replays libzynelectra's Lua widget display lists, loaded into
+# zynthian's PySide6 application from build/qml (import ElectraWidget). Qt 6.12
+# (the baseline on every target: a plugin built with a newer minor version
+# than the Qt it is loaded into is refused), public API only; it links
+# neither the library nor Lua, and the core stays Qt-free.
+option(WIDGET "the ElectraWidget QML module, when Qt 6.12 Quick is found" ON)
+if(WIDGET)
+	find_package(Qt6 6.12 QUIET COMPONENTS Gui Quick Qml)
+endif()
+if(WIDGET AND Qt6Quick_FOUND)
+	qt_policy(SET QTP0001 NEW)
+	qt_add_qml_module(electrawidget
+		URI ElectraWidget
+		VERSION 1.0
+		PLUGIN_TARGET electrawidget
+		OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/ElectraWidget"
+		SOURCES "${HOST}/widget/ElectraWidget.h" "${HOST}/widget/ElectraWidget.cpp"
+			"${HOST}/widget/ElectraReplay.h" "${HOST}/widget/ElectraReplay.cpp")
+	set_target_properties(electrawidget PROPERTIES AUTOMOC ON)
+	target_include_directories(electrawidget PRIVATE "${HOST}/widget")
+	target_compile_options(electrawidget PRIVATE -Wall ${SANITIZE_FLAGS})
+	# only the Qt libraries it uses (Qt6::Quick's link interface brings OpenGL and
+	# Network)
+	target_link_options(electrawidget PRIVATE "LINKER:--as-needed" ${SANITIZE_FLAGS})
+	target_link_libraries(electrawidget PRIVATE Qt6::Quick Qt6::Gui Qt6::Qml)
+elseif(WIDGET)
+	message(WARNING "Qt 6.12 Quick not found: building without the ElectraWidget QML module")
 endif()

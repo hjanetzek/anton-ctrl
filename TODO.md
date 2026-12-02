@@ -495,8 +495,17 @@ DrivenByMoss. The emulator side:
         preset load blocks the firmware thread while it parses and runs its main chunk (the
         other sources' clocks wait: within ±3 ms here, more on a Pi); the stalled-tick phase at a
         roll's start comes from the frames only for a constant tempo since frame 0.
-  - [ ] L3: Lua widgets (display lists, `ze_request_paint`/`ze_widget_frame`, touch and pot
-        input; `ElectraWidget`).
+  - [x] L3 (§12): Lua widgets recorded as display lists in the core
+        (`docs/electra-display-list.md`; `ze_request_paint`, `ze_widget_watch` with dirty
+        tracking and a rate cap, `ze_widget_frame`, FRAME_READY per slot, the op cap's 1x
+        bitmap), `ze_touch_control`/`ze_pot_control` to the callbacks; the `ElectraWidget` QML
+        module (Qt 6.12, public API, `-DWIDGET`) and the Python replayer; `tests/widget_test.py`
+        against the emulator's hi-res frames.
+  - [ ] L3 leftovers (§12 "Open"): the soname/plugin check on a ZynthianOS image (done here
+        with system Qt 6.12.1 and a PyPI PySide6-Essentials 6.12.0 wheel in a venv); a widget's
+        own touch gestures (the library makes none: CLICK/DOUBLECLICK come from the caller or the
+        item); text beyond ASCII (the unit draws none, the replayers neither; a replayer could
+        draw the UTF-8 string).
   - [ ] `tools/load_preset.py` and `tools/state_tool.py restore` in C++ for the library (no
         python3 child processes inside zynthian's process).
   - [ ] Fuzz the library's SysEx and JSON entry points before the backend becomes the default

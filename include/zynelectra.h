@@ -4,9 +4,11 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * L2 (this version): several sources in one runtime (up to 16, the
+ * L3 (this version): several sources in one runtime (up to 16, the
  * firmware's limit of presets in memory), each a pinned preset context
- * with its own JACK client. The Lua widget calls (L3) answer ZE_ENOTIMPL.
+ * with its own JACK client (L2); Lua widgets (Custom controls with a paint
+ * callback) recorded as display lists, with their touch and knob input
+ * (L3, "Lua widgets" below; docs/electra-display-list.md).
  *
  * Sources and slots
  *   A source is a preset in a slot of the runtime's card, 0-71 (bank
@@ -78,7 +80,7 @@
 extern "C" {
 #endif
 
-#define ZE_API_VERSION 2
+#define ZE_API_VERSION 3
 
 /* --- error codes --- */
 #define ZE_OK 0
@@ -92,7 +94,7 @@ extern "C" {
                                or page, or the change means nothing to it */
 #define ZE_EIO (-7)         /* a file could not be read or written; a preset
                                or state could not be loaded */
-#define ZE_ENOTIMPL (-8)    /* not in this version (the L3 calls) */
+#define ZE_ENOTIMPL (-8)    /* not in this version */
 #define ZE_EDEAD (-9)       /* the firmware thread has stopped (destroyed,
                                or the firmware asked for a reset) */
 #define ZE_EJACK (-10)      /* no JACK server, or the client name is taken
@@ -139,6 +141,13 @@ typedef struct {
     int log_trace;         /* 1: the firmware's trace lines into the log ring
                               too (many: they push the others out); default
                               0 */
+    /* L3 (API 3; an older caller's struct_size leaves the defaults) */
+    int widget_op_cap;     /* drawing calls a widget frame may have before it
+                              is recorded as one 1x bitmap instead (per-pixel
+                              drawing), default 4096; 0: the default, -1: no
+                              cap */
+    int widget_rate;       /* re-recordings of a watched widget per second at
+                              most (1-240), default 30; 0: the default */
 } ze_options;
 
 /* the defaults into *options */
@@ -306,8 +315,9 @@ int ze_lanes(ze_runtime *rt, int slot, char **json, int timeout_ms);
                                       source on screen only */
 #define ZE_VIEW_SELECTION 5        /* 7E 61: arg the selected control (0:
                                       none); the source on screen only */
-#define ZE_VIEW_FRAME_READY 6      /* L3: arg the control whose widget frame
-                                      is ready */
+#define ZE_VIEW_FRAME_READY 6      /* arg the control whose widget frame is
+                                      ready (ze_widget_frame); page the
+                                      control's page */
 typedef struct {
     int32_t slot;
     int32_t kind; /* ZE_VIEW_* */
@@ -358,6 +368,7 @@ int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms);
  * "midiIn":{"tagged","dropped"},"jack":{"running","clients","xruns",
  * "following","client","bpm","rolling","quarter","pulses","starts","stops",
  * "continues","relocations","joins","interpolatedCycles","stalls"},
+ * "widgets":{"watched","frames","bitmaps","largestOps"},
  * "sources":[{"slot","jackname","jackOut","loaded","foreground",
  * "jack":{"running","shutDown","client","xruns","cycles","eventsIn",
  * "eventsOut","droppedIn","droppedOut"}}]}. "jack" is the runtime's: its
@@ -365,14 +376,86 @@ int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms);
  * each source's "jack" its own client's (absent without one). */
 int ze_stats(ze_runtime *rt, char **json);
 
-/* --- Lua widgets (L3; ZE_ENOTIMPL in this version) --- */
+/* --- Lua widgets (L3; docs/electra-display-list.md) ---
+ *
+ * A widget is a Custom control whose script gave it a paint callback (the
+ * page view's "hasPaint"). The library never rasterises one for the caller:
+ * the paint callback runs on the firmware thread, in its source's context,
+ * against a recorder, and every graphics.* call it makes becomes an op of a
+ * display list in the control's logical coordinates (its Electra bounds:
+ * the list's header has the width and height). getTextWidth/getTextHeight
+ * answer from the Electra's own fonts, and each print op carries the
+ * firmware's glyph positions, so a replayer lays text out as the unit does.
+ * A frame of more drawing calls than ze_options.widget_op_cap (per-pixel
+ * drawing) is rasterised at 1x by the firmware's own renderer and handed
+ * over as one bitmap op instead. Replayers: the ElectraWidget QML module
+ * (a QQuickPaintedItem, built with -DWIDGET=ON) and the Python replayer
+ * (zynlibs/zynelectra/zynelectra_widget.py).
+ *
+ * Each recording is published into the widget's double buffer with the
+ * next generation number (1, 2, ...) and a ZE_VIEW_FRAME_READY view event
+ * (slot, the control's page, arg the control) follows.
+ *
+ * When frames are made:
+ *   - ze_request_paint: now, once;
+ *   - a watched widget (ze_widget_watch, the "visible set": the widgets the
+ *     caller shows): once when it is watched, then whenever it is dirty,
+ *     at most ze_options.widget_rate times a second. Dirty: one of its own
+ *     values changed (a value event of the control: MIDI, Lua, the calls)
+ *     or its script called control:repaint() (Euclidean repaints its grid
+ *     that way when another control changes it). Widgets that are not
+ *     watched are never recorded on their own.
+ * A source's widgets go with the source (ze_source_unload); a reload of the
+ * slot (a load, a state restore) keeps them watched and dirty. */
 
-int ze_request_paint(ze_runtime *rt, int slot, int control);
+/* The widget's paint callback recorded now (whether watched or not); a
+ * FRAME_READY follows. timeout_ms 0: queued; else waits until the frame is
+ * published. ZE_EREFUSED: no such control, or it has no paint callback. */
+int ze_request_paint(ze_runtime *rt, int slot, int control, int timeout_ms);
+/* Adds the widget to the visible set (on 1; recorded at once, then when
+ * dirty) or takes it out (on 0). control 0 with on 0: every widget of the
+ * slot out. ZE_EREFUSED as ze_request_paint (then it is not watched). */
+int ze_widget_watch(ze_runtime *rt, int slot, int control, int on, int timeout_ms);
+/* The widget's latest frame: *ops its display list, *len bytes, its
+ * *generation. Nothing is copied: the list stays valid (unchanged) until
+ * the next ze_widget_frame call for the same widget, or the source's
+ * unload, or ze_destroy; read a widget from one thread at a time. No frame
+ * yet: ZE_OK with *ops NULL, *len 0, *generation 0. Does not wait. */
 int ze_widget_frame(ze_runtime *rt, int slot, int control, const void **ops, int *len,
                     uint32_t *generation);
+
+/* touch events, as the mk2's Lua API names them (DOWN, MOVE, UP, CLICK,
+ * DOUBLECLICK) */
+#define ZE_TOUCH_DOWN 1
+#define ZE_TOUCH_MOVE 2
+#define ZE_TOUCH_UP 3
+#define ZE_TOUCH_LONG_HOLD 4
+#define ZE_TOUCH_CLICK 5
+#define ZE_TOUCH_DOUBLECLICK 6
+/* A touch on the widget to its touch callback (setTouchCallback), in its
+ * slot's context, as the unit delivers one: x, y in the control's logical
+ * coordinates (rounded; Lua gets integers, negative ones are held at 0), id
+ * the touch point (0-9); the callback's touchDownX/Y are where that touch's
+ * DOWN was. The library makes no gestures: send DOWN, MOVE..., UP, and
+ * after the UP of a tap CLICK (DOUBLECLICK for the second tap of a double
+ * one), as the unit's touch layer does (the ElectraWidget item emits them
+ * so). ZE_EREFUSED: no such control, or no touch callback. */
 int ze_touch_control(ze_runtime *rt, int slot, int control, int event, float x, float y,
-                     int id);
-int ze_pot_control(ze_runtime *rt, int slot, int control, int event, int delta);
+                     int id, int timeout_ms);
+
+/* knob events, as the mk2's Lua API names them (the event table's type) */
+#define ZE_POT_TOUCH_DOWN 1
+#define ZE_POT_CHANGE 2
+#define ZE_POT_TOUCH_UP 3
+/* A knob on the widget to its knob callbacks, in its slot's context: pot
+ * 1-12, one of the control's inputs (the page view's "inputs"[].potId:
+ * the callback's event.id is pot - 1 and event.valueId that input's value);
+ * a turn (ZE_POT_CHANGE) of delta steps to setPotCallback, a touch to
+ * setPotTouchCallback when the script has one, else to setPotCallback with
+ * delta 0 (CustomControl's rule). ZE_EREFUSED: no such control, the pot is
+ * not one of its inputs, or no callback takes the event. */
+int ze_pot_control(ze_runtime *rt, int slot, int control, int pot, int event, int delta,
+                   int timeout_ms);
 
 #ifdef __cplusplus
 }
