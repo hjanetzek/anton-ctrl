@@ -372,8 +372,9 @@ the timebase master) becomes the clock the presets follow, as MIDI arriving on M
 Continue (elsewhere), 24 ppq clock phase-locked to the BBT position at its tempo, Stop. A jump
 while rolling: Stop, Song Position, Continue. `transport.getTempo()` and the internal clocks
 follow `beats_per_minute`; `getBpm()` answers it exactly. MIDI clock arriving on any input is
-dropped. Euclidean (CLK SRC external, MIDI IO 1 by default), Cartesian (ALL port 1) and Send
-LFO (follows any) follow it without configuration. Measured with pipewire-jack: beats within
+dropped. Euclidean's defaults are the **internal** clock and output on MIDI IO 1 (correction
+from M4: not an external clock); Cartesian (ALL port 1) and Send LFO (follows any) follow the
+JACK transport without configuration. The `09 0A [page]` page index is **0-based**. Measured with pipewire-jack: beats within
 1 ms of the grid, latency two JACK periods.
 
 **Lanes:** `lanes list` → `lane BANK SLOT NAME sent N min X max Y range 0..1|-1..1|raw|unknown`
