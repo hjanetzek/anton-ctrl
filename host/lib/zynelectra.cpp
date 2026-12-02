@@ -39,6 +39,13 @@
  * source that sent it (its owner tag), filtered by that client's jack_out;
  * the firmware's own (no owner) goes to the client of the source on
  * screen, if any.
+ * Lua widgets (L3): recorded on the firmware thread (host/bsp/hostwidgets.cpp)
+ * into a frame per widget, a shared_ptr the firmware thread replaces and
+ * never changes (widgetsLock held only to swap it); the caller's
+ * ze_widget_frame takes the newest and keeps it until its next call. The
+ * watched widgets' dirty marks come from the value events of their controls
+ * (the tap) and from control:repaint() (the firmware's hook); they are
+ * re-recorded between passes at most widget_rate times a second.
  */
 #include "zynelectra.h"
 
@@ -61,6 +68,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <functional>
+#include <map>
 #include <math.h>
 #include <memory>
 #include <mutex>
@@ -250,6 +258,25 @@ struct Source {
     int jackOut = 0;
 };
 
+/* a widget's frames, as the callers see them (widgetsLock): the newest
+ * published and the one the caller holds (until its next ze_widget_frame) */
+struct WidgetFrame {
+    std::shared_ptr<const std::string> published;
+    std::shared_ptr<const std::string> handed;
+    uint32_t generation = 0;
+    uint32_t handedGeneration = 0;
+};
+
+/* a widget, as the firmware thread keeps it */
+struct WidgetState {
+    bool watched = false;
+    bool dirty = false;
+    uint64_t lastMs = 0;
+    unsigned loads = 0; /* the slot's preset loads when it was last recorded */
+};
+
+typedef std::pair<int, int> WidgetKey; /* slot 0-71, control */
+
 /* a slot, as the firmware thread keeps it */
 struct SlotState {
     bool source = false;
@@ -307,6 +334,17 @@ struct ze_runtime {
     uint64_t nextHashMs = 0;
     int lastViewPage = -1; /* the screen's, from 7E 62 */
     std::atomic<int> foregroundSlot{ 0 }; /* 1-72, 0: none */
+
+    /* the Lua widgets: the frames (widgetsLock) and, the firmware thread's,
+     * the watched and dirty ones */
+    std::mutex widgetsLock;
+    std::map<WidgetKey, WidgetFrame> frames;
+    std::map<WidgetKey, WidgetState> widgets;
+    int widgetOpCap = 4096;
+    int widgetIntervalMs = 33;
+    uint64_t widgetFramesMade = 0;
+    uint64_t widgetBitmaps = 0;
+    int widgetLargestOps = 0;
 };
 
 namespace
@@ -510,6 +548,108 @@ void pushView(ze_runtime *rt, int slot, int kind, int page, int arg)
     rt->view.push(event);
 }
 
+/* --- the Lua widgets (firmware thread) --- */
+
+/* a watched widget has something new to show */
+void markWidgetDirty(ze_runtime *rt, int slot, int control)
+{
+    auto found = rt->widgets.find(WidgetKey(slot, control));
+    if (found != rt->widgets.end()) {
+        found->second.dirty = true;
+    }
+}
+
+/* the firmware's control:repaint() (any context) */
+void widgetRepaintHook(int slot, int controlId)
+{
+    ze_runtime *rt = current;
+    if (rt && slot >= 1 && slot <= 72) {
+        markWidgetDirty(rt, slot - 1, controlId);
+    }
+}
+
+/* the widget's paint recorded and published, a FRAME_READY queued */
+int recordWidget(ze_runtime *rt, int slot, int control, std::string *error)
+{
+    HostWidgetFrame frame;
+    WidgetState &state = rt->widgets[WidgetKey(slot, control)];
+    /* a repaint() from inside its own paint makes it dirty again */
+    state.dirty = false;
+    const int result = hostWidgetRecord(slot + 1, control, rt->widgetOpCap, &frame);
+    if (result != 0) {
+        if (!state.watched) {
+            rt->widgets.erase(WidgetKey(slot, control));
+        }
+        *error = "control " + std::to_string(control)
+                 + (result == -1 ? ": no such control in slot " + std::to_string(slot)
+                                 : std::string(": it has no paint callback"));
+        return ZE_EREFUSED;
+    }
+    state.lastMs = monotonicMillis();
+    state.loads = hostPresetLoads(slot + 1);
+    rt->widgetFramesMade++;
+    rt->widgetBitmaps += frame.bitmap ? 1 : 0;
+    rt->widgetLargestOps = std::max(rt->widgetLargestOps, frame.ops);
+    auto list = std::make_shared<const std::string>(std::move(frame.list));
+    {
+        std::lock_guard<std::mutex> guard(rt->widgetsLock);
+        WidgetFrame &entry = rt->frames[WidgetKey(slot, control)];
+        entry.published = std::move(list);
+        entry.generation++;
+    }
+    pushView(rt, slot, ZE_VIEW_FRAME_READY, frame.page, control);
+    if (!state.watched) {
+        rt->widgets.erase(WidgetKey(slot, control));
+    }
+    return ZE_OK;
+}
+
+/* every pass: the watched widgets that are dirty (or whose slot was loaded
+ * again), at most at the rate */
+void pollWidgets(ze_runtime *rt)
+{
+    if (rt->widgets.empty()) {
+        return;
+    }
+    const uint64_t now = monotonicMillis();
+    std::vector<WidgetKey> due;
+    for (auto &entry : rt->widgets) {
+        WidgetState &state = entry.second;
+        if (!state.watched) {
+            continue;
+        }
+        if (hostPresetLoads(entry.first.first + 1) != state.loads) {
+            state.dirty = true;
+        }
+        if (state.dirty && now - state.lastMs >= (uint64_t)rt->widgetIntervalMs) {
+            due.push_back(entry.first);
+        }
+    }
+    for (const WidgetKey &key : due) {
+        std::string error;
+        if (recordWidget(rt, key.first, key.second, &error) != ZE_OK) {
+            /* gone with a reload: kept watched, tried again when dirty */
+            WidgetState &state = rt->widgets[key];
+            state.lastMs = now;
+            state.loads = hostPresetLoads(key.first + 1);
+        }
+    }
+}
+
+/* a source's widgets gone (its unload); the frames the caller holds stay */
+void dropWidgets(ze_runtime *rt, int slot)
+{
+    for (auto it = rt->widgets.begin(); it != rt->widgets.end();) {
+        it = it->first.first == slot ? rt->widgets.erase(it) : std::next(it);
+    }
+    std::lock_guard<std::mutex> guard(rt->widgetsLock);
+    for (auto &entry : rt->frames) {
+        if (entry.first.first == slot) {
+            entry.second.published.reset();
+        }
+    }
+}
+
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
 {
     ze_runtime *rt = current;
@@ -553,6 +693,7 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
                  jsonUnquote(jsonRaw(json, "valueId")).c_str());
         copyText(event.text, sizeof event.text, jsonUnquote(jsonRaw(json, "text")).c_str());
         rt->values.push(event);
+        markWidgetDirty(rt, event.slot, event.control);
         return;
     }
     /* the window's: the source on screen's */
@@ -715,6 +856,7 @@ void betweenPasses(void)
 
     flushLanes(rt);
     pollJoins(rt);
+    pollWidgets(rt);
 
     const uint64_t now = monotonicMillis();
     if (now >= rt->nextHashMs) {
@@ -962,6 +1104,7 @@ void forgetSource(ze_runtime *rt, int slot)
     setJackClient(rt, slot, "", 0);
 #endif
     rt->slots[slot] = SlotState();
+    dropWidgets(rt, slot);
     {
         std::lock_guard<std::mutex> guard(rt->sourceLock);
         if (Source *source = findSource(rt, slot)) {
@@ -1092,6 +1235,8 @@ ZE_EXPORT void ze_options_init(ze_options *options)
     options->model = "mk2";
     options->clock_port = ZE_PORT_DIN1;
     options->timeout_ms = 30000;
+    options->widget_op_cap = 4096;
+    options->widget_rate = 30;
 }
 
 ZE_EXPORT int ze_api_version(void)
@@ -1101,7 +1246,7 @@ ZE_EXPORT int ze_api_version(void)
 
 ZE_EXPORT const char *ze_version(void)
 {
-    return "0.2.0 (" ZE_BUILD_DESCRIPTION ")";
+    return "0.3.0 (" ZE_BUILD_DESCRIPTION ")";
 }
 
 ZE_EXPORT int ze_last_error(ze_runtime *, char *buf, int len)
@@ -1154,6 +1299,20 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     if (options.timeout_ms == 0) {
         options.timeout_ms = 30000;
     }
+    if (options.widget_op_cap == 0) {
+        options.widget_op_cap = 4096;
+    }
+    if (options.widget_op_cap < -1) {
+        fail(ZE_EINVAL, "widget_op_cap: > 0, 0 (the default) or -1 (none)");
+        return nullptr;
+    }
+    if (options.widget_rate == 0) {
+        options.widget_rate = 30;
+    }
+    if (options.widget_rate < 1 || options.widget_rate > 240) {
+        fail(ZE_EINVAL, "widget_rate: 1-240");
+        return nullptr;
+    }
     bool never = false;
     if (!everCreated.compare_exchange_strong(never, true)) {
         fail(ZE_EBUSY, "one runtime per process, created once (the firmware is global state)");
@@ -1177,6 +1336,8 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     rt->laneRate = options.lane_rate;
     rt->clockPort = options.clock_port;
     rt->logTrace = options.log_trace != 0;
+    rt->widgetOpCap = options.widget_op_cap < 0 ? 0 : options.widget_op_cap;
+    rt->widgetIntervalMs = 1000 / options.widget_rate;
     rt->createdMs = monotonicMillis();
     clearCardPresets(rt->card);
 
@@ -1188,6 +1349,7 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     hostSetRamModel(HostRamModel::Unlimited);
     hostSetControllerModel(model);
     hostSetRestartHandler(onRestart);
+    hostSetWidgetRepaintHook(widgetRepaintHook);
     /* the sources are pinned; nothing else is ever shown but the park */
     hostSetMaxSuspended(0);
     midiDropClockIn = options.transport != ZE_TRANSPORT_MIDI;
@@ -2053,6 +2215,14 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
 #else
         out += ",\"jack\":{\"running\":false,\"clients\":0}";
 #endif
+        int watched = 0;
+        for (const auto &entry : rt->widgets) {
+            watched += entry.second.watched ? 1 : 0;
+        }
+        out += ",\"widgets\":{\"watched\":" + std::to_string(watched)
+               + ",\"frames\":" + std::to_string(rt->widgetFramesMade)
+               + ",\"bitmaps\":" + std::to_string(rt->widgetBitmaps)
+               + ",\"largestOps\":" + std::to_string(rt->widgetLargestOps) + "}";
         std::vector<Source> sources;
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);
@@ -2100,14 +2270,59 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
     return withOutput(rt, c, json, 5000);
 }
 
-/* --- Lua widgets: L3 --- */
+/* --- Lua widgets (L3) --- */
 
-ZE_EXPORT int ze_request_paint(ze_runtime *, int, int)
+ZE_EXPORT int ze_request_paint(ze_runtime *rt, int slot, int control, int timeout_ms)
 {
-    return fail(ZE_ENOTIMPL, "Lua widgets come with L3");
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    if (control <= 0 || control >= 0x4000) {
+        return fail(ZE_EINVAL, "control ids are 1-16383");
+    }
+    CommandPtr c = command([rt, slot, control](Command &self) {
+        std::string error;
+        int result = recordWidget(rt, slot, control, &error);
+        return result == ZE_OK ? ZE_OK : self.failWith(result, error);
+    });
+    return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_widget_frame(ze_runtime *, int, int, const void **ops, int *len,
+ZE_EXPORT int ze_widget_watch(ze_runtime *rt, int slot, int control, int on, int timeout_ms)
+{
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    if (control < 0 || control >= 0x4000 || (control == 0 && on)) {
+        return fail(ZE_EINVAL, "control ids are 1-16383 (0: every widget of the slot, with on 0)");
+    }
+    CommandPtr c = command([rt, slot, control, on](Command &self) {
+        if (!on) {
+            for (auto &entry : rt->widgets) {
+                if (entry.first.first == slot && (control == 0 || entry.first.second == control)) {
+                    entry.second.watched = false;
+                }
+            }
+            for (auto it = rt->widgets.begin(); it != rt->widgets.end();) {
+                it = it->second.watched ? std::next(it) : rt->widgets.erase(it);
+            }
+            return ZE_OK;
+        }
+        std::string error;
+        rt->widgets[WidgetKey(slot, control)].watched = true;
+        int result = recordWidget(rt, slot, control, &error);
+        if (result != ZE_OK) {
+            rt->widgets.erase(WidgetKey(slot, control));
+            return self.failWith(result, error);
+        }
+        return ZE_OK;
+    });
+    return submit(rt, c, timeout_ms);
+}
+
+ZE_EXPORT int ze_widget_frame(ze_runtime *rt, int slot, int control, const void **ops, int *len,
                               uint32_t *generation)
 {
     if (ops) {
@@ -2119,15 +2334,89 @@ ZE_EXPORT int ze_widget_frame(ze_runtime *, int, int, const void **ops, int *len
     if (generation) {
         *generation = 0;
     }
-    return fail(ZE_ENOTIMPL, "Lua widgets come with L3");
+    int problem = checkRuntime(rt);
+    if (problem) {
+        return problem;
+    }
+    if (!ops || !len || slot < 0 || slot > 71 || control <= 0 || control >= 0x4000) {
+        return fail(ZE_EINVAL, "slot 0-71, control 1-16383, ops and len");
+    }
+    std::lock_guard<std::mutex> guard(rt->widgetsLock);
+    auto found = rt->frames.find(WidgetKey(slot, control));
+    if (found == rt->frames.end()) {
+        return ZE_OK;
+    }
+    WidgetFrame &entry = found->second;
+    entry.handed = entry.published;
+    entry.handedGeneration = entry.published ? entry.generation : 0;
+    if (entry.handed) {
+        *ops = entry.handed->data();
+        *len = (int)entry.handed->size();
+    }
+    if (generation) {
+        *generation = entry.handedGeneration;
+    }
+    return ZE_OK;
 }
 
-ZE_EXPORT int ze_touch_control(ze_runtime *, int, int, int, float, float, int)
+ZE_EXPORT int ze_touch_control(ze_runtime *rt, int slot, int control, int event, float x, float y,
+                               int id, int timeout_ms)
 {
-    return fail(ZE_ENOTIMPL, "Lua widgets come with L3");
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    if (control <= 0 || control >= 0x4000 || event < ZE_TOUCH_DOWN || event > ZE_TOUCH_DOUBLECLICK
+        || !isfinite(x) || !isfinite(y) || id < 0 || id > 9) {
+        return fail(ZE_EINVAL, "control 1-16383, event ZE_TOUCH_*, finite x and y, id 0-9");
+    }
+    auto coordinate = [](float v) {
+        return (int)std::min(65535.0f, std::max(0.0f, roundf(v)));
+    };
+    const int ix = coordinate(x), iy = coordinate(y);
+    CommandPtr c = command([slot, control, event, ix, iy, id](Command &self) {
+        const int result = hostWidgetTouch(slot + 1, control, event, ix, iy, id);
+        if (result == -1) {
+            return self.failWith(ZE_EREFUSED, "no control " + std::to_string(control)
+                                                  + " in slot " + std::to_string(slot));
+        }
+        if (result != 0) {
+            return self.failWith(ZE_EREFUSED,
+                                 "control " + std::to_string(control) + " has no touch callback");
+        }
+        return ZE_OK;
+    });
+    return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_pot_control(ze_runtime *, int, int, int, int)
+ZE_EXPORT int ze_pot_control(ze_runtime *rt, int slot, int control, int pot, int event, int delta,
+                             int timeout_ms)
 {
-    return fail(ZE_ENOTIMPL, "Lua widgets come with L3");
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    if (control <= 0 || control >= 0x4000 || pot < 1 || pot > 12 || event < ZE_POT_TOUCH_DOWN
+        || event > ZE_POT_TOUCH_UP || delta < -32768 || delta > 32767) {
+        return fail(ZE_EINVAL, "control 1-16383, pot 1-12, event ZE_POT_TOUCH_DOWN.."
+                               "ZE_POT_TOUCH_UP, delta -32768..32767");
+    }
+    CommandPtr c = command([slot, control, pot, event, delta](Command &self) {
+        const int result = hostWidgetPot(slot + 1, control, pot - 1, event, delta);
+        switch (result) {
+            case 0:
+                return ZE_OK;
+            case -1:
+                return self.failWith(ZE_EREFUSED, "no control " + std::to_string(control)
+                                                      + " in slot " + std::to_string(slot));
+            case -3:
+                return self.failWith(ZE_EREFUSED, "pot " + std::to_string(pot)
+                                                      + " is not one of control "
+                                                      + std::to_string(control) + "'s inputs");
+            default:
+                return self.failWith(ZE_EREFUSED, "control " + std::to_string(control)
+                                                      + " has no callback for that event");
+        }
+    });
+    return submit(rt, c, timeout_ms);
 }

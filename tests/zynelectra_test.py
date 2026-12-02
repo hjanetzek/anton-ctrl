@@ -22,6 +22,15 @@
   (build/jacktest as the timebase master), a third loaded while rolling
   joining it (Song Position + Continue for it alone), a master whose tick
   stalls within the beat;
+- Lua widgets (L3): the widget fixture (tests/fixtures/widgets) and
+  Euclidean as two sources: a paint recorded as a display list (header,
+  palette indexes, text with the firmware's glyph positions), the op cap's
+  bitmap, the visible set (re-recorded on a value change and on repaint(),
+  at most at the rate; nothing when not watched), touches and knobs through
+  the callbacks (read back from the frame and the value events), errors,
+  FRAME_READY with each source's slot, a touch toggling one of Euclidean's
+  steps (STEP mode) and its channel, an unknown op skipped by the decoder,
+  the frames gone with the source;
 - the python3 children (a child runtime with wrapper tools): spawned, no
   descriptor of the parent beyond 0-2, their end and stderr in the log;
 - the log ring drained; nothing on stdout or stderr from the library (the
@@ -51,6 +60,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO / "zynlibs" / "zynelectra"))
 import zynelectra as z  # noqa: E402
+import zynelectra_widget as zw  # noqa: E402
 
 DATA = Path(os.environ.get("ELECTRA_DATA", REPO / "data"))
 SEND_LFO = DATA / "Send LFO.eproj"
@@ -261,11 +271,14 @@ def test_errors(ze):
     check(ok, "a page view without a source: ENOSOURCE (%s)" % text)
     ok, text = expect_error(z.ZE_EINVAL, ze.page_view, 99)
     check(ok, "slot 99: EINVAL (%s)" % text)
-    for name, call in (("ze_request_paint", lambda: ze.libze.ze_request_paint(ze.rt, 0, 1)),
-                       ("ze_touch_control",
-                        lambda: ze.libze.ze_touch_control(ze.rt, 0, 1, 0, 0.0, 0.0, 0)),
-                       ("ze_pot_control", lambda: ze.libze.ze_pot_control(ze.rt, 0, 1, 0, 1))):
-        check(call() == z.ZE_ENOTIMPL, "%s: ENOTIMPL (L3)" % name)
+    for name, call in (("ze_request_paint", lambda: ze.request_paint(0, 1)),
+                       ("ze_widget_watch", lambda: ze.widget_watch(0, 1)),
+                       ("ze_touch_control", lambda: ze.touch_control(0, 1, z.ZE_TOUCH_DOWN, 0, 0)),
+                       ("ze_pot_control", lambda: ze.pot_control(0, 1, 1, z.ZE_POT_CHANGE, 1))):
+        ok, text = expect_error(z.ZE_ENOSOURCE, call)
+        check(ok, "%s without a source: ENOSOURCE (%s)" % (name, text))
+    check(ze.widget_frame(0, 1) == (b"", 0), "ze_widget_frame before any frame: nothing, "
+          "generation 0")
     options = z.ze_options()
     ze.libze.ze_options_init(options)
     options.dir = b"/nonexistent-but-refused-first"
@@ -477,6 +490,7 @@ def test_euclidean(ze, work, lib):
 # --- L2: several sources in one runtime ---
 
 FIXTURE = HERE / "fixtures" / "engine" / "source.epr"
+WIDGETS = HERE / "fixtures" / "widgets" / "widgets.epr"
 JACKTEST = REPO / "build" / "jacktest"
 
 
@@ -643,6 +657,276 @@ def test_two_sources(ze, work, jack):
               "slot %d's client stays" % euclid)
     ze.source_unload(euclid, timeout_ms=30000 * SLOW)
     check(ze.stats()["sources"] == [], "none left")
+
+
+def frame_of(ze, slot, control):
+    data, generation = ze.widget_frame(slot, control)
+    return (zw.decode(data) if data else None), generation, data
+
+
+def texts_of(dl):
+    return [op.fields["text"] for op in dl.ops if op.name == "text"] if dl else []
+
+
+def next_frame(ze, slot, control, after, seconds=2, until=None):
+    """The widget's frame once its generation is past after (and until(dl) holds)."""
+    def newer():
+        dl, generation, data = frame_of(ze, slot, control)
+        if generation > after and (until is None or until(dl)):
+            return dl, generation, data
+        return None
+    return wait_for(newer, seconds) or frame_of(ze, slot, control)
+
+
+def frames_ready(ze, seconds):
+    events = []
+    deadline = time.time() + seconds * SLOW
+    while time.time() < deadline:
+        events += [e for e in ze.read_view()[0] if e[1] == z.ZE_VIEW_FRAME_READY]
+        time.sleep(0.02)
+    return events
+
+
+def cell_ops(dl, x, y):
+    """The rect ops (and their colours) covering the logical point x, y."""
+    found, colour = [], None
+    for op in dl.ops:
+        if op.name == "setColor":
+            colour = op.fields["argb"]
+        elif op.name in ("rect", "fillRect", "line") and op.fields.get("w", 0) < 100:
+            f = op.fields
+            if op.name == "line" or (f["x"] <= x < f["x"] + f["w"] and f["y"] <= y < f["y"] + f["h"]):
+                found.append((op.name, tuple(round(v) for v in f.values()), colour))
+    return found
+
+
+def test_widgets(ze, work):
+    print("-- Lua widgets (L3): the widget fixture in slot 20, Euclidean in slot 21")
+    wslot, eslot = 20, 21
+    ze.source_load(wslot, WIDGETS, timeout_ms=60000 * SLOW)
+    ze.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    view = ze.page_view(wslot)
+    check({c["id"]: (c["custom"], c["hasPaint"]) for c in view["controls"]}
+          == {1: (True, True), 2: (True, True), 3: (True, False)},
+          "page view: custom and hasPaint")
+
+    # errors
+    for what, code, call in (
+            ("no paint callback", z.ZE_EREFUSED, lambda: ze.request_paint(wslot, 3)),
+            ("no such control", z.ZE_EREFUSED, lambda: ze.request_paint(wslot, 99)),
+            ("watch without a paint callback", z.ZE_EREFUSED, lambda: ze.widget_watch(wslot, 3)),
+            ("control 0", z.ZE_EINVAL, lambda: ze.request_paint(wslot, 0)),
+            ("no source", z.ZE_ENOSOURCE, lambda: ze.request_paint(30, 1)),
+            ("no touch callback", z.ZE_EREFUSED,
+             lambda: ze.touch_control(wslot, 1, z.ZE_TOUCH_DOWN, 1, 1)),
+            ("touch event 9", z.ZE_EINVAL, lambda: ze.touch_control(wslot, 2, 9, 1, 1)),
+            ("a knob that is not an input", z.ZE_EREFUSED,
+             lambda: ze.pot_control(wslot, 2, 1, z.ZE_POT_CHANGE, 1)),
+            ("no knob callback", z.ZE_EREFUSED,
+             lambda: ze.pot_control(wslot, 1, 1, z.ZE_POT_CHANGE, 1)),
+            ("pot 13", z.ZE_EINVAL, lambda: ze.pot_control(wslot, 2, 13, z.ZE_POT_CHANGE, 1))):
+        ok, text = expect_error(code, call)
+        check(ok, "%s: %s (%s)" % (what, z.ERROR_NAMES[code], text))
+    check(ze.widget_frame(wslot, 2) == (b"", 0), "no frame before the first paint")
+
+    # a paint recorded
+    ze.read_view()
+    ze.request_paint(wslot, 2)
+    dl, generation, data = frame_of(ze, wslot, 2)
+    check(dl and dl.version == 1 and (dl.width, dl.height) == (146, 146) and generation == 1
+          and not dl.bitmap and dl.declared == len(dl.ops) and not dl.unknown,
+          "PAD recorded: version 1, 146 x 146, generation 1, %d ops, %d bytes"
+          % (len(dl.ops), len(data)))
+    names = [op.name for op in dl.ops]
+    check(names[:3] == ["clear", "setColor", "setColor"] and dl.ops[0].fields["palette"]
+          == zw.PALETTE_BACKGROUND and "fillRoundRect" in names,
+          "cleared to the background (palette %d) first: %s" % (dl.ops[0].fields["palette"],
+                                                               names[:6]))
+    colours = [op.fields for op in dl.ops if op.name == "setColor"]
+    check(any(c["argb"] == 0xFFFFFFFF and c["palette"] == 0 for c in colours)
+          and any(c["argb"] == 0xFF303030 and c["palette"] == zw.PALETTE_NONE for c in colours),
+          "colours as ARGB, WHITE with its palette index, 0x303030 with none")
+    texts = texts_of(dl)
+    check(texts == ["ON 0 LEVEL 0", "T -", "P -"], "its text: %s" % texts)
+    centred = next(op.fields for op in dl.ops if op.name == "text")
+    check(centred["align"] == 1 and centred["pens"][0] == (138 - centred["textWidth"]) // 2
+          and centred["family"] in (0, 1, 2, 3) and centred["pixelSize"] > 0
+          and len(centred["pens"]) == len(centred["bytes"]),
+          "text laid out by the firmware's metrics: width %d, centred at %d, face %d/%d/%gpx"
+          % (centred["textWidth"], centred["pens"][0], centred["family"], centred["weight"],
+             centred["pixelSize"]))
+    events = frames_ready(ze, 0.3)
+    check(events == [(wslot, z.ZE_VIEW_FRAME_READY, 1, 2)], "one FRAME_READY: %s" % events)
+    (work / "widgets").mkdir(exist_ok=True)
+    (work / "widgets" / "pad.json").write_text(zw.to_json(data, indent=1))
+    check(json.loads(zw.to_json(data))["ops"][0]["op"] == "clear", "the JSON dump")
+
+    # the op cap
+    ze.request_paint(wslot, 1)
+    dl, generation, data = frame_of(ze, wslot, 1)
+    bitmap = dl.ops[0].fields if dl and dl.ops else {}
+    check(dl and dl.bitmap and len(dl.ops) == 1 and dl.ops[0].name == "bitmap"
+          and (bitmap["pixelWidth"], bitmap["pixelHeight"]) == (146, 90)
+          and (bitmap["w"], bitmap["h"]) == (146, 90),
+          "PIXELS (5000 drawPixel calls) over the cap of 4096: one 1x bitmap of 146 x 90")
+
+    def pixel(x, y):
+        argb = int.from_bytes(bitmap["pixels"][4 * (y * 146 + x):4 * (y * 146 + x) + 4], "little")
+        return (argb >> 16) & 255, (argb >> 8) & 255, argb & 255
+    want = (round(40 * 2.5), 10 * 5, 128)
+    got = pixel(60, 30)
+    check(pixel(5, 5) == (0, 0, 0) and all(abs(a - b) <= 8 for a, b in zip(got, want)),
+          "rasterised by the 1x renderer: background %s, pixel (60, 30) %s ~ %s"
+          % (pixel(5, 5), got, want))
+    stats = ze.stats()["widgets"]
+    check(stats["bitmaps"] >= 1 and stats["largestOps"] >= 5000, "stats: %s" % stats)
+
+    # the visible set: touches through the callback, read back from the frame
+    ze.widget_watch(wslot, 2)
+    dl, generation, _ = frame_of(ze, wslot, 2)
+    check(generation == 2, "watched: recorded at once (generation %d)" % generation)
+    ze.touch_control(wslot, 2, z.ZE_TOUCH_DOWN, 30.4, 40.6)
+    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "T 1 0 30 41 30 41" in texts_of(d))
+    check("T 1 0 30 41 30 41" in texts_of(dl) and g > generation,
+          "DOWN at (30.4, 40.6): the callback had type 1, (30, 41), touchDown (30, 41); "
+          "repaint() made generation %d" % g)
+    circles = [op.fields for op in dl.ops if op.name == "fillEllipse"]
+    check(circles and (circles[-1]["cx"], circles[-1]["cy"]) == (30, 41), "drawn where touched")
+    generation = g
+    ze.touch_control(wslot, 2, z.ZE_TOUCH_MOVE, 50, 60)
+    ze.touch_control(wslot, 2, z.ZE_TOUCH_UP, 50, 60)
+    ze.read_values()
+    ze.touch_control(wslot, 2, z.ZE_TOUCH_CLICK, 50, 60)
+    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[1] == 2 and e[2] == "value")
+    check(any(e[:4] == (wslot, 2, "value", 1) for e in values),
+          "CLICK: the script toggled its value (%s)" % [e[:4] for e in values])
+    dl, g, _ = next_frame(ze, wslot, 2, generation,
+                          until=lambda d: "T 5 0 50 60 30 41" in texts_of(d)
+                          and "ON 1 LEVEL 0" in texts_of(d))
+    check("T 5 0 50 60 30 41" in texts_of(dl) and "ON 1 LEVEL 0" in texts_of(dl),
+          "MOVE, UP, CLICK: touchDown stays the DOWN's; the frame shows it: %s" % texts_of(dl))
+    generation = g
+
+    # knobs
+    ze.read_values()
+    ze.pot_control(wslot, 2, 2, z.ZE_POT_CHANGE, 5)
+    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[2] == "level")
+    dl, g, _ = next_frame(ze, wslot, 2, generation,
+                          until=lambda d: "P 2 1 level 5" in texts_of(d))
+    check(any(e[:4] == (wslot, 2, "level", 5) for e in values) and "P 2 1 level 5" in texts_of(dl)
+          and "ON 1 LEVEL 5" in texts_of(dl),
+          "a turn of pot 2 by 5: the pot callback (id 1, valueId level, delta 5) set level 5")
+    generation = g
+    ze.pot_control(wslot, 2, 2, z.ZE_POT_TOUCH_DOWN)
+    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "PT 1 1 level" in texts_of(d))
+    check("PT 1 1 level" in texts_of(dl), "a touch of pot 2: the pot touch callback")
+    generation = g
+
+    # dirty by a value change alone (no repaint() in the script's path)
+    ze.set_value(wslot, 2, 77, "level")
+    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "ON 1 LEVEL 77" in texts_of(d))
+    check("ON 1 LEVEL 77" in texts_of(dl), "a value change re-records the watched widget "
+          "(generation %d)" % g)
+    generation = g
+
+    # the rate: a burst of touches, at most 30 frames a second
+    t = time.time()
+    for i in range(60):
+        ze.touch_control(wslot, 2, z.ZE_TOUCH_MOVE, i, i, timeout_ms=0)
+    ze.touch_control(wslot, 2, z.ZE_TOUCH_MOVE, 7, 7)
+    time.sleep(0.25)
+    dl, g, _ = next_frame(ze, wslot, 2, generation,
+                          until=lambda d: any(x.startswith("T 2 0 7 7") for x in texts_of(d)))
+    elapsed = time.time() - t
+    check(any(x.startswith("T 2 0 7 7") for x in texts_of(dl))
+          and g - generation <= elapsed * 30 + 2,
+          "61 repaint()s in %.2f s: %d frames (the rate: 30/s), the last one shown"
+          % (elapsed, g - generation))
+    generation = g
+
+    # out of the visible set: not recorded on its own any more
+    ze.widget_watch(wslot, 2, False)
+    ze.set_value(wslot, 2, 12, "level")
+    time.sleep(0.3)
+    check(frame_of(ze, wslot, 2)[1] == generation, "not watched: no new frame on a change")
+    ze.request_paint(wslot, 2)
+    dl, g, _ = frame_of(ze, wslot, 2)
+    check(g == generation + 1 and "ON 1 LEVEL 12" in texts_of(dl),
+          "request_paint still records it (generation %d)" % g)
+
+    # an unknown op is skipped by the decoder
+    raw = bytearray(data)
+    unknown = (0x7F).to_bytes(2, "little") + b"\0\0" + (12).to_bytes(4, "little") + bytes(12)
+    patched = bytes(raw[:16]) + unknown + bytes(raw[16:])
+    known = zw.decode(data)
+    skipped = zw.decode(patched)
+    check(len(skipped.unknown) == 1 and [o.name for o in skipped.ops if o.name != "unknown"]
+          == [o.name for o in known.ops], "an unknown op (0x7F, 12 bytes) skipped by its length")
+
+    # two sources: FRAME_READY carries each one's slot
+    print("-- Lua widgets: Euclidean beside the fixture")
+    view = ze.page_view(eslot)
+    patterns = next(c for c in view["controls"] if c["name"] == "PATTERNS")
+    quick = next(c for c in view["controls"] if c["name"] == "QUICK MODE")
+    check(patterns["hasPaint"] and quick["hasPaint"], "Euclidean's PATTERNS and QUICK MODE "
+          "are widgets: %s, %s" % (patterns["bounds"], quick["bounds"]))
+    ze.read_view()
+    ze.widget_watch(eslot, patterns["id"])
+    ze.widget_watch(eslot, quick["id"])
+    ze.widget_watch(wslot, 2)
+    ze.touch_control(wslot, 2, z.ZE_TOUCH_DOWN, 3, 3)
+    events = frames_ready(ze, 0.5)
+    pairs = {(e[0], e[3]) for e in events}
+    check({(eslot, patterns["id"]), (eslot, quick["id"]), (wslot, 2)} <= pairs
+          and pairs <= {(eslot, patterns["id"]), (eslot, quick["id"]), (wslot, 2)}
+          and all(e[2] == 1 for e in events),
+          "FRAME_READY with each source's slot: %s" % sorted(pairs))
+    pdl, pgen, pdata = frame_of(ze, eslot, patterns["id"])
+    check(pdl and (pdl.width, pdl.height) == tuple(patterns["bounds"][2:]),
+          "PATTERNS: %d x %d, %d ops" % (pdl.width, pdl.height, len(pdl.ops)))
+    (work / "widgets" / "euclidean-patterns.edl").write_bytes(pdata)
+
+    # a touch toggles a step: QUICK MODE to STEP (three taps), then a tap on
+    # channel 1's second step cycles its override
+    cells = sorted({(op.fields["x"], op.fields["w"]) for op in pdl.ops
+                    if op.name in ("rect", "fillRect") and op.fields["y"] == 3
+                    and op.fields["w"] < 100})
+    x0, w0 = cells[1]
+    sx, sy = x0 + w0 / 2, 20
+    before = cell_ops(pdl, sx, sy)
+    _, qgen, _ = frame_of(ze, eslot, quick["id"])
+    for _ in range(3):
+        ze.touch_control(eslot, quick["id"], z.ZE_TOUCH_DOWN, 20, 20)
+        ze.touch_control(eslot, quick["id"], z.ZE_TOUCH_UP, 20, 20)
+    qdl, q, _ = next_frame(ze, eslot, quick["id"], qgen, until=lambda d: "STEP" in " ".join(texts_of(d)))
+    check("STEP" in " ".join(texts_of(qdl)), "QUICK MODE tapped three times: %s" % texts_of(qdl))
+    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_DOWN, sx, sy)
+    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_UP, sx, sy)
+    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_CLICK, sx, sy)
+    pdl2, pgen2, _ = next_frame(ze, eslot, patterns["id"], pgen,
+                                until=lambda d: cell_ops(d, sx, sy) != before)
+    after = cell_ops(pdl2, sx, sy)
+    check(pgen2 > pgen and after != before,
+          "a tap on step 2 of channel 1 (%.0f, %.0f): its cell changed (generation %d -> %d): "
+          "%s -> %s" % (sx, sy, pgen, pgen2, before, after))
+    # and a tap on the channel's label toggles the channel (a value)
+    ze.read_values()
+    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_DOWN, 10, 20)
+    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_UP, 10, 20)
+    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_CLICK, 10, 20)
+    values = collect_values(ze, 2, lambda e: e[0] == eslot and e[2] == "en1")
+    check(any(e[0] == eslot and e[1] == patterns["id"] and e[2] == "en1" for e in values)
+          and not any(e[0] == wslot for e in values),
+          "a tap on channel 1's label: its en1 value toggled, slot %d's event: %s"
+          % (eslot, [e[:4] for e in values if e[2] == "en1"]))
+
+    # the frames go with the source
+    ze.source_unload(wslot, timeout_ms=30000 * SLOW)
+    check(ze.widget_frame(wslot, 2) == (b"", 0), "unloaded: its frames are gone")
+    check(frame_of(ze, eslot, patterns["id"])[1] >= pgen2, "the other source's stay")
+    check(ze.stats()["widgets"]["watched"] == 2, "its widgets left the visible set")
+    ze.source_unload(eslot, timeout_ms=30000 * SLOW)
+    check(ze.stats()["widgets"]["watched"] == 0, "none watched")
 
 
 def test_midi_per_source(ze, work):
@@ -840,6 +1124,8 @@ def main():
         if args.jack and FIXTURE.exists():
             test_midi_per_source(ze, work)
             test_transport(ze, work)
+        if WIDGETS.exists():
+            test_widgets(ze, work)
         test_children(lib, work, args.jack)
         print("-- the log, quiet")
         status, out, err = child(lib, "quiet", [work, SEND_LFO])

@@ -73,7 +73,7 @@ void hostHiResInstall(const HostHiResSink *s)
 
 /* the face a glyph is in: its family, weight and size on the unit
  * (tools/makefont/makefont.py: SIZES, PROPORTIONAL, MONOSPACED, SYSTEM) */
-static bool describe(const FontFace &face, int &family, int &weight, int &pixels)
+bool hostDescribeFace(const FontFace &face, int &family, int &weight, int &pixels)
 {
     static const int sizes[2][4] = { { 11, 17, 22, 46 }, { 11, 16, 22, 44 } };
     for (int size = 0; size < 2; size++) {
@@ -145,7 +145,7 @@ void hostTextGlyph(RA8876 *display,
     g.penX = g.inkX - glyph.left;
     g.baseline = g.inkY - glyph.top + face.baseline;
     g.cropW = width < glyph.width ? width : -1;
-    if (!describe(face, g.family, g.weight, g.pixelSize)) {
+    if (!hostDescribeFace(face, g.family, g.weight, g.pixelSize)) {
         g.family = hostHiResFontSans, g.weight = 400, g.pixelSize = face.cell - 1;
     }
     g.colour = (uint16_t)colour;
@@ -306,7 +306,7 @@ void HiResGraphics::textClipped(int16_t clipFrom, int16_t clipTo, int16_t x, int
     }
     HostHiResGlyph g;
     g.canvas = canvas;
-    if (!describe(font, g.family, g.weight, g.pixelSize)) {
+    if (!hostDescribeFace(font, g.family, g.weight, g.pixelSize)) {
         g.family = hostHiResFontSans, g.weight = 400, g.pixelSize = font.cell - 1;
     }
     g.colour = (uint16_t)colour;

@@ -15,7 +15,13 @@
 #   ze.source_load(1, "Euclidean 1.2.eproj", jackname="electra-02")  # up to 16
 #   ze.read_lanes()  -> [(slot, name, value, seq)]
 #   ze.page_view(0)  -> dict (01 52's document)
+#   ze.widget_watch(1, 7)                # a Lua widget (L3): FRAME_READY events
+#   ops, generation = ze.widget_frame(1, 7)   # its display list (bytes)
+#   ze.touch_control(1, 7, ZE_TOUCH_CLICK, 20, 10)
 #   ze.destroy()
+#
+# The display lists are decoded and drawn by zynelectra_widget.py (beside
+# this file; the replayer needs PySide6) or by the ElectraWidget QML item.
 #
 # The library: $ZYNELECTRA_LIB, else build/libzynelectra.so or
 # libzynelectra.so beside this file, else the system's libzynelectra.so.
@@ -25,7 +31,7 @@ import ctypes
 import json
 import os
 
-ZE_API_VERSION = 2
+ZE_API_VERSION = 3
 
 ZE_OK = 0
 ZE_EINVAL = -1
@@ -72,6 +78,17 @@ ZE_VIEW_ROW_CHANGED = 4
 ZE_VIEW_SELECTION = 5
 ZE_VIEW_FRAME_READY = 6
 
+ZE_TOUCH_DOWN = 1
+ZE_TOUCH_MOVE = 2
+ZE_TOUCH_UP = 3
+ZE_TOUCH_LONG_HOLD = 4
+ZE_TOUCH_CLICK = 5
+ZE_TOUCH_DOUBLECLICK = 6
+
+ZE_POT_TOUCH_DOWN = 1
+ZE_POT_CHANGE = 2
+ZE_POT_TOUCH_UP = 3
+
 ZE_LOG_ERROR = 0
 ZE_LOG_WARNING = 1
 ZE_LOG_INFO = 2
@@ -91,6 +108,8 @@ class ze_options(ctypes.Structure):
 		("timeout_ms", ctypes.c_int),
 		("tools_dir", ctypes.c_char_p),
 		("log_trace", ctypes.c_int),
+		("widget_op_cap", ctypes.c_int),
+		("widget_rate", ctypes.c_int),
 	]
 
 
@@ -220,10 +239,11 @@ class zynelectra:
 			"ze_state_get": (i, [p, i, s, i]),
 			"ze_state_set": (i, [p, i, s, i]),
 			"ze_stats": (i, [p, out]),
-			"ze_request_paint": (i, [p, i, i]),
+			"ze_request_paint": (i, [p, i, i, i]),
+			"ze_widget_watch": (i, [p, i, i, i, i]),
 			"ze_widget_frame": (i, [p, i, i, out, ctypes.POINTER(i), ctypes.POINTER(ctypes.c_uint32)]),
-			"ze_touch_control": (i, [p, i, i, i, ctypes.c_float, ctypes.c_float, i]),
-			"ze_pot_control": (i, [p, i, i, i, i]),
+			"ze_touch_control": (i, [p, i, i, i, ctypes.c_float, ctypes.c_float, i, i]),
+			"ze_pot_control": (i, [p, i, i, i, i, i, i]),
 		}
 		for name, (restype, argtypes) in signatures.items():
 			function = getattr(lib, name)
@@ -256,7 +276,8 @@ class zynelectra:
 		return _text(self.libze.ze_version())
 
 	def create(self, directory, transport=ZE_TRANSPORT_JACK, lane_rate=200, model="mk2",
-			clock_port=ZE_PORT_DIN1, timeout_ms=30000, tools_dir=None, log_trace=False):
+			clock_port=ZE_PORT_DIN1, timeout_ms=30000, tools_dir=None, log_trace=False,
+			widget_op_cap=4096, widget_rate=30):
 		"""The runtime (one per process, created once): starts the firmware and
 		waits until it runs. directory: the instance directory (card, EEPROM)."""
 		options = ze_options()
@@ -268,6 +289,8 @@ class zynelectra:
 		options.clock_port = clock_port
 		options.timeout_ms = timeout_ms
 		options.log_trace = 1 if log_trace else 0
+		options.widget_op_cap = widget_op_cap
+		options.widget_rate = widget_rate
 		rt = self.libze.ze_create(ctypes.byref(options))
 		if not rt:
 			raise ZynElectraError("ze_create", ZE_EIO, self.last_error())
@@ -383,6 +406,45 @@ class zynelectra:
 	def state_set(self, slot, path, timeout_ms=30000):
 		return self._check("ze_state_set", self.libze.ze_state_set(
 			self.rt, slot, _bytes(str(path)), timeout_ms))
+
+	# --- Lua widgets (L3) ---
+
+	def request_paint(self, slot, control, timeout_ms=2000):
+		"""The widget's paint recorded now (a FRAME_READY follows)."""
+		return self._check("ze_request_paint", self.libze.ze_request_paint(
+			self.rt, slot, control, timeout_ms))
+
+	def widget_watch(self, slot, control, on=True, timeout_ms=2000):
+		"""The widget in (on) or out of the visible set: recorded now, then
+		whenever dirty, at most widget_rate times a second. control 0 with
+		on False: every widget of the slot out."""
+		return self._check("ze_widget_watch", self.libze.ze_widget_watch(
+			self.rt, slot, control, 1 if on else 0, timeout_ms))
+
+	def widget_frame(self, slot, control):
+		"""(display list as bytes, generation); (b"", 0) before the first
+		frame. Copied out of the library's buffer."""
+		pointer = ctypes.c_void_p()
+		length = ctypes.c_int(0)
+		generation = ctypes.c_uint32(0)
+		self._check("ze_widget_frame", self.libze.ze_widget_frame(
+			self.rt, slot, control, ctypes.byref(pointer), ctypes.byref(length),
+			ctypes.byref(generation)))
+		if not pointer.value or length.value <= 0:
+			return b"", generation.value
+		return ctypes.string_at(pointer.value, length.value), generation.value
+
+	def touch_control(self, slot, control, event, x, y, touch_id=0, timeout_ms=1000):
+		"""A touch (ZE_TOUCH_*) at x, y (the control's logical coordinates)
+		to the widget's touch callback."""
+		return self._check("ze_touch_control", self.libze.ze_touch_control(
+			self.rt, slot, control, event, float(x), float(y), touch_id, timeout_ms))
+
+	def pot_control(self, slot, control, pot, event, delta=0, timeout_ms=1000):
+		"""Knob pot (1-12, one of the control's inputs) to the widget's knob
+		callbacks: ZE_POT_CHANGE by delta, or a touch."""
+		return self._check("ze_pot_control", self.libze.ze_pot_control(
+			self.rt, slot, control, pot, event, delta, timeout_ms))
 
 	# --- statistics ---
 

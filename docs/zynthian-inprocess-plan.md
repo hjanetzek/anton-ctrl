@@ -1,8 +1,9 @@
 # Plan: the Electra runtime as a library inside zynthian (zynelectra)
 
 Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2 built
-(2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3, L4
-to come;
+(2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3 built
+(2026-12-02, §12: branch `l3`, firmware `electra-host-l3`; what L4 needs for a widget cell
+there); L4 to come;
 agreed with the zynthian-ui session
 "electra-engine" (which built M1, M2, M4, M5: `docs/zynthian-page-model.md` §11-§13). Decided by
 the owner in this session: go for the in-process integration instead of hardening the
@@ -554,3 +555,167 @@ for background contexts; the recording `graphics` backend must not need the wind
 widget's bounds from the page view (there), `ze_touch_control`/`ze_pot_control` routed to the
 slot's context like the surface calls (`hostsurface.cpp`'s pattern), and a `FRAME_READY` view
 event with the slot (the view ring takes it).
+
+## 12. L3 status (2026-12-02)
+
+Branch `l3` (firmware `electra-host-l3`). The references: `include/zynelectra.h` ("Lua
+widgets"), `docs/electra-display-list.md` (the format), README.md "The library"; this is the
+summary, with what electra-engine needs for L4's widget cells.
+
+**Built:**
+- **The recording `graphics` backend, in the core (no Qt).** The firmware's `graphics.*`
+  calls check a recorder hook after their argument checks (`src/Lua/luaGraphics.h`:
+  `LuaGraphicsRecorder`, `luaGraphicsRecorder`, under `ELECTRA_HOST`); with one installed they
+  go to it with the script's own arguments and are allowed outside a `LuaGraphicsScope`.
+  `host/bsp/hostwidgets.cpp` runs a control's paint callback (`runPaintCallback`, in its own
+  context's Lua state: any slot, on screen or in the background, through
+  `ContextState::callbacks`) with its recorder installed and writes the calls as a display
+  list in the control's logical coordinates: every call of the API (setColor,
+  setBackgroundColor, drawPixel, drawLine, draw/fillRect, draw/fillRoundRect,
+  draw/fillTriangle, draw/fillCircle, draw/fillEllipse, fillCurve, drawArc, print);
+  `getTextWidth`/`getTextHeight` are the firmware's own (its font tables), and each print op
+  carries the firmware's layout of the text (every glyph's pen, the baseline, the vector face
+  standing for the Electra's), so a replayer puts every glyph where the unit does. The
+  recording is published into the widget's double buffer (a `shared_ptr` the firmware thread
+  replaces, never changes) with the next generation and a `ZE_VIEW_FRAME_READY` (slot, the
+  control's page, arg the control). `ze_widget_frame` hands out the newest without a copy,
+  valid until the caller's next call for that widget.
+- **Dirty tracking and the visible set.** `ze_widget_watch(slot, control, on)`: a watched
+  widget is recorded at once and then whenever it is dirty, at most `ze_options.widget_rate`
+  (30) times a second; dirty: a value event of the control (7E 63, so MIDI, Lua, the calls) or
+  `control:repaint()` from its script (a firmware hook in `luaControl.cpp`, for a control of
+  any context, with or without a component). Unwatched widgets are recorded only by
+  `ze_request_paint`. A reload of the slot keeps the watch (and records again); an unload
+  drops the slot's widgets and frames.
+- **The op cap.** A paint with more drawing calls than `ze_options.widget_op_cap` (4096) is
+  rasterised by the firmware's own 1x renderer instead: the recorded calls replayed through
+  `Hardware::screen` onto an off-screen canvas of the display memory (`SDRAM_PAGE_8`, which
+  only the display benchmark uses), the window's canvas, active window and colours put back
+  afterwards, nothing forwarded to a hi-res display; the frame is one `BITMAP` op (ARGB32) of
+  the control's area. The arc's drawing is `luaGraphicsDrawArc` now, shared by the Lua call
+  and the rasteriser.
+- **The format** (`docs/electra-display-list.md`): a 16-byte header (magic, version 1, the
+  control's logical width and height, the op count, flags BITMAP/TRUNCATED), ops with an 8-byte
+  head (opcode, flags, payload length; replayers skip unknown opcodes by their length),
+  little-endian, floats for coordinates; SAVE/RESTORE/CLIP_RECT; colours as ARGB plus a
+  palette index (Electra's six named colours, the control's background); text with Electra's
+  face, size, spacing and alignment, inline UTF-8 and the pens. JSON dump:
+  `zynelectra_widget.to_json`.
+- **Input.** `ze_touch_control(slot, control, event, x, y, id)` to the control's touch callback
+  (DOWN 1, MOVE 2, UP 3, LONG_HOLD 4, CLICK 5, DOUBLECLICK 6, as the mk2 API's constants; x, y
+  the control's coordinates rounded to integers; touchDownX/Y from that touch's DOWN), and
+  `ze_pot_control(slot, control, pot, event, delta)` to its pot callback (a turn) or its pot
+  touch callback (CustomControl's rule: a touch callback takes the touches when there is one);
+  both in the slot's context, as commands like the surface calls (`luaHooks` gained variants
+  that take the event's fields instead of the window's events).
+- **`ElectraWidget`**, a qmldir module with a plugin (`build/qml/ElectraWidget`,
+  `-DWIDGET=ON`, the default when Qt 6.12 Quick is found; `find_package(Qt6 6.12)`):
+  a `QQuickPaintedItem` (`host/widget/ElectraWidget.cpp`, the replayer in
+  `ElectraReplay.cpp`), public Qt API only, linked `--as-needed` (NEEDED: libQt6Quick,
+  libQt6Gui, libQt6Qml, libQt6Core .so.6 and the C++ runtime; no libzynelectra, no Lua; the
+  only versioned symbol beyond `Qt_6` is `qt_version_tag@Qt_6.12`). Properties `frame`
+  (QByteArray), `generation`, `theme` (palette index -> colour), `preserveAspect`; read-only
+  `logicalWidth`/`logicalHeight`, `valid`, `opCount`, `unknownOps`; `toLogical(x, y)`; the
+  signal `touched(event, x, y, id)` in logical coordinates (Down, Move, Up, then Click after a
+  tap - released within 500 ms, moved under 12 pixels - or DoubleClick for a double tap's
+  second). It draws at the item's size and device pixel ratio, the logical size stretched to
+  the item (or uniformly, `preserveAspect`).
+- **The Python replayer and decoder** (`zynlibs/zynelectra/zynelectra_widget.py`): `decode`
+  (standard library; unknown ops kept as "unknown"), `to_json`, `paint(painter, data, rect,
+  palette)` and `render(data, w, h, dpr)` with PySide6's QPainter, the same drawing call for
+  call. The wrapper gained `request_paint`, `widget_watch`, `widget_frame` (bytes and
+  generation), `touch_control`, `pot_control` and the options `widget_op_cap`, `widget_rate`.
+
+**API changes:** `ZE_API_VERSION` 3. `ze_options` gained `widget_op_cap` and `widget_rate`
+(at the end; an older `struct_size` keeps the defaults). New: `ze_widget_watch`;
+`ZE_TOUCH_*`, `ZE_POT_TOUCH_DOWN`/`_CHANGE`/`_TOUCH_UP`. Changed from the L1 draft (which
+answered `ZE_ENOTIMPL`): `ze_request_paint`, `ze_touch_control` and `ze_pot_control` take
+`timeout_ms` like every call that queues (0: queued), and `ze_pot_control` names the knob
+(`pot` 1-12, one of the control's inputs: the event's `id` and `valueId` come from it).
+`ze_stats` gained `"widgets":{"watched","frames","bitmaps","largestOps"}`.
+
+**Deviations from the plan:**
+- `ze_pot_control` takes the pot (the plan's signature had none, but the callback's event
+  names the knob and its value; Euclidean's quick knobs need it).
+- The text of a frame is laid out by the firmware (pens per glyph) rather than handed to the
+  replayer's font metrics; the string is inline (no string table: one op, one string).
+- The palette index comes from the colour's value (the Lua globals are plain numbers).
+- The op cap counts drawing calls (colour calls are free); a paint is recorded completely (up to
+  2^20 calls, then TRUNCATED) and then either written or rasterised, so the script runs once per
+  frame.
+- `ElectraWidget` takes the frame as bytes (a copy into a QByteArray: tens of kilobytes at
+  most, a bitmap 4 bytes a pixel) rather than a pointer handoff: Python can hand
+  `ze_widget_frame`'s pointer to nothing safer, and the item keeps its copy across the
+  library's next frame. Its palette property is `theme` (QQuickItem has a `palette`).
+- The library makes no touch gestures: the caller sends CLICK/DOUBLECLICK after the UP, as the
+  unit's touch layer does; the item emits them so.
+- The widget's frame starts with `CLEAR` in the control's background and white as the colour;
+  the unit's active-control underline (`ControlComponent::paint`) is not part of it.
+
+**Tests:**
+- `tests/zynelectra_test.py` (135 checks; 160 with `--jack`): the widget fixture
+  (`tests/fixtures/widgets`: PIXELS draws 5000 pixels, PAD has touch, pot and pot touch
+  callbacks and paints what they heard, PLAIN has no paint callback) and Euclidean as two
+  sources: page view flags; errors (no paint/touch/knob callback, no control, a knob that is not
+  an input, bad arguments, no source); a recorded frame (version, size, generation 1, CLEAR with
+  the BACKGROUND index, ARGB and palette indexes, text laid out with the firmware's widths);
+  FRAME_READY; the op cap (one 146 x 90 bitmap, its pixels from the 1x renderer); the visible
+  set (recorded at once, DOWN at (30.4, 40.6) reaching the callback as (30, 41), MOVE/UP/CLICK
+  with touchDown kept, the CLICK toggling a value, a pot turn and a pot touch, a value change
+  alone re-recording, 61 repaints in 0.25 s giving 1 frame, an unwatched widget left alone);
+  an unknown op skipped by the decoder; FRAME_READY with each source's slot; **a touch toggling
+  one of Euclidean's steps** (QUICK MODE tapped to STEP, a tap on channel 1's second step: its
+  cell gains the mute cross, a new generation) and a tap on the channel's label toggling `en1`
+  (a value event of slot 21); the frames gone with the source. Plain, ASan + UBSan and TSan,
+  each with and without `--jack`: all ok.
+- `tests/widget_test.py` (plain build, in one PySide6 process with the library): the module
+  loads (`import ElectraWidget`), its NEEDED Qt libraries are sonames only, and the process maps
+  one copy of each libQt6, PySide's own: the system's Qt 6.12.1 with PySide6 6.12.0 here, and,
+  with `--python`, a venv with the PyPI `PySide6-Essentials` 6.12.0 wheel (its bundled Qt
+  6.12.0: the plugin built against 6.12.1 loads, all 12 Qt libraries mapped from the wheel's
+  `PySide6/Qt/lib`). Twelve frames - Euclidean's PATTERNS at **300 x 120** and QUICK MODE, the
+  gallery's eight custom widgets (every graphics call) at their own size, PIXELS (the bitmap),
+  PAD - replayed by the item (an offscreen QQuickView at DPR 2, grabbed) and by the Python
+  replayer at DPR 2, compared with each other and with the emulator's hi-res frame
+  (`build/electra --hires 2 --rows marker`, the control cropped at its bounds, smooth-scaled
+  where the size differs). Metric: the mean absolute difference per channel (0-255) and the
+  share of pixels off by more than 64 in a channel. Item ~ Python: 0.000 / 0 % for all twelve
+  (the same QPainter calls). Item ~ hi-res: PATTERNS at 300 x 120 0.61 / 0.36 %, QUICK MODE
+  0.49 / 0 %, shapes 0.43, arcs 0.27, text faces 0.07, text sizes 0.04, colours 1.04 (RGB565 on
+  the emulator), curves 0.19, wide text 0.03, grid 0.06, PIXELS 0.00, PAD 0.28 (all 0 % off);
+  limits 4 / 4 % at the native size, 6 / 6 % scaled. An unknown op skipped by the item
+  (`unknownOps` 1, the same picture); clip, save and restore; a theme (BLUE replaced, item and
+  Python alike); a mouse click at (150, 60) of the 300 x 120 item giving touched(Down, Up,
+  Click) at (490.5, 208.0) of the 981 x 416 control. Images in `tests/build/widgets/`. Also
+  all ok with the ASan + UBSan library in the PySide6 process (`LD_PRELOAD` libasan,
+  `--lib build-asan/libzynelectra.so`).
+- The standalone on the changed core: `tests/run.sh` 40/40, `tests/engine_test.py`,
+  `tests/lv2_test.py`, `tests/jack_test.py`; `tests/zynelectra_test.py --jack`.
+
+**What L4 needs to show a widget cell:**
+1. From the page view: a control with `"custom": true, "hasPaint": true` is a widget; its
+   `bounds` give its logical size (the frame's header has it too) and the grid span (§8.4).
+2. Load the module once: `engine.addImportPath(<dir of ElectraWidget>)` (the package's
+   `/usr/lib/.../qml`, here `build/qml`), and check once that `import ElectraWidget` creates an
+   item; if not, log it and draw with `zynelectra_widget.render()` into the cell's image.
+3. For each widget cell shown: `ze_widget_watch(slot, control, 1)` (worker thread or with a
+   timeout; it records the first frame); when the cell goes, `ze_widget_watch(slot, control,
+   0)` (or `control` 0 for the whole slot on a page change).
+4. On `ZE_VIEW_FRAME_READY` (slot, page, control) from the view ring at the tick:
+   `ze_widget_frame(slot, control)` -> bytes and generation -> the cell's
+   `ElectraWidget.frame` (and `generation`). Several FRAME_READYs of one widget between two
+   ticks need one read. No Lua runs on the UI thread; the call takes a lock and copies a
+   pointer.
+5. The item's `touched(event, x, y, id)` -> `ze_touch_control(slot, control, event, x, y, id,
+   0)` (timeout 0 from the UI thread: queued); the encoders of the columns the widget spans in
+   the active row -> `ze_pot_control(slot, control, pot, ZE_POT_CHANGE, delta, 0)` with the
+   `potId` of the control's input for that column (page view `inputs`), and the encoder's
+   touch as `ZE_POT_TOUCH_DOWN`/`_UP`. The callbacks' effects come back as value events and
+   new frames.
+6. Optional: `theme` for the palette (16 the control's background, 0-5 Electra's named
+   colours) to zynthian's theme tokens; `preserveAspect` where a cell's shape differs much from
+   the control's.
+
+**Open (TODO.md):** the plugin check on a ZynthianOS image (the venv wheel check here is the
+same wheel family, on x86_64); text beyond ASCII (the unit draws none; the replayers neither);
+the library makes no gestures (CLICK/DOUBLECLICK are the caller's).
