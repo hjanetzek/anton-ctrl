@@ -475,6 +475,9 @@ DrivenByMoss. The emulator side:
       zynthian-ui fork): presets generated from zynthian's controller model for any engine,
       relative CC turns → `zctrl.nudge`, values and zynthian's texts back via `14 55`/`14 0E`,
       page ↔ controller screen sync, active-chain following, CUIA buttons.
+- [ ] **Fuzz the libzynelectra entry points** (state JSON, page-view/value input, SysEx) under
+      ASan/UBSan before release: the replacement for crash isolation, since zynthian runs the
+      library only (no process fallback; `docs/zynthian-inprocess-plan.md` §8 answer 2).
 - [ ] **The Electra runtime in-process (zynelectra, decided 2026-12-02):** `docs/zynthian-inprocess-plan.md`
       steps L1-L4 (a shared library with a C API, several sources as contexts, the two
       transport requests from M4, Lua widgets painted into zynthian's grid cells; L4 on
