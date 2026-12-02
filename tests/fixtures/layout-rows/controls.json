@@ -1,0 +1,593 @@
+{
+ "_comment": [
+  "A neutral list of controls in zynthian's controller screens (up to 4 a screen) for the layout",
+  "rules of tools/lv2/electra_layout.py (layout_json); expected-blocks.json and expected-rows.json",
+  "are what they give with packing \"blocks\" and \"rows\". The zynthian copy (zyngine/electra_layout.py",
+  "in zynthian-ui) must produce the same output from this input. Regenerate the expected files with",
+  "python3 tests/lv2_test.py --update-layout-fixture. A screen: name (the page), group (the zynthian",
+  "group; key = name), controls: electra_layout.Control's arguments by name."
+ ],
+ "screens": [
+  {
+   "name": "Osc 1 - Main",
+   "group": "Osc 1 - Main",
+   "controls": [
+    {
+     "symbol": "osc1_wave",
+     "name": "Waveform",
+     "kind": "list",
+     "points": [
+      [
+       0,
+       "Sine"
+      ],
+      [
+       1,
+       "Saw"
+      ],
+      [
+       2,
+       "Square"
+      ]
+     ]
+    },
+    {
+     "symbol": "osc1_tune",
+     "name": "Tune",
+     "kind": "float",
+     "minimum": -12,
+     "maximum": 12,
+     "default": 0
+    },
+    {
+     "symbol": "osc1_octave",
+     "name": "Octave",
+     "kind": "integer",
+     "minimum": -2,
+     "maximum": 2,
+     "default": 0
+    },
+    {
+     "symbol": "osc1_level",
+     "name": "Level",
+     "kind": "float"
+    }
+   ]
+  },
+  {
+   "name": "Osc 1 - Mod",
+   "group": "Osc 1 - Mod",
+   "controls": [
+    {
+     "symbol": "osc1_pw",
+     "name": "Pulse Width",
+     "kind": "float"
+    },
+    {
+     "symbol": "osc1_fm",
+     "name": "FM Amount",
+     "kind": "float"
+    },
+    {
+     "symbol": "osc1_sync",
+     "name": "Sync",
+     "kind": "toggle"
+    },
+    {
+     "symbol": "osc1_ring",
+     "name": "Ring Mod",
+     "kind": "float"
+    }
+   ]
+  },
+  {
+   "name": "Amp Out",
+   "group": "Amp Out",
+   "controls": [
+    {
+     "symbol": "amp_gain",
+     "name": "Amp Gain",
+     "kind": "float",
+     "unit": "dB",
+     "minimum": -60,
+     "maximum": 6,
+     "default": 0
+    },
+    {
+     "symbol": "amp_pan",
+     "name": "Amp Pan",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "amp_vel",
+     "name": "Amp Velocity",
+     "kind": "float"
+    }
+   ]
+  },
+  {
+   "name": "Amp Env",
+   "group": "Amp Env",
+   "controls": [
+    {
+     "symbol": "amp_attack",
+     "name": "Amp Attack",
+     "kind": "float",
+     "envelope": "attack",
+     "unit": "s",
+     "maximum": 10
+    },
+    {
+     "symbol": "amp_decay",
+     "name": "Amp Decay",
+     "kind": "float",
+     "envelope": "decay",
+     "unit": "s",
+     "maximum": 10
+    },
+    {
+     "symbol": "amp_sustain",
+     "name": "Amp Sustain",
+     "kind": "float",
+     "envelope": "sustain"
+    },
+    {
+     "symbol": "amp_release",
+     "name": "Amp Release",
+     "kind": "float",
+     "envelope": "release",
+     "unit": "s",
+     "maximum": 10
+    }
+   ]
+  },
+  {
+   "name": "Filter - Main",
+   "group": "Filter - Main",
+   "controls": [
+    {
+     "symbol": "cutoff",
+     "name": "Cutoff",
+     "kind": "float",
+     "unit": "Hz",
+     "minimum": 20,
+     "maximum": 20000,
+     "default": 1000,
+     "logarithmic": true
+    },
+    {
+     "symbol": "resonance",
+     "name": "Resonance",
+     "kind": "float"
+    },
+    {
+     "symbol": "flt_type",
+     "name": "Type",
+     "kind": "list",
+     "points": [
+      [
+       0,
+       "LP"
+      ],
+      [
+       1,
+       "BP"
+      ],
+      [
+       2,
+       "HP"
+      ]
+     ]
+    },
+    {
+     "symbol": "keytrack",
+     "name": "Key Tracking",
+     "kind": "float",
+     "unit": "%",
+     "maximum": 100
+    }
+   ]
+  },
+  {
+   "name": "Filter - Mod",
+   "group": "Filter - Mod",
+   "controls": [
+    {
+     "symbol": "flt_env",
+     "name": "Env Amount",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "flt_lfo",
+     "name": "LFO Amount",
+     "kind": "float"
+    },
+    {
+     "symbol": "flt_vel",
+     "name": "Velocity",
+     "kind": "float"
+    },
+    {
+     "symbol": "flt_drive",
+     "name": "Drive",
+     "kind": "float"
+    }
+   ]
+  },
+  {
+   "name": "Filter - Out",
+   "group": "Filter - Out",
+   "controls": [
+    {
+     "symbol": "flt_mix",
+     "name": "Mix",
+     "kind": "float"
+    }
+   ]
+  },
+  {
+   "name": "LFO 1",
+   "group": "LFO 1",
+   "controls": [
+    {
+     "symbol": "lfo1_rate",
+     "name": "Rate",
+     "kind": "float",
+     "unit": "Hz",
+     "minimum": 0.01,
+     "maximum": 20,
+     "default": 1,
+     "logarithmic": true
+    },
+    {
+     "symbol": "lfo1_shape",
+     "name": "Shape",
+     "kind": "list",
+     "points": [
+      [
+       0,
+       "Sine"
+      ],
+      [
+       1,
+       "Tri"
+      ],
+      [
+       2,
+       "Saw"
+      ]
+     ]
+    },
+    {
+     "symbol": "lfo1_depth",
+     "name": "Depth",
+     "kind": "float"
+    },
+    {
+     "symbol": "lfo1_sync",
+     "name": "Sync",
+     "kind": "toggle"
+    }
+   ]
+  },
+  {
+   "name": "LFO 2",
+   "group": "LFO 2",
+   "controls": [
+    {
+     "symbol": "lfo2_rate",
+     "name": "Rate",
+     "kind": "float",
+     "unit": "Hz",
+     "minimum": 0.01,
+     "maximum": 20,
+     "default": 1,
+     "logarithmic": true
+    },
+    {
+     "symbol": "lfo2_shape",
+     "name": "Shape",
+     "kind": "list",
+     "points": [
+      [
+       0,
+       "Sine"
+      ],
+      [
+       1,
+       "Tri"
+      ],
+      [
+       2,
+       "Saw"
+      ]
+     ]
+    },
+    {
+     "symbol": "lfo2_depth",
+     "name": "Depth",
+     "kind": "float"
+    },
+    {
+     "symbol": "lfo2_reset",
+     "name": "Reset",
+     "kind": "trigger"
+    }
+   ]
+  },
+  {
+   "name": "Steps 1",
+   "group": "Steps 1",
+   "controls": [
+    {
+     "symbol": "step1",
+     "name": "Step 1",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step2",
+     "name": "Step 2",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step3",
+     "name": "Step 3",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step4",
+     "name": "Step 4",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    }
+   ]
+  },
+  {
+   "name": "Steps 2",
+   "group": "Steps 2",
+   "controls": [
+    {
+     "symbol": "step5",
+     "name": "Step 5",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step6",
+     "name": "Step 6",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step7",
+     "name": "Step 7",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step8",
+     "name": "Step 8",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    }
+   ]
+  },
+  {
+   "name": "Steps 3",
+   "group": "Steps 3",
+   "controls": [
+    {
+     "symbol": "step9",
+     "name": "Step 9",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step10",
+     "name": "Step 10",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step11",
+     "name": "Step 11",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step12",
+     "name": "Step 12",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    }
+   ]
+  },
+  {
+   "name": "Steps 4",
+   "group": "Steps 4",
+   "controls": [
+    {
+     "symbol": "step13",
+     "name": "Step 13",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step14",
+     "name": "Step 14",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step15",
+     "name": "Step 15",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step16",
+     "name": "Step 16",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    }
+   ]
+  },
+  {
+   "name": "Steps 5",
+   "group": "Steps 5",
+   "controls": [
+    {
+     "symbol": "step17",
+     "name": "Step 17",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step18",
+     "name": "Step 18",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step19",
+     "name": "Step 19",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step20",
+     "name": "Step 20",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    }
+   ]
+  },
+  {
+   "name": "Steps 6",
+   "group": "Steps 6",
+   "controls": [
+    {
+     "symbol": "step21",
+     "name": "Step 21",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step22",
+     "name": "Step 22",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step23",
+     "name": "Step 23",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    },
+    {
+     "symbol": "step24",
+     "name": "Step 24",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    }
+   ]
+  },
+  {
+   "name": "Steps 7",
+   "group": "Steps 7",
+   "controls": [
+    {
+     "symbol": "step25",
+     "name": "Step 25",
+     "kind": "float",
+     "minimum": -1,
+     "maximum": 1,
+     "default": 0
+    }
+   ]
+  },
+  {
+   "name": "Master",
+   "group": "Master",
+   "controls": [
+    {
+     "symbol": "volume",
+     "name": "Volume",
+     "kind": "float"
+    },
+    {
+     "symbol": "porta",
+     "name": "Portamento",
+     "kind": "float",
+     "unit": "s",
+     "maximum": 2
+    },
+    {
+     "symbol": "poly",
+     "name": "Polyphony",
+     "kind": "integer",
+     "minimum": 1,
+     "maximum": 16,
+     "default": 8
+    }
+   ]
+  }
+ ]
+}

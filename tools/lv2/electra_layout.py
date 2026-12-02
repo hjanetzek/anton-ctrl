@@ -70,8 +70,10 @@ class Control:
 
 
 class Options:
-    def __init__(self, midi="zynthian", channel=1, colors=None, color_by="group"):
+    def __init__(self, midi="zynthian", channel=1, colors=None, color_by="group",
+                 packing="blocks"):
         self.midi, self.channel, self.colors, self.color_by = midi, channel, colors, color_by
+        self.packing = packing   # "blocks" or "rows" (PACKINGS)
 
 
 PALETTE = ["529DEC", "F49500", "03A598", "C44795", "F45C51"]
@@ -84,6 +86,8 @@ LABEL_NAME = 18     # a label over a 2-cell block
 ITEM_NAME = 14
 MAX_PAGES = 12      # Preset::MaxNumPages
 BLOCKS = 9          # 2 x 2 blocks a page: 3 control sets of 3
+ROWS = COLUMNS = 6  # the grid of a page (packing "rows": 36 controls a page)
+PACKINGS = ("blocks", "rows")
 NRPN_MAX = 16383
 
 SYSEX_HEAD = [0x7D, 0x5A, 0x45]   # non-commercial id, "ZE" (zynthian / Electra)
@@ -332,8 +336,10 @@ def page_title(names):
     return title
 
 
-def paginate(sections):
-    """[(page name, [(block, section name, prefixed)])], 9 blocks a page."""
+def pack_blocks(sections):
+    """Packing "blocks": [(names, [(block, section name, prefixed)])], 9
+    blocks a page; a section that does not fit the rest of a page starts a
+    new one."""
     pages = []
     current, names = [], []
 
@@ -358,24 +364,166 @@ def paginate(sections):
     flush()
     result = []
     for names, blocks in pages:
+        alone = len({b.section for b, _, _ in blocks}) == 1
+        cells, labels = [], []
+        for b, (block, section_name, prefixed) in enumerate(blocks):
+            cs, j = divmod(b, 3)
+            text = label_text(block, section_name, prefixed, alone)
+            last = labels[-1] if labels else None
+            if last and last.row == 2 * cs and last.text == text \
+                    and last.block.group_key == block.group_key and last.col + last.span == 2 * j:
+                last.span += 2
+            else:
+                labels.append(Label(2 * cs, 2 * j, 2, text, block))
+            spots = [(2 * cs, 2 * j), (2 * cs + 1, 2 * j), (2 * cs, 2 * j + 1), (2 * cs + 1, 2 * j + 1)]
+            if block.envelope:
+                r, c = spots[0]
+                cells.append(Cell(r, c, block.ports, block, section_name, prefixed, text,
+                                  span=2, vspan=1, envelope=block.envelope,
+                                  spots=spots[:len(block.ports)]))
+                continue
+            for port, (r, c) in zip(block.ports, spots):
+                cells.append(Cell(r, c, [port], block, section_name, prefixed, text))
+        result.append((names, cells, labels))
+    return result
+
+
+def row_units(blocks):
+    """A section's controls in order as (block, ports, width): a control a
+    cell; an envelope screen one unit of a cell per stage, in stage order."""
+    order = ["attack", "decay", "sustain", "release"]
+    units = []
+    for block in blocks:
+        if block.envelope:
+            ports = sorted(block.ports, key=lambda p: order.index(envelope_stage(p, True)))
+            units.append((block, ports, len(ports)))
+        else:
+            units.extend((block, [port], 1) for port in block.ports)
+    return units
+
+
+def rows_needed(units):
+    rows, col = 1, 0
+    for _, _, width in units:
+        if col + width > COLUMNS:
+            rows, col = rows + 1, 0
+        col += width
+    return rows
+
+
+def pack_rows(sections):
+    """Packing "rows": [(names, [Cell], [Label])], a page 6 rows of 6 cells
+    filled row by row in order. A section starts on a new row; one that does
+    not fit the rest of the page starts a new page, unless it is larger than
+    a page: then it goes on from the next row and is split across pages. An
+    envelope takes a cell per stage in one row (a new row when it does not
+    fit in the current one)."""
+    pages = []
+    current, names = [], []
+    pos = [0, 0]   # row, column
+
+    def flush():
+        if current:
+            pages.append([names[:], current[:]])
+        current.clear()
+        names.clear()
+        pos[:] = [0, 0]
+
+    for name, prefixed, blocks in sections:
+        units = row_units(blocks)
+        if pos[1]:
+            pos[:] = [pos[0] + 1, 0]
+        need = rows_needed(units)
+        if current and (pos[0] >= ROWS or need > ROWS - pos[0] and need <= ROWS):
+            flush()
+        part, placed = 1, False
+        for block, ports, width in units:
+            if pos[1] + width > COLUMNS:
+                pos[:] = [pos[0] + 1, 0]
+            if pos[0] >= ROWS:
+                flush()
+                if placed:
+                    part += 1
+            if not names or names[-1][0] != name:
+                names.append((name, part))
+            current.append((block, ports, name, prefixed, pos[0], pos[1]))
+            pos[1] += width
+            placed = True
+    flush()
+    result = []
+    for names, units in pages:
+        alone = len({u[0].section for u in units}) == 1
+        cells, labels = [], []
+        for block, ports, section_name, prefixed, row, col in units:
+            text = label_text(block, section_name, prefixed, alone)
+            if block.envelope:
+                cells.append(Cell(row, col, ports, block, section_name, prefixed, text,
+                                  span=len(ports), envelope=block.envelope,
+                                  spots=[(row, col + i) for i in range(len(ports))]))
+            else:
+                cells.append(Cell(row, col, ports, block, section_name, prefixed, text))
+            cell = cells[-1]
+            last = labels[-1] if labels else None
+            if last and last.row == row and last.text == text \
+                    and last.block.group_key == block.group_key and last.col + last.span == col:
+                last.span += cell.span
+            else:
+                labels.append(Label(row, col, cell.span, text, block))
+        result.append((names, cells, labels))
+    return result
+
+
+class Cell:
+    """A control placed on a page: grid row and column (0-5), span (columns)
+    and vspan (extra rows); its ports (one, or an envelope's stages with
+    the grid cell, row and column, of each in spots); the block (zynthian page) and section it comes from; text: its
+    group's label."""
+
+    def __init__(self, row, col, ports, block, section_name, prefixed, text, span=1, vspan=0,
+                 envelope=None, spots=None):
+        self.row, self.col, self.span, self.vspan = row, col, span, vspan
+        self.ports, self.block, self.envelope, self.spots = ports, block, envelope, spots
+        self.section_name, self.prefixed, self.text = section_name, prefixed, text
+
+
+class Label:
+    """A group label over the cells row..., col..col+span-1 (above the row)."""
+
+    def __init__(self, row, col, span, text, block):
+        self.row, self.col, self.span, self.text, self.block = row, col, span, text, block
+
+
+class Page:
+    def __init__(self, name, cells, labels):
+        self.name, self.cells, self.labels = name, cells, labels
+
+
+def paginate(sections, packing="blocks"):
+    """[Page]: the sections packed ("blocks" or "rows") and the pages named
+    after their sections."""
+    if packing not in PACKINGS:
+        raise ValueError("packing %r, not one of %s" % (packing, ", ".join(PACKINGS)))
+    pages = (pack_rows if packing == "rows" else pack_blocks)(sections)
+    result = []
+    for names, cells, labels in pages:
         if len(names) == 1:
             name, part = names[0]
             title = name if part == 1 else "%s %d" % (name, part)
         else:
             title = page_title([n for n, _ in names])
-        result.append((shorten(title, PAGE_NAME), blocks))
+        result.append((shorten(title, PAGE_NAME), cells, labels))
     # number pages that came out with the same name
     seen = {}
-    for name, _ in result:
+    for name, _, _ in result:
         seen[name] = seen.get(name, 0) + 1
     count = {}
     final = []
-    for name, blocks in result:
+    for name, cells, labels in result:
         if seen[name] > 1:
             count[name] = count.get(name, 0) + 1
             if count[name] > 1:
                 name = shorten(name, PAGE_NAME - 3) + " %d" % count[name]
-        final.append((name, blocks))
+        final.append(Page(name, cells, labels))
     return final
 
 
@@ -532,13 +680,13 @@ class Builder:
             tile["color"] = KIND_COLORS[kind]
         return tile
 
-    def envelope_tile(self, block, numbers, pots, color, name):
+    def envelope_tile(self, cell, numbers, color, name):
         values, inputs = [], []
         order = ["attack", "decay", "sustain", "release"]
-        group_is_env = True
         staged = []
-        for port, number, pot in zip(block.ports, numbers, pots):
-            stage = envelope_stage(port, group_is_env)
+        pots = [6 * (r % 2) + c + 1 for r, c in cell.spots]
+        for port, number, pot in zip(cell.ports, numbers, pots):
+            stage = envelope_stage(port, True)
             staged.append((order.index(stage), stage, port, number, pot))
         for _, stage, port, number, pot in sorted(staged):
             value = self.value(port, number, stage)
@@ -546,36 +694,31 @@ class Builder:
                 value = value[0]
             values.append(value)
             inputs.append({"potId": pot, "valueId": stage})
-        return {"type": block.envelope, "name": name, "color": color or KIND_COLORS["envelope"],
-                "deviceId": 1, "visible": True, "primaryValue": values[0]["id"], "span": 2,
-                "vspan": 1, "values": values, "inputs": sorted(inputs, key=lambda i: i["potId"])}
+        return {"type": cell.envelope, "name": name, "color": color or KIND_COLORS["envelope"],
+                "deviceId": 1, "visible": True, "primaryValue": values[0]["id"],
+                "span": cell.span, "vspan": cell.vspan, "values": values,
+                "inputs": sorted(inputs, key=lambda i: i["potId"])}
 
     def build(self, pages):
         layout_pages = {}
         section_ids = {}
-        for page_index, (page_name, blocks) in enumerate(pages):
-            alone = len({b.section for b, _, _ in blocks}) == 1
-            layout_pages[str(page_index + 1)] = {"id": str(page_index + 1), "name": page_name}
-            labels = []   # (control set, first block column, last column, text, colour)
-            for b, (block, section_name, prefixed) in enumerate(blocks):
-                cs, j = divmod(b, 3)
-                sid = section_ids.setdefault(section_name + "\0%d" % block.section, len(section_ids))
-                color = self.color(block, sid)
-                text = label_text(block, section_name, prefixed, alone)
-                if labels and labels[-1][0] == cs and labels[-1][3] == text \
-                        and labels[-1][5] == block.group_key and labels[-1][2] == j - 1:
-                    labels[-1][2] = j
-                else:
-                    labels.append([cs, j, j, text, color, block.group_key])
-                cells = [(2 * cs, 2 * j), (2 * cs + 1, 2 * j), (2 * cs, 2 * j + 1), (2 * cs + 1, 2 * j + 1)]
-                strip = [block.group_name, split_prefix(block.group_name)[1], section_name]
+        for page_index, page in enumerate(pages):
+            layout_pages[str(page_index + 1)] = {"id": str(page_index + 1), "name": page.name}
+            slot_base = page_index * 72
+            colors = {}
+            for cell in page.cells:
+                block = cell.block
+                sid = section_ids.setdefault(cell.section_name + "\0%d" % block.section,
+                                             len(section_ids))
+                color = colors[id(block)] = self.color(block, sid)
+                strip = [block.group_name, split_prefix(block.group_name)[1], cell.section_name]
                 numbers = []
-                for port in block.ports:
+                for port in cell.ports:
                     if self.args.midi == "cc":
                         numbers.append(self.next_cc(getattr(port, "cc_hint", None)))
                     else:
                         numbers.append(port.address)
-                for port, number in zip(block.ports, numbers):
+                for port, number in zip(cell.ports, numbers):
                     kind = binding_kind(port)
                     if self.args.midi == "cc":
                         channel, cc = number
@@ -585,22 +728,18 @@ class Builder:
                         self.bindings.append((number, kind, port.symbol))
                         self.mapping.append({"nrpn": number, "kind": kind, "symbol": port.symbol,
                                              "name": port.name, "port": getattr(port, "index", None)})
-                slot_base = page_index * 72
-                if block.envelope:
-                    pots = [6 * (r % 2) + c + 1 for r, c in cells[:len(block.ports)]]
-                    name = shorten(text, CONTROL_NAME)
-                    tile = self.envelope_tile(block, numbers, pots, color, name)
-                    r, c = cells[0]
-                    self.add_tile(tile, slot_base + (2 * r + 1) * 6 + c)
-                    continue
-                for port, number, (r, c) in zip(block.ports, numbers, cells):
-                    tile = self.control_tile(port, number, control_name(port, strip), color)
-                    self.add_tile(tile, slot_base + (2 * r + 1) * 6 + c)
-            for cs, j0, j1, text, color, _ in labels:
-                span = 2 * (j1 - j0 + 1)
-                tile = {"type": "label", "name": text, "color": color or "FFFFFF", "span": span,
+                slot = slot_base + (2 * cell.row + 1) * 6 + cell.col
+                if cell.envelope:
+                    tile = self.envelope_tile(cell, numbers, color, shorten(cell.text, CONTROL_NAME))
+                else:
+                    tile = self.control_tile(cell.ports[0], numbers[0],
+                                             control_name(cell.ports[0], strip), color)
+                self.add_tile(tile, slot)
+            for label in page.labels:
+                tile = {"type": "label", "name": label.text,
+                        "color": colors.get(id(label.block)) or "FFFFFF", "span": label.span,
                         "vspan": 0}
-                self.add_tile(tile, page_index * 72 + (2 * (2 * cs)) * 6 + 2 * j0)
+                self.add_tile(tile, slot_base + (2 * label.row) * 6 + label.col)
         return layout_pages
 
     # Lua -------------------------------------------------------------------
@@ -751,17 +890,50 @@ def safe_filename(name):
 
 
 
-def pages_of(screens):
-    """The Electra pages for zynthian's screens: [(page name, [(Block,
-    section name, prefixed)])], path controls left out."""
+def pages_of(screens, packing="blocks"):
+    """The Electra pages for zynthian's screens ([(page name, group key,
+    group name, [Control])]): [Page], path controls left out. packing:
+    "blocks" (a screen a 2 x 2 block) or "rows" (rows of 6 in order)."""
     screens = [(n, k, g, [c for c in cs if c.kind != "path"]) for n, k, g, cs in screens]
     screens = [s for s in screens if s[3]]
-    return paginate(sections_of(screens))
+    return paginate(sections_of(screens), packing)
+
+
+def layout_json(screens, packing="blocks"):
+    """pages_of() in a stable, JSON-serialisable form (the fixture
+    tests/fixtures/layout-rows/ and the zynthian copy compare this):
+    [{"name", "cells": [{"row", "col", "span", "rows", "kind", "symbol",
+    "name"} or for an envelope {..., "kind": "adsr"/"adr", "name": its label,
+    "stages": [{"stage", "symbol", "name", "col", "row"}]}], "labels": [{"row",
+    "col", "span", "text"}]}]; rows and columns 0-5, "rows" the height in
+    cells."""
+    out = []
+    for page in pages_of(screens, packing):
+        cells = []
+        for cell in page.cells:
+            block = cell.block
+            strip = [block.group_name, split_prefix(block.group_name)[1], cell.section_name]
+            entry = {"row": cell.row, "col": cell.col, "span": cell.span, "rows": cell.vspan + 1}
+            if cell.envelope:
+                stages = []
+                for port, (r, c) in zip(cell.ports, cell.spots):
+                    stages.append({"stage": envelope_stage(port, True), "symbol": port.symbol,
+                                   "name": control_name(port, strip), "row": r, "col": c})
+                entry.update(kind=cell.envelope, name=shorten(cell.text, CONTROL_NAME),
+                             stages=stages)
+            else:
+                port = cell.ports[0]
+                entry.update(kind=port.kind, symbol=port.symbol, name=control_name(port, strip))
+            cells.append(entry)
+        labels = [{"row": l.row, "col": l.col, "span": l.span, "text": l.text} for l in page.labels]
+        out.append({"name": page.name, "cells": cells, "labels": labels})
+    return out
 
 
 def build_projects(title, uri, screens, options, description=""):
-    """[(title, project, lua, mapping)] for zynthian's screens of Controls."""
-    pages = pages_of(screens)
+    """[(title, project, lua, mapping)] for zynthian's screens of Controls,
+    packed as options.packing says."""
+    pages = pages_of(screens, getattr(options, "packing", "blocks"))
     parts = [pages[i:i + MAX_PAGES] for i in range(0, len(pages), MAX_PAGES)]
     result = []
     for n, part in enumerate(parts):

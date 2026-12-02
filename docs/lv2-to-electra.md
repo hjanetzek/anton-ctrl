@@ -14,10 +14,18 @@ tools/lv2/lv2_to_electra.py --list                              # the plugins in
 tools/lv2/lv2_to_electra.py amsynth --out /tmp/presets          # by name, URI or bundle name
 tools/lv2/lv2_to_electra.py ~/some/plugin.lv2 --out DIR --name "My Synth"
 tools/lv2/lv2_to_electra.py Obxd --midi cc --channel 5          # CCs for MIDI learn instead
+tools/lv2/lv2_to_electra.py amsynth --packing rows --out DIR    # rows of 6, not 2x2 blocks
 build/electra --headless --no-alsa --port 5601 --card /tmp/card --load /tmp/presets/amsynth.eproj
 tools/lv2/check_presets.py /tmp/presets/*.epr --port 5601       # load each: parse and Lua errors
 tests/lv2_test.py                                               # the fixture test
 ```
+
+`--packing rows` (docs/zynthian-page-model.md §10): the controls fill rows of 6 in zynthian's
+order, a section starts on a new row, a page holds 36; a section that does not fit the rest
+of a page starts a new one (one larger than a page continues row by row); an A/D/S/R or A/D/R
+screen takes a cell a stage, in one row. `electra_layout.pages_of(screens, packing)` and
+`layout_json()`; the zynthian copy's fixture is `tests/fixtures/layout-rows/`. The default
+stays `blocks`.
 
 Options: `--out DIR`, `--name`, `--uri` (one plugin of a bundle with several, e.g. calf.lv2),
 `--source DIR` (where names and URIs are looked up, default `~/bastel/github/zynthian-data/lv2-custom`),
