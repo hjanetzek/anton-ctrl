@@ -303,8 +303,11 @@ const char *MainWindow::getActiveValueId(uint16_t controlId)
  * value with an overlay; "knobs" is the twelve knobs of the active control
  * set. Written a piece at a time, as 01 41.
  *
- * Each control ends with "custom" (a Custom control) and "hasPaint" (it has
- * a Lua paint callback: a widget the zynelectra library's users draw).
+ * Each control ends with "custom" (a Custom control), "hasPaint" (it has
+ * a Lua paint callback: a widget the zynelectra library's users draw),
+ * "hasPotCallback" (its script gave it setPotCallback or
+ * setPotTouchCallback: knob events reach it, ze_pot_control) and
+ * "hasTouchCallback" (setTouchCallback: ze_touch_control).
  * pageId: the page to show (the zynelectra library's page views), 0 for the
  * current one; for another page "knobs" names no control (the knobs belong
  * to the page on screen).
@@ -509,7 +512,12 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
         out.text("]");
         out.text((control.getType() == Control::Type::Custom) ? ",\"custom\":true"
                                                                : ",\"custom\":false");
-        out.text(hasPaintCallback(control) ? ",\"hasPaint\":true}" : ",\"hasPaint\":false}");
+        out.text(hasPaintCallback(control) ? ",\"hasPaint\":true" : ",\"hasPaint\":false");
+        out.text((hasPotCallback(control) || hasPotTouchCallback(control))
+                     ? ",\"hasPotCallback\":true"
+                     : ",\"hasPotCallback\":false");
+        out.text(hasTouchCallback(control) ? ",\"hasTouchCallback\":true}"
+                                           : ",\"hasTouchCallback\":false}");
     }
 
     out.text("],\"knobs\":[");

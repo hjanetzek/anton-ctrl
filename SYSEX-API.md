@@ -243,9 +243,12 @@ One message, written a piece at a time as `01 41`; keys in this order:
   its message, and for a value with an overlay its `items`. A list's display
   value is the index of an item, its `midiValue` the item's value. Values have
   no names of their own on this model: the id is the name.
-- `custom` and `hasPaint`, last in each control: a Custom control, and one
-  with a Lua paint callback (a widget the zynelectra library's users draw
-  themselves; `bounds` is its place on the 1024 x 600 screen).
+- `custom`, `hasPaint`, `hasPotCallback` and `hasTouchCallback`, last in each
+  control: a Custom control; one with a Lua paint callback (a widget the
+  zynelectra library's users draw themselves; `bounds` is its place on the
+  1024 x 600 screen); one whose script set a knob callback
+  (`setPotCallback` or `setPotTouchCallback`); one with a touch callback
+  (`setTouchCallback`).
 - `knobs`: the twelve knobs of the active control set, each with the control
   and value it turns (`null`: none). A Custom control listens to all its
   inputs' knobs, each turning its own value; every other control to its first
