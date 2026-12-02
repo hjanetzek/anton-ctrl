@@ -16,12 +16,41 @@
  * midiInTarget is the one context a message being handled now reaches (the
  * host's tagged input, MidiMessageTransport::tag); 0: every one, as on the
  * unit. One thread (the firmware's), no locking.
+ *
+ * midiTagTransport marks the host's shared transport clock (the library's
+ * JACK follower): it reaches every context but those still waiting to be
+ * told where the transport is (midiInWaiting: a context loaded since the
+ * last Start or Continue that reached every context, until its own join's
+ * Continue). A preset that counts every clock from its load would otherwise
+ * play out of phase until its join.
  */
 
 #include <stdint.h>
 
 extern uint8_t midiOwnerTag;
 extern uint8_t midiInTarget;
+
+const uint8_t midiTagTransport = 0xFF;
+/* tags 1-72 waiting for the transport: bit tag - 1 */
+extern uint64_t midiInWaiting[2];
+
+inline bool midiInIsWaiting(uint8_t tag)
+{
+    return ((tag >= 1) && (tag <= 72)
+            && ((midiInWaiting[(tag - 1) / 64] >> ((tag - 1) % 64)) & 1));
+}
+
+inline void midiInSetWaiting(uint8_t tag, bool waiting)
+{
+    if ((tag >= 1) && (tag <= 72)) {
+        const uint64_t bit = 1ull << ((tag - 1) % 64);
+        if (waiting) {
+            midiInWaiting[(tag - 1) / 64] |= bit;
+        } else {
+            midiInWaiting[(tag - 1) / 64] &= ~bit;
+        }
+    }
+}
 
 /** For as long as it lives, what is sent is sent for @p tag. */
 class MidiOwnerScope

@@ -86,10 +86,12 @@ inline uint8_t contextTag(const PresetContext &context)
 }
 
 /** @brief Whether the MIDI message being handled now reaches @p context
- *  (the host's tagged input: one context, or every one). */
+ *  (the host's tagged input: one context, or every one; the host's shared
+ *  transport clock every one not waiting for its join). */
 inline bool midiInReaches(const PresetContext &context)
 {
-    return ((midiInTarget == 0) || (midiInTarget == contextTag(context)));
+    return ((midiInTarget == 0) || (midiInTarget == contextTag(context))
+            || ((midiInTarget == midiTagTransport) && !midiInIsWaiting(contextTag(context))));
 }
 
 /** @brief The context on screen (one at a time for now); there always is

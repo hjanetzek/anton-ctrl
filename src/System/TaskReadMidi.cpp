@@ -261,7 +261,17 @@ void processMidi(void)
             /* a message meant for one context reaches only it, and what is
              * sent in answer is sent for it (MidiOwner.h) */
             MidiInTargetScope target(message.tag);
-            MidiOwnerScope owner(message.tag);
+            MidiOwnerScope owner(message.tag == midiTagTransport ? 0 : message.tag);
+            /* a Start or Continue tells where the transport is: to every
+             * context (0), or to the one it is meant for (its join) */
+            if ((message.getType() == MidiMessage::Type::Start)
+                || (message.getType() == MidiMessage::Type::Continue)) {
+                if (message.tag == 0) {
+                    midiInWaiting[0] = midiInWaiting[1] = 0;
+                } else {
+                    midiInSetWaiting(message.tag, false);
+                }
+            }
             MidiInputCallback::deviceManager.handleIncomingMidiMessage(
                 midiInput, message);
             runOptionalCallbacks(midiInput,
