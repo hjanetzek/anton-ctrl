@@ -249,7 +249,7 @@ context**, not all contexts.
    crash inside the library takes zynthian down before any fallback runs). Instead:
    - the engine uses the library only; a load failure, an API mismatch or `ze_create` failing
      shows "Electra engine unavailable" with the reason (log line and UI notice); `ZE_EDEAD`
-     shows "Electra runtime stopped, reload the snapshot". No migration;
+     shows "Electra runtime stopped, restart the UI" (one runtime per process: only a restart brings it back). No migration;
    - the process backend stays only as a manual comparison setting while L4 is proven, then is
      removed from the engine (the standalone `electra` keeps the process route for debugging and
      the existing tests);
