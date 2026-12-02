@@ -12,6 +12,10 @@
  * are defined here because the shared libstdc++'s call malloc() from
  * outside our objects, which --wrap does not reach. The pattern is from
  * cynthian/port addon/arduino/zeromalloc.cpp, at 11dc641.
+ *
+ * HOST_NO_MALLOC_WRAP (the zynelectra library): no wrap, no operator new
+ * of our own (a library must not replace its host process's allocator),
+ * nothing counted; the RAM model is "unlimited" there.
  */
 #include "HostRamMonitor.h"
 #include "hostapi.h"
@@ -22,12 +26,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef HOST_NO_MALLOC_WRAP
 extern "C" {
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t n, size_t size);
 void *__real_realloc(void *p, size_t size);
 void __real_free(void *p);
 }
+
+#endif
 
 static std::atomic<size_t> heapUsed{ 0 };
 static std::atomic<size_t> heapPeak{ 0 };
@@ -50,6 +57,7 @@ HostHeapUncounted::~HostHeapUncounted()
     uncountedDepth--;
 }
 
+#ifndef HOST_NO_MALLOC_WRAP
 static void counted(void *p)
 {
     if (p && uncountedDepth == 0 && hostOnFirmwareThread()) {
@@ -145,6 +153,19 @@ void operator delete[](void *p, size_t) noexcept
 {
     __wrap_free(p);
 }
+
+#else
+/* the unwrapped allocator under the names the host's own code calls when it
+ * means "not counted" (host/bsp/usb/usb_host.c) */
+extern "C" void *__real_calloc(size_t n, size_t size)
+{
+    return calloc(n, size);
+}
+extern "C" void __real_free(void *p)
+{
+    free(p);
+}
+#endif /* HOST_NO_MALLOC_WRAP */
 
 size_t hostHeapUsed(void)
 {

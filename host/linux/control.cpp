@@ -117,9 +117,6 @@
 #include <time.h>
 #include <unistd.h>
 
-LoopStats loopStats = {};
-std::atomic<bool> quitRequested{ false };
-
 static int controlSocket = -1;
 static bool vmidiLog = false;
 static sockaddr_in vmidiTarget;
@@ -395,9 +392,10 @@ static std::string lanesCommand(const char *arguments, const sockaddr_in &sender
     return "error: lanes list | subscribe [HOST:]PORT [RATE] | unsubscribe";
 }
 
-/* a sample a preset sent (pipe.send, firmware thread): to the watcher and
- * the lane tap; nothing is allocated */
-void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint32_t timeUs)
+/* a sample a preset sent (pipe.send, firmware thread; a tap of the
+ * runtime's): to the watcher and the lane tap; nothing is allocated */
+static void controlPipeOut(uint8_t bank, uint8_t slot, const char *name, float value,
+                           uint32_t timeUs)
 {
     char escaped[3 * 32 + 1];
     escapeName(name, escaped, sizeof escaped);
@@ -577,6 +575,9 @@ unsigned controlOpen(unsigned port)
         return 0;
     }
     unsigned bound = ntohs(address.sin_port);
+    /* what the presets send into pipes and out of the ports */
+    runtimeAddPipeTap(controlPipeOut);
+    midiAddOutputTap(controlVmidiOut);
     fprintf(stderr, "host: control port 127.0.0.1:%u\n", bound);
     return bound;
 }

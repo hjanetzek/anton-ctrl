@@ -409,11 +409,12 @@ callbacks run from the 1 ms task and wait for the end of a paint.
   - [ ] The row marker's frame is drawn over pop-up windows too (the host does not know
         when the firmware shows one).
 - [ ] Tests for button long-hold and double-click.
-- [ ] Under TSan (`build-tsan`, the whole suite) two sims fail without a race report:
-      `mk2api.sim` and `pipes.sim` (TSan cannot follow Lua's `longjmp` on a raised error:
-      "can't find longjmp buf", then a CHECK failure, at the first `pcall` that catches one;
-      `pipes.sim` without its raising lines and `tests/pipes.sh` pass with no report) and `window.sim` (slower: the knob is still
-      touched when the button click comes, so it is read as a handle switch). The hi-res
+- [ ] Under TSan (`build-tsan`, the whole suite) `window.sim` fails without a race report
+      (slower: the knob is still touched when the button click comes, so it is read as a
+      handle switch). `mk2api.sim` and `pipes.sim` pass since L1: TSan could not follow Lua's
+      `_longjmp` on a raised error ("can't find longjmp buf", then a CHECK failure); a TSan
+      build now raises Lua's errors with `__builtin_setjmp`/`__builtin_longjmp`
+      (`HOST_TSAN_LUA`, `host/hostcompat.h`). The hi-res
       sims, `gallery.sim` and `screens-stress.sim` pass under TSan with `--hires 2`/`3`.
 - [ ] The zeroing allocator now looks unnecessary (sanitizers are clean without it). Turn it
       off by default?
@@ -478,6 +479,20 @@ DrivenByMoss. The emulator side:
       steps L1-L4 (a shared library with a C API, several sources as contexts, the two
       transport requests from M4, Lua widgets painted into zynthian's grid cells; L4 on
       zynthian's side). Replaces hardening the UDP/bridge interface (M4 request 3).
+  - [x] L1 (§10): `build/libzynelectra.so` (no Qt, no malloc wrap, only `ze_*` exported, the
+        log in a ring), the C API for one source (`include/zynelectra.h`), JACK as M3, the
+        standalone on the same core (`host/core/runtime.cpp`), `zynlibs/zynelectra/zynelectra.py`
+        and `tests/zynelectra_test.py` (plain, ASan + UBSan, TSan).
+  - [ ] electra-engine's review of the L1 API before L2.
+  - [ ] L2: several sources (contexts per slot, a JACK client and MIDI in/out per source,
+        value and view events per context, per-source state without unpinning the others),
+        the two transport requests (§10 "What L2 needs").
+  - [ ] L3: Lua widgets (display lists, `ze_request_paint`/`ze_widget_frame`, touch and pot
+        input; `ElectraWidget`).
+  - [ ] `tools/load_preset.py` and `tools/state_tool.py restore` in C++ for the library (no
+        python3 child processes inside zynthian's process).
+  - [ ] Fuzz the library's SysEx and JSON entry points before the backend becomes the default
+        (§2).
 - [ ] **Electra-like UI in zynthian (path C, decided 2026-12-02):** `docs/zynthian-page-model.md`
       steps M1-M6; zynthian-ui side (model, Qt screen, modulation bindings, Electra source
       engine) by the plugin-widgets session; here M3 (JACK/client naming, headless instances,

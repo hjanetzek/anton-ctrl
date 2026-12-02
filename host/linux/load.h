@@ -18,3 +18,7 @@ std::string loadPreset(const std::string &file, int slot, const std::string &lua
  * null). Answers "" when it exits with 0, or its stderr. */
 std::string runTool(const char *script, const std::vector<std::string> &arguments,
                     std::string *output);
+/* where runTool finds the tools (the library: beside libzynelectra.so, or
+ * ze_options.tools_dir); "" for the default ($ELECTRA_TOOLS, else beside the
+ * binary's build directory) */
+void runToolSetDirectory(const std::string &directory);

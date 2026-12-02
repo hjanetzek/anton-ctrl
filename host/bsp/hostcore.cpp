@@ -354,10 +354,21 @@ void hostSetCommandLine(int argc, char **argv)
     savedArgv = argv;
 }
 
-/* a reset of the MCU: the process starts again with the same arguments */
+static void (*restartHandler)(void) = nullptr;
+
+void hostSetRestartHandler(void (*handler)(void))
+{
+    restartHandler = handler;
+}
+
+/* a reset of the MCU: the process starts again with the same arguments (or
+ * what the library does instead) */
 extern "C" void host_cpu_restart(void)
 {
-    fprintf(stderr, "host: CPU restart\n");
+    hostLogf("host: CPU restart");
+    if (restartHandler) {
+        restartHandler();
+    }
     fflush(stderr);
     if (savedArgv) {
         execv("/proc/self/exe", savedArgv);
@@ -369,7 +380,7 @@ extern "C" void host_cpu_restart(void)
 extern "C" void _reboot_Teensyduino_(void)
 {
     /* the jump to the bootloader for a firmware update; the host has none */
-    fprintf(stderr, "host: reboot to the bootloader requested, restarting\n");
+    hostLogf("host: reboot to the bootloader requested, restarting");
     host_cpu_restart();
     abort();
 }

@@ -50,4 +50,16 @@ std::string jackMidiClientName(void);
 /* for the control port's "jack": client, rate, period, transport state,
  * position, tempo, pulses and events so far */
 std::string jackMidiDescribe(void);
+/* the client closed, its threads joined: it may be started again */
 void jackMidiStop(void);
+
+/* for the library's ze_stats: the client's counts so far */
+struct JackMidiStats {
+    bool running = false;
+    bool shutDown = false;
+    uint64_t xruns = 0, cycles = 0, eventsIn = 0, eventsOut = 0, droppedIn = 0,
+             droppedOut = 0, pulses = 0;
+    float bpm = 0;
+    bool rolling = false;
+};
+JackMidiStats jackMidiStats(void);

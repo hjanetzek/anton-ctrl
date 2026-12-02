@@ -2,7 +2,7 @@
 """state_tool.py - the files of an emulator state (the control port's "state
 get"/"state set"; README "Running as a zynthian engine").
 
-    tools/state_tool.py restore STATE.json --card DIR
+    tools/state_tool.py restore STATE.json --card DIR [--slot N]
     tools/state_tool.py summary STATE.json
 
 restore: writes each preset of the state into the card - ctrlv2/pNNN.epr, .lua,
@@ -12,6 +12,9 @@ ctrlv2/host/restore-pNNN.map (the parameter map's state format) for the
 firmware to recall at the preset's next load. Prints a line per preset,
 "preset SLOT [foreground] [pinned] [suspended]", for build/electra, which
 does the rest (state.cpp). Nothing is written when the state does not check.
+With --slot N (the zynelectra library's per-source state): only one preset,
+the state's foreground one (else its first), into slot N, as the one on
+screen and not pinned.
 
 summary: a line per preset: slot, flags, name, sizes; for a person.
 
@@ -81,6 +84,17 @@ def write_or_remove(path, value):
         path.write_text(text_of(value), encoding="utf-8")
 
 
+def into_slot(state, slot):
+    """The state with only its foreground preset (else its first), moved to
+    slot and shown."""
+    presets = state["presets"]
+    if not presets:
+        return state
+    chosen = next((p for p in presets if p.get("foreground")), presets[0])
+    chosen = dict(chosen, slot=slot, foreground=True, pinned=False, suspended=False)
+    return dict(state, foreground=slot, presets=[chosen])
+
+
 def restore(state, card):
     target = Path(card) / "ctrlv2"
     (target / "host").mkdir(parents=True, exist_ok=True)
@@ -102,6 +116,7 @@ def main():
     parser.add_argument("command", choices=("restore", "summary"))
     parser.add_argument("state")
     parser.add_argument("--card")
+    parser.add_argument("--slot", type=int)
     args = parser.parse_args()
 
     try:
@@ -123,6 +138,10 @@ def main():
         return 0
     if not args.card:
         return fail("restore needs --card DIR")
+    if args.slot is not None:
+        if not 1 <= args.slot <= 72:
+            return fail("--slot %d: slots are 1-72" % args.slot)
+        state = into_slot(state, args.slot)
     for line in restore(state, args.card):
         print(line)
     return 0

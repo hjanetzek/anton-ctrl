@@ -8,7 +8,7 @@ wait 500
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ {"version":1,"projectId":"gallery-grid","page":{"id":1,"name":"GRID"},"controlSetId":1,"row":1,"selectedControlId":0,"pages":[{"id":1,"name":"GRID","hidden":false},{"id":2,"name":"
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ "controls":[{"id":1,"type":"fader","variant":"default","mode":"bipolar","name":"R1C1","color":"F49500","visible":true,"controlSetId":1,"bounds":[20,28,146,56],"cell":{"row":1,"column":1},"span":{"columns":1,"rows":1},"inputs":[{"potId":1,"valueId":"value"}],"activeValueId":"value","values":[{"id":"value","min":0,"max":127,"default":0,"value":0,"midiValue":0,"text":"0","message":{"deviceId":1,"type":"cc7","parameterNumber":11}}]},{"id":2,
+expect ctrl F0 00 21 45 01 52 ~ "controls":[{"id":1,"type":"fader","variant":"default","mode":"bipolar","name":"R1C1","color":"F49500","visible":true,"controlSetId":1,"bounds":[20,28,146,56],"cell":{"row":1,"column":1},"span":{"columns":1,"rows":1},"inputs":[{"potId":1,"valueId":"value"}],"activeValueId":"value","values":[{"id":"value","min":0,"max":127,"default":0,"value":0,"midiValue":0,"text":"0","message":{"deviceId":1,"type":"cc7","parameterNumber":11}}],"custom":false,"hasPaint":false},{"id":2,
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "name":"R2C2","color":"529DEC","visible":true,"controlSetId":1,"bounds":[187,118,146,56],"cell":{"row":2,"column":2},"span":{"columns":1,"rows":1},"inputs":[{"potId":8,"valueId":"value"}]
 send ctrl F0 00 21 45 02 52 F7

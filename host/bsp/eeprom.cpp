@@ -4,6 +4,9 @@
  * reads as erased (0xFF), as a new unit.
  */
 #include "eeprom.h"
+#include "hostapi.h"
+
+#include <errno.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -47,7 +50,7 @@ static void store(void)
         fwrite(eeprom, 1, sizeof(eeprom), f);
         fclose(f);
     } else {
-        perror(eepromFile.c_str());
+        hostLogf("%s: %s", eepromFile.c_str(), strerror(errno));
     }
 }
 

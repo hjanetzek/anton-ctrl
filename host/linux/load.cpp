@@ -19,8 +19,18 @@
 
 extern char **environ;
 
+static std::string toolsDirectory;
+
+void runToolSetDirectory(const std::string &directory)
+{
+    toolsDirectory = directory;
+}
+
 static std::string toolPath(const char *script)
 {
+    if (!toolsDirectory.empty()) {
+        return toolsDirectory + "/" + script;
+    }
     if (const char *tools = getenv("ELECTRA_TOOLS")) {
         return std::string(tools) + "/" + script;
     }
