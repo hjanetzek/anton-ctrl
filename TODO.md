@@ -474,6 +474,10 @@ DrivenByMoss. The emulator side:
       zynthian-ui fork): presets generated from zynthian's controller model for any engine,
       relative CC turns → `zctrl.nudge`, values and zynthian's texts back via `14 55`/`14 0E`,
       page ↔ controller screen sync, active-chain following, CUIA buttons.
+- [ ] **The Electra runtime in-process (zynelectra, decided 2026-12-02):** `docs/zynthian-inprocess-plan.md`
+      steps L1-L4 (a shared library with a C API, several sources as contexts, the two
+      transport requests from M4, Lua widgets painted into zynthian's grid cells; L4 on
+      zynthian's side). Replaces hardening the UDP/bridge interface (M4 request 3).
 - [ ] **Electra-like UI in zynthian (path C, decided 2026-12-02):** `docs/zynthian-page-model.md`
       steps M1-M6; zynthian-ui side (model, Qt screen, modulation bindings, Electra source
       engine) by the plugin-widgets session; here M3 (JACK/client naming, headless instances,
