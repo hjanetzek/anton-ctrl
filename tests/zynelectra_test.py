@@ -20,7 +20,8 @@
   each source's MIDI out only on its client, a CC into one client reaching
   only its context, two sources following the shared JACK transport
   (build/jacktest as the timebase master), a third loaded while rolling
-  joining it (Song Position + Continue for it alone), a master whose tick
+  joining it at the next bar (Song Position + Continue for it alone, no
+  clock before), a master whose tick
   stalls within the beat;
 - Lua widgets (L3): the widget fixture (tests/fixtures/widgets) and
   Euclidean as two sources: a paint recorded as a display list (header,
@@ -31,6 +32,17 @@
   FRAME_READY with each source's slot, a touch toggling one of Euclidean's
   steps (STEP mode) and its channel, an unknown op skipped by the decoder,
   the frames gone with the source;
+- L4 feedback (API 4): with --jack, two Euclidean sources at 100 BPM, the
+  second restored while the transport rolls (a master 200 frames into the
+  bar, and one whose tick stalls): every note of the joined source within
+  3 ms of the running source's and on the same pattern step; SysEx for the
+  Electra itself (reboot, update mode, Lua, an upload) into a source's Port
+  1 in ignored, a log line a second at most, the runtime alive; a dead
+  runtime in a child (a reboot let through by ZYNELECTRA_TEST_SYSEX_THROUGH):
+  ze_alive 0, the rings drained then ZE_EDEAD, the log readable, ze_destroy
+  closing both JACK clients. Without JACK: ze_alive; the log levels of a
+  Euclidean load (no errors, its probes at debug), print() at ZE_LOG_LUA, a
+  Lua error at ZE_LOG_ERROR;
 - the python3 children (a child runtime with wrapper tools): spawned, no
   descriptor of the parent beyond 0-2, their end and stderr in the log;
 - the log ring drained; nothing on stdout or stderr from the library (the
@@ -187,12 +199,13 @@ def same_state(a, b, label, keys=("name", "foreground", "epr", "lua", "data", "p
                                                             "all of " + ", ".join(keys)))
 
 
-def child(lib, mode, args):
+def child(lib, mode, args, env=None):
     """Runs "--child MODE ARGS" in a fresh process (a fresh runtime): its
     stdout and stderr, and its exit status."""
     process = subprocess.run([sys.executable, str(Path(__file__)), "--lib", str(lib), "--child",
                               mode] + [str(a) for a in args],
-                             capture_output=True, text=True, timeout=300)
+                             capture_output=True, text=True, timeout=300,
+                             env=dict(os.environ, **(env or {})))
     return process.returncode, process.stdout, process.stderr
 
 
@@ -223,6 +236,50 @@ def run_child(lib, mode, args):
         ze.source_unload(0, timeout_ms=60000)
         result["log"] = len(ze.read_log()[0])
         ze.destroy()
+    elif mode == "dead":
+        # a runtime the firmware stops (a reboot SysEx let through to its API
+        # by the test-only ZYNELECTRA_TEST_SYSEX_THROUGH=1): the rings drain,
+        # then ZE_EDEAD; the log still reads; ze_destroy closes the clients
+        ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_JACK, timeout_ms=120000)
+        ze.source_load(0, args[1], jackname="ze-dead", timeout_ms=120000)
+        ze.source_load(1, args[1], jackname="ze-dead2", timeout_ms=120000)
+        result["aliveBefore"] = ze.alive()
+        result["portsBefore"] = jack_ports("^ze-dead")
+        sender = JackTest("ze-dead", "0.3:sysex=F00021457F78F7", seconds=1.5)
+        sender.result()
+        deadline = time.time() + 20 * SLOW
+        while ze.alive() and time.time() < deadline:
+            time.sleep(0.02)
+        result["aliveAfter"] = ze.alive()
+        result["aliveCall"] = ze.libze.ze_alive(ze.rt)
+        for name, read in (("values", ze.read_values), ("view", ze.read_view),
+                           ("lanes", ze.read_lanes)):
+            drained, code = 0, None
+            for _ in range(10000):
+                try:
+                    drained += len(read()[0])
+                except z.ZynElectraError as error:
+                    code = error.code
+                    break
+            result[name] = [drained, code]
+        log = []
+        for _ in range(20):
+            log += [list(line) for line in ze.read_log()[0]]
+        result["log"] = log
+        try:
+            ze.stats()
+            result["stats"] = "answered"
+        except z.ZynElectraError as error:
+            result["stats"] = error.code
+        try:
+            ze.set_value(0, 3, 50)
+            result["call"] = "answered"
+        except z.ZynElectraError as error:
+            result["call"] = error.code
+        t = time.time()
+        ze.destroy()
+        result["destroySeconds"] = time.time() - t
+        result["portsAfter"] = jack_ports("^ze-dead")
     elif mode == "fds":
         # the python3 children: spawned (children of this process), with no
         # descriptor of ours but stdin, stdout and stderr; their end and
@@ -286,6 +343,8 @@ def test_errors(ze):
           "a second runtime: refused (%s)" % ze.last_error())
     ok, text = expect_error(z.ZE_EIO, ze.source_load, 0, "/nonexistent.epr")
     check(ok, "a missing preset: EIO (%s)" % text)
+    check(ze.alive() and ze.libze.ze_alive(ze.rt) == 1, "ze_alive: 1")
+    check(ze.libze.ze_alive(None) == z.ZE_EINVAL, "ze_alive(NULL): EINVAL")
 
 
 def test_send_lfo(ze, work, lib, jack):
@@ -326,7 +385,9 @@ def test_send_lfo(ze, work, lib, jack):
                            and all(isinstance(n, int) for n in c["bounds"]) for c in controls),
           "every control has bounds [x, y, w, h] (%d controls)" % len(controls))
     check(all(c.get("custom") is (c["type"] == "custom") and isinstance(c.get("hasPaint"), bool)
-              for c in controls), "every control has custom and hasPaint")
+              and c.get("hasPotCallback") is False and c.get("hasTouchCallback") is False
+              for c in controls),
+          "every control has custom, hasPaint, hasPotCallback and hasTouchCallback")
     check(len(view["knobs"]) == 12, "12 knobs")
     pages = ze.pages(0)
     check(pages["current"] == 1 and [p["name"] for p in pages["pages"]] == ["LFO", "Config"],
@@ -709,6 +770,11 @@ def test_widgets(ze, work):
     check({c["id"]: (c["custom"], c["hasPaint"]) for c in view["controls"]}
           == {1: (True, True), 2: (True, True), 3: (True, False)},
           "page view: custom and hasPaint")
+    check({c["id"]: (c["hasPotCallback"], c["hasTouchCallback"]) for c in view["controls"]}
+          == {1: (False, False), 2: (True, True), 3: (False, False)},
+          "page view: hasPotCallback and hasTouchCallback (PAD has both, PIXELS and PLAIN "
+          "neither): %s" % {c["id"]: (c["hasPotCallback"], c["hasTouchCallback"])
+                             for c in view["controls"]})
 
     # errors
     for what, code, call in (
@@ -817,6 +883,32 @@ def test_widgets(ze, work):
           and "ON 1 LEVEL 5" in texts_of(dl),
           "a turn of pot 2 by 5: the pot callback (id 1, valueId level, delta 5) set level 5")
     generation = g
+    # knob steps, scaled as the unit's knob: level (0-127, a span of 127) spans its range in
+    # 300 degrees, 53.3 steps of 1/64 turn: 10 steps are 23.8 values (23, the rest banked);
+    # after a touch's end (nothing banked) 3 fine steps (1/512 turn) are 0.89 of a value,
+    # banked, 3 more make one
+    ze.read_values()
+    ze.pot_control(wslot, 2, 2, z.ZE_POT_TURN, 10)
+    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[2] == "level" and e[3] == 28)
+    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "P 2 1 level 23" in texts_of(d))
+    check(any(e[:4] == (wslot, 2, "level", 28) for e in values) and "P 2 1 level 23" in texts_of(dl),
+          "ZE_POT_TURN by 10 knob steps: the callback's delta 23 (the unit's scale), level 28 "
+          "%s %s" % ([e[:4] for e in values], texts_of(dl)))
+    generation = g
+    ze.pot_control(wslot, 2, 2, z.ZE_POT_TOUCH_UP)
+    ze.read_values()
+    ze.pot_control(wslot, 2, 2, z.ZE_POT_TURN_FINE, 3, timeout_ms=2000)
+    early = collect_values(ze, 0.3)
+    ze.pot_control(wslot, 2, 2, z.ZE_POT_TURN_FINE, 3, timeout_ms=2000)
+    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[2] == "level" and e[3] == 29)
+    check(not any(e[0] == wslot and e[2] == "level" for e in early)
+          and any(e[:4] == (wslot, 2, "level", 29) for e in values),
+          "ZE_POT_TURN_FINE after a touch's end: 3 fine steps banked, 3 more one value (level 29)"
+          " %s %s" % ([e[:4] for e in early], [e[:4] for e in values]))
+    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "P 2 1 level 1" in texts_of(d))
+    generation = g
+    ok, text = expect_error(z.ZE_EREFUSED, ze.pot_control, wslot, 1, 1, z.ZE_POT_TURN, 1)
+    check(ok, "ZE_POT_TURN without a knob callback: EREFUSED (%s)" % text)
     ze.pot_control(wslot, 2, 2, z.ZE_POT_TOUCH_DOWN)
     dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "PT 1 1 level" in texts_of(d))
     check("PT 1 1 level" in texts_of(dl), "a touch of pot 2: the pot touch callback")
@@ -868,6 +960,9 @@ def test_widgets(ze, work):
     view = ze.page_view(eslot)
     patterns = next(c for c in view["controls"] if c["name"] == "PATTERNS")
     quick = next(c for c in view["controls"] if c["name"] == "QUICK MODE")
+    check(patterns["hasTouchCallback"] and patterns["hasPotCallback"],
+          "Euclidean's PATTERNS: touch and knob callbacks (%s, %s)"
+          % (patterns["hasTouchCallback"], patterns["hasPotCallback"]))
     check(patterns["hasPaint"] and quick["hasPaint"], "Euclidean's PATTERNS and QUICK MODE "
           "are widgets: %s, %s" % (patterns["bounds"], quick["bounds"]))
     ze.read_view()
@@ -1010,12 +1105,18 @@ def test_transport(ze, work):
           % (notes_c[:4], err_c[-200:]))
     check(102 not in [n for _, n in notes_a] and 102 not in [n for _, n in notes_b]
           and [n for _, n in notes_a].count(100) == 1,
-          "the others got neither (no 100 again, no 102)")
+          "the others got neither (no 100 again, no 102): %s / %s"
+          % ([(round(t, 3), n) for t, n in notes_a if n >= 100],
+             [(round(t, 3), n) for t, n in notes_b if n >= 100]))
     quarters_c = [(t, n) for t, n in notes_c if n in (81, 93)]
     pairs = [min(abs(tc - ta) for ta, _ in quarters_a) for tc, _ in quarters_c]
     check(len(quarters_c) >= 3 and max(pairs or [1]) < 0.01 * SLOW,
-          "and plays its quarter notes in phase with them (%d, %.4f s)"
-          % (len(quarters_c), max(pairs or [0])))
+          "and plays its quarter notes in phase with them (%d, %.4f s) %s"
+          % (len(quarters_c), max(pairs or [0]), [round(p, 4) for p in pairs]))
+    joined = [t for t, n in notes_c if n == 102]
+    check(joined and quarters_c and quarters_c[0][0] >= joined[0] - 0.001,
+          "nothing before its join: the shared clock waits for it (first quarter %.3f s, "
+          "Continue %.3f s)" % (quarters_c[0][0] if quarters_c else 0, joined[0] if joined else 0))
     bars = [t for t, n in quarters_c if n == 93]
     bars_a = [t for t, n in quarters_a if n == 73]
     check(all(min(abs(t - u) for u in bars_a) < 0.01 * SLOW for t in bars),
@@ -1046,6 +1147,173 @@ def test_transport(ze, work):
         ze.source_unload(slot, timeout_ms=30000 * SLOW)
     check(ze.stats()["jack"]["clients"] == 0 and not ze.stats()["jack"]["following"],
           "all three unloaded: no client, no follower")
+
+
+def test_join_euclidean(ze, work):
+    """L4 feedback: a source restored while the transport rolls joins it on
+    the running source's grid and pattern step (Euclidean ignores Song
+    Position, so the join is at a bar), also when the roll began a fraction
+    of a pulse into the bar (the first Clock after Start is the bar's)."""
+    a, b = 13, 14
+    bpm = 100.0
+    sixteenth = 60.0 / bpm / 4
+    ze.source_load(a, EUCLIDEAN, jackname="ze-ea", jack_out=z.ZE_JACK_OUT_MERGE,
+                   timeout_ms=60000 * SLOW)
+    ze.set_value(a, 2, 1)   # CLK SRC: MIDI Clock (MIDI IO port 1, the clock port)
+    ze.set_value(a, 15, 5)  # channel 1: 5 pulses in 16 steps, x..x..x..x..x... (irregular)
+    state = work / "euclid-join.json"
+    ze.state_get(a, str(state), timeout_ms=10000 * SLOW)
+    for label, extra in (("a master 200 frames into the bar", []),
+                         ("a master whose tick stalls (stock zynseq)", ["--stall"])):
+        print("-- the join, Euclidean in slots %d and %d at %g BPM: %s" % (a, b, bpm, label))
+        stats0 = ze.stats()["jack"]
+        master = JackTest("ze-ea", "--master", bpm, *extra, "0.2:locate=200", "0.5:start",
+                          seconds=11)
+        joiner = JackTest("ze-eb", seconds=11)
+        time.sleep(3.3 * SLOW)
+        # as the engine adds a processor with a saved state: a load (its JACK
+        # client), then the state (CLK SRC external from the start)
+        ze.source_load(b, EUCLIDEAN, jackname="ze-eb", jack_out=z.ZE_JACK_OUT_MERGE,
+                       timeout_ms=60000 * SLOW)
+        ze.state_set(b, str(state), timeout_ms=60000 * SLOW)
+        _, ev_a, acts, err_a = master.result()
+        _, ev_b, _, err_b = joiner.result()
+        hits_a = [t for t, n in notes_on(ev_a) if n == 36]
+        hits_b = [t for t, n in notes_on(ev_b) if n == 36]
+        check(len(hits_a) >= 15 and len(hits_b) >= 5,
+              "both play channel 1 (note 36): %d / %d hits %s%s"
+              % (len(hits_a), len(hits_b), err_a[-200:], err_b[-200:]))
+        if not hits_a or not hits_b:
+            continue
+        # the two readers end apart: the joined source's notes while the
+        # running source's were still read
+        hits_b = [t for t in hits_b if t <= hits_a[-1] + 0.003] or hits_b
+        # the running source's pattern: 5 hits a bar, irregular
+        # (once the joined source plays: its first note is at a bar; while the
+        # firmware thread loads a preset the others' notes can come late,
+        # under TSan by a sixteenth and more)
+        grid = [(t - hits_b[0]) / sixteenth for t in hits_a if t >= hits_b[0] - 0.003]
+        steps = sorted({round(g) % 16 for g in grid})
+        check(len(steps) == 5 and all(abs(g - round(g)) * sixteenth < 0.003 for g in grid),
+              "the running source meanwhile: 5 hits in 16 steps %s, on the grid" % steps)
+        offsets = [min((tb - ta for ta in hits_a), key=abs) * 1000 for tb in hits_b]
+        check(max(abs(o) for o in offsets) <= 3.0,
+              "every note of the joined source on one of the running source's (+-3 ms): "
+              "%.1f .. %.1f ms" % (min(offsets), max(offsets)))
+        span = [ta for ta in hits_a if hits_b[0] - 0.003 <= ta <= hits_b[-1] + 0.003]
+        missing = [round((ta - hits_b[0]) / sixteenth) for ta in span
+                   if min(abs(ta - tb) for tb in hits_b) > 0.003]
+        check(not missing and len(span) == len(hits_b),
+              "the same pattern step: the running source's %d hits meanwhile all on the joined "
+              "source's %d (steps missing %s)" % (len(span), len(hits_b), missing))
+        stats = ze.stats()["jack"]
+        check(stats["joins"] > stats0["joins"] and stats["relocations"] == stats0["relocations"]
+              and stats["starts"] == stats0["starts"] + 1,
+              "Start once, joined, no relocation: %s" % stats)
+        ze.source_unload(b, timeout_ms=30000 * SLOW)
+    ze.source_unload(a, timeout_ms=30000 * SLOW)
+
+
+def test_sysex_ignored(ze, work):
+    print("-- SysEx for the Electra itself into a source's Port 1 in: ignored")
+    slot = 15
+    ze.source_load(slot, FIXTURE, jackname="ze-sx", timeout_ms=60000 * SLOW)
+    ze.read_values()
+    ze.read_log()
+    before = ze.stats()["midiIn"]["sysexIgnored"]
+    # reboot, update mode, Lua to run (08 0D "print('x')"), an upload's start
+    # (01 01), then one more after the log's second; a CC to see it alive
+    lua = "".join("%02X" % b for b in b"print('sysex ran')")
+    sender = JackTest("ze-sx", "0.3:sysex=F00021457F78F7", "0.4:sysex=F00021457F7FF7",
+                      "0.5:sysex=F0002145080D%sF7" % lua, "0.6:sysex=F00021450101F7",
+                      "1.8:sysex=F00021457F78F7", "2.2:cc=1,77", seconds=3)
+    events = collect_values(ze, 6, lambda e: e[0] == slot and e[1] == 1 and e[3] == 77)
+    _, _, _, err = sender.result()
+    log = []
+    for _ in range(10):
+        log += ze.read_log()[0]
+    check(ze.alive(), "the runtime runs on after reboot and update-mode SysEx %s" % err[-200:])
+    ignored = ze.stats()["midiIn"]["sysexIgnored"] - before
+    check(ignored == 5, "all five ignored (ze_stats midiIn.sysexIgnored %d)" % ignored)
+    lines = [text for _, _, text in log if "Electra SysEx" in text]
+    check(len(lines) == 2 and "reboot" in lines[0] and "slot %d" % slot in lines[0]
+          and "Port 1 in ignored" in lines[0] and "3 more since the last line" in lines[1],
+          "one log line a second at most: %s" % lines)
+    check(not any("sysex ran" in text for _, _, text in log), "the Lua in one did not run")
+    check(any(e[0] == slot and e[1] == 1 and e[3] == 77 for e in events),
+          "a CC after them still reaches the source")
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+
+
+def test_log_levels(ze, work):
+    print("-- log levels: a Euclidean load's routine lines are debug; Lua's print is Lua's; "
+          "a Lua error is an error")
+    import threading
+    lines, stop = [], []
+
+    def drain():
+        while not stop:
+            lines.extend(ze.read_log()[0])
+            time.sleep(0.002)
+        lines.extend(ze.read_log()[0])
+    ze.read_log()
+    reader = threading.Thread(target=drain)
+    reader.start()
+    ze.source_load(16, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    time.sleep(1)
+    stop.append(True)
+    reader.join()
+    levels = {}
+    for level, _, _ in lines:
+        levels[level] = levels.get(level, 0) + 1
+    probes = [level for level, _, text in lines if "getControl: control does not exist" in text]
+    check(levels.get(z.ZE_LOG_ERROR, 0) == 0 and probes
+          and all(level == z.ZE_LOG_DEBUG for level in probes)
+          and levels.get(z.ZE_LOG_DEBUG, 0) >= 100,
+          "Euclidean's load: no error lines, %d debug (its %d control probes): %s"
+          % (levels.get(z.ZE_LOG_DEBUG, 0), len(probes), levels))
+    ze.source_unload(16, timeout_ms=30000 * SLOW)
+    bad = work / "bad.lua"
+    bad.write_text("print('fixture print')\n"
+                   "function preset.onReady()\n  error('fixture error')\nend\n")
+    ze.read_log()
+    ze.source_load(17, FIXTURE, lua=str(bad), timeout_ms=60000 * SLOW)
+    time.sleep(0.5)
+    log = []
+    for _ in range(10):
+        log += ze.read_log()[0]
+    printed = [level for level, _, text in log if "fixture print" in text]
+    failed = [level for level, _, text in log if "fixture error" in text]
+    check(printed and all(level == z.ZE_LOG_LUA for level in printed)
+          and z.LOG_SEVERITY[z.ZE_LOG_LUA] == z.logging.DEBUG,
+          "print(): ZE_LOG_LUA (debug) %s" % printed)
+    check(failed and all(level == z.ZE_LOG_ERROR for level in failed),
+          "the Lua error: ZE_LOG_ERROR %s" % [t for _, _, t in log if "fixture error" in t])
+    ze.source_unload(17, timeout_ms=30000 * SLOW)
+
+
+def test_dead(lib, work):
+    print("-- a dead runtime (a reboot SysEx let through, test only): the rings, the log, "
+          "ze_destroy closing the JACK clients")
+    status, out, err = child(lib, "dead", [work, FIXTURE],
+                             env={"ZYNELECTRA_TEST_SYSEX_THROUGH": "1"})
+    path = work / "child-dead.json"
+    if not check(status == 0 and path.exists(), "the child ran (exit %d) %s" % (status, err[-1500:])):
+        return
+    r = json.loads(path.read_text())
+    check(r["aliveBefore"] and not r["aliveAfter"] and r["aliveCall"] == 0,
+          "ze_alive: 1, then 0 after the reboot SysEx")
+    for name in ("values", "view", "lanes"):
+        check(r[name][1] == z.ZE_EDEAD, "ze_read_%s: %d left, then EDEAD (%s)"
+              % (name, r[name][0], r[name][1]))
+    check(any("reset" in text and "ZE_EDEAD" in text for _, _, text in r["log"]),
+          "ze_read_log still reads, the cause in it")
+    check(r["stats"] == z.ZE_EDEAD and r["call"] == z.ZE_EDEAD, "the calls: EDEAD")
+    before = r["portsBefore"]
+    check(before and len(before[0]) == 12 and len(before[1]) == 10,
+          "two clients' ports before: %s" % (before,))
+    check(r["portsAfter"] == [[], []], "ze_destroy of the dead runtime closed both clients "
+          "(in %.2f s): %s" % (r["destroySeconds"], r["portsAfter"]))
 
 
 def test_children(lib, work, jack):
@@ -1124,9 +1392,15 @@ def main():
         if args.jack and FIXTURE.exists():
             test_midi_per_source(ze, work)
             test_transport(ze, work)
+            test_join_euclidean(ze, work)
+            test_sysex_ignored(ze, work)
         if WIDGETS.exists():
             test_widgets(ze, work)
+        if FIXTURE.exists():
+            test_log_levels(ze, work)
         test_children(lib, work, args.jack)
+        if args.jack and FIXTURE.exists():
+            test_dead(lib, work)
         print("-- the log, quiet")
         status, out, err = child(lib, "quiet", [work, SEND_LFO])
         check(status == 0 and out == "" and err == "",
@@ -1135,8 +1409,8 @@ def main():
     else:
         print("SKIP the presets: no %s (set ELECTRA_DATA)" % DATA)
     lines, overflow = ze.read_log()
-    check(any("zynelectra" in line[2] for line in lines) or overflow,
-          "the log ring: %d lines (the host's own among them)%s" % (
+    check((lines or overflow) and all(0 <= line[0] <= z.ZE_LOG_DEBUG for line in lines),
+          "the log ring: %d lines, each with a known level%s" % (
               len(lines), ", overflowed" if overflow else ""))
     check(ze.read_log()[0] == [], "drained")
     t = time.time()

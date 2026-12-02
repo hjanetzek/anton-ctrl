@@ -1156,6 +1156,12 @@ bool pinSlot(Command &self)
 {
     hostSlotReplaced(self.slot + 1);
     self.loadsBefore = hostPresetLoads(self.slot + 1);
+    /* the shared transport's clock waits for its join (or the next Start
+     * or Continue that reaches every context) */
+    ze_runtime *rt = current;
+    if (rt && rt->transport == ZE_TRANSPORT_JACK) {
+        hostMidiInWaitForTransport(self.slot + 1);
+    }
     self.phase = phaseLoading;
     self.phaseMs = monotonicMillis();
     return hostPin(self.slot + 1);
@@ -1353,6 +1359,10 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     /* the sources are pinned; nothing else is ever shown but the park */
     hostSetMaxSuspended(0);
     midiDropClockIn = options.transport != ZE_TRANSPORT_MIDI;
+    /* test only (tests/zynelectra_test.py, the reset path): the Electra
+     * SysEx on a source's Port 1/2 in reaches the firmware's SysEx API */
+    const char *through = getenv("ZYNELECTRA_TEST_SYSEX_THROUGH");
+    midiTaggedSysexThrough = through && strcmp(through, "1") == 0;
     hostMidiStart();
     midiAddOutputTap(outputTap);
     runtimeAddPipeTap(pipeTap);
@@ -1405,20 +1415,23 @@ ZE_EXPORT void ze_destroy(ze_runtime *rt)
     }
 #endif
     quitRequested = true;
-    if (rt->dead) {
+    /* a reset parks the firmware thread for good (onRestart): not joined */
+    const bool dead = rt->dead;
+    if (dead) {
         rt->firmware.detach();
     } else {
         rt->firmware.join();
     }
 #ifdef HOST_WITH_JACK
-    if (!rt->dead) {
-        /* what the command above did not get to (it timed out) */
-        for (SlotState &state : rt->slots) {
-            if (JackMidiClient *client = state.jack) {
-                state.jack = nullptr;
-                client->stop();
-                delete client;
-            }
+    /* what the command above did not get to (it timed out), and every
+     * client of a dead runtime: its parked firmware thread sends nothing
+     * more and never touches them again, so they are closed from here (the
+     * JACK clients must not outlive the runtime in zynthian's process) */
+    for (SlotState &state : rt->slots) {
+        if (JackMidiClient *client = state.jack) {
+            state.jack = nullptr;
+            client->stop();
+            delete client;
         }
     }
 #endif
@@ -1426,7 +1439,7 @@ ZE_EXPORT void ze_destroy(ze_runtime *rt)
     hostSetLogSink(dropLog);
     current = nullptr;
     /* a parked firmware thread (a reset) may still read it: kept */
-    if (!rt->dead) {
+    if (!dead) {
         delete rt;
     }
 }
@@ -1811,12 +1824,29 @@ ZE_EXPORT int ze_step_active_value(ze_runtime *rt, int slot, int control, int di
 
 /* --- rings --- */
 
+/* a ring read of a dead runtime: what is left, then ZE_EDEAD */
+static int deadWhenDrained(ze_runtime *rt, int read)
+{
+    if (read == 0 && rt->dead.load(std::memory_order_acquire)) {
+        return fail(ZE_EDEAD, "the runtime has stopped (ze_read_log tells why)");
+    }
+    return read;
+}
+
+ZE_EXPORT int ze_alive(ze_runtime *rt)
+{
+    if (!rt || rt != current.load(std::memory_order_acquire)) {
+        return fail(ZE_EINVAL, "no runtime");
+    }
+    return rt->dead.load(std::memory_order_acquire) ? 0 : 1;
+}
+
 ZE_EXPORT int ze_read_values(ze_runtime *rt, ze_value_event *events, int max, int *overflow)
 {
     if (!rt || rt != current.load() || (!events && max > 0) || max < 0) {
         return fail(ZE_EINVAL, "ze_read_values: a runtime and room");
     }
-    return rt->values.read(events, max, overflow);
+    return deadWhenDrained(rt, rt->values.read(events, max, overflow));
 }
 
 ZE_EXPORT int ze_read_view(ze_runtime *rt, ze_view_event *events, int max, int *overflow)
@@ -1824,7 +1854,7 @@ ZE_EXPORT int ze_read_view(ze_runtime *rt, ze_view_event *events, int max, int *
     if (!rt || rt != current.load() || (!events && max > 0) || max < 0) {
         return fail(ZE_EINVAL, "ze_read_view: a runtime and room");
     }
-    return rt->view.read(events, max, overflow);
+    return deadWhenDrained(rt, rt->view.read(events, max, overflow));
 }
 
 ZE_EXPORT int ze_read_log(ze_runtime *rt, ze_log_line *lines, int max, int *overflow)
@@ -1860,7 +1890,7 @@ ZE_EXPORT int ze_read_lanes(ze_runtime *rt, ze_lane_sample *lanes, int max, int 
         *overflow = rt->lanesOverflow ? 1 : 0;
         rt->lanesOverflow = false;
     }
-    return n;
+    return deadWhenDrained(rt, n);
 }
 
 namespace
@@ -2187,7 +2217,8 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
         uint64_t taken = 0, dropped = 0;
         hostMidiTaggedStats(&taken, &dropped);
         out += ",\"midiIn\":{\"tagged\":" + std::to_string(taken)
-               + ",\"dropped\":" + std::to_string(dropped) + "}";
+               + ",\"dropped\":" + std::to_string(dropped)
+               + ",\"sysexIgnored\":" + std::to_string(midiSysexIgnored()) + "}";
 #ifdef HOST_WITH_JACK
         const JackTransportStats transport = jackTransportStats();
         int clients = 0;
@@ -2397,9 +2428,9 @@ ZE_EXPORT int ze_pot_control(ze_runtime *rt, int slot, int control, int pot, int
         return problem;
     }
     if (control <= 0 || control >= 0x4000 || pot < 1 || pot > 12 || event < ZE_POT_TOUCH_DOWN
-        || event > ZE_POT_TOUCH_UP || delta < -32768 || delta > 32767) {
+        || event > ZE_POT_TURN_FINE || delta < -32768 || delta > 32767) {
         return fail(ZE_EINVAL, "control 1-16383, pot 1-12, event ZE_POT_TOUCH_DOWN.."
-                               "ZE_POT_TOUCH_UP, delta -32768..32767");
+                               "ZE_POT_TURN_FINE, delta -32768..32767");
     }
     CommandPtr c = command([slot, control, pot, event, delta](Command &self) {
         const int result = hostWidgetPot(slot + 1, control, pot - 1, event, delta);

@@ -31,6 +31,8 @@
 #include "luaCallbacks.h"
 #include "Model/PresetContexts.h"
 #include "Model/Preset.h"
+#include "ChangeAccumulator.h"
+#include "settings.h"
 
 #include <map>
 #include <string.h>
@@ -617,6 +619,12 @@ int hostWidgetTouch(int slot, int controlId, int type, int x, int y, int id)
     return 0;
 }
 
+/* knob turns given in knob steps (events 4 and 5): what the unit's
+ * ChangeAccumulator makes of them for the control's value on that knob,
+ * one accumulator per slot, control and knob as one per component there */
+typedef ChangeAccumulator<POT_SWEEP_COUNTS, POT_ENCODER_DETENT_COUNTS> KnobAccumulator;
+std::map<uint64_t, KnobAccumulator> knobAccumulators;
+
 int hostWidgetPot(int slot, int controlId, int pot, int event, int delta)
 {
     const Control *control = findControl(slot, controlId);
@@ -632,7 +640,47 @@ int hostWidgetPot(int slot, int controlId, int pot, int event, int delta)
     if (!input) {
         return -3;
     }
+    const uint64_t knobKey = ((uint64_t)slot << 32) | ((uint64_t)controlId << 8) | (uint8_t)pot;
+    if (event == 4 || event == 5) {
+        /* a turn in knob steps (1/64 turn, fine 1/512) through the scaling a
+         * turn of the unit's knob gets (PotBroadcaster -> computeRate): the
+         * value the knob drives (CustomControl::handleForPot: its input's)
+         * spans its range in POT_SWEEP_DEGREES, or steps once per
+         * POT_ENCODER_DETENT_DEGREES when it is short or absent */
+        if (!hasPotCallback(*control)) {
+            return -2;
+        }
+        uint8_t handle = 0;
+        for (const auto &entry : control->inputs) {
+            if (entry.getPotId() == pot) {
+                handle = entry.getValueId();
+            }
+        }
+        const bool hasValue = handle < control->values.size();
+        const uint16_t numValues = hasValue ? control->getValue(handle).getPotSteps() : 0;
+        const float sensitivity =
+            hasValue ? control->getValue(handle).getSensitivity() : ControlValue::DefaultSensitivity;
+        const int32_t perStep = POT_COUNTS_PER_REVOLUTION / ((event == 5) ? 512 : 64);
+        int32_t counts = delta * perStep;
+        int32_t change = 0;
+        KnobAccumulator &rate = knobAccumulators[knobKey];
+        while (counts != 0) {
+            const int32_t chunk = counts > 4096 ? 4096 : (counts < -4096 ? -4096 : counts);
+            change += rate.compute((int16_t)chunk, numValues, sensitivity, false);
+            counts -= chunk;
+        }
+        if (change != 0) {
+            runPotCallback(*control, (uint8_t)pot, LuaPotEvent::change,
+                           (int16_t)(change > 32767 ? 32767 : (change < -32768 ? -32768 : change)));
+        }
+        return 0;
+    }
     const LuaPotEvent kind = (LuaPotEvent)event;
+    if (kind == LuaPotEvent::touchUp) {
+        /* the unit forgets the movement banked towards the next step at a
+         * touch's end (PotBroadcaster: resetStepCount) */
+        knobAccumulators.erase(knobKey);
+    }
     /* CustomControl::handlePotTouch: a touch callback takes the touches
      * over; without one the turn callback hears them */
     if (kind != LuaPotEvent::change && hasPotTouchCallback(*control)) {

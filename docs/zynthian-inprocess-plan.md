@@ -719,3 +719,154 @@ answered `ZE_ENOTIMPL`): `ze_request_paint`, `ze_touch_control` and `ze_pot_cont
 **Open (TODO.md):** the plugin check on a ZynthianOS image (the venv wheel check here is the
 same wheel family, on x86_64); text beyond ASCII (the unit draws none; the replayers neither);
 the library makes no gestures (CLICK/DOUBLECLICK are the caller's).
+
+## 13. L4 feedback fixes (2026-12-02)
+
+Branch `l2fix` (firmware `electra-host-l2fix`). What electra-engine's first runs of the library
+in zynthian's Qt process found, the causes and the fixes. `ZE_API_VERSION` 4.
+
+**1. The join was a pulse early and a sixteenth off** (a source loaded while the transport
+rolls, against an already running one; 3 of 3 runs with Euclidean, −24 to −26 ms at
+100 BPM). Two causes, each its own off-by-one:
+- *The roll's start, not the join.* A roll that began a fraction of a pulse into the bar was
+  sent Start and then the clock from the next pulse (`ceil(position × 24)`): the first Clock
+  after Start is the downbeat to a receiver, so every source started then ran one pulse behind
+  the transport's grid, and a source that joined later (Song Position + Continue at the exact
+  sixteenth) one pulse ahead of it. Now a roll that starts at a bar or less than a pulse or a
+  JACK cycle after it is Start followed by the bar's downbeat Clock at once (one late pulse,
+  once); a roll elsewhere is Song Position + Continue as before. Reproduced with
+  `build/jacktest --master 100 0.2:locate=200` (200 frames into bar 1): −26.0 ms before,
+  0.0 ms after.
+- *Which sixteenth.* Euclidean ignores Song Position: after Continue it steps its patterns
+  from where it stands (step 0 after a load), so a join at an arbitrary sixteenth put it
+  `n mod length` steps off the running source. The join is now just before the downbeat
+  Clock of the next bar (Song Position of that bar + Continue, for the joining context alone):
+  a preset that ignores Song Position plays the same step as the sources that started at a
+  bar, for patterns of whole bars; one that reads it gets the bar's position. It waits up to a
+  bar (2.4 s at 100 BPM).
+- *And meanwhile:* the shared clock no longer reaches a context loaded since the last Start or
+  Continue that reached every context, until its join's Continue (firmware: `MidiOwner.h`
+  `midiTagTransport` and `midiInWaiting`, released in `processMidi`; the library marks the
+  slot at its load). With the longer wait a preset that counts every clock from its load (the
+  engine fixture) would otherwise play out of phase until the bar.
+- Test (`tests/zynelectra_test.py --jack`, `test_join_euclidean`): Euclidean in two slots at
+  100 BPM, channel 1 with 5 pulses in 16 steps (irregular, so a step off shows), the second
+  restored (load + `ze_state_set`, CLK SRC external from the state) while rolling, against a
+  master 200 frames into the bar and against one whose tick stalls (stock zynseq): every note
+  of the joined source within 3 ms of the running source's and the running source's hits
+  meanwhile all on the joined source's. Before the fix: −26 .. +126 ms, steps missing. The L2
+  transport test now also checks that the joining fixture plays nothing before its Continue.
+
+**2. System SysEx on a source's input stopped the runtime.** `F0 00 21 45 7F 78 F7` into a
+source client's `Port 1 in` rebooted it (`ZE_EDEAD`). The firmware hands every message with
+Electra's manufacturer id on the USB device ports (Port 1, Port 2) to its SysEx API
+(`SysexCallbacks.cpp`: "accepting Electra SysEx messages on non-CTRL port"), whatever command
+follows; a preset never sees one there. Every command of that API acts on the whole runtime:
+reboot (`7F 78`) and update mode (`7F 7F`) stop it for good, uploads, removals, swaps and staged
+commits change the card (`01`, `04`-`07`), `08` runs Lua in the screen's context, `09`
+switches, `03` MIDI learn, `14` live control, the logger (`7F 7D`, `14 7D`), window repaints
+(`7F 7A`), the memory markers (`14 7E`); its requests (`02`) answer on the screen's port. **The
+rule:** in the library, every Electra SysEx on a source's Port 1 in or Port 2 in is dropped
+(`host/linux/midi.cpp`, before it reaches the board), with one log line a second at most
+(`host: slot N: Electra SysEx on Port 1 in ignored, ... (F0 00 21 45 7F 78 F7: reboot, 3 more
+since the last line)`) and a count (`ze_stats` `midiIn.sysexIgnored`). Kept: Electra SysEx on
+MIDI 1/2 in (those ports never reach the API: a preset's like any other), and all other SysEx
+(patch dumps, the responses presets ask for), which goes the board's way, untagged, to every
+context as before (L2). CTRL in stays unread. Test: reboot, update mode, Lua (`08 0D`) and an
+upload's start into a source's Port 1 in, then one more after a second: the runtime alive, all
+five counted, two log lines (the second "3 more"), the Lua not run, a CC after them still
+reaching the source.
+
+**3. `ZE_EDEAD` from the rings; `ze_alive`.** The value, view and lane reads of a dead runtime
+hand out what is left and then answer `ZE_EDEAD`; `ze_read_log` keeps working (the cause is
+there). New `int ze_alive(ze_runtime *)`: 1 alive, 0 dead, `ZE_EINVAL` for no runtime; an
+atomic load, no lock (for every tick). The wrapper: `alive()`.
+
+**4. `ze_destroy` of a dead runtime closes the JACK clients** (it skipped them, so a dead
+runtime's clients stayed in zynthian's JACK graph). The parked firmware thread never touches
+them again, so they are closed from the caller's thread (the runtime's memory stays, the
+parked thread may read it). Test: a child process with the test-only
+`ZYNELECTRA_TEST_SYSEX_THROUGH=1` (the SysEx filter off), two sources with clients, a reboot
+SysEx through jacktest's new `sysex=` action: `ze_alive` 1 then 0, each ring drained then
+`ZE_EDEAD`, the cause in the log, `ze_stats` and the calls `ZE_EDEAD`, and after `ze_destroy`
+none of the clients' 22 ports left (libjack).
+
+**5. The standalone did not link on Alpine/musl** ("hidden symbol `__wrap_malloc` ...
+referenced by DSO"). The core is built `-fvisibility=hidden` (L1), which made the malloc
+wrappers in `host/bsp/hostmemory.cpp` hidden. With musl the shared libraries' `malloc`
+references are unversioned and GNU ld applies `--wrap` to them too, resolving them to the
+executable's hidden `__wrap_malloc`, which it refuses; glibc's are `malloc@GLIBC_2.2.5`, which
+`--wrap` leaves alone, so glibc linked. The wrappers now have default visibility and the
+executable exports them with either C library (`--export-dynamic-symbol`); at run time a
+shared library's `malloc` is still the C library's, as before. Reproduced and verified in an
+`alpine:3.22` container (gcc 14.2, binutils 2.44, musl): the link failed before, links after,
+`nm -D build/electra` shows the four `__wrap_*`, and `tests/run.sh` there passes 34 with 6
+skipped (no Qt in the container; with `ELECTRA_TOOLS` set, as the binary is outside the
+tree). The library linked there before and after. No JACK server in the container: the
+library's JACK paths were not run on musl.
+
+**6. Small ones.**
+- Thread names: `electra-fw` (the firmware thread, unless it is the process's main thread, as
+  in the headless standalone), `electra-jackin` (each JACK client's delivery thread),
+  `electra-alsain`/`electra-alsaout` and `electra-hires` (standalone). JACK's process threads are
+  libjack's own (pipewire names them).
+- Log levels. The firmware writes nearly everything at `LOG_ERROR` (its logger shows that level
+  whenever it is on: "error" there means "always"): a Euclidean load gave about 500 error
+  lines, its script probing for controls (`getControl: control does not exist`). For the log
+  ring its `LOG_ERROR` lines are now sorted by what they say: an error when it says failed,
+  cannot, invalid, refused, broken, overflow, error ...; a warning when something is missing or
+  ignored (no such, unknown, not found, dropped, ignored ...); else the new `ZE_LOG_DEBUG` (6).
+  `LOG_LUA` lines stay `ZE_LOG_LUA` (the scripts' `print`/`logger.write`, and now Lua's own
+  writes, which were `ZE_LOG_HOST`), except the firmware's report of a script's error ("error
+  running function 'onReady': ..."), which is `ZE_LOG_ERROR`. The header gives each level's
+  severity; the wrapper's `LOG_SEVERITY` maps them to Python's logging (`LUA`, `DEBUG` and
+  `TRACE` debug, `HOST` and `INFO` info). A Euclidean load now: no error lines, 265 debug, 6
+  info, 4 Lua. The standalone's stderr is unchanged.
+
+**7. Page view flags for widget callbacks.** A queued `ze_pot_control` (timeout 0) cannot
+report `ZE_EREFUSED`, so zynthian sent each widget's first knob event with a 1 s wait to learn
+whether there is a callback. Each control of the page view (01 52 / `ze_page_view`) now ends
+with `"hasPotCallback"` (its script set `setPotCallback` or `setPotTouchCallback`) and
+`"hasTouchCallback"` (`setTouchCallback`) beside `custom`/`hasPaint` (firmware:
+`MainWindowSurface.cpp`, SYSEX-API.md; the same code writes background sources' views).
+`tests/surface-view.sim` and `surface-view-grid.sim` expect them; `zynelectra_test.py`: the
+widget fixture (PAD both, PIXELS and PLAIN neither), Euclidean's PATTERNS both, Send LFO's
+controls neither.
+
+**8. The knob step scale** (documented in `zynelectra.h`, "Knob steps", from the firmware's
+`Pot.h`, `settings.h`, `ChangeAccumulator.h`, `PotBroadcaster.cpp`, `SysexApi.cpp`; the mk2's
+documentation says nothing about a callback's delta or acceleration). The knobs are endless
+pots without detents, 8192 counts a turn. This firmware has **no velocity acceleration**
+(`ChangeAccumulator.h` says why the old tables, up to 500x, were dropped): a proportional value
+spans its range in 300 degrees, a discrete or short one (or none) moves an entry per 45
+degrees; fractions are banked, forgotten at the touch end. An API knob step is 1/64 turn (fine
+1/512): 53.3 steps a proportional range, 8 a discrete entry. `ze_turn_pot` scales so on the
+source on screen, but on a source off screen (every library source unless foregrounded) it is
+one value step per delta, unscaled (unchanged, now said). `ze_pot_control(ZE_POT_CHANGE)`
+hands delta to the callback as `event.delta`, which on the unit is the scaled change: so it
+bypasses the unit's scaling (not an acceleration). Euclidean's quick values (-100..100) are
+3.75 callback units a knob step, which its script divides by 6: one pulse per 6 raw deltas.
+New (instead of the suggested `ZE_POT_ACCEL`, since there is no acceleration to apply):
+events `ZE_POT_TURN` (4) and `ZE_POT_TURN_FINE` (5) for `ze_pot_control`, delta in knob
+steps, scaled as the unit scales its knob for the value on that knob (the input's value's
+span and sensitivity, an accumulator per slot, control and knob, reset at `ZE_POT_TOUCH_UP`);
+the callback hears `ZE_POT_CHANGE` with the whole change. Recommendation for a 24-detent
+encoder: `ZE_POT_TURN` with 3 steps a detent (16.9 degrees of the unit's knob, about the
+detent's 15), `ZE_POT_TURN_FINE` with 3 for fine. Test: PAD's level (0-127) turned by 10
+knob steps gets delta 23 (23.8, the rest banked); after a touch end 3 fine steps give
+nothing, 3 more give 1; a control without a knob callback `ZE_EREFUSED`.
+
+**Tests:** `tests/zynelectra_test.py` 145 checks, 195 with `--jack`: plain, ASan + UBSan and
+TSan, each with and without `--jack`, all ok. The standalone on the changed core:
+`tests/run.sh` 40/40, `tests/engine_test.py`, `tests/lv2_test.py`, `tests/jack_test.py`,
+`tests/widget_test.py` pass. In `alpine:3.22`: the link, `tests/run.sh` 34 passed and 6 skipped
+(no Qt), `tests/zynelectra_test.py` without presets or JACK (the container has neither) all ok. Under TSan the running
+sources' notes can come a sixteenth late while the firmware thread loads Euclidean (the L2
+leftover, a load blocking the thread), so the join test compares the running source's notes
+from the joined source's first on.
+
+**API changes (4):** `ze_alive`; `ZE_LOG_DEBUG`; `ZE_POT_TURN`/`ZE_POT_TURN_FINE`; the page
+view's `hasPotCallback`/`hasTouchCallback`; the value, view and lane rings answer
+`ZE_EDEAD` once a dead runtime's are drained; `ze_destroy` closes a dead runtime's clients;
+`ze_stats` `midiIn.sysexIgnored`; the join is at the next bar and the shared clock waits for
+it; the Electra's own SysEx is dropped on Port 1/2 in. No struct changed.

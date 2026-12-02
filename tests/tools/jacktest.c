@@ -9,7 +9,8 @@
  *     --stall as well, its tick does not advance within a beat (it stays 0
  *     while bar and beat move on), as stock zynseq's does;
  *   - runs a script of actions at given times: start, stop, locate=FRAME,
- *     note=NUMBER (a note on and off into Port 1 in), cc=NUMBER,VALUE (a
+ *     note=NUMBER (a note on and off into Port 1 in), sysex=HEXBYTES (one
+ *     SysEx message into Port 1 in: sysex=F0002145027FF7), cc=NUMBER,VALUE (a
  *     control change on channel 1 into Port 1 in).
  *
  *   jacktest TARGET [--master BPM [--stall]] [--seconds S] [--wait S] [--trace] [T:ACTION ...]
@@ -57,6 +58,8 @@ static atomic_uint evHead, evTail;
 /* notes and control changes to send, from main to the process thread */
 static atomic_int noteToSend = -1;
 static atomic_int ccToSend = -1; /* number << 8 | value */
+static unsigned char sysexBytes[256];
+static atomic_int sysexToSend = 0; /* its length, when it is to go */
 /* --stall: the tick stays at the beat's start */
 static int stallTick = 0;
 
@@ -145,6 +148,10 @@ static int process(jack_nframes_t nframes, void *arg)
         unsigned char change[3] = { 0xB0, (unsigned char)((cc >> 8) & 0x7F),
                                     (unsigned char)(cc & 0x7F) };
         jack_midi_event_write(ob, nframes - 1, change, 3);
+    }
+    int sysex = atomic_exchange(&sysexToSend, 0);
+    if (sysex > 0) {
+        jack_midi_event_write(ob, 0, sysexBytes, (size_t)sysex);
     }
     return 0;
 }
@@ -285,6 +292,13 @@ int main(int argc, char **argv)
                 jack_transport_locate(client, (jack_nframes_t)atol(a + 7));
             } else if (strncmp(a, "note=", 5) == 0) {
                 atomic_store(&noteToSend, atoi(a + 5));
+            } else if (strncmp(a, "sysex=", 6) == 0) {
+                int n = 0;
+                for (const char *h = a + 6; h[0] && h[1] && n < (int)sizeof sysexBytes; h += 2) {
+                    char pair[3] = { h[0], h[1], 0 };
+                    sysexBytes[n++] = (unsigned char)strtol(pair, NULL, 16);
+                }
+                atomic_store(&sysexToSend, n);
             } else if (strncmp(a, "cc=", 3) == 0 && strchr(a, ',')) {
                 atomic_store(&ccToSend, (atoi(a + 3) << 8) | atoi(strchr(a, ',') + 1));
             }

@@ -4,11 +4,16 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * L3 (this version): several sources in one runtime (up to 16, the
+ * API 4 (this version): several sources in one runtime (up to 16, the
  * firmware's limit of presets in memory), each a pinned preset context
  * with its own JACK client (L2); Lua widgets (Custom controls with a paint
  * callback) recorded as display lists, with their touch and knob input
- * (L3, "Lua widgets" below; docs/electra-display-list.md).
+ * (L3, "Lua widgets" below; docs/electra-display-list.md); the fixes from
+ * zynthian's engine (L4 feedback): ze_alive, ZE_EDEAD from the rings,
+ * ze_destroy closing a dead runtime's JACK clients, the join at a bar, the
+ * Electra's own SysEx dropped on the sources' inputs, ZE_LOG_DEBUG, the
+ * page view's hasPotCallback/hasTouchCallback, ZE_POT_TURN and the knob
+ * step scale ("Knob steps").
  *
  * Sources and slots
  *   A source is a preset in a slot of the runtime's card, 0-71 (bank
@@ -33,19 +38,30 @@
  *   that source's context (its map, its midi.onX, its clock); SysEx is the
  *   exception (every running context hears it, as on one unit), and CTRL
  *   in is not read (the SysEx API would act on the whole runtime; the calls
- *   here replace it).
+ *   here replace it). SysEx for the Electra itself (F0 00 21 45 ...) on
+ *   Port 1 in or Port 2 in is dropped: the firmware hands any such message
+ *   there to its SysEx API, never to a preset, and every command of it acts
+ *   on the whole runtime (reboot and update mode stop it for good, uploads,
+ *   removals, Lua run in the screen's context, the logger, switches); one
+ *   log line a second at most says so (ze_stats "midiIn" "sysexIgnored").
+ *   On MIDI 1 in and MIDI 2 in it is a preset's SysEx like any other.
  *
  * Transport (ZE_TRANSPORT_JACK)
  *   One JACK transport follower for the runtime, run in one of the sources'
  *   clients (handed to another when that one goes): Start, Stop, Continue,
  *   Song Position and the clock (24 a quarter note, phase-locked to the
  *   bar) reach every context on clock_port; the tempo is every preset's
- *   transport.getTempo()/getBpm(). A source that runs its onReady while the
- *   transport rolls (a load, a state restore) gets Song Position and
- *   Continue at the transport's position (the next sixteenth) for itself
- *   alone. A timebase master whose tick does not advance within a beat
- *   (stock zynseq) is followed from the frames at its tempo until its BBT
- *   moves again.
+ *   transport.getTempo()/getBpm(). A roll that starts at a bar (or less
+ *   than a pulse or a JACK cycle after it) is Start, the bar's downbeat
+ *   Clock the first after it (MIDI: the first Clock after Start is the
+ *   downbeat). A source that runs its onReady while the transport rolls (a
+ *   load, a state restore) gets Song Position and Continue for itself
+ *   alone, just before the downbeat Clock of the next bar: a preset that
+ *   ignores Song Position (Euclidean: its patterns start at step 0) then
+ *   plays the same step as the sources that started at a bar, for patterns
+ *   of whole bars, on the same pulses. A timebase master whose tick does
+ *   not advance within a beat (stock zynseq) is followed from the frames at
+ *   its tempo until its BBT moves again.
  *
  * Threads and waiting
  *   Every call is thread-safe. Calls that touch the firmware queue a
@@ -80,7 +96,7 @@
 extern "C" {
 #endif
 
-#define ZE_API_VERSION 3
+#define ZE_API_VERSION 4
 
 /* --- error codes --- */
 #define ZE_OK 0
@@ -96,7 +112,10 @@ extern "C" {
                                or state could not be loaded */
 #define ZE_ENOTIMPL (-8)    /* not in this version */
 #define ZE_EDEAD (-9)       /* the firmware thread has stopped (destroyed,
-                               or the firmware asked for a reset) */
+                               or the firmware asked for a reset): every
+                               call but ze_read_log, ze_alive and
+                               ze_destroy answers it (the rings once they
+                               are drained); ze_alive says 0 */
 #define ZE_EJACK (-10)      /* no JACK server, or the client name is taken
                                (by another source too) */
 
@@ -166,9 +185,15 @@ const char *ze_version(void);
 ze_runtime *ze_create(const ze_options *options);
 /* Stops the sources' JACK clients and the firmware thread (it ends at its
  * next main loop pass; the firmware's static state is not torn down) and
- * frees the runtime. The library stays loaded and must not be used again
- * in this process. */
+ * frees the runtime. A dead runtime (ZE_EDEAD) too: its JACK clients are
+ * closed, its parked firmware thread is left (and the runtime's memory with
+ * it). The library stays loaded and must not be used again in this
+ * process. */
 void ze_destroy(ze_runtime *rt);
+/* 1 while the runtime runs, 0 once it is dead (the firmware asked for a
+ * reset: ze_read_log tells why; then ze_destroy); ZE_EINVAL when rt is not
+ * the runtime. Lock-free, for every tick (API 4). */
+int ze_alive(ze_runtime *rt);
 
 /* the calling thread's last failure in words into buf (len bytes,
  * terminated); the message's length. rt may be NULL. */
@@ -211,10 +236,14 @@ int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms);
  *      "span":{"columns","rows"},"inputs":[{"potId","valueId"}],
  *      "activeValueId","values":[{"id","min","max","default","value",
  *      "midiValue","text","message":{...},"items":[{"value","label"}]}],
- *      "custom":bool,"hasPaint":bool}],
+ *      "custom":bool,"hasPaint":bool,"hasPotCallback":bool,
+ *      "hasTouchCallback":bool}],
  *    "knobs":[{"potId","controlId","valueId"} x 12]}
  * bounds are Electra pixels (1024 x 600 screen); custom: a Custom control;
- * hasPaint: it has a Lua paint callback (a widget, L3). Every control of
+ * hasPaint: it has a Lua paint callback (a widget, L3); hasPotCallback:
+ * its script set setPotCallback or setPotTouchCallback (ze_pot_control
+ * reaches it); hasTouchCallback: setTouchCallback (ze_touch_control) (API
+ * 4). Every control of
  * the page, hidden ones included. For a page other than the current one
  * "knobs" names no controls. ZE_EREFUSED: no such page.
  * A source not on screen: its current page and control set are the ones
@@ -239,6 +268,47 @@ int ze_step_value(ze_runtime *rt, int slot, int control, const char *value_id, i
 int ze_reset_value(ze_runtime *rt, int slot, int control, const char *value_id,
                    int timeout_ms);
 
+/* Knob steps. The unit's knobs are endless 360-degree potentiometers
+ * without detents, read as 8192 counts a turn (src/Hardware/Pot.h). This
+ * firmware applies no velocity acceleration: a turn is scaled by what it
+ * drives alone (src/Events/ChangeAccumulator.h, whose comment tells why the
+ * old acceleration tables, up to 500x, were dropped; the mk2 documents
+ * none): a proportional value (a fader, a knob, a long range) spans its
+ * whole range in 300 degrees, whatever its resolution; a discrete one (a
+ * list, a pad, a range so short that a value would cost more than 45
+ * degrees, or no value at all) moves one entry per 45 degrees, encoder
+ * fashion. Fractions are banked until the next turn and forgotten at the
+ * knob's touch end. A value's "sensitivity" in the preset scales both.
+ *
+ * One knob step of the API is 1/64 turn (5.6 degrees, 128 counts; with
+ * ZE_POT_FINE or ZE_POT_TURN_FINE 1/512 turn): a proportional value spans
+ * its range in 53.3 steps (a 0-127 value: 2.4 values a step; the span,
+ * max - min, counts), a discrete
+ * one moves an entry per 8 steps.
+ *   - ze_turn_pot on the source on screen: exactly that, through the same
+ *     scaling as the knob (14 53). On a source not on screen (every library
+ *     source unless ze_source_foreground put it on screen) it is a plain
+ *     value step per delta instead (ZE_POT_FINE: delta / 8, at least one),
+ *     as ze_step_value: no scaling, nothing banked.
+ *   - ze_pot_control with ZE_POT_CHANGE hands delta to the script's knob
+ *     callback as event.delta unchanged. On the unit event.delta is the
+ *     scaled change above for the value on that knob, so delta 1 there is
+ *     one value of it: 1.5 degrees of the unit's knob for Euclidean's
+ *     quick values (-100..100: a span of 200 in 300 degrees, 3.75 a knob
+ *     step),
+ *     which its script divides by 6 again - one pulse per 6 deltas, 9
+ *     degrees on the unit. With ZE_POT_TURN
+ *     (ZE_POT_TURN_FINE) delta is knob steps, scaled as the unit scales its
+ *     knob for that value (banked per slot, control and knob, forgotten at
+ *     ZE_POT_TOUCH_UP); the callback hears ZE_POT_CHANGE with the whole
+ *     change, nothing while it is below one.
+ *
+ * Recommendation for a host encoder with detents (24 a turn, 15 degrees
+ * each, as zynthian's): ze_pot_control(ZE_POT_TURN) with 3 steps a detent,
+ * 16.9 degrees of the unit's knob, so a widget moves as far per degree as
+ * it does on the unit (ZE_POT_TURN_FINE with 3 for fine); ze_turn_pot on a
+ * source on screen likewise 3 a detent. ZE_POT_CHANGE with 3 a detent (1
+ * fine) also works, but its speed depends on each value's range. */
 #define ZE_POT_FINE 1       /* steps of 1/512 turn instead of 1/64 */
 #define ZE_POT_WITH_TOUCH 2 /* a touch begin before the turn, an end after */
 /* 14 53: knob pot (1-12, of the current control set) turned by delta steps
@@ -259,7 +329,9 @@ int ze_step_active_value(ze_runtime *rt, int slot, int control, int direction,
 
 /* --- rings (non-blocking; each returns the number of entries read, or an
  * error; *overflow, when not NULL, gets 1 if entries were lost since the
- * last read, and the flag is cleared) --- */
+ * last read, and the flag is cleared). A dead runtime's values, lanes and
+ * view rings hand out what is left, then answer ZE_EDEAD; ze_read_log keeps
+ * working, so the cause can be read (API 4). --- */
 
 /* the origin of a value change (7E 63's "origin") */
 #define ZE_ORIGIN_INTERNAL 0 /* the panel, the surface calls */
@@ -328,13 +400,30 @@ typedef struct {
  * events */
 int ze_read_view(ze_runtime *rt, ze_view_event *events, int max, int *overflow);
 
-/* log lines: the firmware's and the host's (256 lines) */
+/* log lines: the firmware's and the host's (256 lines). The level is the
+ * line's kind; its severity for a logger:
+ *   ZE_LOG_ERROR    error: a failure (a load, a Lua error, the firmware
+ *                   saying failed/cannot/invalid/refused, a JACK client
+ *                   shut down)
+ *   ZE_LOG_WARNING  warning: something missing or ignored
+ *   ZE_LOG_INFO     info: the firmware's own info lines (a preset loaded)
+ *   ZE_LOG_HOST     info: the host's lines (clients made, the python3
+ *                   children, SysEx ignored)
+ *   ZE_LOG_DEBUG    debug: the firmware's routine output (it writes nearly
+ *                   everything at its "error" level, the one its logger
+ *                   always shows: a Euclidean load gives about 500 lines,
+ *                   its script probing for controls) (API 4)
+ *   ZE_LOG_LUA      debug: the scripts' print(), logger.write() and Lua's
+ *                   own writes ("lua: ...")
+ *   ZE_LOG_TRACE    debug: the firmware's trace lines (only with
+ *                   ze_options.log_trace) */
 #define ZE_LOG_ERROR 0
 #define ZE_LOG_WARNING 1
 #define ZE_LOG_INFO 2
 #define ZE_LOG_TRACE 3
 #define ZE_LOG_LUA 4
 #define ZE_LOG_HOST 5
+#define ZE_LOG_DEBUG 6
 typedef struct {
     int32_t level;    /* ZE_LOG_* */
     uint32_t time_ms; /* since the runtime started */
@@ -365,7 +454,7 @@ int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms);
 /* JSON (ze_free): {"api","version","firmware":{"running","passes",
  * "longestPassUs","load","shownSlot"},"rings":{"values":{"queued",
  * "overflows"},"view":{...},"log":{...},"lanes":{"count","overflows"}},
- * "midiIn":{"tagged","dropped"},"jack":{"running","clients","xruns",
+ * "midiIn":{"tagged","dropped","sysexIgnored"},"jack":{"running","clients","xruns",
  * "following","client","bpm","rolling","quarter","pulses","starts","stops",
  * "continues","relocations","joins","interpolatedCycles","stalls"},
  * "widgets":{"watched","frames","bitmaps","largestOps"},
@@ -443,17 +532,28 @@ int ze_widget_frame(ze_runtime *rt, int slot, int control, const void **ops, int
 int ze_touch_control(ze_runtime *rt, int slot, int control, int event, float x, float y,
                      int id, int timeout_ms);
 
-/* knob events, as the mk2's Lua API names them (the event table's type) */
+/* knob events, as the mk2's Lua API names them (the event table's type);
+ * ZE_POT_TURN and ZE_POT_TURN_FINE are the API's: a turn in knob steps
+ * (see "Knob steps" above ze_turn_pot) */
 #define ZE_POT_TOUCH_DOWN 1
 #define ZE_POT_CHANGE 2
 #define ZE_POT_TOUCH_UP 3
+/* API 4: a turn given in knob steps, scaled as the unit scales a turn of its
+ * knob (see "Knob steps" above ze_turn_pot); the callback hears
+ * ZE_POT_CHANGE with the result */
+#define ZE_POT_TURN 4      /* delta knob steps of 1/64 turn */
+#define ZE_POT_TURN_FINE 5 /* delta knob steps of 1/512 turn */
 /* A knob on the widget to its knob callbacks, in its slot's context: pot
  * 1-12, one of the control's inputs (the page view's "inputs"[].potId:
  * the callback's event.id is pot - 1 and event.valueId that input's value);
- * a turn (ZE_POT_CHANGE) of delta steps to setPotCallback, a touch to
- * setPotTouchCallback when the script has one, else to setPotCallback with
- * delta 0 (CustomControl's rule). ZE_EREFUSED: no such control, the pot is
- * not one of its inputs, or no callback takes the event. */
+ * a turn (ZE_POT_CHANGE) of delta to setPotCallback as event.delta, a turn
+ * of delta knob steps (ZE_POT_TURN, ZE_POT_TURN_FINE) scaled as the unit
+ * does first, a touch to setPotTouchCallback when the script has one, else
+ * to setPotCallback with delta 0 (CustomControl's rule). ZE_EREFUSED: no
+ * such control, the pot is not one of its inputs, or no callback takes the
+ * event. A caller that queues (timeout_ms 0) learns nothing of that: the
+ * page view's "hasPotCallback" and "hasTouchCallback" say beforehand
+ * whether the script set knob or touch callbacks (API 4). */
 int ze_pot_control(ze_runtime *rt, int slot, int control, int pot, int event, int delta,
                    int timeout_ms);
 

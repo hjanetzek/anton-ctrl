@@ -9,7 +9,10 @@
  * have delivered them, routed as they are (the router's thru, sent for the
  * tagged context), each carrying its tag (MidiMessageTransport::tag);
  * processMidi() lets it reach only that context (MidiOwner.h). Tag 0
- * reaches every one (the shared transport's clock).
+ * reaches every one (the shared transport's Start, Stop, Continue, Song
+ * Position); hostMidiTagTransport (0xFF, MidiOwner.h midiTagTransport)
+ * every one but those waiting for their join (the shared transport's
+ * clock).
  *
  * Only channel and system messages: SysEx goes the board's own way (the
  * bytes into the port), untagged.
@@ -106,7 +109,7 @@ bool toTransport(const Tagged &in, MidiMessageTransport &out)
 bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag)
 {
     if ((port < 0) || (port >= hostMidiPorts) || !bytes || (length == 0) || (length > 3)
-        || (bytes[0] == 0xF0) || (tag < 0) || (tag > 72)) {
+        || (bytes[0] == 0xF0) || (tag < 0) || ((tag > 72) && (tag != hostMidiTagTransport))) {
         return (false);
     }
     Tagged record = {};
@@ -124,6 +127,11 @@ bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag)
     ring[(head + count) % ringSize] = record;
     count++;
     return (true);
+}
+
+void hostMidiInWaitForTransport(int tag)
+{
+    midiInSetWaiting((uint8_t)tag, true);
 }
 
 void hostMidiTaggedStats(uint64_t *takenSoFar, uint64_t *droppedSoFar)
@@ -164,7 +172,7 @@ void hostReadTaggedMidi(void)
         }
         MidiInput midiInput(message.getInterfaceType(), message.getPort());
         /* the router's thru is sent for the context it was meant for */
-        MidiOwnerScope owner(batch[i].tag);
+        MidiOwnerScope owner(batch[i].tag == midiTagTransport ? 0 : batch[i].tag);
         if (!runRouteMessageCallback(midiInput, message)) {
             continue;
         }

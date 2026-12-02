@@ -44,6 +44,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <locale.h>
+#include <pthread.h>
 #include <map>
 #include <string>
 #include <math.h>
@@ -820,6 +821,7 @@ static void publishFrom(uint32_t address)
 
 static void renderLoop(void)
 {
+    pthread_setname_np(pthread_self(), "electra-hires");
     HostHeapUncounted host;
     std::deque<Command> batch;
     for (;;) {

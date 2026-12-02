@@ -78,21 +78,31 @@ static void uncounted(void *p)
     }
 }
 
-extern "C" void *__wrap_malloc(size_t size)
+/* The wrappers have default visibility, though the core is built with
+ * -fvisibility=hidden: the linker applies --wrap to the shared libraries'
+ * references too where those are unversioned (musl: "hidden symbol
+ * `__wrap_malloc' ... is referenced by DSO" otherwise; glibc's are
+ * malloc@GLIBC_2.2.5, which --wrap leaves alone). The executable exports
+ * them with either C library (--export-dynamic-symbol, CMakeLists.txt);
+ * at run time a shared library's malloc is still the C library's. operator
+ * new and delete below are declared with default visibility by <new>. */
+#define HOST_WRAPPER extern "C" __attribute__((visibility("default")))
+
+HOST_WRAPPER void *__wrap_malloc(size_t size)
 {
     void *p = zeroMalloc ? __real_calloc(1, size) : __real_malloc(size);
     counted(p);
     return p;
 }
 
-extern "C" void *__wrap_calloc(size_t n, size_t size)
+HOST_WRAPPER void *__wrap_calloc(size_t n, size_t size)
 {
     void *p = __real_calloc(n, size);
     counted(p);
     return p;
 }
 
-extern "C" void *__wrap_realloc(void *p, size_t size)
+HOST_WRAPPER void *__wrap_realloc(void *p, size_t size)
 {
     size_t old = p ? malloc_usable_size(p) : 0;
     uncounted(p);
@@ -111,7 +121,7 @@ extern "C" void *__wrap_realloc(void *p, size_t size)
     return q;
 }
 
-extern "C" void __wrap_free(void *p)
+HOST_WRAPPER void __wrap_free(void *p)
 {
     uncounted(p);
     __real_free(p);

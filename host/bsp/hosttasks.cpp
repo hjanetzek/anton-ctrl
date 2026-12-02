@@ -106,20 +106,63 @@ void hostLogf(const char *format, ...)
     }
 }
 
-void host_log(uint8_t level, const char *message)
+/* The level a firmware line goes to the log sink with. The firmware writes
+ * nearly everything at LOG_ERROR - its logger shows that level whenever it
+ * is on, so "error" there means "always", not "wrong" (a Euclidean load:
+ * about 500 lines, "getControl: control does not exist" as its script probes
+ * for controls). For the sink, a LOG_ERROR line is an error only when it
+ * says so (failed, cannot, invalid, refused, a Lua error, ...), a warning
+ * when it reports something missing or ignored, else debug (6). A LOG_LUA
+ * line is Lua's (4), but the firmware's report of a script's error (it
+ * writes those at LOG_LUA too) is an error. The other levels stay. */
+static bool says(const char *message, const char *const *words)
 {
-    static const char *const names[] = { "error", "warning", "info", "trace", "lua" };
-    uint32_t ms = millis();
-    if (HostLogSink sink = logSink) {
-        sink(level < 5 ? level : 0, message);
-    } else {
-        fprintf(stderr,
-                "%6u.%03u %-7s %s\n",
-                (unsigned)(ms / 1000),
-                (unsigned)(ms % 1000),
-                level < 5 ? names[level] : "?",
-                message);
+    for (; *words; words++) {
+        if (strcasestr(message, *words)) {
+            return true;
+        }
     }
+    return false;
+}
+
+static int firmwareLogLevel(uint8_t level, const char *message)
+{
+    static const char *const errors[] = { "error",       "fail",         "cannot",
+                                          "can't",       "could not",    "unable",
+                                          "invalid",     "not valid",    "refused",
+                                          "broken",      "corrupt",      "no room",
+                                          "too long",    "too large",    "is full",
+                                          "out of memory", "exceeds",    "overflow",
+                                          "***",         "denied",       nullptr };
+    static const char *const warnings[] = { "not found",       "no such",     "unknown",
+                                            "not implemented", "not available",
+                                            "not supported",   "dropped",     "ignored",
+                                            "still busy",      "not present", nullptr };
+    if (level == 4) {
+        /* LOG_LUA: the scripts' own lines ("lua: ...", print and
+         * logger.write) stay Lua's whatever they say; the firmware's about a
+         * script (its errors: "error running function 'onReady': ...") are
+         * sorted as below */
+        if (strncmp(message, "lua: ", 5) == 0 || !says(message, errors)) {
+            return 4;
+        }
+        return 0;
+    }
+    if (level != 0) {
+        return level < 5 ? level : 0;
+    }
+    if (says(message, errors)) {
+        return 0;
+    }
+    if (says(message, warnings)) {
+        return 1;
+    }
+    return 6;
+}
+
+/* the firmware log kept for hostLogTail and logsearch */
+static void keepLine(const char *message)
+{
     /* the host's memory, not the firmware's: kept out of the RAM model
      * (the 5000 lines kept were counted as a preset's heap) */
     HostHeapUncounted host;
@@ -130,8 +173,31 @@ void host_log(uint8_t level, const char *message)
     }
 }
 
+void host_log(uint8_t level, const char *message)
+{
+    static const char *const names[] = { "error", "warning", "info", "trace", "lua" };
+    uint32_t ms = millis();
+    if (HostLogSink sink = logSink) {
+        sink(firmwareLogLevel(level, message), message);
+    } else {
+        fprintf(stderr,
+                "%6u.%03u %-7s %s\n",
+                (unsigned)(ms / 1000),
+                (unsigned)(ms % 1000),
+                level < 5 ? names[level] : "?",
+                message);
+    }
+    keepLine(message);
+}
+
 void hostLogHost(const char *message)
 {
+    /* the host's own errors: an error for the sink as they are */
+    if (HostLogSink sink = logSink) {
+        sink(0, message);
+        keepLine(message);
+        return;
+    }
     host_log(0, message);
 }
 
@@ -173,7 +239,13 @@ extern "C" void host_lua_write(const char *text, unsigned long length)
         if (end == std::string::npos) {
             end = done.size();
         }
-        hostLogf("lua: %s", done.substr(start, end - start).c_str());
+        const std::string line = "lua: " + done.substr(start, end - start);
+        /* Lua's own writes are Lua's, as its print() is (LOG_LUA) */
+        if (HostLogSink sink = logSink) {
+            sink(4, line.c_str());
+        } else {
+            fprintf(stderr, "%s\n", line.c_str());
+        }
         start = end + 1;
     }
 }

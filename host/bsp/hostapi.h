@@ -77,9 +77,12 @@ void hostLogHost(const char *message);
  * stderr, or to the log sink; any thread */
 void hostLogf(const char *format, ...) __attribute__((format(printf, 1, 2)));
 /* where the log lines go instead of stderr (the zynelectra library's log
- * ring): level 0 error .. 3 trace, 4 lua (the firmware's), 5 the host's own
- * (hostLogf); text without the newline. Any thread calls it. Set before the
- * firmware starts; null: stderr */
+ * ring): level 0 error, 1 warning, 2 info, 3 trace, 4 lua (Lua's print,
+ * logger.write and own writes), 5 the host's own (hostLogf), 6 debug (the
+ * firmware's routine lines it writes at LOG_ERROR: hosttasks.cpp sorts its
+ * LOG_ERROR lines into error, warning and debug by what they say); text
+ * without the newline. Any thread calls it. Set before the firmware starts;
+ * null: stderr */
 typedef void (*HostLogSink)(int level, const char *text);
 void hostSetLogSink(HostLogSink sink);
 /* what a reset of the MCU does instead of starting the process again (the
@@ -266,9 +269,12 @@ int hostWidgetRecord(int slot, int controlId, int opCap, HostWidgetFrame *frame)
  * touch; touchDownX/Y from the touch's DOWN. 0; -1; -2 no touch callback */
 int hostWidgetTouch(int slot, int controlId, int type, int x, int y, int id);
 /* the control's knob callbacks: pot 0-11, one of its inputs; event 1 touch
- * down, 2 a turn of delta, 3 touch up (a pot touch callback takes the
- * touches when there is one). 0; -1; -2 no callback for it; -3 not one of
- * the control's knobs */
+ * down, 2 a turn of delta (the callback's delta as is), 3 touch up (a pot
+ * touch callback takes the touches when there is one), 4 a turn of delta
+ * knob steps of 1/64 turn and 5 of 1/512 turn, scaled as the unit scales a
+ * turn of its knob for the control's value (the callback hears the whole
+ * changes, the rest is banked until the touch up). 0; -1; -2 no callback
+ * for it; -3 not one of the control's knobs */
 int hostWidgetPot(int slot, int controlId, int pot, int event, int delta);
 /* a script asked for a control's repaint (control:repaint(), any context):
  * the hook is called on the firmware thread; null for none */
@@ -306,9 +312,16 @@ typedef void (*HostMidiSink)(int port, int cable, const uint8_t *message, size_t
 int hostMidiOutputOwner(void);
 /* a channel or system message (1-3 bytes, not SysEx) into a port (0-4) of
  * the board, meant for one preset context: tag the slot (1-72) whose context
- * alone hears it, 0 every one (hostmiditag.cpp). Any thread; read by the
- * firmware's MIDI interrupt. False when the queue is full (dropped). */
+ * alone hears it, 0 every one, hostMidiTagTransport the shared transport's
+ * clock (every one not waiting for its join) (hostmiditag.cpp). Any thread;
+ * read by the firmware's MIDI interrupt. False when the queue is full
+ * (dropped). */
+static const int hostMidiTagTransport = 0xFF;
 bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag);
+/* firmware thread: the context of slot (1-72) hears no more of the shared
+ * transport's clock until a Start or Continue reaches it (its join's, or
+ * one for every context): called as a source is loaded */
+void hostMidiInWaitForTransport(int tag);
 /* the tagged messages taken and dropped so far */
 void hostMidiTaggedStats(uint64_t *taken, uint64_t *dropped);
 void hostMidiStart(void);
