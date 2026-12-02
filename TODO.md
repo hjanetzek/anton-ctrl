@@ -479,6 +479,14 @@ DrivenByMoss. The emulator side:
       engine) by the plugin-widgets session; here M3 (JACK/client naming, headless instances,
       a lane tap over UDP, `state get`/`set`) and the shared layout rules. Supersedes the
       firmware steps Z1/Z5 below.
+  - [x] M3 (2026-12-02, branch `m3`): `--midi jack` with `--client-name` (ports `midi_out`,
+        `Port 1 in` first), JACK transport into the transport shims (`--transport
+        jack|midi|internal`), `--instance DIR` and `--port 0`, the stdout ready line, `state
+        get`/`state set` (file variants), the lane tap (`lanes subscribe`), row packing in
+        `tools/lv2/electra_layout.py` (`--packing rows`); `tests/engine_test.py`,
+        `tests/jack_test.py`; docs/zynthian-page-model.md §11. Open: the first beat or two of
+        a roll come a period early on pipewire (it repeats frame 0); the Electra's snapshots
+        are not in the state; `load FILE` takes no spaces.
 - [ ] **Chains as groups** (`docs/zynthian-integration.md` §2.4, decided 2026-11-24): mk2 mode
       vs DAW mode (zynthian first); a group = the whole chain (MIDI processors, engine, audio
       FX, mixer strip) plus Electra sequencers and modulation sources (pinned by default),

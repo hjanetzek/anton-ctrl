@@ -13,6 +13,13 @@
 #include "luaExtensionBase.h"
 #include "Model/PresetContexts.h"
 #include "Model/Preset.h"
+#include "Model/ParameterMap.h"
+#include "luaPipe.h"
+#include "luaTransport.h"
+#include "MidiInterface.h"
+
+#include <map>
+#include <string>
 
 #include <algorithm>
 #include <mutex>
@@ -66,6 +73,112 @@ bool hostRunLua(int slot, const char *text)
     }
     runLuaString(context->L, text);
     return (true);
+}
+
+/* --- the state restore and save (control.cpp "state") --- */
+
+/* slot (0-based) -> the map file its next load recalls */
+static std::map<uint8_t, std::string> mapRestores;
+
+bool hostSaveMap(int slot, const char *file)
+{
+    if ((slot < 1) || (slot > 72)) {
+        return (false);
+    }
+    PresetContext *context =
+        presetContexts().find((uint8_t)((slot - 1) / 12), (uint8_t)((slot - 1) % 12));
+    if (!context || !context->map || !context->preset || !context->preset->isValid()) {
+        return (false);
+    }
+    context->map->save(file);
+    return (true);
+}
+
+void hostRequestMapRestore(int slot, const char *file)
+{
+    if ((slot < 1) || (slot > 72)) {
+        return;
+    }
+    if (!file || !file[0]) {
+        mapRestores.erase((uint8_t)(slot - 1));
+    } else {
+        mapRestores[(uint8_t)(slot - 1)] = file;
+    }
+}
+
+bool hostApplyMap(int slot, const char *file)
+{
+    if ((slot < 1) || (slot > 72)) {
+        return (false);
+    }
+    PresetContext *context =
+        presetContexts().find((uint8_t)((slot - 1) / 12), (uint8_t)((slot - 1) % 12));
+    if (!context || !context->map || !context->preset || !context->preset->isValid()) {
+        return (false);
+    }
+    return (context->map->load(file));
+}
+
+bool hostTakeMapRestore(uint8_t presetId, char *file, size_t size)
+{
+    auto found = mapRestores.find(presetId);
+    if (found == mapRestores.end()) {
+        return (false);
+    }
+    snprintf(file, size, "%s", found->second.c_str());
+    mapRestores.erase(found);
+    return (true);
+}
+
+void hostSlotReplaced(int slot)
+{
+    PresetContexts &contexts = presetContexts();
+    if ((slot >= 1) && (slot <= 72) && contexts.replaced) {
+        contexts.replaced((uint8_t)(slot - 1));
+    }
+}
+
+bool hostPresetsSettled(int *foreground)
+{
+    PresetContexts &contexts = presetContexts();
+    const PresetContext &shown = contexts.foreground();
+    bool settled = true;
+
+    *foreground = 0;
+    if (shown.preset && shown.preset->isValid()) {
+        *foreground = shown.bank * 12 + shown.slot + 1;
+    }
+    for (const PresetContext *context : contexts.all()) {
+        if (context->map && !context->suspended && context->map->isReadyPending()) {
+            settled = false;
+        }
+    }
+    /* a restore is consumed by the load; one for a slot only suspended or
+     * on the card waits for its load and holds nothing up */
+    for (const auto &restore : mapRestores) {
+        const PresetContext *context =
+            contexts.find(restore.first / 12, restore.first % 12);
+        if ((restore.first == (uint8_t)(*foreground - 1)) || (context && context->pinned)) {
+            settled = false;
+        }
+    }
+    return (settled);
+}
+
+std::string hostDescribeLanes(void)
+{
+    static char text[8192];
+    pipe_describeAll(text, sizeof text);
+    return (text);
+}
+
+void hostSetTransportClock(float bpm, int port)
+{
+    /* the board's ports: 0-2 the USB device's cables, 3-4 the DIN ports */
+    MidiInterface::Type interface =
+        (port >= 3) ? MidiInterface::Type::MidiIo : MidiInterface::Type::MidiUsbDev;
+    uint8_t number = (uint8_t)((port >= 3) ? port - 3 : port);
+    transport_setHostClock(bpm, (uint8_t)interface, number);
 }
 
 bool hostTogglePerformance(void)

@@ -3,7 +3,7 @@
 #
 #   cmake -S . -B build -G Ninja && cmake --build build      -> build/electra
 #   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan), -DPROFILE=ON,
-#            -DZERO_MALLOC=OFF, -DHIRES=OFF
+#            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF
 #
 # The firmware's source lists and include paths are its Makefile's, as make
 # evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
@@ -166,6 +166,23 @@ if(HOST_LINUX_SOURCES)
 		message(WARNING "ALSA not found: building without the sequencer client")
 		list(REMOVE_ITEM HOST_LINUX_SOURCES "${HOST}/linux/alsamidi.cpp")
 		set_property(TARGET electra PROPERTY SOURCES ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>)
+	endif()
+	# the JACK MIDI client and transport (host/linux/jackmidi.cpp, --midi
+	# jack), when JACK (jack2 or pipewire-jack) is there
+	option(JACK "the JACK MIDI client (--midi jack), when JACK is found" ON)
+	if(PkgConfig_FOUND AND JACK)
+		pkg_check_modules(JACK2 IMPORTED_TARGET jack)
+	endif()
+	if(JACK AND JACK2_FOUND)
+		target_compile_definitions(electra PRIVATE HOST_WITH_JACK=1)
+		target_link_libraries(electra PRIVATE PkgConfig::JACK2)
+	else()
+		if(JACK)
+			message(WARNING "JACK not found: building without the JACK MIDI client")
+		endif()
+		get_property(ELECTRA_SOURCES TARGET electra PROPERTY SOURCES)
+		list(REMOVE_ITEM ELECTRA_SOURCES "${HOST}/linux/jackmidi.cpp")
+		set_property(TARGET electra PROPERTY SOURCES ${ELECTRA_SOURCES})
 	endif()
 	# the hi-res display (host/hires, --hires N), when Qt 6 is there: built
 	# with the host's flags, not the firmware's (Qt's ABI and -fshort-enums

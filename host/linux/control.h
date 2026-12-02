@@ -11,8 +11,9 @@
 
 /* the start of "uptime" */
 void controlStartClock(void);
-/* opens the port; false if it cannot be bound */
-bool controlOpen(unsigned port);
+/* opens the port (0: a free one the kernel picks); the port bound, 0 if it
+ * cannot be bound */
+unsigned controlOpen(unsigned port);
 /* reads and answers the pending commands; on the firmware thread (from the
  * main loop and while the firmware waits in delay()) */
 void controlPoll(void);

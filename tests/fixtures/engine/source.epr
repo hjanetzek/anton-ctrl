@@ -1,0 +1,131 @@
+{
+ "version": 3,
+ "name": "ENGINE SOURCE",
+ "projectId": "engine-source",
+ "pages": [
+  {
+   "id": 1,
+   "name": "SOURCE"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "GENERIC",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "RATE",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 64,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "fader",
+   "name": "DEPTH",
+   "color": "529DEC",
+   "bounds": [
+    190,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "fader",
+   "name": "NOTE",
+   "color": "529DEC",
+   "bounds": [
+    360,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 60,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

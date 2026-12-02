@@ -15,8 +15,9 @@
  * order) are plugged into the USB host sockets; a client is a USB device,
  * its ports are its cables. Clients that come and go later are found again
  * (the sequencer's announcements). through: connect Electra CTRL both ways
- * with Midi Through:0 (for a browser that only sees Midi Through) */
-bool alsaMidiStart(const char *usbHost, bool through);
+ * with Midi Through:0 (for a browser that only sees Midi Through). clientName:
+ * the client's name (--client-name; default "Electra Controller") */
+bool alsaMidiStart(const char *usbHost, bool through, const char *clientName);
 /* a complete message to a cable of the device in USB host socket slot */
 void alsaMidiSendUsbHost(int slot, int cable, const uint8_t *message, size_t length);
 /* a complete message out of a port (any thread) */

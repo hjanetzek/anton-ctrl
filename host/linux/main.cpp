@@ -15,12 +15,16 @@
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
 #endif
+#ifdef HOST_WITH_JACK
+#include "jackmidi.h"
+#endif
 #ifdef HOST_WITH_HIRES
 #include "qtfrontend.h"
 #endif
 
 #include <errno.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,9 +51,26 @@ static void usage(const char *program)
             "                             how the active row shows: the firmware's dimming (the\n"
             "                             default; compact: marker,button), a marker beside the\n"
             "                             screen row, the row's button lit (window)\n"
-            "  --port N                   UDP control port on 127.0.0.1 (default 5000, 0: none)\n"
+            "  --port N|none              UDP control port on 127.0.0.1 (default 5000; 0: a free\n"
+            "                             one, printed in the ready line; none: no port)\n"
+            "  --instance DIR             an instance of its own (an engine's): the card\n"
+            "                             DIR/card, the EEPROM DIR/card.eeprom, headless, a free\n"
+            "                             control port unless --port says; DIR is created\n"
+            "  --midi alsa|jack|none      the MIDI backend: the ALSA sequencer client (default),\n"
+            "                             a JACK MIDI client, or none (the virtual cables only)\n"
+            "  --client-name NAME         the ALSA or JACK client's name (default \"Electra\n"
+            "                             Controller\", JACK: \"electra\"; JACK uses it exactly)\n"
+            "  --transport midi|jack|internal\n"
+            "                             where the presets' external clock comes from: MIDI clock\n"
+            "                             arriving on the inputs (default; with --midi jack: jack),\n"
+            "                             JACK transport (incoming MIDI clock dropped), or none\n"
+            "                             (incoming MIDI clock dropped, the presets' own clocks)\n"
+            "  --clock-port NAME          the input the JACK transport's clock arrives on: port1\n"
+            "                             port2 ctrl din1 din2 (default din1: MIDI IO port 1)\n"
+            "  --jack-out NAME            what the JACK port midi_out carries: port1 (default)\n"
+            "                             port2 ctrl din1 din2, or merge (port1 port2 din1 din2)\n"
             "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n"
-            "  --no-alsa                  no ALSA sequencer client (the virtual cables only)\n"
+            "  --no-alsa                  --midi none\n"
             "  --midi-trace               every MIDI message in and out on stderr\n"
             "  --usb-host NAME[,NAME]     ALSA clients whose names contain NAME are the\n"
             "                             devices in the USB host sockets\n"
@@ -94,6 +115,9 @@ static void firmwareIdle(void)
     /* the firmware's set and page, for the front ends and the row muxing */
     hostControlSetPoll();
     midiPoll();
+#ifdef HOST_WITH_JACK
+    jackMidiPoll();
+#endif
     /* the window's copy of the panel, 60 times a second (also while the
      * firmware waits in delay(), as during the boot) */
     static uint64_t lastPublish = 0;
@@ -109,6 +133,18 @@ static void firmwareIdle(void)
         qtFrontendWake();
 #endif
     }
+}
+
+/* what the ready line says (main) */
+static std::string readyLine;
+
+/* "ready ..." on stdout, once: the engine's handshake (README "Running as a
+ * zynthian engine") */
+static void announceReady(void)
+{
+    fprintf(stderr, "host: ready\n");
+    printf("%s\n", readyLine.c_str());
+    fflush(stdout);
 }
 
 static void onSignal(int)
@@ -130,6 +166,8 @@ static void runFirmware(void)
     fprintf(stderr, "host: main loop\n");
 
     loopStats.mainLoopSinceMs = (uint32_t)(nowMicros() / 1000);
+    const uint64_t mainLoopStart = nowMicros();
+    bool announced = false;
     while (!quitRequested) {
         uint64_t start = nowMicros();
         hostRunDueTimers();
@@ -141,6 +179,15 @@ static void runFirmware(void)
         }
         loopStats.passes++;
         firmwareIdle();
+        /* the ready line, once the presets loaded at the start have run
+         * their onReady (or after 60 s, whatever they do) */
+        if (!announced) {
+            int foreground;
+            if (hostPresetsSettled(&foreground) || nowMicros() - mainLoopStart > 60000000) {
+                announced = true;
+                announceReady();
+            }
+        }
 
         /* idle: until the next timer, at most 100 us (the 1 ms tasks and
          * the 500 us MIDI timer keep their rates) */
@@ -158,7 +205,13 @@ int main(int argc, char **argv)
 {
     std::string card = "card";
     std::string eeprom;
-    unsigned port = 5000;
+    std::string instance;
+    int port = -1; /* -1: the default (5000, an instance: 0), -2: none */
+    std::string midi = "alsa";
+    std::string clientName;
+    std::string transport;
+    int clockPort = 3;
+    int jackOut = 0;
     HostRamModel ramModel = HostRamModel::Teensy;
     bool headless = false;
     bool noAlsa = false;
@@ -191,6 +244,39 @@ int main(int argc, char **argv)
             eeprom = value();
         } else if (option == "--no-alsa") {
             noAlsa = true;
+        } else if (option == "--midi") {
+            midi = value();
+            if (midi != "alsa" && midi != "jack" && midi != "none") {
+                usage(argv[0]);
+                return 2;
+            }
+        } else if (option == "--client-name") {
+            clientName = value();
+            if (clientName.empty()) {
+                fprintf(stderr, "%s: --client-name needs a name\n", argv[0]);
+                return 2;
+            }
+        } else if (option == "--transport") {
+            transport = value();
+            if (transport != "midi" && transport != "jack" && transport != "internal") {
+                usage(argv[0]);
+                return 2;
+            }
+        } else if (option == "--clock-port") {
+            clockPort = midiPortByName(value());
+            if (clockPort < 0 || clockPort > 4) {
+                fprintf(stderr, "%s: --clock-port port1|port2|ctrl|din1|din2\n", argv[0]);
+                return 2;
+            }
+        } else if (option == "--jack-out") {
+            std::string out = value();
+            jackOut = out == "merge" ? -1 : midiPortByName(out.c_str());
+            if (jackOut < -1 || jackOut > 4) {
+                fprintf(stderr, "%s: --jack-out port1|port2|ctrl|din1|din2|merge\n", argv[0]);
+                return 2;
+            }
+        } else if (option == "--instance") {
+            instance = value();
         } else if (option == "--usb-host") {
             usbHost = value();
         } else if (option == "--model") {
@@ -279,7 +365,18 @@ int main(int argc, char **argv)
             }
             hostSetMaxSuspended(count);
         } else if (option == "--port") {
-            port = (unsigned)atoi(value());
+            std::string text = value();
+            if (text == "none") {
+                port = -2;
+            } else {
+                char *end = nullptr;
+                long n = strtol(text.c_str(), &end, 10);
+                if (text.empty() || *end || n < 0 || n > 65535) {
+                    fprintf(stderr, "%s: --port N (0-65535; 0: a free one) or none\n", argv[0]);
+                    return 2;
+                }
+                port = (int)n;
+            }
         } else if (option == "--ram-model") {
             std::string model = value();
             if (model == "teensy") {
@@ -300,6 +397,34 @@ int main(int argc, char **argv)
         }
     }
 
+    if (!instance.empty()) {
+        while (instance.size() > 1 && instance.back() == '/') {
+            instance.pop_back();
+        }
+        if (mkdir(instance.c_str(), 0755) != 0 && errno != EEXIST) {
+            fprintf(stderr, "%s: --instance %s: %s\n", argv[0], instance.c_str(), strerror(errno));
+            return 2;
+        }
+        card = instance + "/card";
+        headless = true;
+        if (port == -1) {
+            port = 0;
+        }
+    }
+    if (port == -1) {
+        port = 5000;
+    }
+    if (noAlsa) {
+        midi = "none";
+    }
+    if (transport.empty()) {
+        transport = midi == "jack" ? "jack" : "midi";
+    }
+    if (transport == "jack" && midi != "jack") {
+        fprintf(stderr, "%s: --transport jack needs --midi jack\n", argv[0]);
+        return 2;
+    }
+    midiDropClockIn = transport != "midi";
     while (card.size() > 1 && card.back() == '/') {
         card.pop_back();
     }
@@ -369,8 +494,12 @@ int main(int argc, char **argv)
 #endif
     }
 
-    if (port != 0 && !controlOpen(port)) {
-        return 1;
+    unsigned boundPort = 0;
+    if (port >= 0) {
+        boundPort = controlOpen((unsigned)port);
+        if (boundPort == 0) {
+            return 1;
+        }
     }
     /* the control port and the input are served also while the firmware
      * waits */
@@ -379,15 +508,45 @@ int main(int argc, char **argv)
     fprintf(stderr, "host: card %s, eeprom %s\n", card.c_str(), eeprom.c_str());
 
     hostMidiStart();
+    std::string actualClient;
+    if (midi == "alsa") {
 #ifdef HOST_WITH_ALSA
-    if (!noAlsa) {
-        midiAlsa = alsaMidiStart(usbHost, through);
-    }
+        if (clientName.empty()) {
+            clientName = "Electra Controller";
+        }
+        midiAlsa = alsaMidiStart(usbHost, through, clientName.c_str());
+        if (midiAlsa) {
+            actualClient = clientName;
+        }
 #else
-    (void)noAlsa;
+        fprintf(stderr, "host: built without ALSA: no sequencer client\n");
+#endif
+    } else if (midi == "jack") {
+#ifdef HOST_WITH_JACK
+        JackMidiOptions jack;
+        if (!clientName.empty()) {
+            jack.clientName = clientName;
+        }
+        jack.transport = transport == "jack";
+        jack.clockPort = clockPort;
+        jack.mainOut = jackOut;
+        midiJack = jackMidiStart(jack);
+        if (!midiJack) {
+            return 1;
+        }
+        actualClient = jackMidiClientName();
+#else
+        fprintf(stderr, "%s: built without JACK: no --midi jack\n", argv[0]);
+        return 2;
+#endif
+    }
     (void)usbHost;
     (void)through;
-#endif
+    /* the ready line (printed once the firmware runs); the client's name
+     * last, as it may hold spaces */
+    readyLine = "ready port=" + std::to_string(boundPort) + " midi=" + midi + " transport="
+                + transport + " pid=" + std::to_string(getpid())
+                + (actualClient.empty() ? "" : " client=" + actualClient);
 
 #ifdef HOST_WITH_QTQUICK
     if (qtWindow) {
@@ -413,6 +572,9 @@ int main(int argc, char **argv)
     fprintf(stderr, "host: quit after %llu main loop passes\n",
             (unsigned long long)loopStats.passes);
     controlClose();
+#ifdef HOST_WITH_JACK
+    jackMidiStop();
+#endif
 #ifdef HOST_WITH_HIRES
     hiresStop();
 #endif

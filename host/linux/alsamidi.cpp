@@ -514,14 +514,14 @@ static void inputThread(void)
     }
 }
 
-bool alsaMidiStart(const char *usbHost, bool through)
+bool alsaMidiStart(const char *usbHost, bool through, const char *clientName)
 {
     if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_DUPLEX, SND_SEQ_NONBLOCK) < 0) {
         fprintf(stderr, "host: no ALSA sequencer\n");
         seq = nullptr;
         return false;
     }
-    snd_seq_set_client_name(seq, "Electra Controller");
+    snd_seq_set_client_name(seq, clientName);
     /* events are copied into the receiver's input pool in cells of 28
      * bytes: the pool is the largest the kernel allows (2000 cells; 46 KB
      * of 256-byte SysEx events), the read buffer takes all of it */
@@ -558,9 +558,9 @@ bool alsaMidiStart(const char *usbHost, bool through)
     snd_midi_event_new(4096, &decoder);
     snd_midi_event_no_status(decoder, 1);
     snd_midi_event_no_status(encoder, 1);
-    fprintf(stderr, "host: ALSA sequencer client %d \"Electra Controller\": ports 0-4 %s, %s, "
+    fprintf(stderr, "host: ALSA sequencer client %d \"%s\": ports 0-4 %s, %s, "
                     "%s, %s, %s\n",
-            snd_seq_client_id(seq), portNames[0], portNames[1], portNames[2], portNames[3],
+            snd_seq_client_id(seq), clientName, portNames[0], portNames[1], portNames[2], portNames[3],
             portNames[4]);
     if (through) {
         snd_seq_addr_t addr;

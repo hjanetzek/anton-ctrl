@@ -147,7 +147,8 @@ The control port: `button row1`…`row6 [down|up]` the row buttons, `row` the ac
   drawn with vector shapes and fonts beside the exact 1× one (PLAN.md §3.12). The window
   shows it in the screen's place (touch maps back to 1×); `screenshot FILE hires` writes it.
   The 1× picture, its screenshots and every test stay as they are.
-- `--port N`: the UDP control port on 127.0.0.1 (default 5000, 0 = none).
+- `--port N`: the UDP control port on 127.0.0.1 (default 5000; 0: a free one, named in the
+  ready line; `none`: no control port).
 - `--eeprom FILE`: the EEPROM (default `DIR.eeprom` next to the card).
 - `--ram-model teensy|unlimited`: the free-RAM figure the firmware sees (default `teensy`).
 - `--load FILE [--slot N] [--lua FILE]`: a preset into a slot before the boot, repeatable
@@ -228,7 +229,9 @@ build/cli/electraone preset switch -b 0 -s 6
 With two instances running, "CTRL" matches both: pick one with `--port CLIENT:2` (the client
 number from `aconnect -l`).
 
-Options: `--no-alsa` (no sequencer client; the control port's virtual cables only),
+Options: `--client-name NAME` (the client's name, default "Electra Controller"), `--no-alsa`
+(`--midi none`: no sequencer client; the control port's virtual cables only; `--midi jack`: a
+JACK client instead, "Running as a zynthian engine"),
 `--midi-trace` (every message in and out on stderr), `--through` (connect Electra CTRL both
 ways with `Midi Through:0` at the start: for app.electra.one in a browser that only sees Midi
 Through; don't use it while another program bridges Midi Through).
@@ -270,6 +273,131 @@ goes to its first port (cable).
 Virtual devices over the control port: `vmidi attach host1 NAME [VID PID]`, `vmidi send
 host1[:CABLE] HEX`, `vmidi detach host1`.
 
+## Running as a zynthian engine
+
+What zynthian's Electra source engine (`zynthian_engine_electra`, docs/zynthian-page-model.md
+§4 and "M3 status") needs: one headless instance per source processor, in a directory of its
+own, as a JACK MIDI client named after the processor, following JACK transport, with its data
+pipes ("lanes") pushed over UDP and its state saved and restored over the control port.
+
+```sh
+build/electra --instance ~/.local/share/zynthian/electra/electra_01 --midi jack \
+    --client-name electra_01 --load "data/Euclidean 1.2.eproj"
+# stdout, once the presets loaded at the start have run their onReady:
+ready port=40706 midi=jack transport=jack pid=772943 client=electra_01
+```
+
+| Option | Does |
+| --- | --- |
+| `--instance DIR` | the card `DIR/card` and the EEPROM `DIR/card.eeprom` (DIR is created), headless, a free control port unless `--port` says; nothing is written outside DIR |
+| `--port N` | the control port (0: a free one; `none`: no port) |
+| `--midi alsa\|jack\|none` | the MIDI backend: the ALSA sequencer client (default), a JACK MIDI client, or none |
+| `--client-name NAME` | the ALSA or JACK client's name. JACK uses it exactly: a name in use stops the start (exit 1, "JACK client name … is taken") |
+| `--transport midi\|jack\|internal` | the presets' external clock: MIDI clock arriving on the inputs (the default with ALSA), JACK transport (the default with `--midi jack`; MIDI clock, Start, Stop, Continue and Song Position arriving on any input are dropped), or none (dropped too; only the presets' own clocks) |
+| `--clock-port NAME` | the input the JACK transport's clock arrives on: `din1` (default: MIDI IO port 1, what Euclidean and Cartesian follow by default), `port1`, `port2`, `ctrl`, `din2` |
+| `--jack-out NAME` | what the JACK port `midi_out` carries: `port1` (default, USB device cable 1, where the presets send by default), `port2`, `din1`, `din2`, `ctrl`, or `merge` (Port 1, Port 2, MIDI 1, MIDI 2; a preset that sends to port 1 of every interface is then heard twice) |
+
+**The ready line** (stdout, once, flushed; nothing else goes to stdout):
+`ready port=PORT midi=alsa|jack|none transport=midi|jack|internal pid=PID[ client=NAME]`,
+`client=` last, as an ALSA name may hold spaces. It comes when the firmware is in its main loop
+and the presets loaded at the start (`--load`, `--pin`) have run their `onReady` (at the latest
+60 s after the main loop began). The control port answers `ping` with `pong` from then on (and
+earlier, during the boot).
+
+**The JACK client.** Ports, registered in this order (zynthian's autoconnect connects a
+client's first MIDI output and first MIDI input, `jclient.get_ports(jackname, …)[0]`, so a MIDI
+Tool processor's output reaches the next processor):
+
+| JACK port | Is |
+| --- | --- |
+| `midi_out` | output: what the firmware sends on Port 1 (`--jack-out`) |
+| `Port 1 in`, `Port 1 out` | USB device cable 1 (the first input: what the chain feeds) |
+| `Port 2 in`, `Port 2 out` | USB device cable 2 |
+| `CTRL in`, `CTRL out` | USB device cable 3, the SysEx API |
+| `MIDI 1 in`, `MIDI 1 out`, `MIDI 2 in`, `MIDI 2 out` | the DIN ports |
+
+What comes in is handed to the firmware one JACK period after its cycle, at its frame's
+offset; what the firmware sends goes out one period after it was sent, at the matching frame:
+the spacing survives, the latency is constant (two periods there and back). The Electra's own
+router passes MIDI on as configured (by default incoming clock and notes on Port 1 come out of
+Port 1 again, so of `midi_out` too).
+
+**JACK transport into the firmware's transport** (`--transport jack`; zynseq is the timebase
+master). Each JACK cycle the client reads the transport; its position in quarter notes from
+the BBT fields (`bar`, `beat`, `tick`, `ticks_per_beat`, `beats_per_bar`, `beat_type` when it
+is a power of two, else a beat is a quarter note), or from the frame and the last tempo when
+there is no BBT (120 BPM before any). Into the clock port (`--clock-port`), as MIDI arriving
+there, so every preset's `transport.onX` and `setClockSource` work as with a MIDI clock:
+
+| JACK transport | The firmware gets |
+| --- | --- |
+| stopped → rolling, at frame 0 or on the first beat of a bar | Start (`FA`), then the clock |
+| stopped → rolling, elsewhere | Song Position (`F2`, the next sixteenth), Continue (`FB`), then the clock from that sixteenth |
+| rolling | a Clock (`F8`) at every 1/24 quarter note of the position, at its frame: 24 ppq at the transport's tempo, phase-locked to the bar |
+| a jump while rolling (more than two pulses and a period off) | Stop, Song Position, Continue |
+| rolling → stopped | Stop (`FC`) |
+| `beats_per_minute` (while BBT is valid) | `transport.getTempo()` answers it and the presets' internal clocks run at it (`setTempo` is kept and comes back when there is no BBT); `transport.getBpm()` answers it exactly (also while stopped) for a preset that follows the clock port (no `setClockSource`, or one that matches it) |
+
+Measured (`tests/jack_test.py`, pipewire-jack, 48 kHz, 1024 frames): beats spread 1 ms;
+on pipewire the first period of a roll repeats frame 0, so the first beat or two come one
+period early, then lock.
+
+**Control-port commands for the engine** (one datagram each, one reply each; replies are at
+most 64 KB):
+
+| Command | Reply |
+| --- | --- |
+| `ping` | `pong` |
+| `load FILE [SLOT]` | `ok slot N` (FILE without spaces) |
+| `lanes list` | a line per data pipe the presets in memory acquired, `lane BANK SLOT NAME sent N`, and `subscriber HOST:PORT rate R datagrams N` when subscribed; `none` |
+| `lanes subscribe [HOST:]PORT [RATE]` | `ok lanes HOST:PORT rate R` (RATE 1-2000, default 200; one subscriber, a new one replaces it) |
+| `lanes unsubscribe` | `ok` |
+| `state get` | the state JSON, or `error: state get: the state is N bytes, more than a datagram holds: use state get FILE` |
+| `state get FILE` | `ok FILE BYTES` |
+| `state set FILE`, `state set {JSON}` | when the presets are up again: `ok state restored foreground N pinned M`, or `error: state set: …` (allow 30 s) |
+| `contexts` | the presets in memory |
+| `jack` | the JACK client: rate, period, transport state, tempo, position, pulses, counts |
+| `quit` | `bye` |
+
+**Lane datagrams** (UDP to the subscriber, one sample each): `lane BANK SLOT NAME VALUE`, e.g.
+`lane 1 1 output -0.942703426`. BANK 1-6 and SLOT 1-12 are the preset's that owns the pipe,
+NAME has `%XX` for a space, a control character or `%`, VALUE is `%.9g`. Each pipe's latest
+sample is sent at most RATE times a second, only when a new one came since (Send LFO sends 50 a
+second: 50 datagrams a second at the default rate, 20 at RATE 20).
+
+**The state JSON** (`state get`; `tools/state_tool.py summary FILE` prints one):
+
+```json
+{"format": "electra-state", "version": 1, "foreground": 1,
+ "presets": [
+  {"slot": 1, "bank": 1, "bankSlot": 1, "name": "Send LFO",
+   "foreground": true, "pinned": false, "suspended": false,
+   "epr": {"version": 3, "name": "Send LFO", "...": "the preset, ctrlv2/p000.epr"},
+   "lua": "-- Send LFO ... (ctrlv2/p000.lua, or null)",
+   "data": "{\"pipeName\":\"output\", ...} (ctrlv2/p000.json: persist()/persistJson(), or null)",
+   "performance": null,
+   "values": {"version": 1, "projectId": "JZ6pW3JMNqvWMlgZmTPM",
+              "parameters": [{"deviceId": 1, "messageType": 0, "parameterNumber": 1,
+                              "midiValue": 40}, "..."]}}]}
+```
+
+Every preset in memory (on screen, pinned, suspended), in slot order. `values` is the
+parameter map's state format (`02 41`'s content without the controls). A file that is not a
+JSON object is given as a string. A state with a script is larger than a datagram (Euclidean's
+is 315 KB): use the FILE variants. `state set` writes the presets' files into the card
+(`tools/state_tool.py restore`), ends what of those slots is in memory, recalls the values at
+each load (before the script, as a kept state is) and once more after its `onReady` (as if
+they came in: the values' functions run; Euclidean sets its values in `onReady`), loads the
+foreground (the same slot is loaded again) and the pinned ones, and answers when all have run
+their `onReady`. A suspended preset gets its files and values back and comes up with them when
+shown. Not in the state: the Electra's own snapshots (`ctrlv2/snaps`), the presets on the card
+that are not in memory, the setup.
+
+```sh
+tests/engine_test.py      # instances, the ready line, lanes, state round trips (PORT .. PORT+9)
+tests/jack_test.py        # the JACK client and transport (skipped without a JACK server)
+```
+
 ## Cards and tests
 
 ```sh
@@ -280,6 +408,8 @@ ELECTRA=build-asan/electra tests/run.sh
 tests/alsa.sh                       # over the real ALSA sequencer, with electraone-cli
 tests/realworld.sh                  # community presets in data/ (skipped without them)
 tests/pipes.sh                      # data pipes from a pinned preset (--pin), one process
+tests/engine_test.py                # as a zynthian engine: --instance, ready, lanes, state
+tests/jack_test.py                  # the JACK MIDI client and JACK transport (needs a server)
 tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
                                     # (ALSA; tests/tools/seqtiming.c stamps each event)
 EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running

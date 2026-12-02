@@ -18,3 +18,10 @@ race:libglib-2.0.so.0
 # Qt's own threads (the QML type loader's) are not joined: the host ends
 # with _exit()
 thread:QThread::start
+# pipewire-jack (libjack from pipewire, libpipewire, libspa) is not
+# instrumented either: its own locking in jack_client_open shows up as an
+# unlock of an unlocked mutex (tests/jack_test.py)
+mutex:libpipewire-0.3.so
+race:libpipewire-0.3.so
+race:libspa-support.so
+race:libjack.so
