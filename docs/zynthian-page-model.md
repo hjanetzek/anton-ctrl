@@ -276,3 +276,30 @@ Supersedes the 2×2 block rule (§2 "Pages of a slot", §3 "encoders", §9 §3):
   `tools/lv2/eproj_convert.py --layout mini` reads it), so the 4 encoders drive one row of 4,
   as the 6 encoders drive a row of 6 on the mk2 grid. The page model then has two grids
   (mk2 6×6, Mini 4×2) chosen by the hardware.
+
+## 11. M2 status (zynthian-ui, reported 2026-12-02)
+
+Done on branch `modulation` in `~/bastel/github/zynthian-ui-modulation` (design in its
+`docs/modulation.md`): an LFO modulates an LV2 (jalv) and a non-LV2 engine (ZynAddSubFX over OSC)
+around the base; ZS3s and snapshots keep bindings and bases.
+
+**For M4, per lane:**
+```python
+src = ModulationSource(f"proc:{processor.id}:{lane}", name=lane, bipolar=False, owner=processor)
+state_manager.modulation.register_source(src)
+src.push(value)   # any thread, any rate; 0..1 (bipolar=True: -1..1)
+```
+- The `proc:<id>:<lane>` id form is remapped by snapshot merges.
+- The engine saves its lane list in its extended config; the manager saves the bindings.
+- Sources go with their processor; `remove_bindings(source_id=…)` when a lane is gone for good.
+- Push at the lane tap's rate (up to ~200 Hz); the manager ticks at 100 Hz, sends only on
+  change, caps per target and per engine (jalv 16, others 8 per tick).
+- The M4 engine maps a pipe's raw values to 0..1 or -1..1 (`bipolar`), from the range the lane
+  tap reports or the preset's convention (Send LFO: -1..1).
+
+**Change from §5:** bindings are stored **per ZS3** (next to MIDI learn's `midi_capture`), not in
+the chain state, so they can target processors without a chain; recalling a ZS3 replaces the
+bindings of its restored processors.
+
+**Engines that modulate:** jalv, generic OSC/MIDI CC, ZynAddSubFX, FluidSynth, setBfree, sfizz.
+Aeolus, the mixers and a few others don't, and aren't offered.
