@@ -4,9 +4,46 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * L1 (this version): one source at a time. The API is shaped by slot for
- * several (L2); a call for a second source answers ZE_EBUSY until then.
- * The Lua widget calls (L3) answer ZE_ENOTIMPL.
+ * L2 (this version): several sources in one runtime (up to 16, the
+ * firmware's limit of presets in memory), each a pinned preset context
+ * with its own JACK client. The Lua widget calls (L3) answer ZE_ENOTIMPL.
+ *
+ * Sources and slots
+ *   A source is a preset in a slot of the runtime's card, 0-71 (bank
+ *   slot / 12 + 1, slot within the bank slot % 12 + 1), loaded with
+ *   ze_source_load. Every call that names a slot acts on that source's
+ *   preset context alone: its page views, its values, its knobs, its
+ *   lanes, its state. The sources run side by side in the background
+ *   (pinned): their scripts, timers, clocks and data pipes run, their
+ *   pipes reach each other. The firmware's screen (invisible here) shows
+ *   an empty slot unless ze_source_foreground puts a source on it; the
+ *   one on screen has the window's row and selection (ZE_VIEW_ROW_CHANGED,
+ *   ZE_VIEW_SELECTION) and its Lua sees the screen. A load into the slot on
+ *   screen moves the screen to another empty slot first. The card starts
+ *   empty at ze_create: sources are loaded each time.
+ *
+ * MIDI
+ *   Each source's JACK client (jackname, exactly that name) has M3's ports
+ *   in M3's order. Its outputs carry only what that source's context sent
+ *   (its script, its values, its clock, its value events on CTRL out);
+ *   what the firmware sends for no source goes out of the client of the
+ *   source on screen, if any. What comes in on its inputs reaches only
+ *   that source's context (its map, its midi.onX, its clock); SysEx is the
+ *   exception (every running context hears it, as on one unit), and CTRL
+ *   in is not read (the SysEx API would act on the whole runtime; the calls
+ *   here replace it).
+ *
+ * Transport (ZE_TRANSPORT_JACK)
+ *   One JACK transport follower for the runtime, run in one of the sources'
+ *   clients (handed to another when that one goes): Start, Stop, Continue,
+ *   Song Position and the clock (24 a quarter note, phase-locked to the
+ *   bar) reach every context on clock_port; the tempo is every preset's
+ *   transport.getTempo()/getBpm(). A source that runs its onReady while the
+ *   transport rolls (a load, a state restore) gets Song Position and
+ *   Continue at the transport's position (the next sixteenth) for itself
+ *   alone. A timebase master whose tick does not advance within a beat
+ *   (stock zynseq) is followed from the frames at its tempo until its BBT
+ *   moves again.
  *
  * Threads and waiting
  *   Every call is thread-safe. Calls that touch the firmware queue a
@@ -17,16 +54,14 @@
  *     = 0  do not wait: ZE_OK once queued (the answer is dropped; a failure
  *          is logged). Not for the calls that hand back data;
  *     < 0  wait as long as it takes.
- *   ZE_EBUSY: another call that may not overlap (a load, a state restore)
- *   is under way. Nothing calls back into the caller: events come through
- *   rings, read with the ze_read_* calls (non-blocking).
+ *   ZE_EBUSY: another call that may not overlap (a load, an unload, a state
+ *   restore, of any slot) is under way. Nothing calls back into the caller:
+ *   events come through rings, read with the ze_read_* calls
+ *   (non-blocking). ze_source_load and ze_state_set run their python3 tool
+ *   on the caller's thread before they queue (also with timeout_ms 0).
  *
  * Strings are UTF-8 (the firmware's own texts are 7-bit). JSON results are
  * returned in buffers the caller frees with ze_free().
- *
- * Slots: a source lives in a preset slot of the runtime's card, 0-71 (bank
- * slot / 12 + 1, slot within the bank slot % 12 + 1). Lane samples and
- * value events carry the slot of the preset they come from.
  *
  * Errors are negative ZE_E* codes; ze_last_error() tells the calling
  * thread's last failure in words.
@@ -43,14 +78,14 @@
 extern "C" {
 #endif
 
-#define ZE_API_VERSION 1
+#define ZE_API_VERSION 2
 
 /* --- error codes --- */
 #define ZE_OK 0
 #define ZE_EINVAL (-1)      /* an argument out of range, a null pointer */
 #define ZE_ENOMEM (-2)
-#define ZE_EBUSY (-3)       /* a call that may not overlap is under way; one
-                               source runs already (L1); a runtime exists */
+#define ZE_EBUSY (-3)       /* a call that may not overlap is under way; 16
+                               sources run already; a runtime exists */
 #define ZE_ETIMEDOUT (-4)   /* the answer did not come within timeout_ms */
 #define ZE_ENOSOURCE (-5)   /* no source in that slot */
 #define ZE_EREFUSED (-6)    /* the firmware said no: no such control, value
@@ -60,7 +95,8 @@ extern "C" {
 #define ZE_ENOTIMPL (-8)    /* not in this version (the L3 calls) */
 #define ZE_EDEAD (-9)       /* the firmware thread has stopped (destroyed,
                                or the firmware asked for a reset) */
-#define ZE_EJACK (-10)      /* no JACK server, or the client name is taken */
+#define ZE_EJACK (-10)      /* no JACK server, or the client name is taken
+                               (by another source too) */
 
 /* --- the runtime --- */
 
@@ -69,9 +105,9 @@ typedef struct ze_runtime ze_runtime;
 /* where the presets' external clock comes from */
 #define ZE_TRANSPORT_INTERNAL 0 /* none: the presets' own clocks; MIDI clock
                                    arriving on the inputs is dropped */
-#define ZE_TRANSPORT_JACK 1     /* JACK transport (the source's JACK client
-                                   follows it, as M3; MIDI clock arriving on
-                                   the inputs is dropped) */
+#define ZE_TRANSPORT_JACK 1     /* JACK transport (one follower in the
+                                   sources' clients, as M3; MIDI clock
+                                   arriving on the inputs is dropped) */
 #define ZE_TRANSPORT_MIDI 2     /* MIDI clock arriving on the inputs */
 
 /* the Electra's MIDI ports, for clock_port and jack_out */
@@ -119,7 +155,7 @@ const char *ze_version(void);
  * one after ze_destroy, fails (ZE_EBUSY in ze_last_error). NULL on failure;
  * ze_last_error(NULL, ...) says why. */
 ze_runtime *ze_create(const ze_options *options);
-/* Stops the source's JACK client and the firmware thread (it ends at its
+/* Stops the sources' JACK clients and the firmware thread (it ends at its
  * next main loop pass; the firmware's static state is not torn down) and
  * frees the runtime. The library stays loaded and must not be used again
  * in this process. */
@@ -134,21 +170,25 @@ void ze_free(void *p);
 /* --- sources --- */
 
 /* A preset as the source in slot: epr_path an .epr (lua_path its script, or
- * NULL for the .lua beside it) or an .eproj; checked and written into the
- * card, then loaded and shown. Waits until it has run its onReady (or
- * timeout_ms). jackname: the source's JACK client, of exactly that name
- * (registered before the preset starts; ports as M3: midi_out, Port 1 in,
- * Port 1 out, Port 2 in/out, CTRL in/out, MIDI 1 in/out, MIDI 2 in/out);
- * NULL for none (no JACK). jack_out: what midi_out carries (ZE_PORT_* or
- * ZE_JACK_OUT_MERGE). Loading into the slot of the running source replaces
- * it (its JACK client is made again when the name or jack_out changed). */
+ * NULL for the .lua beside it) or an .eproj; checked and written
+ * (tools/load_preset.py, on the caller's thread), then its JACK client made
+ * (jackname, of exactly that name, registered before the preset starts;
+ * ports as M3: midi_out, Port 1 in, Port 1 out, Port 2 in/out, CTRL in/out,
+ * MIDI 1 in/out, MIDI 2 in/out; NULL for none), the slot's old preset ended
+ * and the new one loaded as a pinned context. Waits until it has run its
+ * onReady (or timeout_ms). jack_out: what midi_out carries (ZE_PORT_* or
+ * ZE_JACK_OUT_MERGE). Loading into the slot of a source replaces it (its
+ * JACK client is made again when the name or jack_out changed); the other
+ * sources run on. A failed load leaves no source in the slot. */
 int ze_source_load(ze_runtime *rt, int slot, const char *epr_path, const char *lua_path,
                    const char *jackname, int jack_out, int timeout_ms);
-/* The source ends: its JACK client closes, its files leave the card and the
- * firmware shows the empty slot. */
+/* The source ends (onExit; the notes it left sounding ended): its files
+ * leave the card, then its JACK client closes. The others run on. */
 int ze_source_unload(ze_runtime *rt, int slot, int timeout_ms);
-/* The source the page views and view events speak of (the one on screen).
- * L1: the one source; ZE_ENOSOURCE for another slot. */
+/* The source on the firmware's screen (slot; -1: none, an empty slot): it
+ * gets onEnter, the one it replaces onLeave (both keep running). Only the
+ * row and selection events and the screen's Lua (window.*, the pot touch
+ * events) depend on it. */
 int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms);
 
 /* --- page views and input (docs/surface-link.md 6c: 02 52, 14 53-14 56) --- */
@@ -167,7 +207,12 @@ int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms);
  * bounds are Electra pixels (1024 x 600 screen); custom: a Custom control;
  * hasPaint: it has a Lua paint callback (a widget, L3). Every control of
  * the page, hidden ones included. For a page other than the current one
- * "knobs" names no controls. ZE_EREFUSED: no such page. */
+ * "knobs" names no controls. ZE_EREFUSED: no such page.
+ * A source not on screen: its current page and control set are the ones
+ * its script chose; "row" 1, "selectedControlId" 0; a knob is the first
+ * shown control of the page and set with an input on it; the active value
+ * of a control is the one ze_set_active_value chose, else its first
+ * input's. */
 int ze_page_view(ze_runtime *rt, int slot, int page, char **json, int timeout_ms);
 /* The pages: {"current":N,"pages":[{"id":N,"name":"...","hidden":false}]} */
 int ze_pages(ze_runtime *rt, int slot, char **json, int timeout_ms);
@@ -189,12 +234,14 @@ int ze_reset_value(ze_runtime *rt, int slot, int control, const char *value_id,
 #define ZE_POT_WITH_TOUCH 2 /* a touch begin before the turn, an end after */
 /* 14 53: knob pot (1-12, of the current control set) turned by delta steps
  * of 1/64 turn, as the hardware does it (the firmware does the value
- * math) */
+ * math). A source not on screen: the knob's value (page view "knobs")
+ * stepped by delta (ZE_POT_FINE: delta / 8), as ze_step_value */
 int ze_turn_pot(ze_runtime *rt, int slot, int pot, int delta, int flags, int timeout_ms);
-/* 14 54: knob pot touched (on 1) or let go (0) */
+/* 14 54: knob pot touched (on 1) or let go (0); nothing for a source not
+ * on screen */
 int ze_touch_pot(ze_runtime *rt, int slot, int pot, int on, int timeout_ms);
 /* 14 56: the value a control's knob turns (its handle); a control of the
- * current page */
+ * current page (not on screen: any value of a multi-value control) */
 int ze_set_active_value(ze_runtime *rt, int slot, int control, const char *value_id,
                         int timeout_ms);
 /* the next (direction > 0) or previous handle */
@@ -212,8 +259,8 @@ int ze_step_active_value(ze_runtime *rt, int slot, int control, int direction,
 #define ZE_ORIGIN_MODULATION 3
 #define ZE_ORIGIN_FILE 4
 
-/* a value changed (7E 63; of the source on screen; at most one per value
- * every 20 ms, the last always) */
+/* a value of a source changed (7E 63, every source's, slot its own; at
+ * most one per value every 20 ms, the last always) */
 typedef struct {
     int32_t slot;
     int32_t control;
@@ -243,16 +290,22 @@ int ze_read_lanes(ze_runtime *rt, ze_lane_sample *lanes, int max, int *overflow)
  * seen (pipes declare no range; null before the first sample) */
 int ze_lanes(ze_runtime *rt, int slot, char **json, int timeout_ms);
 
-/* view events: what the page views show has changed */
-#define ZE_VIEW_CHANGED 1          /* 7E 62: re-read the page view of page */
+/* view events: what the page views of the source in slot show has
+ * changed. The source on screen's come from the window (7E 60-7E 62) at
+ * once; the others' CHANGED and PAGE_SWITCHED from their page views
+ * (structure, page, control set, colours, variants, active values) polled
+ * ten times a second; CONTROLS_CHANGED for every source from the same
+ * poll. Values are not part of them: those are value events. */
+#define ZE_VIEW_CHANGED 1          /* re-read the page view of page */
 #define ZE_VIEW_PAGE_SWITCHED 2    /* the current page is now page */
 #define ZE_VIEW_CONTROLS_CHANGED 3 /* the preset's controls changed (Lua
                                       renamed, hid, moved, re-ranged; a
                                       load): regenerate what is made of
                                       them; page 0 */
-#define ZE_VIEW_ROW_CHANGED 4      /* 7E 60: arg the active row (1-6) */
+#define ZE_VIEW_ROW_CHANGED 4      /* 7E 60: arg the active row (1-6); the
+                                      source on screen only */
 #define ZE_VIEW_SELECTION 5        /* 7E 61: arg the selected control (0:
-                                      none) */
+                                      none); the source on screen only */
 #define ZE_VIEW_FRAME_READY 6      /* L3: arg the control whose widget frame
                                       is ready */
 typedef struct {
@@ -282,21 +335,34 @@ int ze_read_log(ze_runtime *rt, ze_log_line *lines, int max, int *overflow);
 /* --- state (the M3 electra-state JSON, README "Running as a zynthian
  * engine") --- */
 
-/* the source's state written to the file at path: the preset, its script,
- * its Lua data, its values. L1: every preset in memory (the one source) */
+/* the source's state written to the file at path: its preset, script, Lua
+ * data, performance and values (made on the firmware thread, written on the
+ * caller's: timeout_ms 0 is refused) */
 int ze_state_get(ze_runtime *rt, int slot, const char *path, int timeout_ms);
-/* a state file restored: the presets' files into the card, their values
- * recalled, loaded, shown; waits until they have run their onReady (allow
- * 30 s) */
+/* a state file restored into slot: the state's foreground preset (else its
+ * first, so a state saved from one slot comes back in another) written
+ * (tools/state_tool.py, on the caller's thread), the slot's old preset
+ * ended, the state's files into the card, the preset loaded as a pinned
+ * context with the state's values recalled at its load and set once more
+ * after its onReady. The other sources are left as they are (nothing
+ * unpinned, nothing reloaded); the slot keeps its JACK client (a slot that
+ * had no source becomes one without a client). Waits until it has run its
+ * onReady (allow 30 s). */
 int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms);
 
 /* --- statistics --- */
 
 /* JSON (ze_free): {"api","version","firmware":{"running","passes",
- * "longestPassUs","load"},"rings":{"values":{"queued","overflows"},
- * "view":{...},"log":{...},"lanes":{"count","overflows"}},"jack":{"running",
- * "client","xruns","cycles","eventsIn","eventsOut","droppedIn","droppedOut",
- * "bpm","rolling"},"sources":[{"slot","name","jackname"}]} */
+ * "longestPassUs","load","shownSlot"},"rings":{"values":{"queued",
+ * "overflows"},"view":{...},"log":{...},"lanes":{"count","overflows"}},
+ * "midiIn":{"tagged","dropped"},"jack":{"running","clients","xruns",
+ * "following","client","bpm","rolling","quarter","pulses","starts","stops",
+ * "continues","relocations","joins","interpolatedCycles","stalls"},
+ * "sources":[{"slot","jackname","jackOut","loaded","foreground",
+ * "jack":{"running","shutDown","client","xruns","cycles","eventsIn",
+ * "eventsOut","droppedIn","droppedOut"}}]}. "jack" is the runtime's: its
+ * clients and the transport follower ("client" the one that runs it);
+ * each source's "jack" its own client's (absent without one). */
 int ze_stats(ze_runtime *rt, char **json);
 
 /* --- Lua widgets (L3; ZE_ENOTIMPL in this version) --- */

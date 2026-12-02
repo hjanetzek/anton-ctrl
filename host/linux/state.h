@@ -19,3 +19,20 @@ std::string stateRestoreBegin(const std::string &file, int intoSlot = 0);
 /* while a restore is under way: 0 still going, 1 done, -1 failed; *reply
  * what to answer */
 int stateRestorePoll(std::string *reply);
+
+/* The library's per-source restore (ze_state_set), the other presets in
+ * memory left as they are (nothing unpinned, nothing switched), in steps:
+ *   1. stateStageSlot (any thread): the state's foreground preset (else its
+ *      first) written for slot intoSlot (1-72) into the card at stageCard
+ *      (a staging card beside the real one: tools/state_tool.py restore
+ *      --slot), its files and its values (ctrlv2/host/restore-pNNN.map);
+ *   2. the caller ends the slot's old context (its onExit may persist into
+ *      the real card), moves the staged files into the real card, asks for
+ *      the values at the next load (hostRequestMapRestore) and loads the
+ *      slot pinned;
+ *   3. once it has run its onReady: stateApplyValues.
+ * "" when done, or what went wrong. */
+std::string stateStageSlot(const std::string &file, int intoSlot, const std::string &stageCard);
+/* the state's values set once more into the slot's preset in memory (as if
+ * they came in: for a script that sets its values in onReady) */
+void stateApplyValues(int slot);

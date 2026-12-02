@@ -1,7 +1,14 @@
 /*
- * jackmidi.h - the JACK MIDI client (--midi jack): the Electra's ports as JACK
- * MIDI ports, and JACK transport fed into the firmware's transport
- * (--transport jack). README "Running as a zynthian engine".
+ * jackmidi.h - JACK MIDI clients (--midi jack; the zynelectra library's
+ * sources): the Electra's ports as JACK MIDI ports, and JACK transport fed
+ * into the firmware's transport (--transport jack). README "Running as a
+ * zynthian engine", "The library".
+ *
+ * A JackMidiClient is one JACK client. The standalone has one (the
+ * jackMidi* functions below); the library one per source, each with the
+ * source's tag (its slot 1-72): what comes in on its ports reaches only
+ * that source's preset context (hostMidiInTagged), and the library sends it
+ * only what that context sent.
  *
  * Ports, in this order (zynthian's autoconnect takes a client's first MIDI
  * output and first MIDI input):
@@ -16,9 +23,15 @@
  *   MIDI 2 in, MIDI 2 out
  *
  * Timing: what comes in is handed to the firmware one JACK period after the
- * cycle it arrived in, at its frame's offset (a thread waits for each
- * event's time), so the spacing of events survives; what the firmware sends
- * goes out one period after it was sent, at the matching frame.
+ * cycle it arrived in, at its frame's offset (a thread per client waits for
+ * each event's time), so the spacing of events survives; what the firmware
+ * sends goes out one period after it was sent, at the matching frame.
+ *
+ * The transport: one follower for the process (jackTransport* below), run
+ * in the process callback of one of the clients that follow the transport
+ * (handed to another when that one stops); its Start, Stop, Continue, Song
+ * Position and clock reach every context (tag 0), a join's only the one
+ * that joins.
  */
 #pragma once
 
@@ -28,32 +41,26 @@
 
 struct JackMidiOptions {
     std::string clientName = "electra";
-    /* follow JACK transport (--transport jack) */
+    /* follow JACK transport (--transport jack): this client may run the
+     * process's transport follower */
     bool transport = false;
     /* the board port (0-4) the transport's clock comes in on */
     int clockPort = 3;
     /* what midi_out carries: a board port (0-4), or -1 for 0, 1, 3, 4
      * merged */
     int mainOut = 0;
+    /* the library: input as tagged messages (hostMidiInTagged), reaching
+     * only the context of tag (a slot 1-72); the transport's with its own
+     * tags. false: into the board's ports for every context (the
+     * standalone) */
+    bool tagged = false;
+    int tag = 0;
+    /* read CTRL in (the SysEx API); the library does not: its calls act on
+     * the runtime, and the API would act on all of it */
+    bool ctrlIn = true;
 };
 
-/* false when there is no JACK server or the name is taken (the name is
- * used exactly: the engine names its processor's client) */
-bool jackMidiStart(const JackMidiOptions &options);
-/* a complete message the firmware sent on a board port (0-4), firmware
- * thread */
-void jackMidiSend(int port, const uint8_t *message, size_t length);
-/* firmware thread, often: the transport's tempo into the firmware */
-void jackMidiPoll(void);
-/* the client's name, "" before the start */
-std::string jackMidiClientName(void);
-/* for the control port's "jack": client, rate, period, transport state,
- * position, tempo, pulses and events so far */
-std::string jackMidiDescribe(void);
-/* the client closed, its threads joined: it may be started again */
-void jackMidiStop(void);
-
-/* for the library's ze_stats: the client's counts so far */
+/* a client's counts so far (ze_stats) */
 struct JackMidiStats {
     bool running = false;
     bool shutDown = false;
@@ -62,4 +69,66 @@ struct JackMidiStats {
     float bpm = 0;
     bool rolling = false;
 };
+
+class JackMidiClient
+{
+public:
+    JackMidiClient();
+    ~JackMidiClient();
+    JackMidiClient(const JackMidiClient &) = delete;
+    JackMidiClient &operator=(const JackMidiClient &) = delete;
+
+    /* false when there is no JACK server or the name is taken (the name
+     * is used exactly: the engine names its processor's client) */
+    bool start(const JackMidiOptions &options);
+    /* the client closed, its thread joined; it may be started again */
+    void stop(void);
+    /* a complete message the firmware sent on a board port (0-4),
+     * firmware thread: to that port's output and, as jack_out says, to
+     * midi_out */
+    void send(int port, const uint8_t *message, size_t length);
+    bool running(void) const;
+    /* "" before the start */
+    std::string name(void) const;
+    const JackMidiOptions &options(void) const;
+    JackMidiStats stats(void) const;
+    /* for the control port's "jack" */
+    std::string describe(void) const;
+
+    struct Impl;
+
+private:
+    Impl *impl;
+};
+
+/* --- the process's transport follower --- */
+
+/* firmware thread, often: the transport's tempo into the firmware, a
+ * client shut down by the server told */
+void jackMidiPoll(void);
+/* a context (tag: its slot 1-72) has run its onReady: while the transport
+ * rolls, it gets Song Position and Continue at the transport's position
+ * (at the next sixteenth), and no other context does; nothing while it is
+ * stopped. Any thread. */
+void jackTransportJoin(int tag);
+struct JackTransportStats {
+    bool following = false;  /* a client runs the follower */
+    std::string client;      /* which */
+    bool rolling = false;
+    float bpm = 0;           /* 0: no BBT */
+    double quarter = 0;      /* the position in quarter notes */
+    uint64_t pulses = 0, starts = 0, stops = 0, continues = 0, relocations = 0, joins = 0;
+    /* cycles whose position came from the frames because the timebase
+     * master's BBT did not move (a stalled tick), and stalls begun */
+    uint64_t interpolatedCycles = 0, stalls = 0;
+};
+JackTransportStats jackTransportStats(void);
+
+/* --- the standalone's one client --- */
+
+bool jackMidiStart(const JackMidiOptions &options);
+void jackMidiSend(int port, const uint8_t *message, size_t length);
+std::string jackMidiClientName(void);
+std::string jackMidiDescribe(void);
+void jackMidiStop(void);
 JackMidiStats jackMidiStats(void);

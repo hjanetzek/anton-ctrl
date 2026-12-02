@@ -62,6 +62,23 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
     hostMidiIn(port, bytes, length);
 }
 
+bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
+                           const char *source)
+{
+    if (length == 0 || (midiDropClockIn && isTransportMessage(bytes, length))) {
+        return true;
+    }
+    if (midiTrace) {
+        trace("in ", port, 0, bytes, length, source);
+    }
+    if (bytes[0] == 0xF0 || length > 3) {
+        /* SysEx: the board's own way, for every context */
+        hostMidiIn(port, bytes, length);
+        return true;
+    }
+    return hostMidiInTagged(port, bytes, length, tag);
+}
+
 void midiFromTransport(int port, const uint8_t *bytes, size_t length)
 {
     if (midiTrace) {

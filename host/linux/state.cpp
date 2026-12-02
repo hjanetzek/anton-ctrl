@@ -391,3 +391,31 @@ int stateRestorePoll(std::string *reply)
              + std::to_string(restore.pins.size() + (restore.pinForeground ? 1 : 0));
     return 1;
 }
+
+std::string stateStageSlot(const std::string &file, int intoSlot, const std::string &stageCard)
+{
+    if (intoSlot < 1 || intoSlot > 72) {
+        return "a slot 1-72";
+    }
+    std::string plan;
+    std::string problem =
+        runTool("state_tool.py",
+                { "restore", file, "--card", stageCard, "--slot", std::to_string(intoSlot) }, &plan);
+    if (!problem.empty()) {
+        return problem;
+    }
+    std::istringstream lines(plan);
+    std::string line;
+    while (std::getline(lines, line)) {
+        int slot = 0;
+        if (sscanf(line.c_str(), "preset %d", &slot) == 1 && slot == intoSlot) {
+            return "";
+        }
+    }
+    return "state set: the state has no preset for slot " + std::to_string(intoSlot);
+}
+
+void stateApplyValues(int slot)
+{
+    applyValues(slot);
+}

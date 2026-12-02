@@ -483,10 +483,18 @@ DrivenByMoss. The emulator side:
         log in a ring), the C API for one source (`include/zynelectra.h`), JACK as M3, the
         standalone on the same core (`host/core/runtime.cpp`), `zynlibs/zynelectra/zynelectra.py`
         and `tests/zynelectra_test.py` (plain, ASan + UBSan, TSan).
-  - [ ] electra-engine's review of the L1 API before L2.
-  - [ ] L2: several sources (contexts per slot, a JACK client and MIDI in/out per source,
-        value and view events per context, per-source state without unpinning the others),
-        the two transport requests (§10 "What L2 needs").
+  - [x] electra-engine's review of the L1 API before L2.
+  - [x] L2 (§11): up to 16 sources as pinned contexts (the screen parked on an empty slot), a
+        JACK client per source with MIDI out by owner tag and MIDI in tagged to its context,
+        value and view events per slot, per-source state that leaves the others running, one
+        transport follower with the join (Song Position + Continue for a context whose
+        onReady runs while rolling) and the stalled-tick interpolation; the python3 children
+        spawned without stray descriptors, their end and stderr in the log.
+  - [ ] L2 leftovers (§11 "Open"): SysEx in is not tagged (every context hears a source's
+        SysEx); held notes (`schedule.whenNotes`' keys down) are shared across contexts; a
+        preset load blocks the firmware thread while it parses and runs its main chunk (the
+        other sources' clocks wait: within ±3 ms here, more on a Pi); the stalled-tick phase at a
+        roll's start comes from the frames only for a constant tempo since frame 0.
   - [ ] L3: Lua widgets (display lists, `ze_request_paint`/`ze_widget_frame`, touch and pot
         input; `ElectraWidget`).
   - [ ] `tools/load_preset.py` and `tools/state_tool.py restore` in C++ for the library (no

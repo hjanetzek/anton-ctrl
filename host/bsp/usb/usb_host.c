@@ -60,9 +60,20 @@ static usb_packet_t *pop(struct queue *q)
 void *__real_calloc(size_t n, size_t size);
 void __real_free(void *p);
 
+/* Each packet carries a tag per event packet behind the firmware's struct
+ * (usb_mem.h is the firmware's): the preset context the event was sent for
+ * (MidiOwner.h), stored as usb_midi.c stores the event (HOST_USB_MIDI_STORED
+ * below), handed out by usb_host_take_transmitted. */
+#define OWNER_ROOM (MIDI_TX_SIZE / 4 > MIDI_RX_SIZE / 4 ? MIDI_TX_SIZE / 4 : MIDI_RX_SIZE / 4)
+
+static uint8_t *ownersOf(usb_packet_t *p)
+{
+    return (uint8_t *)(p + 1);
+}
+
 usb_packet_t *usb_malloc(void)
 {
-    usb_packet_t *p = (usb_packet_t *)__real_calloc(1, sizeof(usb_packet_t));
+    usb_packet_t *p = (usb_packet_t *)__real_calloc(1, sizeof(usb_packet_t) + OWNER_ROOM);
     return p;
 }
 
@@ -154,13 +165,16 @@ int usb_host_receive(const uint32_t *packets, size_t count)
     return 0;
 }
 
-size_t usb_host_take_transmitted(uint32_t *packets, size_t maxPackets)
+size_t usb_host_take_transmitted(uint32_t *packets, uint8_t *owners, size_t maxPackets)
 {
     size_t n = 0;
     pthread_mutex_lock(&lock);
     while (n < maxPackets && txQueue.first) {
         usb_packet_t *p = txQueue.first;
         while (p->index < p->len && n < maxPackets) {
+            if (owners) {
+                owners[n] = p->index / 4 < OWNER_ROOM ? ownersOf(p)[p->index / 4] : 0;
+            }
             memcpy(&packets[n++], p->buf + p->index, 4);
             p->index += 4;
         }
@@ -187,5 +201,11 @@ uint64_t usb_host_packets_sent(void)
     return n;
 }
 
-/* the firmware's USB MIDI code, unchanged */
+/* the firmware's USB MIDI code, with the host's tag (above) */
+#define HOST_USB_MIDI_STORED(packet, i) \
+    do { \
+        if ((i) < OWNER_ROOM) { \
+            ownersOf(packet)[(i)] = hostMidiOwnerTag(); \
+        } \
+    } while (0)
 #include "usb/usb_midi.c"

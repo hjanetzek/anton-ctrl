@@ -1,17 +1,29 @@
 #!/usr/bin/env python3
 """zynelectra_test.py - libzynelectra.so through its Python wrapper
 (zynlibs/zynelectra/zynelectra.py), as zynthian's engine will use it
-(docs/zynthian-inprocess-plan.md, L1):
+(docs/zynthian-inprocess-plan.md, L1 and L2):
 
 - a runtime in a temporary instance directory; the calls' errors (no source,
   a second runtime, the L3 calls);
 - Send LFO (data/): its lane read from the lane table, its range, the page
   view (bounds, custom/hasPaint) and the pages; a value set, stepped, reset
   and a knob turned, each read back as a value event; the active value; the
-  view events;
+  view events; on the firmware's screen and off it;
 - state round trips with Send LFO and Euclidean 1.2: in the same runtime
   (state get, values changed, state set, state get: the same) and into a
   fresh runtime in a child process (one runtime per process);
+- two sources at once, Send LFO in slot 2 and Euclidean in slot 5 (each on
+  its own JACK client with --jack): page views, pages, knobs, lanes, value
+  and view events per slot without crosstalk, the state of one restored
+  with the other undisturbed, one unloaded with the other running on;
+- with --jack, the engine fixture (tests/fixtures/engine) in slots 10-12:
+  each source's MIDI out only on its client, a CC into one client reaching
+  only its context, two sources following the shared JACK transport
+  (build/jacktest as the timebase master), a third loaded while rolling
+  joining it (Song Position + Continue for it alone), a master whose tick
+  stalls within the beat;
+- the python3 children (a child runtime with wrapper tools): spawned, no
+  descriptor of the parent beyond 0-2, their end and stderr in the log;
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
@@ -22,8 +34,8 @@
 A sanitizer build of the library needs its runtime loaded first: the test
 runs itself again with LD_PRELOAD set (the library's NEEDED libasan or
 libtsan, from gcc -print-file-name). The presets come from data/ (or
-$ELECTRA_DATA); without them those parts are skipped. --jack: also a JACK
-client for the source (needs a JACK server).
+$ELECTRA_DATA); without them those parts are skipped. --jack: also JACK
+clients for the sources (needs a JACK server).
 """
 import argparse
 import json
@@ -201,6 +213,44 @@ def run_child(lib, mode, args):
         ze.source_unload(0, timeout_ms=60000)
         result["log"] = len(ze.read_log()[0])
         ze.destroy()
+    elif mode == "fds":
+        # the python3 children: spawned (children of this process), with no
+        # descriptor of ours but stdin, stdout and stderr; their end and
+        # their stderr in the log
+        jack = args[2] == "1"
+        marker = os.open(str(work / "fd-marker"), os.O_CREAT | os.O_RDWR, 0o644)
+        os.set_inheritable(marker, True)
+        tools = work / "tools"
+        tools.mkdir(exist_ok=True)
+        seen = work / "fds.jsonl"
+        for name in ("load_preset.py", "state_tool.py"):
+            (tools / name).write_text(
+                "import json, os, runpy, sys\n"
+                "fds = {}\n"
+                "for fd in os.listdir('/proc/self/fd'):\n"
+                "    try:\n"
+                "        fds[fd] = os.readlink('/proc/self/fd/' + fd)\n"
+                "    except OSError:\n"
+                "        pass\n"
+                "with open(%r, 'a') as out:\n"
+                "    out.write(json.dumps({'tool': %r, 'ppid': os.getppid(), 'fds': fds}) + '\\n')\n"
+                "sys.argv[0] = %r\n"
+                "runpy.run_path(%r, run_name='__main__')\n"
+                % (str(seen), name, str(REPO / "tools" / name), str(REPO / "tools" / name)))
+        ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_JACK if jack
+                  else z.ZE_TRANSPORT_INTERNAL, tools_dir=str(tools), timeout_ms=120000)
+        ze.source_load(0, args[1], jackname="ze-fds" if jack else None, timeout_ms=120000)
+        ze.state_get(0, str(work / "fds-state.json"), timeout_ms=60000)
+        ze.state_set(0, str(work / "fds-state.json"), timeout_ms=120000)
+        try:
+            ze.source_load(1, str(work / "not-a-preset.epr"), timeout_ms=60000)
+        except z.ZynElectraError:
+            pass
+        result["pid"] = os.getpid()
+        result["marker"] = str(work / "fd-marker")
+        result["seen"] = [json.loads(line) for line in seen.read_text().splitlines()]
+        result["log"] = [line[2] for line in ze.read_log()[0]]
+        ze.destroy()
     (work / ("child-%s.json" % mode)).write_text(json.dumps(result))
     return 0
 
@@ -310,19 +360,44 @@ def test_send_lfo(ze, work, lib, jack):
           "timeout 0: queued, not waited for")
     collect_values(ze, 0.5)
 
-    # view events: the load's "controls changed" came, and page views changed
+    # view events: the load's "controls changed" came (a source in the
+    # background: the screen is on an empty slot)
     view_events, overflow = ze.read_view()
-    kinds = {e[1] for e in view_events}
-    check(z.ZE_VIEW_CONTROLS_CHANGED in kinds and z.ZE_VIEW_CHANGED in kinds and not overflow,
-          "view events: controls changed and view changed (%s)" % sorted(kinds))
+    kinds = {e[1] for e in view_events if e[0] == 0}
+    check(z.ZE_VIEW_CONTROLS_CHANGED in kinds and not overflow,
+          "view events: controls changed (%s)" % sorted(kinds))
 
     stats = ze.stats()
-    check(stats["firmware"]["passes"] > 0 and stats["sources"] == [
-        {"slot": 0, "jackname": jackname or ""}] and stats["rings"]["lanes"]
-          ["count"] == 1, "stats: %s" % json.dumps(stats)[:200])
+    sources = [{k: v for k, v in source.items() if k in ("slot", "jackname", "loaded",
+                                                          "foreground")}
+               for source in stats["sources"]]
+    check(stats["firmware"]["passes"] > 0 and sources == [
+        {"slot": 0, "jackname": jackname or "", "loaded": True, "foreground": False}]
+          and stats["rings"]["lanes"]["count"] == 1 and stats["firmware"]["shownSlot"] != 0,
+          "stats: one source in the background, the screen elsewhere: %s"
+          % json.dumps(stats)[:300])
     if jack:
-        check(stats["jack"]["running"] and stats["jack"]["client"] == jackname,
-              "the JACK client %s runs: %s" % (jackname, stats["jack"]))
+        client = stats["sources"][0].get("jack", {})
+        check(stats["jack"]["running"] and stats["jack"]["clients"] == 1
+              and client.get("running") and client.get("client") == jackname,
+              "the JACK client %s runs: %s" % (jackname, client))
+
+    # on screen: the window's page view and its view events, then back
+    ze.read_view()
+    ze.source_foreground(0, timeout_ms=10000 * SLOW)
+    check(ze.stats()["sources"][0]["foreground"], "ze_source_foreground: on screen")
+    view = ze.page_view(0)
+    check(view["page"]["id"] == 1 and len(view["knobs"]) == 12
+          and any(k["controlId"] == 1 for k in view["knobs"]),
+          "its page view on screen, the knobs named: %s" % view["knobs"][:2])
+    ze.set_value(0, 1, target, "value")
+    collect_values(ze, 0.3)
+    view_events = wait_for(lambda: [e for e in ze.read_view()[0]
+                                    if e[0] == 0 and e[1] == z.ZE_VIEW_CHANGED], 2)
+    check(view_events, "view changed (7E 62) on screen: %s" % view_events[:3])
+    ze.source_foreground(-1, timeout_ms=10000 * SLOW)
+    check(not ze.stats()["sources"][0]["foreground"], "ze_source_foreground(-1): off screen")
+    if jack:
         ports = jack_ports("^%s:" % jackname)
         check(ports is not None and ports[0][:1] == ["%s:midi_out" % jackname]
               and ports[1][:1] == ["%s:Port 1 in" % jackname] and len(ports[0]) == 6
@@ -372,14 +447,14 @@ def test_euclidean(ze, work, lib):
     for pot, steps in ((1, 12), (2, -20), (3, 30), (7, 15)):
         ze.turn_pot(0, pot, steps)
     time.sleep(0.5)
-    # Euclidean writes its pattern state (its Lua data) when it ends, which a
-    # restore makes it do: one restore first, so the state compared has it
-    # (tests/engine_test.py calls persistPatternState() over the control
-    # port for the same reason)
-    saved_path = work / "euclidean.json"
-    ze.state_get(0, saved_path, timeout_ms=30000 * SLOW)
-    ze.state_set(0, saved_path, timeout_ms=60000 * SLOW)
+    # Euclidean writes its pattern state (its Lua data) when it ends: a load
+    # in its place ends it (the new one recalls it), so the state has it
+    # (a restore no longer does: the state's files replace what the old
+    # preset wrote at its end; tests/engine_test.py calls
+    # persistPatternState() over the control port for the same reason)
+    ze.source_load(0, EUCLIDEAN, timeout_ms=60000 * SLOW)
     time.sleep(0.5)
+    saved_path = work / "euclidean.json"
     ze.state_get(0, saved_path, timeout_ms=30000 * SLOW)
     saved = json.loads(saved_path.read_text())
     check(saved["presets"][0]["name"] == "Euclidean 1.2" and saved["presets"][0]["lua"]
@@ -397,6 +472,330 @@ def test_euclidean(ze, work, lib):
     if status == 0:
         same_state(saved, json.loads((work / "euclidean-child.json").read_text()),
                    "Euclidean round trip (fresh runtime)")
+
+
+# --- L2: several sources in one runtime ---
+
+FIXTURE = HERE / "fixtures" / "engine" / "source.epr"
+JACKTEST = REPO / "build" / "jacktest"
+
+
+def build_jacktest():
+    source = HERE / "tools" / "jacktest.c"
+    if JACKTEST.exists() and JACKTEST.stat().st_mtime >= source.stat().st_mtime:
+        return True
+    JACKTEST.parent.mkdir(parents=True, exist_ok=True)
+    return subprocess.run(["cc", "-O2", "-o", str(JACKTEST), str(source), "-ljack", "-lm"],
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+class JackTest:
+    """build/jacktest (tests/tools/jacktest.c) against a client: reads its
+    midi_out, writes into its Port 1 in, runs a script; optionally the
+    timebase master."""
+
+    def __init__(self, target, *args, seconds=6.0):
+        self.target = target
+        self.process = subprocess.Popen(
+            [str(JACKTEST), target, "--seconds", str(seconds * SLOW), "--wait", "20"]
+            + [str(a) for a in args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def result(self):
+        """(rate, events [(seconds, rolling, bytes)], acts {name: seconds}, stderr)"""
+        out, err = self.process.communicate(timeout=120 * SLOW)
+        rate = 48000
+        events, acts = [], {}
+        for line in out.splitlines():
+            parts = line.split()
+            if parts[:1] == ["rate"]:
+                rate = int(parts[1])
+            elif parts[:1] == ["ev"]:
+                events.append((int(parts[1]), parts[3] == "1", bytes(int(b, 16) for b in parts[4:])))
+            elif parts[:1] == ["act"]:
+                acts[parts[2]] = int(parts[1])
+        events = [(frame / rate, rolling, data) for frame, rolling, data in events]
+        acts = {name: frame / rate for name, frame in acts.items()}
+        return rate, events, acts, err
+
+
+def notes_on(events):
+    """[(seconds, note)] of the note-ons"""
+    return [(t, d[1]) for t, _, d in events if len(d) == 3 and d[0] & 0xF0 == 0x90 and d[2] > 0]
+
+
+def test_two_sources(ze, work, jack):
+    print("-- two sources: Send LFO in slot 2, Euclidean in slot 5")
+    lfo, euclid = 2, 5
+    names = {lfo: "ze-lfo", euclid: "ze-euclid"} if jack else {lfo: None, euclid: None}
+    ze.read_view()
+    ze.read_values()
+    ze.source_load(lfo, SEND_LFO, jackname=names[lfo], timeout_ms=60000 * SLOW)
+    ze.source_load(euclid, EUCLIDEAN, jackname=names[euclid], timeout_ms=60000 * SLOW)
+    stats = ze.stats()
+    check([(s["slot"], s["loaded"], s["foreground"]) for s in stats["sources"]]
+          == [(lfo, True, False), (euclid, True, False)],
+          "both loaded, both pinned in the background: %s" % stats["sources"])
+    if jack:
+        check(stats["jack"]["clients"] == 2
+              and [s["jack"]["client"] for s in stats["sources"]] == [names[lfo], names[euclid]],
+              "each on its own JACK client: %s" % [s.get("jack") for s in stats["sources"]])
+        for slot in (lfo, euclid):
+            ports = jack_ports("^%s:" % names[slot])
+            check(ports is not None and ports[0][:1] == ["%s:midi_out" % names[slot]]
+                  and ports[1][:1] == ["%s:Port 1 in" % names[slot]] and len(ports[0]) == 6
+                  and len(ports[1]) == 5, "%s's ports, M3's order" % names[slot])
+
+    # page views and pages per slot
+    a, b = ze.page_view(lfo), ze.page_view(euclid)
+    check(a["page"]["name"] == "LFO" and b["page"]["name"] == "Patterns",
+          "page views per slot: %s / %s" % (a["page"], b["page"]))
+    check([p["name"] for p in ze.pages(lfo)["pages"]] == ["LFO", "Config"]
+          and "Patterns" in [p["name"] for p in ze.pages(euclid)["pages"]],
+          "ze_pages per slot")
+    check(any(k["controlId"] for k in a["knobs"]) and any(k["controlId"] for k in b["knobs"]),
+          "the knobs of a source in the background: %s" % a["knobs"][:2])
+
+    # view events per slot: each load's "controls changed"
+    view_events = []
+    deadline = time.time() + 1.0 * SLOW
+    while time.time() < deadline:
+        view_events += ze.read_view()[0]
+        time.sleep(0.05)
+    changed = {e[0] for e in view_events if e[1] == z.ZE_VIEW_CONTROLS_CHANGED}
+    check({lfo, euclid} <= changed, "controls changed for both slots: %s" % sorted(changed))
+
+    # lanes: Send LFO's, slot 2
+    lanes = wait_for(lambda: [l for l in ze.read_lanes()[0] if l[1] == "output"], 3)
+    check(lanes and all(l[0] == lfo for l in lanes), "Send LFO's lane is slot %d's: %s"
+          % (lfo, lanes[:1]))
+    listing = ze.lanes(lfo)
+    check([l["name"] for l in listing] == ["output"] and ze.lanes(euclid) == [],
+          "ze_lanes per slot: %s" % listing)
+
+    # value events per slot, no crosstalk
+    rate = next(c for c in a["controls"] if c["id"] == 1)["values"][0]
+    target = (rate["min"] + rate["max"]) // 2 + 5
+    ze.read_values()
+    ze.set_value(lfo, 1, target, "value")
+    events = collect_values(ze, 2, lambda e: e[0] == lfo and e[1] == 1 and e[3] == target)
+    check(any(e[0] == lfo and e[1] == 1 and e[3] == target for e in events)
+          and not any(e[0] == euclid for e in events),
+          "set_value on slot %d: its value event, none of slot %d: %s"
+          % (lfo, euclid, events[-3:]))
+    ze.read_values()
+    ze.turn_pot(euclid, 1, 3)
+    events = collect_values(ze, 2, lambda e: e[0] == euclid)
+    check(events and all(e[0] == euclid for e in events),
+          "turn_pot on slot %d: only its events: %s" % (euclid, events[-3:]))
+    check(next(c for c in ze.page_view(lfo)["controls"] if c["id"] == 1)["values"][0]["value"]
+          == target, "slot %d's value stays" % lfo)
+
+    # the state of one, the other undisturbed
+    saved = work / "two-lfo.json"
+    ze.state_get(lfo, saved)
+    state = json.loads(saved.read_text())
+    check([p["slot"] for p in state["presets"]] == [lfo + 1]
+          and state["presets"][0]["name"] == "Send LFO" and state["presets"][0]["pinned"],
+          "state_get(%d): Send LFO alone, pinned" % lfo)
+    ze.state_get(euclid, work / "two-euclid.json")
+    check([p["name"] for p in json.loads((work / "two-euclid.json").read_text())["presets"]]
+          == ["Euclidean 1.2"], "state_get(%d): Euclidean alone" % euclid)
+    ze.set_value(lfo, 1, target - 9, "value")
+    euclid_view = ze.page_view(euclid)
+    euclid_control = next(c for c in euclid_view["controls"]
+                          if c["values"] and c["values"][0]["max"] > c["values"][0]["min"] + 4
+                          and c["visible"])
+    ev = euclid_control["values"][0]
+    euclid_value = ev["min"] + 2 if ev["value"] != ev["min"] + 2 else ev["min"] + 3
+    ze.set_value(euclid, euclid_control["id"], euclid_value, ev["id"])
+    time.sleep(0.3)
+    ze.read_view()
+    t = time.time()
+    ze.state_set(lfo, saved, timeout_ms=60000 * SLOW)
+    check(True, "state_set(%d) in %.2f s" % (lfo, time.time() - t))
+    now = next(c for c in ze.page_view(lfo)["controls"] if c["id"] == 1)["values"][0]["value"]
+    check(now == target, "slot %d restored: %s" % (lfo, now))
+    other = next(c for c in ze.page_view(euclid)["controls"]
+                 if c["id"] == euclid_control["id"])["values"][0]["value"]
+    check(other == euclid_value, "slot %d undisturbed by the restore: %s (set %s)"
+          % (euclid, other, euclid_value))
+    stats = ze.stats()
+    check([(s["slot"], s["loaded"]) for s in stats["sources"]] == [(lfo, True), (euclid, True)]
+          and (not jack or stats["jack"]["clients"] == 2),
+          "both still loaded (and on their clients)")
+    contexts = json.loads((work / "two-lfo.json").read_text())
+    ze.state_get(lfo, work / "two-lfo-again.json")
+    same_state(contexts, json.loads((work / "two-lfo-again.json").read_text()),
+               "slot %d round trip beside another source" % lfo)
+
+    # unloading one leaves the other running
+    ze.source_unload(lfo, timeout_ms=30000 * SLOW)
+    ok, text = expect_error(z.ZE_ENOSOURCE, ze.page_view, lfo)
+    check(ok, "slot %d unloaded: ENOSOURCE" % lfo)
+    check(ze.page_view(euclid)["page"]["name"] == "Patterns", "slot %d runs on" % euclid)
+    ze.read_values()
+    ze.turn_pot(euclid, 2, -2)
+    check(collect_values(ze, 2, lambda e: e[0] == euclid), "slot %d still answers" % euclid)
+    check([s["slot"] for s in ze.stats()["sources"]] == [euclid], "one source left")
+    if jack:
+        check(jack_ports("^%s:" % names[lfo]) == ([], []), "slot %d's client gone" % lfo)
+        check(jack_ports("^%s:" % names[euclid])[0][:1] == ["%s:midi_out" % names[euclid]],
+              "slot %d's client stays" % euclid)
+    ze.source_unload(euclid, timeout_ms=30000 * SLOW)
+    check(ze.stats()["sources"] == [], "none left")
+
+
+def test_midi_per_source(ze, work):
+    print("-- MIDI per source: the engine fixture in slots 10 and 11 (ze-a, ze-b)")
+    if not build_jacktest():
+        check(False, "build/jacktest could not be built")
+        return
+    a, b = 10, 11
+    ze.source_load(a, FIXTURE, jackname="ze-a", timeout_ms=60000 * SLOW)
+    ze.source_load(b, FIXTURE, jackname="ze-b", timeout_ms=60000 * SLOW)
+    ze.read_values()
+    reader_a = JackTest("ze-a", "%.1f:cc=1,99" % (1.5 * SLOW), seconds=4)
+    reader_b = JackTest("ze-b", seconds=4)
+    time.sleep(0.8 * SLOW)
+    ze.set_value(a, 3, 61)
+    ze.set_value(b, 3, 71)
+    events = collect_values(ze, 3, lambda e: e[0] == a and e[1] == 1 and e[3] == 99)
+    _, ev_a, _, err_a = reader_a.result()
+    _, ev_b, _, err_b = reader_b.result()
+    cc_a = [d for _, _, d in ev_a if len(d) == 3 and d[0] == 0xB0 and d[1] == 3]
+    cc_b = [d for _, _, d in ev_b if len(d) == 3 and d[0] == 0xB0 and d[1] == 3]
+    check(cc_a == [bytes([0xB0, 3, 61])] and cc_b == [bytes([0xB0, 3, 71])],
+          "each source's output on its own client only: ze-a %s, ze-b %s %s%s"
+          % (cc_a, cc_b, err_a[-200:], err_b[-200:]))
+    into_a = [e for e in events if e[1] == 1 and e[3] == 99]
+    check(into_a and all(e[0] == a and e[5] == z.ZE_ORIGIN_MIDI for e in into_a),
+          "CC 1 into ze-a's Port 1 in: slot %d's RATE 99 (origin midi): %s" % (a, into_a))
+    rate_b = next(c for c in ze.page_view(b)["controls"] if c["id"] == 1)["values"][0]["value"]
+    check(not any(e[0] == b and e[1] == 1 for e in events) and rate_b != 99,
+          "and not slot %d's (its RATE %s)" % (b, rate_b))
+    stats = ze.stats()
+    check(stats["midiIn"]["tagged"] > 0 and stats["midiIn"]["dropped"] == 0,
+          "tagged input: %s" % stats["midiIn"])
+
+
+def quarter_spacing(notes):
+    times = [t for t, _ in notes]
+    return [b - a for a, b in zip(times, times[1:])]
+
+
+def test_transport(ze, work):
+    print("-- the shared JACK transport: two sources follow it; a third joins it rolling")
+    a, b, c = 10, 11, 12
+    bpm = 120.0
+    beat = 60.0 / bpm
+    stats0 = ze.stats()["jack"]
+    master = JackTest("ze-a", "--master", bpm, "0.2:locate=0", "0.5:start", seconds=7)
+    follower = JackTest("ze-b", seconds=7)
+    joiner = JackTest("ze-c", seconds=7)
+    time.sleep(3.0 * SLOW)
+    t = time.time()
+    ze.source_load(c, FIXTURE, jackname="ze-c", timeout_ms=60000 * SLOW)
+    ze.set_value(c, 3, 81)
+    check(True, "slot %d loaded while rolling in %.2f s" % (c, time.time() - t))
+    _, ev_a, acts, err = master.result()
+    _, ev_b, _, _ = follower.result()
+    _, ev_c, _, err_c = joiner.result()
+    start = acts.get("start", 0)
+    notes_a, notes_b, notes_c = notes_on(ev_a), notes_on(ev_b), notes_on(ev_c)
+    check([n for _, n in notes_a].count(100) == 1 and [n for _, n in notes_b].count(100) == 1,
+          "Start reached both (note 100 once each): %s / %s %s"
+          % (notes_a[:3], notes_b[:3], err[-200:]))
+    quarters_a = [(t, n) for t, n in notes_a if n in (61, 73)]
+    quarters_b = [(t, n) for t, n in notes_b if n in (71, 83)]
+    check(len(quarters_a) >= 8 and len(quarters_b) >= 8
+          and not any(n in (71, 83, 81, 93) for _, n in notes_a)
+          and not any(n in (61, 73, 81, 93) for _, n in notes_b),
+          "both play their quarter notes, each on its own client: %d / %d"
+          % (len(quarters_a), len(quarters_b)))
+    # the first beats of a roll come a period early on pipewire (its first
+    # rolling cycles repeat position 0; tests/jack_test.py skips them too)
+    spacing = quarter_spacing(quarters_a[2:]) + quarter_spacing(quarters_b[2:])
+    check(spacing and all(abs(d - beat) < 0.01 * SLOW for d in spacing),
+          "every quarter note %.3f s apart, a load meanwhile: %.4f .. %.4f" % (
+              beat, min(spacing or [0]), max(spacing or [0])))
+    pairs = [min(abs(ta - tb) for tb, _ in quarters_b) for ta, _ in quarters_a[1:-1]]
+    check(pairs and max(pairs) < 0.01 * SLOW, "in phase with each other (%.4f s)"
+          % max(pairs or [0]))
+    check(102 in [n for _, n in notes_c] and 100 not in [n for _, n in notes_c],
+          "the source loaded while rolling got Song Position and Continue (note 102): %s %s"
+          % (notes_c[:4], err_c[-200:]))
+    check(102 not in [n for _, n in notes_a] and 102 not in [n for _, n in notes_b]
+          and [n for _, n in notes_a].count(100) == 1,
+          "the others got neither (no 100 again, no 102)")
+    quarters_c = [(t, n) for t, n in notes_c if n in (81, 93)]
+    pairs = [min(abs(tc - ta) for ta, _ in quarters_a) for tc, _ in quarters_c]
+    check(len(quarters_c) >= 3 and max(pairs or [1]) < 0.01 * SLOW,
+          "and plays its quarter notes in phase with them (%d, %.4f s)"
+          % (len(quarters_c), max(pairs or [0])))
+    bars = [t for t, n in quarters_c if n == 93]
+    bars_a = [t for t, n in quarters_a if n == 73]
+    check(all(min(abs(t - u) for u in bars_a) < 0.01 * SLOW for t in bars),
+          "its bars on the others' bars")
+    stats = ze.stats()["jack"]
+    check(stats["joins"] - stats0["joins"] == 1 and stats["relocations"] == stats0["relocations"]
+          and stats["following"], "one join, no relocation: %s" % stats)
+
+    print("-- a timebase master whose tick stalls within the beat (stock zynseq)")
+    stats0 = ze.stats()["jack"]
+    master = JackTest("ze-a", "--master", bpm, "--stall", "0.2:locate=12345", "0.5:start",
+                      seconds=5)
+    time.sleep(0.2)
+    _, ev_a, acts, err = master.result()
+    notes_a = notes_on(ev_a)
+    quarters_a = [(t, n) for t, n in notes_a if n in (61, 73)]
+    spacing = quarter_spacing(quarters_a)
+    check(len(quarters_a) >= 7 and all(abs(d - beat) < 0.02 * SLOW for d in spacing),
+          "the clock keeps running: %d quarter notes %.3f s apart (%.4f .. %.4f) %s"
+          % (len(quarters_a), beat, min(spacing or [0]), max(spacing or [0]), err[-200:]))
+    stats = ze.stats()["jack"]
+    check(stats["stalls"] > stats0["stalls"] and stats["interpolatedCycles"]
+          > stats0["interpolatedCycles"] and stats["relocations"] == stats0["relocations"],
+          "interpolated from the frames, locked again at each beat, no relocation: stalls "
+          "%d, cycles %d" % (stats["stalls"] - stats0["stalls"],
+                             stats["interpolatedCycles"] - stats0["interpolatedCycles"]))
+    for slot in (a, b, c):
+        ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    check(ze.stats()["jack"]["clients"] == 0 and not ze.stats()["jack"]["following"],
+          "all three unloaded: no client, no follower")
+
+
+def test_children(lib, work, jack):
+    print("-- the python3 children: spawned, no stray descriptors, their end in the log")
+    child_work = work / "fds"
+    child_work.mkdir(exist_ok=True)
+    (child_work / "not-a-preset.epr").write_text("{ this is not json")
+    status, out, err = child(lib, "fds", [child_work, SEND_LFO, "1" if jack else "0"])
+    check(status == 0 and out == "" and err == "", "the child ran (exit %d) %s" % (status, err[-1500:]))
+    if status != 0:
+        return
+    result = json.loads((child_work / "child-fds.json").read_text())
+    seen = result["seen"]
+    tools = sorted({s["tool"] for s in seen})
+    check(tools == ["load_preset.py", "state_tool.py"] and len(seen) >= 3,
+          "every child path ran: %s" % [s["tool"] for s in seen])
+    check(all(s["ppid"] == result["pid"] for s in seen),
+          "each a child of the library's process (posix_spawn)")
+    stray = []
+    for s in seen:
+        for fd, target in s["fds"].items():
+            if int(fd) > 2 and not target.startswith("/proc/"):
+                stray.append((s["tool"], fd, target))
+    check(not stray, "no descriptor of the parent beyond 0-2 (the marker, JACK's, pipes): %s"
+          % stray)
+    log = result["log"]
+    exits = [line for line in log if " exited with " in line]
+    check(any("load_preset.py" in line and "exited with 0" in line for line in exits)
+          and any("state_tool.py" in line and "exited with 0" in line for line in exits)
+          and any("load_preset.py" in line and "exited with 1" in line for line in exits),
+          "each child's end in the log: %s" % exits)
+    check(any(line.startswith("host: load_preset.py: ") and "not-a-preset" in line
+              for line in log), "and the failing one's stderr: %s"
+          % [line for line in log if line.startswith("host: load_preset.py: ")][:2])
 
 
 def main():
@@ -428,7 +827,7 @@ def main():
     if SEND_LFO.exists() and EUCLIDEAN.exists():
         test_send_lfo(ze, work, lib, args.jack)
         test_euclidean(ze, work, lib)
-        print("-- unload, the log, quiet")
+        print("-- unload")
         ze.source_unload(0, timeout_ms=30000 * SLOW)
         ok, text = expect_error(z.ZE_ENOSOURCE, ze.page_view, 0)
         check(ok, "unloaded: ENOSOURCE (%s)" % text)
@@ -437,6 +836,12 @@ def main():
         if args.jack:
             ports = jack_ports("^zynelectra-test:")
             check(ports == ([], []), "its JACK client is gone: %s" % (ports,))
+        test_two_sources(ze, work, args.jack)
+        if args.jack and FIXTURE.exists():
+            test_midi_per_source(ze, work)
+            test_transport(ze, work)
+        test_children(lib, work, args.jack)
+        print("-- the log, quiet")
         status, out, err = child(lib, "quiet", [work, SEND_LFO])
         check(status == 0 and out == "" and err == "",
               "a whole life in a child process writes nothing to stdout or stderr "

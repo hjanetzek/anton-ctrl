@@ -204,34 +204,48 @@ std::string hostDescribeLanes(void);
 /* how many times the preset of a slot (1-72) has been loaded so far: a load
  * asked for is done when this has grown */
 unsigned hostPresetLoads(int slot);
+/* the slot's preset is in memory and running (not suspended), has run its
+ * onReady, and no restore waits for its load */
+bool hostSlotRunning(int slot);
 /* the slot (1-72) of the preset on screen, 0 for none */
 int hostForegroundSlot(void);
+/* the slot (1-72) the screen shows, a preset there or not */
+int hostShownSlot(void);
 
 /* --- the generic provider's operations as calls (hostsurface.cpp; the
- * zynelectra library), of the preset on screen, firmware thread --- */
+ * zynelectra library), of the preset context of a slot (1-72): the one on
+ * screen through the window, one in the background through its model;
+ * firmware thread --- */
 /* 01 52's document of page (1-based; 0: the current one); false when there
  * is no preset or no such page */
-bool hostPageView(int page, std::string *json);
+bool hostPageView(int slot, int page, std::string *json);
 /* {"current":N,"pages":[{"id":N,"name":"...","hidden":false}, ...]} */
-bool hostPages(std::string *json);
+bool hostPages(int slot, std::string *json);
 /* 14 55: kind 0 a display value, 1 steps, 2 the default; valueId null or ""
  * for the active value */
-bool hostSurfaceSetValue(int controlId, const char *valueId, int kind, int amount);
+bool hostSurfaceSetValue(int slot, int controlId, const char *valueId, int kind, int amount);
 /* 14 56 */
-bool hostSurfaceSetActiveValue(int controlId, const char *valueId);
-bool hostSurfaceStepActiveValue(int controlId, int direction);
+bool hostSurfaceSetActiveValue(int slot, int controlId, const char *valueId);
+bool hostSurfaceStepActiveValue(int slot, int controlId, int direction);
 /* 14 53 (pot 0-11; steps of 1/64 turn, fine ones 1/8 of that) and 14 54 */
-bool hostSurfaceTurnPot(int pot, int steps, bool fine, bool withTouch);
-bool hostSurfaceTouchPot(int pot, bool on);
-/* the events 14 79 03 01 asks for (7E 60-7E 63) on the control port (CTRL);
- * false before the firmware has its window */
+bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch);
+bool hostSurfaceTouchPot(int slot, int pot, bool on);
+/* the events 14 79 03 01 asks for (7E 60-7E 63) on the control port (CTRL),
+ * and the value events (7E 63) of every context, each sent for its context
+ * (hostMidiOutputOwner); false before the firmware has its window */
 bool hostSurfaceSubscribe(void);
 /* the preset of slot (1-72) switched to, as 09 08 does (the same slot is
- * loaded again); false before the firmware has its window */
+ * loaded again; a pinned one comes forward); false before the firmware has
+ * its window */
 bool hostSwitchPreset(int slot);
-/* a hash of what the controls of the preset on screen are (pages, names,
- * visibility, bounds, inputs, ranges, overlays; not their values) */
-uint32_t hostStructureHash(void);
+/* a hash of what the controls of the slot's preset are (pages, names,
+ * visibility, bounds, inputs, ranges, overlays; not their values); 0 for
+ * none */
+uint32_t hostStructureHash(int slot);
+/* what the slot's page view shows besides the values (the structure, the
+ * current page and control set, the colours, variants and active values of
+ * the page's controls) as a hash, and the current page; false for none */
+bool hostViewState(int slot, uint32_t *hash, int *page);
 
 /* the host's transport (JACK transport, --transport jack): its tempo (0:
  * none) and the port (0-4) the clock it feeds arrives on; the firmware's
@@ -257,6 +271,16 @@ void hostRaisePinInterrupt(int pin);
 static const int hostMidiPorts = 5; /* the device's own: 0-4 */
 static const int hostMidiHostPort1 = 5;
 typedef void (*HostMidiSink)(int port, int cable, const uint8_t *message, size_t length);
+/* while a sink has a message: the preset context it was sent for (the slot
+ * 1-72, src/Midi/MidiOwner.h's tag), 0 for the firmware's own */
+int hostMidiOutputOwner(void);
+/* a channel or system message (1-3 bytes, not SysEx) into a port (0-4) of
+ * the board, meant for one preset context: tag the slot (1-72) whose context
+ * alone hears it, 0 every one (hostmiditag.cpp). Any thread; read by the
+ * firmware's MIDI interrupt. False when the queue is full (dropped). */
+bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag);
+/* the tagged messages taken and dropped so far */
+void hostMidiTaggedStats(uint64_t *taken, uint64_t *dropped);
 void hostMidiStart(void);
 /* bytes into a port, from any thread, in fragments of any size */
 void hostMidiIn(int port, const uint8_t *bytes, size_t length);

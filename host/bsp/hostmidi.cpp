@@ -24,6 +24,7 @@
 #include "usb/usb_host.h"
 #include "USBHost_t36.h"
 #include "hostapi.h"
+#include "MidiOwner.h"
 
 #include <string>
 
@@ -125,23 +126,41 @@ struct Assembler {
     uint8_t runningStatus = 0;
     uint8_t need = 0;
     bool inSysex = false;
+    /* the tag of the message's first byte (MidiOwner.h) */
+    uint8_t owner = 0;
 };
 
-static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink, int cable = 0)
+/* the tag of the message being handed to the sink (hostMidiOutputOwner) */
+static int sinkOwner = 0;
+
+extern "C" uint8_t hostMidiOwnerTag(void)
 {
-    auto emit = [&](const std::vector<uint8_t> &m) {
+    return midiOwnerTag;
+}
+
+int hostMidiOutputOwner(void)
+{
+    return sinkOwner;
+}
+
+static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink, int cable = 0,
+                     uint8_t owner = 0)
+{
+    auto emit = [&](const std::vector<uint8_t> &m, uint8_t tag) {
         if (sink && !m.empty()) {
+            sinkOwner = tag;
             sink(port, cable, m.data(), m.size());
+            sinkOwner = 0;
         }
     };
     if (b >= 0xF8) {
-        emit({ b });
+        emit({ b }, owner);
         return;
     }
     if (a.inSysex) {
         a.message.push_back(b);
         if (b == 0xF7) {
-            emit(a.message);
+            emit(a.message, a.owner);
             a.message.clear();
             a.inSysex = false;
         }
@@ -150,10 +169,12 @@ static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink, int c
     if (b == 0xF0) {
         a.inSysex = true;
         a.message.assign(1, b);
+        a.owner = owner;
         return;
     }
     if (b >= 0x80) {
         a.message.assign(1, b);
+        a.owner = owner;
         if (b < 0xF0) {
             a.runningStatus = b;
             a.need = ((b & 0xF0) == 0xC0 || (b & 0xF0) == 0xD0) ? 1 : 2;
@@ -161,7 +182,7 @@ static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink, int c
             a.runningStatus = 0;
             a.need = (b == 0xF1 || b == 0xF3) ? 1 : (b == 0xF2) ? 2 : 0;
             if (a.need == 0) {
-                emit(a.message);
+                emit(a.message, a.owner);
                 a.message.clear();
             }
         }
@@ -172,10 +193,11 @@ static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink, int c
             return;
         }
         a.message.assign(1, a.runningStatus);
+        a.owner = owner;
     }
     a.message.push_back(b);
     if (a.message.size() == (size_t)a.need + 1) {
-        emit(a.message);
+        emit(a.message, a.owner);
         a.message.clear();
     }
 }
@@ -330,8 +352,9 @@ void hostMidiPollOutput(HostMidiSink sink)
     }
 
     uint32_t packets[256];
+    uint8_t owners[256];
     size_t n;
-    while ((n = usb_host_take_transmitted(packets, 256)) > 0) {
+    while ((n = usb_host_take_transmitted(packets, owners, 256)) > 0) {
         for (size_t i = 0; i < n; i++) {
             uint32_t p = packets[i];
             uint8_t cable = (p >> 4) & 0x0F;
@@ -340,7 +363,7 @@ void hostMidiPollOutput(HostMidiSink sink)
             int count = countOf(cin);
             if (cable < 3) {
                 for (int j = 0; j < count; j++) {
-                    assemble(assemblers[cable], b[j], cable, sink);
+                    assemble(assemblers[cable], b[j], cable, sink, 0, owners[i]);
                 }
             }
         }
@@ -348,9 +371,9 @@ void hostMidiPollOutput(HostMidiSink sink)
     uint8_t bytes[256];
     Uart *uarts[2] = { &Serial1, &Serial2 };
     for (int u = 0; u < 2; u++) {
-        while ((n = uarts[u]->hostTakeTransmitted(bytes, sizeof bytes)) > 0) {
+        while ((n = uarts[u]->hostTakeTransmitted(bytes, sizeof bytes, owners)) > 0) {
             for (size_t i = 0; i < n; i++) {
-                assemble(assemblers[3 + u], bytes[i], 3 + u, sink);
+                assemble(assemblers[3 + u], bytes[i], 3 + u, sink, 0, owners[i]);
             }
         }
     }

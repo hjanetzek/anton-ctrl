@@ -1,6 +1,8 @@
 # Plan: the Electra runtime as a library inside zynthian (zynelectra)
 
-Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2-L4 to come;
+Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2 built
+(2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3, L4
+to come;
 agreed with the zynthian-ui session
 "electra-engine" (which built M1, M2, M4, M5: `docs/zynthian-page-model.md` §11-§13). Decided by
 the owner in this session: go for the in-process integration instead of hardening the
@@ -384,3 +386,162 @@ standalone). The standalone on the shared core: `tests/run.sh` 40/40, `tests/eng
   must not unpin the other sources, as `stateRestoreBegin` does now).
 - Optional: the load and state tools in C++ (no python3 child processes in zynthian's
   process).
+
+## 11. L2 status (2026-12-02)
+
+Branch `l2` (firmware `electra-host-l2`). The reference stays `include/zynelectra.h` (its
+comments) and README.md "The library"; this is the summary, with the interface electra-engine
+needs for L4.
+
+**Built:**
+- **Several sources in one runtime.** The source record is a table of 16 (the firmware's
+  `Presets::MaxContexts`; an empty context on screen no longer counts against it). Each
+  `ze_source_load(slot, …)` loads the slot as a **pinned context in the background**
+  (`hostPin`); the firmware's screen stays on an empty slot (the "park": the highest slot no
+  source has) unless `ze_source_foreground(slot)` puts a source on it (-1: back to the park).
+  The library keeps no suspended presets (`maxSuspended` 0) and empties the card's presets at
+  `ze_create`. Every call's slot selects that source's context: `host/bsp/hostsurface.cpp` no
+  longer has `foregroundWithPreset`; each operation finds the slot's context and goes through
+  the window (`MainWindow`) when it is on screen, through its model otherwise. The page view
+  and the value change are one implementation for both (`Windows/SurfaceView.h`:
+  `writeSurfaceView`, `applySurfaceValueChange`, cut out of `MainWindowSurface.cpp`); a
+  background source's page, control set (its `BackgroundDelegate`'s), knobs (the first shown
+  control of the page and set with an input on the knob) and active values (kept per control in
+  the host) stand in for the window's.
+- **Events per context.** `ValueEvents` keys its slots by context and, with
+  `setAllContexts` (the library), notes every context's map changes; each 7E 63 is sent for
+  its context. View events: the screen's source's from the window (7E 60-7E 62, slot = the
+  slot on screen); the background sources' `CHANGED`/`PAGE_SWITCHED` from a hash of their page
+  views (structure, page, control set, colours, variants, active values) and every source's
+  `CONTROLS_CHANGED` from its structure hash, both polled ten times a second per slot.
+- **MIDI per source.** The firmware tags what it sends with the context it is sent for
+  (`src/Midi/MidiOwner.h`, `midiOwnerTag`): `lua_pcall` sets it from the state's context
+  (`lapi.c` under `ELECTRA_HOST`, so every script send, callback and coroutine counts), and so
+  do a map's change (its MIDI out), a context's clock tick, its held `midi.at` messages, its
+  teardown's note-offs, its value events; the output queue keeps the tag per message
+  (`MidiMessageTransport::tag`). The host stores the tag beside each byte as it is written
+  (the USB device's packets, `host/bsp/usb/usb_host.c` through a hook after `usb_midi.c`'s
+  store; the UARTs' rings) and hands every assembled message to the sinks with it
+  (`hostMidiOutputOwner`). The library's output tap sends it to that source's client only
+  (midi_out filtered by `jack_out`, the port outputs as they are); untagged output goes to the
+  screen's source's client. `host/linux/jackmidi.cpp` is a class (`JackMidiClient`), one per
+  source, M3's ports in M3's order, the exact `jackname`; the standalone keeps one through the
+  old functions. Input: a source's client tags what comes in with its slot
+  (`hostMidiInTagged`, `host/bsp/hostmiditag.cpp`); the firmware's MIDI interrupt takes the
+  tagged messages into its incoming queue (`hostReadTaggedMidi` in `readMidi`, routed as the
+  board's would be) and `processMidi` lets each reach only its context (`midiInTarget`:
+  `handleIncomingMidiMessage`, the `midi.onX` and transport dispatchers, the note triggers
+  check `midiInReaches`). The JACK process threads take no lock and allocate nothing, as in
+  M3.
+- **SysEx and CTRL in (chosen):** SysEx arriving on a source's inputs goes the board's own way,
+  untagged: every running context hears it (patch responses are matched by device and header
+  anyway). CTRL in is not read at all: the SysEx API acts on the whole runtime (preset
+  switches, uploads, the screen's surface) and the calls replace it.
+- **The transport:** one follower for the runtime, in the process callback of one client that
+  follows the transport (the first; handed to another when it stops, its state carried
+  through an atomic hand-over). Its Start, Stop, Continue, Song Position and clock reach every
+  context (tag 0). The two M4 requests:
+  - **join:** a source whose `onReady` runs while the transport rolls (a load, a state
+    restore; any reload) gets Song Position and Continue tagged for its context alone, just
+    before the clock of the next sixteenth; nothing for the others, no relocation
+    (`jackTransportJoin`, requested by the library when a source's load count grows and it has
+    run its onReady);
+  - **stalled tick:** when the timebase master's BBT does not move from one cycle to the next
+    while rolling, the position is the last BBT plus the frames since at the tempo, until the
+    BBT moves and the follower locks onto it again. A tick of 0 says nothing about where in
+    the beat the transport is: the phase comes from the frames at the tempo when they fall
+    inside the beat the BBT names (a constant tempo since frame 0), else the beat's start (one
+    relocation at the next beat then).
+- **Per-source state:** `ze_state_get(slot)` writes that context's preset only (the document is
+  made on the firmware thread and written on the caller's). `ze_state_set(slot)` writes the
+  state's files into a staging card on the caller's thread (`tools/state_tool.py restore
+  --slot`), then on the firmware thread ends the slot's old context, moves the files in, asks
+  for the values at the load and pins the slot; after its onReady the values are set once more.
+  Nothing else is unpinned, switched or reloaded. Loads stage their files the same way.
+- **The python3 children:** `runTool` is the only child path (load and state); it spawns with
+  `posix_spawnp` (no fork anywhere), stdin from /dev/null, its pipes `O_CLOEXEC`, and closes
+  every other descriptor in the child: `POSIX_SPAWN_CLOEXEC_DEFAULT` where defined, else
+  glibc's `posix_spawn_file_actions_addclosefrom_np(3)` (2.34 on), else a python prelude that
+  closes them before the tool (musl); the signal mask is cleared. Each child's pid, exit status
+  or signal, time and up to 40 lines of stderr go to the log ring.
+- **Short critical sections:** the rings and the lane table are locked only to copy an entry
+  in or out; `ze_lanes` copies the table and lets go before it builds its JSON; the tagged
+  input ring is copied out in one batch.
+
+**API changes:** `ZE_API_VERSION` 2. No call added or removed. `ze_source_foreground` takes -1
+(the park). `ze_state_get` refuses `timeout_ms` 0 (it writes the file on the caller's
+thread). Value events and view events carry every source's slot. `ze_stats` gained
+`firmware.shownSlot`, `midiIn`, the runtime's `jack` (clients, the follower and its counts:
+pulses, starts, stops, continues, relocations, joins, interpolatedCycles, stalls) and per
+source `jackOut`, `loaded`, `foreground` and its client's `jack`.
+
+**Deviations from the plan:**
+- The firmware's screen is parked on an empty slot rather than showing a source: every source
+  is a background context, the same for each; `ze_source_foreground` still exists for the
+  window's own events and the screen's Lua (L3 may want it).
+- Value events of every context come from the firmware (per-context `ValueEvents`, tagged), view
+  events of the background contexts from polled hashes (no 7E 62 from `BackgroundDelegate`).
+- MIDI in is delivered to the firmware as tagged messages into its incoming queue, not as bytes
+  into the board's ports; SysEx stays untagged (above).
+- A background source's knob turn steps its value as `ze_step_value` does (no pot acceleration,
+  no touch callbacks: those are the window's).
+- The restore order changed: the slot's old preset ends before the state's files are moved in,
+  so its `onExit` persist cannot overwrite the restored data (L1 restored over it; L1's test
+  relied on that to get Euclidean's pattern data into the state, the test now reloads it).
+- The python3 children stay (load and state); porting them is still open.
+
+**Tests:** `tests/zynelectra_test.py` (89 checks; 114 with `--jack`): L1's, plus Euclidean and
+Send LFO as two sources in one runtime (each on its own JACK client with M3's ports), per-slot
+page views, pages, knobs, lanes, value events and view events without crosstalk, per-slot state
+with the other source undisturbed (its value kept, still loaded, still on its client), unloading
+one leaving the other running; with `--jack` the engine fixture in three slots: each source's
+MIDI output only on its own client, CC into one client reaching only its context, two sources
+following the shared transport (Start once each, their quarter notes on their own clients,
+0.5 s apart within 3 ms, in phase), a third loaded while rolling getting Continue (note 102)
+alone and playing in phase on the others' bars (one join, no relocation), a timebase master
+whose tick stalls (`build/jacktest --stall`) followed without relocation; the children (a
+child runtime with wrapper tools: every child path ran, each a direct child, no descriptor
+beyond 0-2 though the parent held an inheritable one and JACK's, each exit status and the
+failing one's stderr in the log). Plain, ASan + UBSan and TSan, with and without `--jack`
+(results in the L2 commit message). The standalone on the changed core: `tests/run.sh` 40/40,
+`tests/engine_test.py`, `tests/lv2_test.py`, `tests/jack_test.py` pass.
+
+**The interface for electra-engine (L4):**
+- *Call sequence:* `ze_create` once (worker thread; `transport` JACK, `clock_port` as M4),
+  then per Electra processor `ze_source_load(slot, preset, NULL, jackname, jack_out, timeout)`
+  (worker thread: it runs python3 and waits for `onReady`); after a zynthian state load,
+  `ze_state_set(slot, file)` into the same slot (it keeps the slot's client); to save,
+  `ze_state_get(slot, file)`; removing the processor, `ze_source_unload(slot)`. Page views,
+  pages, input, lanes per slot from any thread; the rings from the ticks. `ze_destroy` at exit.
+  Loads, unloads and restores do not overlap (`ZE_EBUSY`, any slot): serialize them on one
+  worker.
+- *Slots and jacknames:* a slot is the engine's choice, 0-71, one source each; up to 16
+  sources. The jackname is the client's exact name (`electra-NN`), unique among the sources
+  (`ZE_EJACK` otherwise, or when JACK has it); `NULL` gives a source without MIDI. Loading into
+  a source's slot replaces it (same name and `jack_out`: the client stays, connections too).
+  Slots and lanes are 0-based; the electra-state JSON's `slot` is 1-based (as M3).
+- *Events:* `ze_read_values`: every source's value changes, `slot` = the source's (no event of
+  a slot without a source). `ze_read_view`: per slot `CONTROLS_CHANGED` (regenerate the zctrls;
+  one after every load), `CHANGED`/`PAGE_SWITCHED` (re-read the page view; for sources off
+  screen within 100 ms of the change), `ROW_CHANGED`/`SELECTION` only for the source on screen
+  (none while the screen is parked). Overflow of a ring: re-read page views. `ze_read_lanes`:
+  `slot` = the sender's; a source's lanes leave the table when it is unloaded.
+- *MIDI:* chain routing connects each client like an engine (first output `midi_out`, first
+  input `Port 1 in`); what a source's input gets is that source's alone; its outputs carry
+  only its own messages. The JACK transport is followed once for all sources; a source loaded
+  or restored while zynseq plays joins at the next sixteenth.
+- *Threading:* every call is thread-safe; waiting calls take `timeout_ms` (0: queue, except
+  the calls that hand back data and `ze_state_get`); `ze_source_load`/`ze_state_set` run their
+  python3 child on the calling thread even with 0, so never call them on the UI thread.
+  Nothing calls back; the rings are non-blocking; ctypes releases the GIL during calls.
+
+**Open (L2 leftovers, TODO.md):** SysEx in untagged; `schedule.whenNotes`' held notes shared
+across contexts; a preset load blocks the firmware thread while it parses and runs its main
+chunk (the other sources' clocks wait: within ±3 ms here, to be measured on a Pi); the
+stalled-tick phase at a roll's start needs a constant tempo since frame 0; the tools in C++.
+
+**What L3 needs from L2:** paint callbacks per context (`ContextState::callbacks` has them
+for background contexts; the recording `graphics` backend must not need the window), the
+widget's bounds from the page view (there), `ze_touch_control`/`ze_pot_control` routed to the
+slot's context like the surface calls (`hostsurface.cpp`'s pattern), and a `FRAME_READY` view
+event with the slot (the view ring takes it).

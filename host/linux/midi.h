@@ -24,6 +24,12 @@ extern bool midiDropClockIn;
 
 /* bytes from the outside into a port (any thread); source for the trace */
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source);
+/* the same, meant for one preset context (tag: its slot 1-72; the
+ * library's JACK clients): channel and system messages reach only it
+ * (hostMidiInTagged), SysEx goes into the port for every context; false
+ * when the tagged queue is full (dropped) */
+bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
+                           const char *source);
 /* the host transport's own clock, Start, Stop, Continue, Song Position into
  * a port (any thread): not dropped by midiDropClockIn */
 void midiFromTransport(int port, const uint8_t *bytes, size_t length);
