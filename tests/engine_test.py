@@ -222,14 +222,17 @@ def test_alsa_name():
 def test_lanes(one):
     print("-- the lane tap")
     listing = one("lanes list")
-    check(re.match(r"^lane 1 1 lfo sent \d+$", listing or "") is not None,
-          "lanes list: %s" % listing)
+    check(re.match(r"^lane 1 1 lfo sent \d+ min \S+ max \S+ range \S+$", listing or "")
+          is not None, "lanes list: %s" % listing)
     reply = one("lanes subscribe 127.0.0.1:%d" % (PORT + 1))
     check(reply == "ok lanes 127.0.0.1:%d rate 200" % (PORT + 1), "subscribe: %s" % reply)
     one("lanes unsubscribe")
     samples = lfo_of(one, PORT + 1, "lfo", 3.0)
     rate = len(samples) / 3.0
     check(80 <= rate <= 110, "the source's 100 samples a second arrive: %.1f/s" % rate)
+    listing = one("lanes list") or ""
+    check(re.match(r"^lane 1 1 lfo sent \d+ min -0\.7\d+ max 0\.7\d+ range -1\.\.1$", listing)
+          is not None, "after a cycle, the range seen: %s" % listing)
     f, a, rms = fit_sine(samples)
     check(abs(f - 1.0) < 0.06 and abs(a - 100 / 127) < 0.05 and rms < 0.06,
           "a 1 Hz sine of amplitude 0.79: %.2f Hz, %.3f, rms %.3f" % (f, a, rms))
@@ -311,7 +314,8 @@ def test_state_pinned():
     check(reply == "ok state restored foreground 1 pinned 1", "state set: %s" % reply)
     check(five("contexts") == "context 1 1 foreground ENGINE SOURCE\ncontext 1 2 pinned PIPE SENDER",
           "pinned again: %s" % five("contexts"))
-    check("lane 1 2 ramp" in (five("lanes list") or ""), "the pinned one's pipe: %s" %
+    check(re.search(r"lane 1 2 ramp sent \d+ min 0 max 0\.\d+ range 0\.\.1",
+                    five("lanes list") or "") is not None, "the pinned one's pipe, 0..1: %s" %
           five("lanes list"))
     same_presets(saved, state_of(five, WORK / "pinned-again.json"), "pinned round trip",
                  keys=("slot", "name", "foreground", "pinned", "epr", "lua", "data"))
@@ -328,6 +332,9 @@ def test_send_lfo():
     samples = lfo_of(lfo, PORT + 7, "output", 4.0)
     rate = len(samples) / 4.0
     check(40 <= rate <= 55, "Send LFO's 50 samples a second arrive: %.1f/s" % rate)
+    listing = lfo("lanes list") or ""
+    check(re.match(r"^lane 1 1 output sent \d+ min -0\.9\d* max 0\.9\d* range -1\.\.1", listing)
+          is not None, "Send LFO's lane is -1..1: %s" % listing)
     f, a, rms = fit_sine(samples)
     check(f > 0.15 and a > 0.9 and rms < 0.08,
           "Send LFO's LFO is a sine (SINE, the default): %.2f Hz, amplitude %.2f, rms %.3f" % (

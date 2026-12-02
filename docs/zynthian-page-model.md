@@ -312,7 +312,9 @@ dropped. Euclidean (CLK SRC external, MIDI IO 1 by default), Cartesian (ALL port
 LFO (follows any) follow it without configuration. Measured with pipewire-jack: beats within
 1 ms of the grid, latency two JACK periods.
 
-**Lanes:** `lanes list` → `lane BANK SLOT NAME sent N` per pipe; `lanes subscribe
+**Lanes:** `lanes list` → `lane BANK SLOT NAME sent N min X max Y range 0..1|-1..1|raw|unknown`
+per pipe (the range is what has been seen: pipes declare none; values are the raw floats the
+script sends; Send LFO's is -1..1 by its convention, so `bipolar=True`); `lanes subscribe
 [HOST:]PORT [RATE]` → datagrams `lane BANK SLOT NAME VALUE` (latest sample per pipe, at most
 RATE/s, default 200, only when a new one came); `lanes unsubscribe`. Send LFO: `lane 1 1
 output VALUE` at 50/s, -1..1.

@@ -65,7 +65,9 @@
  *   performance    -> Toggle Performance: the preset's performance page, or back
  *                     to its page (an error when it has none)
  *   lanes list     -> every data pipe the presets in memory acquired, a line
- *                     each, "lane BANK SLOT NAME sent N", and the subscriber
+ *                     each, "lane BANK SLOT NAME sent N min X max Y range R"
+ *                     (the values seen so far; R 0..1 or -1..1 when they fit,
+ *                     else raw; "range unknown" before any), and the subscriber
  *                     ("subscriber HOST:PORT rate R datagrams N"); "none"
  *   lanes subscribe [HOST:]PORT [RATE] -> the lane tap: each pipe's latest
  *                     sample pushed to HOST:PORT (default 127.0.0.1) as a
@@ -278,13 +280,82 @@ static bool parseHostPort(const char *text, sockaddr_in &address)
     return inet_pton(AF_INET, host, &address.sin_addr) == 1;
 }
 
+/* every pipe's values seen so far (whether subscribed or not), for the
+ * range "lanes list" reports */
+struct LaneRange {
+    bool used;
+    uint8_t bank;
+    uint8_t slot;
+    char name[3 * 32 + 1];
+    float min;
+    float max;
+};
+static LaneRange laneRanges[maxLanes];
+
+static void laneObserve(uint8_t bank, uint8_t slot, const char *escaped, float value)
+{
+    LaneRange *free = nullptr;
+    for (LaneRange &r : laneRanges) {
+        if (r.used && r.bank == bank && r.slot == slot && strcmp(r.name, escaped) == 0) {
+            r.min = value < r.min ? value : r.min;
+            r.max = value > r.max ? value : r.max;
+            return;
+        }
+        if (!r.used && !free) {
+            free = &r;
+        }
+    }
+    if (free) {
+        free->used = true;
+        free->bank = bank;
+        free->slot = slot;
+        snprintf(free->name, sizeof free->name, "%s", escaped);
+        free->min = free->max = value;
+    }
+}
+
+/* "lane B S NAME sent N" + " min X max Y range 0..1|-1..1|raw", or
+ * " range unknown" before the first sample */
+static std::string withRanges(const std::string &lines)
+{
+    std::string out;
+    size_t start = 0;
+    while (start < lines.size()) {
+        size_t end = lines.find('\n', start);
+        if (end == std::string::npos) {
+            end = lines.size();
+        }
+        std::string line = lines.substr(start, end - start);
+        unsigned bank = 0, slot = 0;
+        char name[128] = "";
+        std::string extra = " range unknown";
+        if (sscanf(line.c_str(), "lane %u %u %127s", &bank, &slot, name) == 3) {
+            for (const LaneRange &r : laneRanges) {
+                if (r.used && r.bank == bank && r.slot == slot && strcmp(r.name, name) == 0) {
+                    const char *range = (r.min >= 0 && r.max <= 1)    ? "0..1"
+                                        : (r.min >= -1 && r.max <= 1) ? "-1..1"
+                                                                      : "raw";
+                    char text[96];
+                    snprintf(text, sizeof text, " min %.6g max %.6g range %s", (double)r.min,
+                             (double)r.max, range);
+                    extra = text;
+                }
+            }
+            line += extra;
+        }
+        out += (out.empty() ? "" : "\n") + line;
+        start = end + 1;
+    }
+    return out;
+}
+
 static std::string lanesCommand(const char *arguments, const sockaddr_in &sender)
 {
     char verb[16] = "", target[96] = "";
     double rate = 200;
     int got = sscanf(arguments, "%15s %95s %lf", verb, target, &rate);
     if (strcmp(verb, "list") == 0) {
-        std::string text = hostDescribeLanes();
+        std::string text = withRanges(hostDescribeLanes());
         if (lanesOn) {
             char line[160];
             char host[INET_ADDRSTRLEN] = "";
@@ -328,11 +399,12 @@ static std::string lanesCommand(const char *arguments, const sockaddr_in &sender
  * the lane tap; nothing is allocated */
 void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint32_t timeUs)
 {
+    char escaped[3 * 32 + 1];
+    escapeName(name, escaped, sizeof escaped);
+    laneObserve(bank, slot, escaped, value);
     if (controlSocket < 0 || (!pipeWatch && !lanesOn)) {
         return;
     }
-    char escaped[3 * 32 + 1];
-    escapeName(name, escaped, sizeof escaped);
     if (lanesOn) {
         laneSample(bank, slot, escaped, value);
     }

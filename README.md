@@ -349,7 +349,7 @@ most 64 KB):
 | --- | --- |
 | `ping` | `pong` |
 | `load FILE [SLOT]` | `ok slot N` (FILE without spaces) |
-| `lanes list` | a line per data pipe the presets in memory acquired, `lane BANK SLOT NAME sent N`, and `subscriber HOST:PORT rate R datagrams N` when subscribed; `none` |
+| `lanes list` | a line per data pipe the presets in memory acquired, `lane BANK SLOT NAME sent N min X max Y range R` (below), and `subscriber HOST:PORT rate R datagrams N` when subscribed; `none` |
 | `lanes subscribe [HOST:]PORT [RATE]` | `ok lanes HOST:PORT rate R` (RATE 1-2000, default 200; one subscriber, a new one replaces it) |
 | `lanes unsubscribe` | `ok` |
 | `state get` | the state JSON, or `error: state get: the state is N bytes, more than a datagram holds: use state get FILE` |
@@ -364,6 +364,16 @@ most 64 KB):
 NAME has `%XX` for a space, a control character or `%`, VALUE is `%.9g`. Each pipe's latest
 sample is sent at most RATE times a second, only when a new one came since (Send LFO sends 50 a
 second: 50 datagrams a second at the default rate, 20 at RATE 20).
+
+**Lane ranges.** VALUE is the raw float the script passed to `pipe.send`; pipes declare no
+range. `lanes list` reports what has been seen: `min X max Y` (since the pipe's first sample,
+whether subscribed or not) and `range 0..1` when every value so far fits 0..1, `range -1..1`
+when they fit -1..1, `range raw` otherwise, `range unknown` before the first sample. It is an
+observation: right after a start an LFO has not swung through its cycle yet (read it again
+after a cycle, or use the preset's convention). Known conventions: Send LFO's `output` (and
+any name it is given) is -1..1 (its DEPTH and OFFSET scale it within that); the pipe fixtures
+`ramp` 0..1 and `lfo` -1..1. zynthian's modulation sources take 0..1 or -1..1 (`bipolar`):
+map `range -1..1` to bipolar, `0..1` to unipolar, `raw` by the observed min and max.
 
 **The state JSON** (`state get`; `tools/state_tool.py summary FILE` prints one):
 
