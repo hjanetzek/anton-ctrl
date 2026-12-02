@@ -255,3 +255,18 @@ context**, not all contexts.
 5. Sizes: `value_id[32]`, `text[48]`, lane `name[64]` (unescaped); value-event ring 1024 entries
    per runtime, view-event ring 256, log ring 256 lines × 160 bytes; lanes as a latest-value
    table, up to 64 per runtime; overflow sets the flag.
+
+## 9. Notes for L3 (electra-engine, 2026-12-02)
+
+1. **Loading `ElectraWidget`:** a qmldir module with a plugin, loaded by QPluginLoader. Besides
+   the soname match, Qt rejects plugins built with a **newer** Qt minor version than the running
+   one (older is fine): build against the oldest Qt to support (Debian trixie's 6.8.2 headers
+   for ZynthianOS, which work with PySide 6.8+; 6.12 on Nura), public API only
+   (QQuickPaintedItem, QPainter). The ZynthianOS check uses the PySide6 wheel installed there
+   (6.12). The engine detects once that the plugin doesn't load, logs it and uses the Python
+   replayer.
+2. **Display list format:** a version byte; per-op lengths so replayers skip unknown ops; clip
+   and save/restore ops; font sizes in Electra units; the control's logical width/height in the
+   header, so a replayer scales without asking the library.
+3. **Colours (optional):** where the Lua code uses Electra's named colours, keep them as palette
+   indexes rather than baked RGB, so zynthian's replayer can map them to theme tokens later.
