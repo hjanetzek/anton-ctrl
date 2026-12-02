@@ -408,6 +408,67 @@ tests/engine_test.py      # instances, the ready line, lanes, state round trips 
 tests/jack_test.py        # the JACK client and transport (skipped without a JACK server)
 ```
 
+## The library (libzynelectra.so)
+
+The same core as a shared library for zynthian's process (docs/zynthian-inprocess-plan.md,
+step L1 done): `build/libzynelectra.so` beside `build/electra`, its C API in
+`include/zynelectra.h` (the reference, in the header's comments), a ctypes wrapper in
+`zynlibs/zynelectra/zynelectra.py` (for zynthian-ui to carry unchanged, in the style of
+zynseq.py). One runtime per process; L1 runs one source (a preset in a slot of the runtime's
+card) at a time.
+
+```python
+import zynelectra                                   # zynlibs/zynelectra
+ze = zynelectra.zynelectra()                        # $ZYNELECTRA_LIB, else beside the file
+ze.create("/tmp/electra", transport=zynelectra.ZE_TRANSPORT_JACK)
+ze.source_load(0, "data/Send LFO.eproj", jackname="electra-01")
+ze.read_lanes()           # ([(slot, "output", -0.94, seq)], overflowed)
+ze.page_view(0)           # 01 52's document: controls with bounds, custom, hasPaint
+ze.set_value(0, 1, 53, "value"); ze.read_values()   # the 7E 63 value events
+ze.state_get(0, "/tmp/state.json"); ze.state_set(0, "/tmp/state.json")
+ze.read_log(); ze.destroy()
+```
+
+- **Build hygiene:** no Qt (the library never makes a QGuiApplication or sets
+  `QT_QPA_PLATFORM`), no wrapped allocator (the RAM model is "unlimited"), position
+  independent, every symbol hidden but `ze_*` (`-fvisibility=hidden`, a version script; Lua and
+  the Arduino names stay inside). Nothing goes to stdout or stderr: the firmware's log, the
+  host's lines and Lua's own writes go to a ring (`ze_read_log`; the firmware's trace lines
+  only with `log_trace`). A reset the firmware asks for stops the runtime (`ZE_EDEAD`) instead
+  of exec'ing the host process.
+- **Threads:** the firmware runs on its own thread; every call is thread-safe and queues a
+  command that runs between two main loop passes; the calls that wait take `timeout_ms`
+  (`ZE_ETIMEDOUT`; 0: queue and return). Events come through rings (value events 1024,
+  view events 256, log 256 × 160 bytes, lanes a latest-value table of 64 with sequence
+  numbers), each with an overflow flag; nothing calls back.
+- **The source:** `ze_source_load(slot, preset, lua, jackname, jack_out)` writes the preset into
+  the card (`tools/load_preset.py`), makes its JACK client (as `--midi jack`: the same ports
+  and transport, `jack_out` as `--jack-out`; `NULL`: none) and waits until its `onReady` has
+  run. Page views (`ze_page_view`, any page; `ze_pages`), input (`ze_set_value`,
+  `ze_step_value`, `ze_reset_value`, `ze_turn_pot`, `ze_touch_pot`, `ze_set_active_value`,
+  `ze_step_active_value`) are the generic provider's (02 52, 14 53-14 56; docs/surface-link.md
+  §6c) as calls; value events are 7E 63's, view events 7E 62's (page view changed, page
+  switched), 7E 60/7E 61's (row, selection) and "controls changed" (a hash of the controls'
+  names, visibility, bounds, ranges and overlays, ten times a second). The state is M3's
+  electra-state JSON of the source's preset (`ze_state_set` puts the state's foreground preset
+  into the source's slot).
+- **Tools:** loads and state restores run `tools/load_preset.py` and `tools/state_tool.py`
+  with python3: `ze_options.tools_dir`, else `$ELECTRA_TOOLS`, else `../tools` beside the
+  library, else `/usr/share/electra-one/tools`.
+
+```sh
+tests/zynelectra_test.py                                   # the harness (data/ presets)
+tests/zynelectra_test.py --jack                            # also the JACK client
+tests/zynelectra_test.py --lib build-asan/libzynelectra.so # ASan + UBSan (cmake -DSANITIZE=ON)
+tests/zynelectra_test.py --lib build-tsan/libzynelectra.so # TSan (cmake -DSANITIZE_THREAD=ON)
+```
+
+A sanitizer build of the library needs its runtime loaded before Python: the harness runs
+itself again with `LD_PRELOAD` (and `tests/zynelectra-tsan.supp`: pipewire-jack is not
+instrumented). The standalone `electra` is a front end over the same core
+(`host/core/runtime.cpp`: the firmware thread; window, control port and command line in
+`host/linux`, `host/qt`). `-DLIBRARY=OFF` builds without the library.
+
 ## Cards and tests
 
 ```sh
@@ -420,6 +481,7 @@ tests/realworld.sh                  # community presets in data/ (skipped withou
 tests/pipes.sh                      # data pipes from a pinned preset (--pin), one process
 tests/engine_test.py                # as a zynthian engine: --instance, ready, lanes, state
 tests/jack_test.py                  # the JACK MIDI client and JACK transport (needs a server)
+tests/zynelectra_test.py            # libzynelectra.so through its Python wrapper (above)
 tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
                                     # (ALSA; tests/tools/seqtiming.c stamps each event)
 EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running

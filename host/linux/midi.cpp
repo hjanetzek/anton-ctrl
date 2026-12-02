@@ -2,7 +2,6 @@
  * midi.cpp - the host side of the MIDI ports (see midi.h).
  */
 #include "midi.h"
-#include "control.h"
 #include "hostapi.h"
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
@@ -11,6 +10,7 @@
 #include "jackmidi.h"
 #endif
 
+#include <atomic>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -47,8 +47,8 @@ static void trace(const char *direction, int port, int cable, const uint8_t *byt
     } else {
         snprintf(where, sizeof where, "%s", hostMidiPortName(port));
     }
-    fprintf(stderr, "midi %s %s%s%s:%s\n", direction, where, source ? " " : "",
-            source ? source : "", text.c_str());
+    hostLogf("midi %s %s%s%s:%s", direction, where, source ? " " : "", source ? source : "",
+             text.c_str());
 }
 
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source)
@@ -82,6 +82,18 @@ void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t len
     hostUsbHostIn(slot, cable, bytes, length);
 }
 
+static std::atomic<HostMidiSink> outputTaps[4];
+
+void midiAddOutputTap(HostMidiSink tap)
+{
+    for (auto &entry : outputTaps) {
+        HostMidiSink none = nullptr;
+        if (entry.compare_exchange_strong(none, tap)) {
+            return;
+        }
+    }
+}
+
 static void sink(int port, int cable, const uint8_t *message, size_t length)
 {
     if (midiTrace) {
@@ -101,7 +113,11 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
         jackMidiSend(port, message, length);
     }
 #endif
-    controlVmidiOut(port, cable, message, length);
+    for (auto &entry : outputTaps) {
+        if (HostMidiSink tap = entry.load()) {
+            tap(port, cable, message, length);
+        }
+    }
 }
 
 void midiPoll(void)

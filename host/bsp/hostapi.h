@@ -73,6 +73,19 @@ std::string hostLogTail(size_t lines);
 /* a line of the host's own into the firmware log (an error, on stderr too;
  * logsearch finds it); any thread */
 void hostLogHost(const char *message);
+/* a line of the host's own, printf style, not kept in the firmware log: to
+ * stderr, or to the log sink; any thread */
+void hostLogf(const char *format, ...) __attribute__((format(printf, 1, 2)));
+/* where the log lines go instead of stderr (the zynelectra library's log
+ * ring): level 0 error .. 3 trace, 4 lua (the firmware's), 5 the host's own
+ * (hostLogf); text without the newline. Any thread calls it. Set before the
+ * firmware starts; null: stderr */
+typedef void (*HostLogSink)(int level, const char *text);
+void hostSetLogSink(HostLogSink sink);
+/* what a reset of the MCU does instead of starting the process again (the
+ * library: it must not exec its host process); called on the firmware
+ * thread, it does not return */
+void hostSetRestartHandler(void (*handler)(void));
 
 /* --- the panel (host/ra8876/hostscreen.cpp) --- */
 /* the pixel the panel shows, 0xRRGGBB */
@@ -187,6 +200,38 @@ bool hostPresetsSettled(int *foreground);
 /* every data pipe the presets in memory acquired, a line each, "lane BANK
  * SLOT NAME sent N" */
 std::string hostDescribeLanes(void);
+
+/* how many times the preset of a slot (1-72) has been loaded so far: a load
+ * asked for is done when this has grown */
+unsigned hostPresetLoads(int slot);
+/* the slot (1-72) of the preset on screen, 0 for none */
+int hostForegroundSlot(void);
+
+/* --- the generic provider's operations as calls (hostsurface.cpp; the
+ * zynelectra library), of the preset on screen, firmware thread --- */
+/* 01 52's document of page (1-based; 0: the current one); false when there
+ * is no preset or no such page */
+bool hostPageView(int page, std::string *json);
+/* {"current":N,"pages":[{"id":N,"name":"...","hidden":false}, ...]} */
+bool hostPages(std::string *json);
+/* 14 55: kind 0 a display value, 1 steps, 2 the default; valueId null or ""
+ * for the active value */
+bool hostSurfaceSetValue(int controlId, const char *valueId, int kind, int amount);
+/* 14 56 */
+bool hostSurfaceSetActiveValue(int controlId, const char *valueId);
+bool hostSurfaceStepActiveValue(int controlId, int direction);
+/* 14 53 (pot 0-11; steps of 1/64 turn, fine ones 1/8 of that) and 14 54 */
+bool hostSurfaceTurnPot(int pot, int steps, bool fine, bool withTouch);
+bool hostSurfaceTouchPot(int pot, bool on);
+/* the events 14 79 03 01 asks for (7E 60-7E 63) on the control port (CTRL);
+ * false before the firmware has its window */
+bool hostSurfaceSubscribe(void);
+/* the preset of slot (1-72) switched to, as 09 08 does (the same slot is
+ * loaded again); false before the firmware has its window */
+bool hostSwitchPreset(int slot);
+/* a hash of what the controls of the preset on screen are (pages, names,
+ * visibility, bounds, inputs, ranges, overlays; not their values) */
+uint32_t hostStructureHash(void);
 
 /* the host's transport (JACK transport, --transport jack): its tempo (0:
  * none) and the port (0-4) the clock it feeds arrives on; the firmware's

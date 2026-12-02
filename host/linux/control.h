@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include "runtime.h"
+
 #include <atomic>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,18 +21,7 @@ unsigned controlOpen(unsigned port);
 void controlPoll(void);
 void controlClose(void);
 
-/* the main loop's figures, for "uptime" */
-struct LoopStats {
-    uint64_t passes;          /* main loop passes (TaskScheduler executions) */
-    uint32_t longestPassUs;   /* the longest pass since the main loop began */
-    uint32_t mainLoopSinceMs; /* when the main loop began */
-};
-extern LoopStats loopStats;
-
 /* a message the firmware sent: to the "vmidi log on" subscriber as a
  * datagram "vmidi CABLE HEX" (firmware thread) */
 void controlVmidiOut(int port, int cable, const uint8_t *message, size_t length);
 
-
-/* set by "quit" */
-extern std::atomic<bool> quitRequested;

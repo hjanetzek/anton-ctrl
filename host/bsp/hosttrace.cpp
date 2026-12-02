@@ -6,7 +6,9 @@
 #include "SEGGER_RTT.h"
 #include "hostapi.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 static FILE *traceFile = nullptr;
 
@@ -17,7 +19,7 @@ void hostTraceSetFile(const char *path)
     }
     traceFile = path ? fopen(path, "w") : nullptr;
     if (path && !traceFile) {
-        perror(path);
+        hostLogf("%s: %s", path, strerror(errno));
     }
 }
 

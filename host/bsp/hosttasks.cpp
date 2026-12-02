@@ -12,6 +12,7 @@
 #include "hostapi.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <string>
 
 struct TaskCount {
@@ -76,22 +77,49 @@ std::string hostTaskReport(void)
 
 /* --- the firmware's log (src/System/Logger.cpp, ELECTRA_HOST) --- */
 
+#include <atomic>
 #include <deque>
 #include <mutex>
+#include <stdarg.h>
 
 static std::mutex logLock;
 static std::deque<std::string> logLines;
+
+static std::atomic<HostLogSink> logSink{ nullptr };
+
+void hostSetLogSink(HostLogSink sink)
+{
+    logSink = sink;
+}
+
+void hostLogf(const char *format, ...)
+{
+    char text[1024];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(text, sizeof text, format, arguments);
+    va_end(arguments);
+    if (HostLogSink sink = logSink) {
+        sink(5, text);
+    } else {
+        fprintf(stderr, "%s\n", text);
+    }
+}
 
 void host_log(uint8_t level, const char *message)
 {
     static const char *const names[] = { "error", "warning", "info", "trace", "lua" };
     uint32_t ms = millis();
-    fprintf(stderr,
-            "%6u.%03u %-7s %s\n",
-            (unsigned)(ms / 1000),
-            (unsigned)(ms % 1000),
-            level < 5 ? names[level] : "?",
-            message);
+    if (HostLogSink sink = logSink) {
+        sink(level < 5 ? level : 0, message);
+    } else {
+        fprintf(stderr,
+                "%6u.%03u %-7s %s\n",
+                (unsigned)(ms / 1000),
+                (unsigned)(ms % 1000),
+                level < 5 ? names[level] : "?",
+                message);
+    }
     /* the host's memory, not the firmware's: kept out of the RAM model
      * (the 5000 lines kept were counted as a preset's heap) */
     HostHeapUncounted host;
@@ -117,4 +145,42 @@ std::string hostLogTail(size_t lines)
         out += logLines[i] + "\n";
     }
     return out;
+}
+
+/* --- Lua's own writes (hostcompat.h): a line at a time into the log --- */
+
+static std::mutex luaLineLock;
+static std::string luaLine;
+
+extern "C" void host_lua_write(const char *text, unsigned long length)
+{
+    HostHeapUncounted host;
+    std::string done;
+    {
+        std::lock_guard<std::mutex> guard(luaLineLock);
+        for (unsigned long i = 0; i < length; i++) {
+            if (text[i] == '\n') {
+                done += (done.empty() ? "" : "\n") + luaLine;
+                luaLine.clear();
+            } else {
+                luaLine += text[i];
+            }
+        }
+    }
+    size_t start = 0;
+    while (!done.empty() && start <= done.size()) {
+        size_t end = done.find('\n', start);
+        if (end == std::string::npos) {
+            end = done.size();
+        }
+        hostLogf("lua: %s", done.substr(start, end - start).c_str());
+        start = end + 1;
+    }
+}
+
+extern "C" void host_lua_writef(const char *format, const char *argument)
+{
+    char text[512];
+    snprintf(text, sizeof text, format, argument);
+    host_lua_write(text, strlen(text));
 }

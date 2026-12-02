@@ -1,6 +1,7 @@
 # Plan: the Electra runtime as a library inside zynthian (zynelectra)
 
-Status: plan (2026-12-02), nothing built; to be agreed with the zynthian-ui session
+Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2-L4 to come;
+agreed with the zynthian-ui session
 "electra-engine" (which built M1, M2, M4, M5: `docs/zynthian-page-model.md` §11-§13). Decided by
 the owner in this session: go for the in-process integration instead of hardening the
 process-and-UDP interface; keep Qt (zynthian and the library use the same Qt); Lua widgets
@@ -270,3 +271,116 @@ context**, not all contexts.
    header, so a replayer scales without asking the library.
 3. **Colours (optional):** where the Lua code uses Electra's named colours, keep them as palette
    indexes rather than baked RGB, so zynthian's replayer can map them to theme tokens later.
+
+## 10. L1 status (2026-12-02)
+
+Branch `l1` (firmware `electra-host-l1`). The reference is `include/zynelectra.h` (the API
+in its comments) and README.md "The library"; this is the summary for electra-engine's review
+before L2.
+
+**Built:**
+- `build/libzynelectra.so` beside `build/electra`, from the same objects: the firmware and
+  `host/bsp`, `host/ra8876`, `host/storage`, `host/input`, `host/usbhost` built once,
+  position independent, `-fvisibility=hidden`; a version script exports only `ze_*` (31
+  functions; `nm -D` shows nothing else); Lua inside, hidden; no Qt (`ldd`: libz, libjack,
+  libstdc++, libc). Without the wrapped allocator (`host/bsp/hostmemory.cpp` built per target:
+  `HOST_NO_MALLOC_WRAP`, no zeroing, the RAM model "unlimited"). No QGuiApplication, no
+  `QT_QPA_PLATFORM`. Nothing on stdout or stderr: a log sink (`hostSetLogSink`) takes the
+  firmware's log, the host's lines (`hostLogf`, which replaced the host's `fprintf(stderr)`s)
+  and Lua's own writes (`lua_writestring` and friends, `host/hostcompat.h`); in the standalone
+  they still go to stderr. A reset the firmware asks for (`CPU_RESTART`) parks the firmware
+  thread and answers `ZE_EDEAD` instead of exec'ing the host process.
+- `host/core/runtime.cpp`: the firmware thread both front ends share (`initialise()`, the main
+  loop, the idle work, the ready hook, the thread's load); data pipe samples and MIDI output go
+  to registered taps (the control port's lane tap and vmidi log; the library's lane table and
+  event parser). `host/linux/main.cpp` is the standalone's command line, window and control
+  port over it.
+- The C API (§4 with §8): `ze_api_version`, `ze_version`, `ze_options_init`, `ze_create`,
+  `ze_destroy`, `ze_last_error`, `ze_free`; `ze_source_load`, `ze_source_unload`,
+  `ze_source_foreground`; `ze_page_view`, `ze_pages`; `ze_set_value`, `ze_step_value`,
+  `ze_reset_value`, `ze_turn_pot`, `ze_touch_pot`, `ze_set_active_value`,
+  `ze_step_active_value`; `ze_read_values`, `ze_read_lanes`, `ze_read_view`, `ze_read_log`,
+  `ze_lanes`; `ze_state_get`, `ze_state_set`; `ze_stats`; and the L3 calls
+  `ze_request_paint`, `ze_widget_frame`, `ze_touch_control`, `ze_pot_control` answering
+  `ZE_ENOTIMPL`. Negative error codes; every waiting call takes `timeout_ms`. Ring sizes as
+  §8.5 (values 1024, view 256, log 256 × 160 bytes, lanes 64 with sequence numbers;
+  `value_id[32]`, `text[48]`, lane `name[64]` unescaped), each with an overflow flag.
+- JACK as M3: one client for the one source, named by `ze_source_load`'s `jackname`, the M3
+  ports in the M3 order, JACK transport (`ze_options.transport`, `clock_port`), `jack_out`.
+  The client can now be stopped and started again (`jackMidiStop` joins its delivery thread
+  and frees its rings) and counts xruns.
+- The page view (01 52) gained `"custom"` and `"hasPaint"` per control (`bounds` [x, y, w, h]
+  in Electra pixels was there) and a page argument (`sendPageView(port, pageId)`; for another
+  page than the current one `knobs` names no controls). Firmware diff: those two and the
+  reply capture in `ReplyWriter` (ELECTRA_HOST), 38 lines.
+- `zynlibs/zynelectra/zynelectra.py` (ctypes, standard library only, zynseq style: a class
+  `zynelectra` with the calls as methods, `ZynElectraError` with the code and message, the
+  rings read into preallocated arrays) and `tests/zynelectra_test.py`.
+
+**How the calls work:** a call queues a command (a shared_ptr: a timed-out caller leaves it to
+finish) that runs on the firmware thread between two main loop passes, never from inside
+`delay()`; a load, an unload and a state restore keep a poll that answers when the preset has
+run its `onReady` (a load counter per slot in `hostTakeMapRestore`, which the firmware calls at
+every load). The surface operations call the delegate directly (`host/bsp/hostsurface.cpp`:
+`changeSurfaceValue`, `setActiveValue`, `stepActiveValue`, the PotBroadcaster as 14 53/14 54
+do, `switchPreset`); the page view is `sendPageView` with its reply captured instead of sent.
+Value and view events are the firmware's own 7E 63, 7E 62, 7E 60 and 7E 61, subscribed at the
+boot and taken from the CTRL output by a MIDI output tap (they still also go out of the JACK
+client's `CTRL out`). "Controls changed" is a hash of the foreground preset's pages, names,
+visibility, bounds, inputs, ranges and overlays, compared ten times a second (so a load, and
+Lua's changes on any page, give one).
+
+**Deviations from the plan:**
+- JSON calls return an error code and hand the JSON back through `char **json` (not a
+  `char *` return), so every failure has a code.
+- `timeout_ms` 0 means "queue, do not wait" (for the UI thread); the calls that hand back data
+  refuse it. `ze_create` waits `options.timeout_ms`.
+- `ze_turn_pot` takes 14 53's flags (`ZE_POT_FINE`, `ZE_POT_WITH_TOUCH`) instead of `fine`.
+  Added: `ze_reset_value` (14 55's `default`), `ze_step_active_value` (14 56's next/prev),
+  `ze_options_init` and `struct_size`, `ze_options.tools_dir` and `log_trace`. View events
+  are `{slot, kind, page, arg}` with kinds CHANGED, PAGE_SWITCHED, CONTROLS_CHANGED,
+  ROW_CHANGED, SELECTION and FRAME_READY (L3).
+- Rings are mutex-protected (short critical sections, never taken by the JACK process thread)
+  rather than lock-free: the readers are zynthian's ticks, not real-time code.
+- `lane_rate` throttles how often a lane's latest sample is published into the table (as the
+  control port's lane tap does), default 200/s.
+- The state is per source: `ze_state_get(slot)` writes only that slot's preset;
+  `ze_state_set(slot)` restores the state's foreground preset (else its first) into `slot`
+  (`tools/state_tool.py restore --slot`, new), so a state saved from one slot comes back in
+  another.
+- Loads and state restores still run `tools/load_preset.py` / `tools/state_tool.py` with
+  python3 (a load on the caller's thread, a restore's files on the firmware thread, as M3):
+  the tools directory is found beside the library. Porting them to C++ is open (TODO.md).
+- TSan cannot follow Lua's `_setjmp`/`_longjmp` in this environment (the standalone's known
+  limit, TODO.md): a TSan build (`-DSANITIZE_THREAD=ON`) now has Lua raise errors with
+  `__builtin_setjmp`/`__builtin_longjmp` (`HOST_TSAN_LUA`), which fixes `mk2api.sim` and
+  `pipes.sim` under TSan too.
+
+**Tests:** `tests/zynelectra_test.py` (56 checks, 58 with `--jack`: errors, Send LFO's lane and range, the page
+view and pages, the value events of set/step/reset/turn, the active value, view events,
+stats, the JACK client's ports with `--jack`, state round trips with Send LFO and Euclidean in
+the same runtime and into a fresh runtime in a child process, unload, a child's whole life
+with nothing on stdout or stderr, the log ring) passes plain, under ASan + UBSan and under
+TSan (with and without `--jack`; the only TSan suppressions are pipewire-jack's, as for the
+standalone). The standalone on the shared core: `tests/run.sh` 40/40, `tests/engine_test.py`,
+`tests/lv2_test.py`, `tests/jack_test.py` pass.
+
+**What L2 needs:**
+- Contexts per slot: `ze_source_load` for a second slot pins it (`hostPin`) instead of
+  switching; the source record becomes a table; every call's slot selects the context (the
+  surface operations and the page view address `presetContexts().find(...)`'s delegate and
+  preset instead of the foreground's; `hostsurface.cpp` is written around one function that
+  finds the context, `foregroundWithPreset`).
+- Value events per context: `ValueEvents` sends only the foreground's (`foregroundMap()`);
+  background contexts need their own notes (or a hook at `ParameterMap` level) tagged with
+  the context; 7E 62 likewise (`MainWindow` only).
+- MIDI per source: the firmware's output tagged by context (`Midi::PresetScope`) to that
+  source's JACK client; `Port 1 in` of a source's client into its own context only (§8 C).
+  `jackmidi.cpp` is one global client: make it a class, one instance per source; the
+  transport stays one (the clock into every context).
+- The two transport requests (Song Position + Continue for a context whose `onReady` runs
+  while rolling; a clock that keeps running when the master's tick stalls).
+- The state per source with several in memory (`stateCollect(onlySlot)` is there; the restore
+  must not unpin the other sources, as `stateRestoreBegin` does now).
+- Optional: the load and state tools in C++ (no python3 child processes in zynthian's
+  process).

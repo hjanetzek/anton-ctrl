@@ -1106,7 +1106,7 @@ void RA8876::bteCopyRop(uint32_t src0Address,
         static bool warned = false;
         if (!warned) {
             warned = true;
-            fprintf(stderr, "host: RA8876: BTE operation 0x%02X not emulated\n", rop);
+            hostLogf("host: RA8876: BTE operation 0x%02X not emulated", rop);
         }
         return;
     }

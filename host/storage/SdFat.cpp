@@ -9,6 +9,7 @@
  */
 #include "SdFat.h"
 #include "StdioStream.h"
+#include "hostapi.h"
 
 #include <algorithm>
 #include <dirent.h>
@@ -64,7 +65,7 @@ static void logFold(const std::string &asked, const std::string &found)
 {
     static std::set<std::string> logged;
     if (logged.insert(asked).second) {
-        fprintf(stderr, "host: card: case folded: %s -> %s\n", asked.c_str(), found.c_str());
+        hostLogf("host: card: case folded: %s -> %s", asked.c_str(), found.c_str());
     }
 }
 
@@ -569,7 +570,7 @@ bool SdFs::begin(uint8_t csPin)
             errorCode = 0x01;
             return false;
         }
-        fprintf(stderr, "host: card: created %s\n", cardRoot.c_str());
+        hostLogf("host: card: created %s", cardRoot.c_str());
     } else if (!S_ISDIR(st.st_mode)) {
         errorCode = 0x01;
         return false;
@@ -600,7 +601,7 @@ static bool removeTree(const std::string &path)
 
 bool SdFs::format(Print *pr)
 {
-    fprintf(stderr, "host: card: format: emptying %s\n", cardRoot.c_str());
+    hostLogf("host: card: format: emptying %s", cardRoot.c_str());
     bool ok = true;
     if (DIR *dir = opendir(cardRoot.c_str())) {
         while (struct dirent *entry = readdir(dir)) {

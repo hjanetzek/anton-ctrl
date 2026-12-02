@@ -3,7 +3,8 @@
 #
 #   cmake -S . -B build -G Ninja && cmake --build build      -> build/electra
 #   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan), -DPROFILE=ON,
-#            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF
+#            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF
+#   also build/libzynelectra.so: the core as a library (include/zynelectra.h)
 #
 # The firmware's source lists and include paths are its Makefile's, as make
 # evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
@@ -97,6 +98,8 @@ if(SANITIZE)
 	set(SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
 elseif(SANITIZE_THREAD)
 	set(SANITIZE_FLAGS -fsanitize=thread -fno-omit-frame-pointer)
+	# Lua's errors by __builtin_setjmp/__builtin_longjmp (host/hostcompat.h)
+	add_compile_definitions(HOST_TSAN_LUA=1)
 endif()
 
 # --- host/ ----------------------------------------------------------------
@@ -121,40 +124,107 @@ foreach(TASK IN LISTS HOST_TASKS)
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/hosttasks.inc" CONTENT "${HOST_TASKS_INC}")
 
+# the heap (host/bsp/hostmemory.cpp) differs between the standalone (the
+# wrapped allocator, the RAM model) and the library (neither): built per
+# target, below
+list(REMOVE_ITEM HOST_BOARD_SOURCES "${HOST}/bsp/hostmemory.cpp")
+
+# the flags of a target built from firmware headers
+function(firmware_flags TARGET)
+	target_include_directories(${TARGET} PRIVATE ${HOST_INCLUDES} ${FW_INCLUDES}
+		"${CMAKE_BINARY_DIR}/generated")
+	if(TRACE)
+		target_compile_definitions(${TARGET} PRIVATE ELECTRA_TRACE=1
+			ELECTRA_TRACE_BUFFER_SIZE=32768 BUFFER_SIZE_UP=64
+			SEGGER_RTT_MAX_NUM_UP_BUFFERS=2 SEGGER_RTT_MAX_NUM_DOWN_BUFFERS=1)
+	endif()
+	target_compile_definitions(${TARGET} PRIVATE ${FW_DEFINES} ELECTRA_HOST=1)
+	target_compile_options(${TARGET} PRIVATE ${FW_FLAGS} ${SANITIZE_FLAGS}
+		$<$<COMPILE_LANGUAGE:CXX>:${FW_CXX_FLAGS}> -Wno-deprecated-declarations)
+	# the core is built once for the standalone and the library: position
+	# independent, its symbols hidden (the library exports only ze_*; Lua's
+	# and the Arduino names stay inside it)
+	set_target_properties(${TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON
+		C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+endfunction()
+
 add_library(firmware OBJECT ${FW_SOURCES} ${HOST_BOARD_SOURCES})
-target_include_directories(firmware PRIVATE ${HOST_INCLUDES} ${FW_INCLUDES}
-	"${CMAKE_BINARY_DIR}/generated")
-if(NOT ZERO_MALLOC)
-	target_compile_definitions(firmware PRIVATE HOST_NO_ZERO_MALLOC=1)
-endif()
-if(TRACE)
-	target_compile_definitions(firmware PRIVATE ELECTRA_TRACE=1
-		ELECTRA_TRACE_BUFFER_SIZE=32768 BUFFER_SIZE_UP=64
-		SEGGER_RTT_MAX_NUM_UP_BUFFERS=2 SEGGER_RTT_MAX_NUM_DOWN_BUFFERS=1)
-endif()
-target_compile_definitions(firmware PRIVATE ${FW_DEFINES} ELECTRA_HOST=1)
-target_compile_options(firmware PRIVATE ${FW_FLAGS} ${SANITIZE_FLAGS}
-	$<$<COMPILE_LANGUAGE:CXX>:${FW_CXX_FLAGS}> -Wno-deprecated-declarations)
+firmware_flags(firmware)
 # warnings: the firmware's own -Wall; none for the third-party libraries
 set_source_files_properties(${FW_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 set_source_files_properties(${HOST_BOARD_SOURCES} PROPERTIES COMPILE_OPTIONS
 	"-Wall;-Wno-unused-parameter")
 
+# the standalone's heap: wrapped, zeroed unless ZERO_MALLOC is off
+add_library(hostmemory OBJECT "${HOST}/bsp/hostmemory.cpp")
+firmware_flags(hostmemory)
+target_compile_options(hostmemory PRIVATE -Wall -Wno-unused-parameter)
+if(NOT ZERO_MALLOC)
+	target_compile_definitions(hostmemory PRIVATE HOST_NO_ZERO_MALLOC=1)
+endif()
+# the library's: the process's own allocator, the "unlimited" RAM model
+add_library(hostmemory_lib OBJECT "${HOST}/bsp/hostmemory.cpp")
+firmware_flags(hostmemory_lib)
+target_compile_options(hostmemory_lib PRIVATE -Wall -Wno-unused-parameter)
+target_compile_definitions(hostmemory_lib PRIVATE HOST_NO_ZERO_MALLOC=1 HOST_NO_MALLOC_WRAP=1)
+
+# the core's host side (no firmware headers): the firmware thread
+# (host/core), the MIDI ports, the JACK client, the preset loads and the
+# state (host/linux); built into both the standalone and the library
+set(HOST_CORE_SOURCES "${HOST}/core/runtime.cpp" "${HOST}/linux/midi.cpp"
+	"${HOST}/linux/load.cpp" "${HOST}/linux/state.cpp")
+set(HOST_CORE_JACK_SOURCES "${HOST}/linux/jackmidi.cpp")
+
+find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
+find_package(PkgConfig)
+option(JACK "the JACK MIDI client (--midi jack), when JACK is found" ON)
+if(PkgConfig_FOUND AND JACK)
+	pkg_check_modules(JACK2 IMPORTED_TARGET jack)
+endif()
+
+# --- libzynelectra.so: the core as a library, the C API of
+# include/zynelectra.h (docs/zynthian-inprocess-plan.md, README "The
+# library"). No Qt, no wrapped allocator, only ze_* exported.
+option(LIBRARY "libzynelectra.so" ON)
+if(LIBRARY)
+	add_library(zynelectra SHARED "${HOST}/lib/zynelectra.cpp" ${HOST_CORE_SOURCES}
+		$<TARGET_OBJECTS:firmware> $<TARGET_OBJECTS:hostmemory_lib>)
+	target_include_directories(zynelectra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+		"${HOST}/core" "${HOST}/linux" "${HOST}/bsp")
+	target_compile_options(zynelectra PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
+	set_target_properties(zynelectra PROPERTIES C_VISIBILITY_PRESET hidden
+		CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+		LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+		LINK_DEPENDS "${HOST}/lib/zynelectra.map")
+	execute_process(COMMAND git describe --always --dirty
+		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE ZE_DESCRIBE
+		OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+	target_compile_definitions(zynelectra PRIVATE "ZE_BUILD_DESCRIPTION=\"electra-one ${ZE_DESCRIBE}\"")
+	target_link_options(zynelectra PRIVATE "LINKER:--gc-sections"
+		"LINKER:--version-script=${HOST}/lib/zynelectra.map" "LINKER:--no-undefined"
+		"LINKER:--exclude-libs,ALL" ${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
+	target_link_libraries(zynelectra PRIVATE Threads::Threads ZLIB::ZLIB ${CMAKE_DL_LIBS})
+	if(JACK AND JACK2_FOUND)
+		target_sources(zynelectra PRIVATE ${HOST_CORE_JACK_SOURCES})
+		target_compile_definitions(zynelectra PRIVATE HOST_WITH_JACK=1)
+		target_link_libraries(zynelectra PRIVATE PkgConfig::JACK2)
+	endif()
+endif()
+
 # the Linux front end: main loop, control port (no firmware headers)
-file(GLOB HOST_LINUX_SOURCES CONFIGURE_DEPENDS "${HOST}/linux/*.cpp")
+file(GLOB HOST_LINUX_SOURCES CONFIGURE_DEPENDS "${HOST}/linux/*.cpp" "${HOST}/core/*.cpp")
 if(HOST_LINUX_SOURCES)
-	find_package(Threads REQUIRED)
-	add_executable(electra ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>)
-	target_include_directories(electra PRIVATE "${HOST}/linux" "${HOST}/bsp")
+	add_executable(electra ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>
+		$<TARGET_OBJECTS:hostmemory>)
+	target_include_directories(electra PRIVATE "${HOST}/linux" "${HOST}/core" "${HOST}/bsp")
 	target_compile_options(electra PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
 	# the allocator is wrapped (host/bsp/hostmemory.cpp); unused code is
 	# dropped, as in the firmware's own link
 	target_link_options(electra PRIVATE "LINKER:--gc-sections"
 		"LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"
 		${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
-	find_package(ZLIB REQUIRED)
 	target_link_libraries(electra PRIVATE Threads::Threads ZLIB::ZLIB)
-	find_package(PkgConfig)
 	# the ALSA sequencer client (host/linux/alsamidi.cpp), when ALSA is there
 	if(PkgConfig_FOUND)
 		pkg_check_modules(ALSA IMPORTED_TARGET alsa)
@@ -165,14 +235,11 @@ if(HOST_LINUX_SOURCES)
 	else()
 		message(WARNING "ALSA not found: building without the sequencer client")
 		list(REMOVE_ITEM HOST_LINUX_SOURCES "${HOST}/linux/alsamidi.cpp")
-		set_property(TARGET electra PROPERTY SOURCES ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>)
+		set_property(TARGET electra PROPERTY SOURCES ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>
+			$<TARGET_OBJECTS:hostmemory>)
 	endif()
 	# the JACK MIDI client and transport (host/linux/jackmidi.cpp, --midi
 	# jack), when JACK (jack2 or pipewire-jack) is there
-	option(JACK "the JACK MIDI client (--midi jack), when JACK is found" ON)
-	if(PkgConfig_FOUND AND JACK)
-		pkg_check_modules(JACK2 IMPORTED_TARGET jack)
-	endif()
 	if(JACK AND JACK2_FOUND)
 		target_compile_definitions(electra PRIVATE HOST_WITH_JACK=1)
 		target_link_libraries(electra PRIVATE PkgConfig::JACK2)

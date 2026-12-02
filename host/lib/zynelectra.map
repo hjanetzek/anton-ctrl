@@ -1,0 +1,7 @@
+/* libzynelectra.so exports the C API (include/zynelectra.h) and nothing else */
+{
+	global:
+		ze_*;
+	local:
+		*;
+};

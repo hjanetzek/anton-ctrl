@@ -119,8 +119,20 @@ bool hostApplyMap(int slot, const char *file)
     return (context->map->load(file));
 }
 
+/* the loads of each slot so far (hostPresetLoads): the firmware asks for a
+ * restore at every load of a preset */
+static unsigned presetLoads[72];
+
+unsigned hostPresetLoads(int slot)
+{
+    return ((slot >= 1) && (slot <= 72)) ? presetLoads[slot - 1] : 0;
+}
+
 bool hostTakeMapRestore(uint8_t presetId, char *file, size_t size)
 {
+    if (presetId < 72) {
+        presetLoads[presetId]++;
+    }
     auto found = mapRestores.find(presetId);
     if (found == mapRestores.end()) {
         return (false);
@@ -227,7 +239,7 @@ void hostControlSetPoll(void)
         }
         for (int slot : pins) {
             if (!hostPin(slot)) {
-                fprintf(stderr, "host: --pin %d: not pinned (an empty slot, or too many)\n", slot);
+                hostLogf("host: --pin %d: not pinned (an empty slot, or too many)", slot);
             }
         }
     }

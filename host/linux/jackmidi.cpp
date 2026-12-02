@@ -178,6 +178,12 @@ std::atomic<uint64_t> droppedIn{ 0 };
 std::atomic<uint64_t> droppedOut{ 0 };
 std::atomic<uint64_t> pulses{ 0 };
 std::atomic<uint64_t> cycles{ 0 };
+std::atomic<uint64_t> xruns{ 0 };
+/* the firmware thread's: the tempo it was given last, the shutdown told */
+float applied = -1;
+bool reported = false;
+/* the delivery thread, joined at the stop */
+std::thread deliverer;
 
 /* the transport, as the process thread last saw it */
 std::atomic<float> transportBpm{ 0 };   /* 0: no BBT */
@@ -441,6 +447,12 @@ void onShutdown(void *)
     shutDown = true;
 }
 
+int onXrun(void *)
+{
+    xruns++;
+    return 0;
+}
+
 void deliverThread(void)
 {
     std::vector<uint8_t> bytes;
@@ -476,22 +488,46 @@ void deliverThread(void)
     }
 }
 
+void freeRings(void)
+{
+    delete inRing;
+    inRing = nullptr;
+    for (auto &ring : outRings) {
+        delete ring;
+        ring = nullptr;
+    }
+}
+
 } // namespace
 
 bool jackMidiStart(const JackMidiOptions &requested)
 {
     /* the rings and JACK's own are the host's, not the firmware's heap */
     HostHeapUncounted host;
+    if (client) {
+        hostLogf("host: JACK: a client runs already (\"%s\")", clientName.c_str());
+        return false;
+    }
     options = requested;
+    /* a client started again after a stop (the library's sources) */
+    stopping = false;
+    shutDown = false;
+    applied = -1;
+    reported = false;
+    follower = TransportFollower();
+    transportBpm = 0;
+    transportRolling = false;
+    for (auto *counter : { &eventsIn, &eventsOut, &droppedIn, &droppedOut, &pulses, &cycles, &xruns }) {
+        *counter = 0;
+    }
     jack_status_t status;
     client = jack_client_open(options.clientName.c_str(),
                               (jack_options_t)(JackNoStartServer | JackUseExactName), &status);
     if (!client) {
         if (status & JackNameNotUnique) {
-            fprintf(stderr, "host: JACK client name \"%s\" is taken\n",
-                    options.clientName.c_str());
+            hostLogf("host: JACK client name \"%s\" is taken", options.clientName.c_str());
         } else {
-            fprintf(stderr, "host: no JACK server (status 0x%x)\n", (unsigned)status);
+            hostLogf("host: no JACK server (status 0x%x)", (unsigned)status);
         }
         return false;
     }
@@ -518,22 +554,27 @@ bool jackMidiStart(const JackMidiOptions &requested)
         ok = ok && inPorts[p] && outPorts[p];
     }
     if (!ok) {
-        fprintf(stderr, "host: JACK: cannot register the ports\n");
+        hostLogf("host: JACK: cannot register the ports");
         jack_client_close(client);
         client = nullptr;
+        freeRings();
         return false;
     }
     jack_set_process_callback(client, process, nullptr);
     jack_on_shutdown(client, onShutdown, nullptr);
-    std::thread(deliverThread).detach();
+    jack_set_xrun_callback(client, onXrun, nullptr);
+    deliverer = std::thread(deliverThread);
     if (jack_activate(client) != 0) {
-        fprintf(stderr, "host: JACK: cannot activate the client\n");
+        hostLogf("host: JACK: cannot activate the client");
         jack_client_close(client);
         client = nullptr;
+        stopping = true;
+        deliverer.join();
+        freeRings();
         return false;
     }
-    fprintf(stderr, "host: JACK client \"%s\" (%u Hz, %u frames): midi_out (%s), %s in/out, %s in/out, "
-                    "%s in/out, %s in/out, %s in/out; transport %s\n",
+    hostLogf("host: JACK client \"%s\" (%u Hz, %u frames): midi_out (%s), %s in/out, %s in/out, "
+                    "%s in/out, %s in/out, %s in/out; transport %s",
             clientName.c_str(), jack_get_sample_rate(client), jack_get_buffer_size(client),
             options.mainOut < 0 ? "merged" : portStems[options.mainOut], portStems[0], portStems[1], portStems[2], portStems[3], portStems[4],
             options.transport ? "followed" : "ignored");
@@ -564,13 +605,11 @@ void jackMidiPoll(void)
     if (!client) {
         return;
     }
-    static float applied = -1;
     const float bpm = options.transport ? transportBpm.load() : 0.0f;
     if (bpm != applied) {
         applied = bpm;
         hostSetTransportClock(bpm, options.clockPort);
     }
-    static bool reported = false;
     if (shutDown && !reported) {
         reported = true;
         hostLogHost("host: the JACK server shut the client down: no JACK MIDI from now on");
@@ -606,9 +645,34 @@ std::string jackMidiDescribe(void)
 void jackMidiStop(void)
 {
     if (client) {
-        stopping = true;
+        HostHeapUncounted host;
         jack_deactivate(client);
         jack_client_close(client);
         client = nullptr;
+        stopping = true;
+        sem_post(&inReady);
+        if (deliverer.joinable()) {
+            deliverer.join();
+        }
+        sem_destroy(&inReady);
+        freeRings();
+        clientName.clear();
     }
+}
+
+JackMidiStats jackMidiStats(void)
+{
+    JackMidiStats stats;
+    stats.running = client != nullptr;
+    stats.shutDown = shutDown;
+    stats.xruns = xruns;
+    stats.cycles = cycles;
+    stats.eventsIn = eventsIn;
+    stats.eventsOut = eventsOut;
+    stats.droppedIn = droppedIn;
+    stats.droppedOut = droppedOut;
+    stats.pulses = pulses;
+    stats.bpm = transportBpm;
+    stats.rolling = transportRolling;
+    return stats;
 }

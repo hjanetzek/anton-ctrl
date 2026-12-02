@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include "hostapi.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -35,3 +37,6 @@ void midiPoll(void);
 void midiPollOutput(void);
 /* port number of a cable name: port1 port2 ctrl din1 din2 host1 host2, or -1 */
 int midiPortByName(const char *name);
+/* what the firmware sends, also to this (the control port's vmidi log, the
+ * library's events): complete messages, firmware thread. Up to four. */
+void midiAddOutputTap(HostMidiSink tap);

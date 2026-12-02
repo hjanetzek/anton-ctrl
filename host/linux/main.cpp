@@ -105,21 +105,11 @@ static uint64_t nowMicros(void)
 
 static bool windowAttached = false;
 
-
-static void firmwareIdle(void)
+/* the window's copy of the panel, 60 times a second (also while the
+ * firmware waits in delay(), as during the boot); the runtime's late idle
+ * hook */
+static void publishPanel(void)
 {
-    /* what is allocated here is the host's (replies, frame copies) */
-    HostHeapUncounted host;
-    controlPoll();
-    hostInputPoll();
-    /* the firmware's set and page, for the front ends and the row muxing */
-    hostControlSetPoll();
-    midiPoll();
-#ifdef HOST_WITH_JACK
-    jackMidiPoll();
-#endif
-    /* the window's copy of the panel, 60 times a second (also while the
-     * firmware waits in delay(), as during the boot) */
     static uint64_t lastPublish = 0;
     if (windowAttached && nowMicros() - lastPublish > 16000) {
         lastPublish = nowMicros();
@@ -152,53 +142,15 @@ static void onSignal(int)
     quitRequested = true;
 }
 
-/* the firmware: initialise() and the main loop until quit */
+/* the firmware: the core's firmware thread (host/core/runtime.cpp), with
+ * the control port and the window as its hooks */
 static void runFirmware(void)
 {
-    hostSetFirmwareThread();
-    /* what the firmware sent goes out, also from inside a repaint (TODO.md
-     * R5a): every 250 us, as the DIN lines and the USB host sockets send at
-     * once on the unit; the USB device port's partly filled packet at the
-     * start of each frame, every millisecond (hostMidiPollOutput) */
-    hostAddTimer(midiPollOutput, 250);
-    fprintf(stderr, "host: initialise\n");
-    initialise();
-    fprintf(stderr, "host: main loop\n");
-
-    loopStats.mainLoopSinceMs = (uint32_t)(nowMicros() / 1000);
-    const uint64_t mainLoopStart = nowMicros();
-    bool announced = false;
-    while (!quitRequested) {
-        uint64_t start = nowMicros();
-        hostRunDueTimers();
-        processEvents();
-        hostRunDueTimers();
-        uint32_t took = (uint32_t)(nowMicros() - start);
-        if (took > loopStats.longestPassUs) {
-            loopStats.longestPassUs = took;
-        }
-        loopStats.passes++;
-        firmwareIdle();
-        /* the ready line, once the presets loaded at the start have run
-         * their onReady (or after 60 s, whatever they do) */
-        if (!announced) {
-            int foreground;
-            if (hostPresetsSettled(&foreground) || nowMicros() - mainLoopStart > 60000000) {
-                announced = true;
-                announceReady();
-            }
-        }
-
-        /* idle: until the next timer, at most 100 us (the 1 ms tasks and
-         * the 500 us MIDI timer keep their rates) */
-        double next = hostNextTimerDueIn();
-        uint64_t sleep = next < 100 ? (uint64_t)next : 100;
-        if (sleep > 0) {
-            timespec t = { 0, (long)sleep * 1000 };
-            nanosleep(&t, nullptr);
-        }
-    }
-
+    RuntimeHooks hooks;
+    hooks.idle = controlPoll;
+    hooks.idleLate = publishPanel;
+    hooks.ready = announceReady;
+    runtimeRunFirmware(hooks);
 }
 
 int main(int argc, char **argv)
@@ -501,10 +453,6 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    /* the control port and the input are served also while the firmware
-     * waits */
-    hostSetIdleHandler(firmwareIdle);
-
     fprintf(stderr, "host: card %s, eeprom %s\n", card.c_str(), eeprom.c_str());
 
     hostMidiStart();

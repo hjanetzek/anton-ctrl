@@ -228,11 +228,16 @@ void switchTo(int slot)
 
 } // namespace
 
-std::string stateCollect(std::string *json)
+std::string stateCollect(std::string *json, int onlySlot)
 {
     const std::string card = hostCardRoot();
     const std::string dir = hostDirectory();
-    std::vector<ContextLine> contexts = contextsInMemory();
+    std::vector<ContextLine> contexts;
+    for (const ContextLine &c : contextsInMemory()) {
+        if (!onlySlot || c.slot == onlySlot) {
+            contexts.push_back(c);
+        }
+    }
     int foreground = 0;
     for (const ContextLine &c : contexts) {
         if (c.foreground) {
@@ -269,14 +274,18 @@ std::string stateCollect(std::string *json)
     return "";
 }
 
-std::string stateRestoreBegin(const std::string &file)
+std::string stateRestoreBegin(const std::string &file, int intoSlot)
 {
     if (restore.active) {
         return "a state set is under way";
     }
     std::string plan;
-    std::string problem = runTool("state_tool.py",
-                                  { "restore", file, "--card", hostCardRoot() }, &plan);
+    std::vector<std::string> arguments = { "restore", file, "--card", hostCardRoot() };
+    if (intoSlot) {
+        arguments.push_back("--slot");
+        arguments.push_back(std::to_string(intoSlot));
+    }
+    std::string problem = runTool("state_tool.py", arguments, &plan);
     if (!problem.empty()) {
         return problem;
     }
