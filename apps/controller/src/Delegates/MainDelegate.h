@@ -288,8 +288,9 @@ public:
     }
 
     /* The generic provider (docs/surface-link.md 6c). */
-    /** @brief The page view: 01 52 and its JSON document, to @p port. */
-    virtual void sendPageView(uint8_t port)
+    /** @brief The page view: 01 52 and its JSON document, to @p port; of
+     *  page @p pageId (1-based), 0 for the current one. */
+    virtual void sendPageView(uint8_t port, uint8_t pageId = 0)
     {
     }
     /** @brief Something 01 52 shows has changed: 7E 62 is due. */

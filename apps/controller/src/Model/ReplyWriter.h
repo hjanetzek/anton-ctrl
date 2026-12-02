@@ -16,6 +16,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef ELECTRA_HOST
+/* the host's capture of a reply (host/bsp/hostsurface.cpp: the zynelectra
+ * library's page view): true when it took the bytes, which then do not go
+ * out */
+bool hostReplyCapture(const uint8_t *data, size_t length);
+#endif
+
 /* a piece of the reply, appended to and sent when it fills */
 class ReplyWriter
 {
@@ -65,6 +72,12 @@ public:
     void flush(void)
     {
         if (length > 0) {
+#ifdef ELECTRA_HOST
+            if (hostReplyCapture(buffer, length)) {
+                length = 0;
+                return;
+            }
+#endif
             MidiOutput::sendSysExPartial(
                 MidiInterface::Type::MidiUsbDev, port, buffer, length, false);
             length = 0;

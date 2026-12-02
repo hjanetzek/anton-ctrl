@@ -14,6 +14,7 @@
 #include "ValueText.h"
 #include "ElectraCommand.h"
 #include "ParameterMap.h"
+#include "luaCallbacks.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -300,19 +301,27 @@ const char *MainWindow::getActiveValueId(uint16_t controlId)
  * controlSetId and potId count from 1 as the preset does; "items" only for a
  * value with an overlay; "knobs" is the twelve knobs of the active control
  * set. Written a piece at a time, as 01 41.
+ *
+ * Each control ends with "custom" (a Custom control) and "hasPaint" (it has
+ * a Lua paint callback: a widget the zynelectra library's users draw).
+ * pageId: the page to show (the zynelectra library's page views), 0 for the
+ * current one; for another page "knobs" names no control (the knobs belong
+ * to the page on screen).
  */
-void MainWindow::sendPageView(uint8_t port)
+void MainWindow::sendPageView(uint8_t port, uint8_t pageId)
 {
     ReplyWriter out(port);
     const uint8_t header[] = { 0xF0, 0x00, 0x21, 0x45, 0x01,
                                (uint8_t)ElectraCommand::Object::SurfaceView };
-    const Page &page = preset->getPage(currentPageId);
+    const uint8_t viewPageId = pageId ? pageId : currentPageId;
+    const bool onScreen = (viewPageId == currentPageId);
+    const Page &page = preset->getPage(viewPageId);
 
     out.bytes(header, sizeof(header));
     out.text("{\"version\":1,\"projectId\":");
     out.string(preset->getProjectId());
     out.text(",\"page\":{\"id\":");
-    out.number(currentPageId);
+    out.number(viewPageId);
     out.text(",\"name\":");
     out.string(page.isValid() ? page.getName() : "");
     out.text("},\"controlSetId\":");
@@ -347,7 +356,7 @@ void MainWindow::sendPageView(uint8_t port)
     bool firstControl = true;
 
     for (const Control &control : preset->controls) {
-        if (control.getPageId() != currentPageId) {
+        if (control.getPageId() != viewPageId) {
             continue;
         }
 
@@ -464,7 +473,10 @@ void MainWindow::sendPageView(uint8_t port)
             }
             out.text("}");
         }
-        out.text("]}");
+        out.text("]");
+        out.text((control.getType() == Control::Type::Custom) ? ",\"custom\":true"
+                                                               : ",\"custom\":false");
+        out.text(hasPaintCallback(control) ? ",\"hasPaint\":true}" : ",\"hasPaint\":false}");
     }
 
     out.text("],\"knobs\":[");
@@ -474,7 +486,7 @@ void MainWindow::sendPageView(uint8_t port)
 
         out.text((potId == 0) ? "{\"potId\":" : ",{\"potId\":");
         out.number(potId + 1);
-        if (knobTarget(potId, target, valueIndex)) {
+        if (onScreen && knobTarget(potId, target, valueIndex)) {
             out.text(",\"controlId\":");
             out.number(target->getId());
             out.text(",\"valueId\":");
