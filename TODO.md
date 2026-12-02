@@ -505,7 +505,8 @@ DrivenByMoss. The emulator side:
         module (Qt 6.12, public API, `-DWIDGET`) and the Python replayer; `tests/widget_test.py`
         against the emulator's hi-res frames.
   - [ ] L3 leftovers (§12 "Open"): the soname/plugin check on a ZynthianOS image (done here
-        with system Qt 6.12.1 and a PyPI PySide6-Essentials 6.12.0 wheel in a venv); a widget's
+        with system Qt 6.12.1 and a PyPI PySide6-Essentials 6.12.0 wheel in a venv; **deferred to
+        the very end** by the owner: test on Nura targets and the QEMU VMs meanwhile); a widget's
         own touch gestures (the library makes none: CLICK/DOUBLECLICK come from the caller or the
         item); text beyond ASCII (the unit draws none, the replayers neither; a replayer could
         draw the UTF-8 string).
