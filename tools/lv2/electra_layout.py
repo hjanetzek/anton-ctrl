@@ -16,19 +16,27 @@ MAX_PAGES pages give several projects ("<title> 1", "<title> 2", ...).
 
 The rules:
 
-- each zynthian page (up to 4 controls) is a 2 x 2 block of the mk2 grid, its
-  controls in zynthian's V4/V5 order (top left, bottom left, top right,
-  bottom right): a control set (2 rows of 6 knobs) holds 3 zynthian pages,
-  an Electra page 9;
 - groups whose names share a prefix ("Filter 1 - Main", "Filter 1 - Mod";
   else the first word: "Osc Tune", "Osc Waveform") are a section; sections
-  are packed onto pages in order, one that fits a page is not split, the page
-  is named after its sections; a label over each group's blocks;
+  are packed onto pages in order, one that fits a page is not split (one
+  that doesn't fit the rest of a page starts a new one; one larger than a
+  page fills pages, "Name 2", ...), the page is named after its sections
+  (name_pages); a label over each run of a group's cells;
+- packing "blocks" (pages_of's default, the LV2 converter's): each zynthian
+  page (up to 4 controls) is a 2 x 2 block of the mk2 grid, its controls in
+  zynthian's V4/V5 order (top left, bottom left, top right, bottom right): a
+  control set (2 rows of 6 knobs) holds 3 zynthian pages, an Electra page 9;
+- packing "rows" (pack_rows; zynthian's Electra-like pages, a row of
+  encoders drives a row): the controls fill rows of `columns` cells in
+  zynthian's order, a page `rows` rows (mk2 6 x 6; Mini 4 x 2); a section
+  starts a new row, except a short one (one row of at most half the columns)
+  that the rest of the current row holds;
 - a list for 2 or more labelled values, a pad for a toggle (momentary for a
   trigger), a fader otherwise (integer steps for integers, a formatter for
   units, fractions and logarithmic values); a zynthian page that is exactly
   an envelope (attack, decay, sustain, release, or attack, decay, release)
-  one adsr / adr control over its block, a knob per stage;
+  one adsr / adr control, a knob per stage: over its 2 x 2 block, or (rows)
+  one cell spanning a column per stage in one row;
 - addressing: NRPN number Control.address (Options.midi "zynthian"), or CCs
   allocated channel by channel ("cc"); the value encoding of
   docs/lv2-to-electra.md.
@@ -86,7 +94,7 @@ LABEL_NAME = 18     # a label over a 2-cell block
 ITEM_NAME = 14
 MAX_PAGES = 12      # Preset::MaxNumPages
 BLOCKS = 9          # 2 x 2 blocks a page: 3 control sets of 3
-ROWS = COLUMNS = 6  # the grid of a page (packing "rows": 36 controls a page)
+ROWS = COLUMNS = 6  # the mk2 grid of a page (packing "rows": 36 controls a page)
 PACKINGS = ("blocks", "rows")
 NRPN_MAX = 16383
 
@@ -337,9 +345,9 @@ def page_title(names):
 
 
 def pack_blocks(sections):
-    """Packing "blocks": [(names, [(block, section name, prefixed)])], 9
-    blocks a page; a section that does not fit the rest of a page starts a
-    new one."""
+    """Packing "blocks": [(names, [Cell], [Label])], 9 blocks a page; a
+    section that does not fit the rest of a page starts a new one. names:
+    [(section name, part)], what name_pages() takes."""
     pages = []
     current, names = [], []
 
@@ -388,102 +396,198 @@ def pack_blocks(sections):
     return result
 
 
-def row_units(blocks):
-    """A section's controls in order as (block, ports, width): a control a
-    cell; an envelope screen one unit of a cell per stage, in stage order."""
-    order = ["attack", "decay", "sustain", "release"]
-    units = []
-    for block in blocks:
-        if block.envelope:
-            ports = sorted(block.ports, key=lambda p: order.index(envelope_stage(p, True)))
-            units.append((block, ports, len(ports)))
+def name_pages(pages):
+    """Page names, for both packings: pages [[(section name, part)]] ->
+    [name] (a page of one section its name, "Name 2" for its second part;
+    several: page_title(); same names numbered)"""
+    result = []
+    for names in pages:
+        if len(names) == 1:
+            name, part = names[0]
+            title = name if part == 1 else "%s %d" % (name, part)
         else:
-            units.extend((block, [port], 1) for port in block.ports)
-    return units
+            title = page_title([n for n, _ in names])
+        result.append(shorten(title, PAGE_NAME))
+    seen = {}
+    for name in result:
+        seen[name] = seen.get(name, 0) + 1
+    count = {}
+    final = []
+    for name in result:
+        if seen[name] > 1:
+            count[name] = count.get(name, 0) + 1
+            if count[name] > 1:
+                name = shorten(name, PAGE_NAME - 3) + " %d" % count[name]
+        final.append(name)
+    return final
 
 
-def rows_needed(units):
-    rows, col = 1, 0
-    for _, _, width in units:
-        if col + width > COLUMNS:
-            rows, col = rows + 1, 0
-        col += width
-    return rows
+# -- layout: rows (docs/zynthian-page-model.md §10) -----------------------------
+#
+# Next to the 2 x 2 blocks: a page is `rows` rows of `columns` cells (the mk2's
+# 6 x 6, the Mini's 4 x 2), and a row of encoders drives one row. The rules,
+# the same for LV2 ports and zctrls:
+#
+# - controls fill rows in zynthian's order (its pages of 4 are no blocks);
+# - a section (sections_of: groups sharing a prefix, else the first word)
+#   starts on a new row; a section that fits on a page is not split (it starts
+#   a new page when it doesn't fit in what is left); a bigger one fills pages
+#   and goes on ("Name 2", ...); pages are named by name_pages();
+# - short sections share a row: a section that is one row of at most half the
+#   columns (3 of 6, 2 of the Mini's 4) goes on the current row when the rest
+#   of the row holds it, whole and after what is there; otherwise it starts a
+#   new row. Engines without zctrl groups (ZynAddSubFX, the mixer) take their
+#   groups from the screen titles, so each small screen is a section of its
+#   own: this keeps them from leaving half-empty rows;
+# - a zynthian page that is exactly an envelope (envelope_type) is one
+#   envelope cell spanning one column per stage (stages in order: attack,
+#   decay, sustain, release), so each stage keeps its own encoder; it starts
+#   the next row when it doesn't fit in what is left of the row, and stays
+#   plain controls when a row is narrower than its stages;
+# - "path" controls are left out unless keep_paths (zynthian keeps them: a
+#   file selector on press);
+# - labels: a run of one group's cells in a row gets label_text().
+
+class RowCell:
+    """A cell of a row-packed page: column, span (1; an envelope its stages),
+    controls (one; an envelope's in stage order), kind (the control's, or
+    "adsr" / "adr"), name (control_name(); an envelope its group's label),
+    group_key, group_name, section (its index in sections_of()), section_name,
+    prefixed (the section is named by its groups' prefix), block (the
+    zynthian page it comes from)."""
+
+    def __init__(self, column, span, controls, kind, name, group_key, group_name, section, section_name,
+                 prefixed=False, block=None):
+        self.column, self.span, self.controls, self.kind, self.name = column, span, controls, kind, name
+        self.group_key, self.group_name = group_key, group_name
+        self.section, self.section_name, self.prefixed = section, section_name, prefixed
+        self.block = block
+
+    def __repr__(self):
+        return "RowCell(%d+%d %s %s)" % (self.column, self.span, self.kind, self.name)
 
 
-def pack_rows(sections):
-    """Packing "rows": [(names, [Cell], [Label])], a page 6 rows of 6 cells
-    filled row by row in order. A section starts on a new row; one that does
-    not fit the rest of the page starts a new page, unless it is larger than
-    a page: then it goes on from the next row and is split across pages. An
-    envelope takes a cell per stage in one row (a new row when it does not
-    fit in the current one)."""
-    pages = []
-    current, names = [], []
-    pos = [0, 0]   # row, column
+class RowPage:
+    """A row-packed page: name, rows ([[RowCell]] in column order, at most
+    `rows` of them, each at most `columns` wide), labels ([(row, first
+    column, last column, text, group key)]), sections (their names, in
+    order)."""
 
-    def flush():
-        if current:
-            pages.append([names[:], current[:]])
-        current.clear()
-        names.clear()
-        pos[:] = [0, 0]
+    def __init__(self, name, rows, labels, sections):
+        self.name, self.rows, self.labels, self.sections = name, rows, labels, sections
 
-    for name, prefixed, blocks in sections:
-        units = row_units(blocks)
-        if pos[1]:
-            pos[:] = [pos[0] + 1, 0]
-        need = rows_needed(units)
-        if current and (pos[0] >= ROWS or need > ROWS - pos[0] and need <= ROWS):
-            flush()
-        part, placed = 1, False
-        for block, ports, width in units:
-            if pos[1] + width > COLUMNS:
-                pos[:] = [pos[0] + 1, 0]
-            if pos[0] >= ROWS:
-                flush()
-                if placed:
-                    part += 1
+    def __repr__(self):
+        return "RowPage(%s, %d rows)" % (self.name, len(self.rows))
+
+
+ENVELOPE_ORDER = ["attack", "decay", "sustain", "release"]
+
+
+def _section_rows(name, prefixed, blocks, section, columns):
+    """The rows of one section: [[RowCell]]"""
+    rows = [[]]
+    used = [0]
+
+    def place(width):
+        if used[0] + width > columns and rows[-1]:
+            rows.append([])
+            used[0] = 0
+        column = used[0]
+        used[0] += width
+        return column
+
+    for block in blocks:
+        strip = [block.group_name, split_prefix(block.group_name)[1], name]
+        if block.envelope and len(block.ports) <= columns:
+            stages = [envelope_stage(p, True) for p in block.ports]
+            ports = [p for _, p in sorted(zip(stages, block.ports), key=lambda sp: ENVELOPE_ORDER.index(sp[0]))]
+            column = place(len(ports))
+            text = shorten(label_text(block, name, prefixed), CONTROL_NAME)
+            rows[-1].append(RowCell(column, len(ports), ports, block.envelope, text, block.group_key,
+                                    block.group_name, section, name, prefixed, block))
+            continue
+        for port in block.ports:
+            column = place(1)
+            rows[-1].append(RowCell(column, 1, [port], port.kind, control_name(port, strip), block.group_key,
+                                    block.group_name, section, name, prefixed, block))
+    return [r for r in rows if r]
+
+
+def _row_width(row):
+    return sum(cell.span for cell in row)
+
+
+def _row_labels(rows, single_section):
+    """[(row, first column, last column, text, group key)]: a run of one
+    group's cells in a row"""
+    labels = []
+    for r, row in enumerate(rows):
+        for cell in row:
+            text = label_text(cell.block, cell.section_name, cell.prefixed, single_section)
+            last = cell.column + cell.span - 1
+            if labels and labels[-1][0] == r and labels[-1][4] == cell.group_key and labels[-1][3] == text:
+                labels[-1][2] = last
+            else:
+                labels.append([r, cell.column, last, text, cell.group_key])
+    return [tuple(lab) for lab in labels]
+
+
+def pack_rows(screens, columns=COLUMNS, rows=ROWS, keep_paths=False):
+    """zynthian's screens ([(page name, group key, group name, [Control])])
+    as row-packed pages: [RowPage]."""
+    if columns < 1 or rows < 1:
+        raise ValueError("pack_rows: %d x %d" % (columns, rows))
+    screens = [(n, k, g, [c for c in cs if keep_paths or c.kind != "path"]) for n, k, g, cs in screens]
+    screens = [s for s in screens if s[3]]
+    short = columns // 2
+    pages = []      # [[(section name, part)], [rows]]
+
+    def new_page():
+        pages.append([[], []])
+
+    for section, (name, prefixed, blocks) in enumerate(sections_of(screens)):
+        srows = _section_rows(name, prefixed, blocks, section, columns)
+        if pages and pages[-1][1] and len(srows) == 1 and _row_width(srows[0]) <= short \
+                and _row_width(pages[-1][1][-1]) + _row_width(srows[0]) <= columns:
+            # a short section on the rest of the current row
+            row, used = pages[-1][1][-1], _row_width(pages[-1][1][-1])
+            for cell in srows[0]:
+                cell.column += used
+            row.extend(srows[0])
+            if pages[-1][0][-1][0] != name:
+                pages[-1][0].append((name, 1))
+            continue
+        if not pages or (len(srows) > rows - len(pages[-1][1]) and pages[-1][1]):
+            new_page()
+        part = 1
+        for row in srows:
+            if len(pages[-1][1]) == rows:
+                new_page()
+                part += 1
+            names = pages[-1][0]
             if not names or names[-1][0] != name:
                 names.append((name, part))
-            current.append((block, ports, name, prefixed, pos[0], pos[1]))
-            pos[1] += width
-            placed = True
-    flush()
+            pages[-1][1].append(row)
+    titles = name_pages([names for names, _ in pages])
     result = []
-    for names, units in pages:
-        alone = len({u[0].section for u in units}) == 1
-        cells, labels = [], []
-        for block, ports, section_name, prefixed, row, col in units:
-            text = label_text(block, section_name, prefixed, alone)
-            if block.envelope:
-                cells.append(Cell(row, col, ports, block, section_name, prefixed, text,
-                                  span=len(ports), envelope=block.envelope,
-                                  spots=[(row, col + i) for i in range(len(ports))]))
-            else:
-                cells.append(Cell(row, col, ports, block, section_name, prefixed, text))
-            cell = cells[-1]
-            last = labels[-1] if labels else None
-            if last and last.row == row and last.text == text \
-                    and last.block.group_key == block.group_key and last.col + last.span == col:
-                last.span += cell.span
-            else:
-                labels.append(Label(row, col, cell.span, text, block))
-        result.append((names, cells, labels))
+    for title, (names, prows) in zip(titles, pages):
+        result.append(RowPage(title, prows, _row_labels(prows, len(names) == 1), [n for n, _ in names]))
     return result
 
 
 class Cell:
     """A control placed on a page: grid row and column (0-5), span (columns)
-    and vspan (extra rows); its ports (one, or an envelope's stages with
-    the grid cell, row and column, of each in spots); the block (zynthian page) and section it comes from; text: its
-    group's label."""
+    and vspan (extra rows); its ports (one, or an envelope's stages with the
+    grid cell, row and column, of each in spots); the block (zynthian page)
+    and section it comes from; text: its group's label; name: what the
+    control shows (None: the builder names it, control_name(), or an
+    envelope after its label)."""
 
     def __init__(self, row, col, ports, block, section_name, prefixed, text, span=1, vspan=0,
-                 envelope=None, spots=None):
+                 envelope=None, spots=None, name=None):
         self.row, self.col, self.span, self.vspan = row, col, span, vspan
         self.ports, self.block, self.envelope, self.spots = ports, block, envelope, spots
-        self.section_name, self.prefixed, self.text = section_name, prefixed, text
+        self.section_name, self.prefixed, self.text, self.name = section_name, prefixed, text, name
 
 
 class Label:
@@ -498,33 +602,30 @@ class Page:
         self.name, self.cells, self.labels = name, cells, labels
 
 
-def paginate(sections, packing="blocks"):
-    """[Page]: the sections packed ("blocks" or "rows") and the pages named
-    after their sections."""
-    if packing not in PACKINGS:
-        raise ValueError("packing %r, not one of %s" % (packing, ", ".join(PACKINGS)))
-    pages = (pack_rows if packing == "rows" else pack_blocks)(sections)
-    result = []
-    for names, cells, labels in pages:
-        if len(names) == 1:
-            name, part = names[0]
-            title = name if part == 1 else "%s %d" % (name, part)
-        else:
-            title = page_title([n for n, _ in names])
-        result.append((shorten(title, PAGE_NAME), cells, labels))
-    # number pages that came out with the same name
-    seen = {}
-    for name, _, _ in result:
-        seen[name] = seen.get(name, 0) + 1
-    count = {}
-    final = []
-    for name, cells, labels in result:
-        if seen[name] > 1:
-            count[name] = count.get(name, 0) + 1
-            if count[name] > 1:
-                name = shorten(name, PAGE_NAME - 3) + " %d" % count[name]
-        final.append(Page(name, cells, labels))
-    return final
+def paginate(sections):
+    """[Page]: the sections packed in 2 x 2 blocks (pack_blocks), named by
+    name_pages()."""
+    pages = pack_blocks(sections)
+    names = name_pages([names for names, _, _ in pages])
+    return [Page(name, cells, labels) for name, (_, cells, labels) in zip(names, pages)]
+
+
+def row_page(page):
+    """A RowPage as a Page of Cells and Labels (what Builder and
+    layout_json take)."""
+    alone = len(page.sections) == 1
+    cells, at = [], {}
+    for r, row in enumerate(page.rows):
+        for rc in row:
+            envelope = rc.kind if rc.kind in ENVELOPES.values() else None
+            spots = [(r, rc.column + i) for i in range(rc.span)] if envelope else None
+            text = label_text(rc.block, rc.section_name, rc.prefixed, alone)
+            cells.append(Cell(r, rc.column, rc.controls, rc.block, rc.section_name, rc.prefixed, text,
+                              span=rc.span, envelope=envelope, spots=spots, name=rc.name))
+            at[(r, rc.column)] = rc.block
+    labels = [Label(r, first, last - first + 1, text, at[(r, first)])
+              for r, first, last, text, _ in page.labels]
+    return Page(page.name, cells, labels)
 
 
 # -- the project -------------------------------------------------------------
@@ -730,10 +831,11 @@ class Builder:
                                              "name": port.name, "port": getattr(port, "index", None)})
                 slot = slot_base + (2 * cell.row + 1) * 6 + cell.col
                 if cell.envelope:
-                    tile = self.envelope_tile(cell, numbers, color, shorten(cell.text, CONTROL_NAME))
+                    tile = self.envelope_tile(cell, numbers, color,
+                                              cell.name or shorten(cell.text, CONTROL_NAME))
                 else:
                     tile = self.control_tile(cell.ports[0], numbers[0],
-                                             control_name(cell.ports[0], strip), color)
+                                             cell.name or control_name(cell.ports[0], strip), color)
                 self.add_tile(tile, slot)
             for label in page.labels:
                 tile = {"type": "label", "name": label.text,
@@ -890,25 +992,30 @@ def safe_filename(name):
 
 
 
-def pages_of(screens, packing="blocks"):
+def pages_of(screens, packing="blocks", columns=COLUMNS, rows=ROWS):
     """The Electra pages for zynthian's screens ([(page name, group key,
     group name, [Control])]): [Page], path controls left out. packing:
-    "blocks" (a screen a 2 x 2 block) or "rows" (rows of 6 in order)."""
+    "blocks" (a screen a 2 x 2 block of the mk2's grid) or "rows"
+    (pack_rows on a grid of columns x rows, the mk2's 6 x 6 by default)."""
+    if packing not in PACKINGS:
+        raise ValueError("packing %r, not one of %s" % (packing, ", ".join(PACKINGS)))
+    if packing == "rows":
+        return [row_page(page) for page in pack_rows(screens, columns, rows)]
     screens = [(n, k, g, [c for c in cs if c.kind != "path"]) for n, k, g, cs in screens]
     screens = [s for s in screens if s[3]]
-    return paginate(sections_of(screens), packing)
+    return paginate(sections_of(screens))
 
 
-def layout_json(screens, packing="blocks"):
-    """pages_of() in a stable, JSON-serialisable form (the fixture
-    tests/fixtures/layout-rows/ and the zynthian copy compare this):
+def layout_json(screens, packing="blocks", columns=COLUMNS, rows=ROWS):
+    """pages_of() in a stable, JSON-serialisable form (the fixtures
+    tests/fixtures/layout-rows/ and layout-zynthian/ compare this):
     [{"name", "cells": [{"row", "col", "span", "rows", "kind", "symbol",
     "name"} or for an envelope {..., "kind": "adsr"/"adr", "name": its label,
     "stages": [{"stage", "symbol", "name", "col", "row"}]}], "labels": [{"row",
-    "col", "span", "text"}]}]; rows and columns 0-5, "rows" the height in
+    "col", "span", "text"}]}]; rows and columns from 0, "rows" the height in
     cells."""
     out = []
-    for page in pages_of(screens, packing):
+    for page in pages_of(screens, packing, columns, rows):
         cells = []
         for cell in page.cells:
             block = cell.block
@@ -919,11 +1026,12 @@ def layout_json(screens, packing="blocks"):
                 for port, (r, c) in zip(cell.ports, cell.spots):
                     stages.append({"stage": envelope_stage(port, True), "symbol": port.symbol,
                                    "name": control_name(port, strip), "row": r, "col": c})
-                entry.update(kind=cell.envelope, name=shorten(cell.text, CONTROL_NAME),
+                entry.update(kind=cell.envelope, name=cell.name or shorten(cell.text, CONTROL_NAME),
                              stages=stages)
             else:
                 port = cell.ports[0]
-                entry.update(kind=port.kind, symbol=port.symbol, name=control_name(port, strip))
+                entry.update(kind=port.kind, symbol=port.symbol,
+                             name=cell.name or control_name(port, strip))
             cells.append(entry)
         labels = [{"row": l.row, "col": l.col, "span": l.span, "text": l.text} for l in page.labels]
         out.append({"name": page.name, "cells": cells, "labels": labels})

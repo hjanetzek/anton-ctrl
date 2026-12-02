@@ -611,8 +611,8 @@
      "name": "Step 25"
     },
     {
-     "row": 5,
-     "col": 0,
+     "row": 4,
+     "col": 1,
      "span": 1,
      "rows": 1,
      "kind": "float",
@@ -620,8 +620,8 @@
      "name": "Volume"
     },
     {
-     "row": 5,
-     "col": 1,
+     "row": 4,
+     "col": 2,
      "span": 1,
      "rows": 1,
      "kind": "float",
@@ -629,8 +629,8 @@
      "name": "Portamento"
     },
     {
-     "row": 5,
-     "col": 2,
+     "row": 4,
+     "col": 3,
      "span": 1,
      "rows": 1,
      "kind": "integer",
@@ -694,8 +694,8 @@
      "text": "Steps 7"
     },
     {
-     "row": 5,
-     "col": 0,
+     "row": 4,
+     "col": 1,
      "span": 3,
      "text": "Master"
     }

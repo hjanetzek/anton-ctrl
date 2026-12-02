@@ -267,10 +267,43 @@ Supersedes the 2×2 block rule (§2 "Pages of a slot", §3 "encoders", §9 §3):
   six rows, three control sets of two rows).
 - **Packing is row-wise:** a page is 6 rows of 6 cells; controls fill rows in zynthian's order
   (its controller screens of 4 are no longer blocks). A section (screens sharing a name prefix)
-  starts on a new row; a page holds up to 36 controls; envelope cells take consecutive cells of
-  a row (one per stage) or one cell, to be decided in M1.
-- `tools/lv2/electra_layout.py` gets a row-packing mode next to the 2×2 one (the LV2 converter
+  starts on a new row; a page holds up to 36 controls. (Rules as built: below.)
+- `tools/lv2/electra_layout.py` has the row-packing mode next to the 2×2 one (the LV2 converter
   keeps 2×2 by default), so the zynthian copy and its test fixture come from the same rules.
+
+**The row rules as built** (`electra_layout.pack_rows(screens, columns=6, rows=6,
+keep_paths=False)` → `[RowPage]`; one implementation, zynthian-ui's `zyngine/electra_layout.py`
+is a copy of the file; the same for LV2 ports and zctrls):
+1. Controls fill rows of `columns` cells in zynthian's order; a page is `rows` rows (mk2 6 × 6,
+   Mini 4 × 2).
+2. Sections: consecutive groups sharing a name prefix (" - ", ": ", " | "), else the first word.
+   A section starts a new row. One that fits on a page is not split: it starts a new page when
+   it doesn't fit in the rows left. One larger than a page starts a new page and fills pages.
+3. **Short sections share a row:** a section that is one row of at most half the columns (3 of
+   6, 2 of 4) goes on the current row when the rest of that row holds it, whole, after what is
+   there; else it starts a new row. Sections stay contiguous and in order. This is for engines
+   without zctrl groups (ZynAddSubFX, the mixer strip), whose groups fall back to the screen
+   titles, so every small screen was a section and a row of its own. On zynthian-ui's fixture
+   screens (6 × 6): the mixer 5 rows → 3 (`gain level balance` / `mute solo pfl ab` / `mono
+   phase ms | record | level mode`), ZynAddSubFX 10 rows → 9 (its sections are 4, 3, 10, 4, 3, 4,
+   3, 3, 2 controls: a 4 and a 3 never share a row of 6, only `bandwidth | depth` do), FluidSynth
+   4 → 3, Helm 31 rows on 7 pages → 29 on 6, padthv1 18 on 4 → 16 on 3, amsynth 10 → 9; Obxd,
+   setBfree and Nekobi unchanged.
+4. An A/D/S/R or A/D/R screen (`envelope_type`) is **one envelope cell spanning one column per
+   stage** (stages in order A, D, S, R; each stage keeps its encoder, the one under its column);
+   it starts the next row when the rest of the row is too short, and stays plain controls on a
+   row narrower than its stages.
+5. `path` controls are left out unless `keep_paths` (zynthian keeps them: a file selector).
+6. Labels: one over each run of a group's cells in a row (`label_text`: without the section's
+   prefix when the page holds that section alone).
+7. Page names: `name_pages()`, the same for both packings: a page of one section its name ("Name
+   2" for its second part), several joined by "/" (`page_title`), same names numbered.
+
+`pages_of(screens, packing, columns, rows)` and `layout_json()` give both packings as `Page`s of
+`Cell`s (what the project builder and the fixtures use). Fixtures: `tests/fixtures/layout-rows/`
+(made-up controls, both packings) and `tests/fixtures/layout-zynthian/` (zynthian-ui's fixture
+input: ZynAddSubFX, FluidSynth, setBfree, mixer, Helm, Obxd, amsynth, Nekobi, padthv1; rows on
+6 × 6 and 4 × 2); `tests/lv2_test.py --update-layout-fixture` writes the expected files.
 - The V5's 4 encoders, later: **emulate the Electra Mini's layout** (its `mini-4x2` grid:
   4 columns × 2 rows per page, 800×480; `.eproj` projects already carry a Mini layout and
   `tools/lv2/eproj_convert.py --layout mini` reads it), so the 4 encoders drive one row of 4,
@@ -365,8 +398,8 @@ state round trips with the fixture, a pinned preset, Send LFO and Euclidean: sam
 data, same screen and LFO), `tests/jack_test.py` (ports, name, MIDI in, transport, tempo;
 skipped without a JACK server).
 
-**Layout rules:** `tools/lv2/electra_layout.py` `pages_of(screens, packing="blocks"|"rows")`
-and `layout_json(...)` (§10: rows of 6, a section on a new row, 36 a page, an envelope one cell
-a stage in one row); `lv2_to_electra.py --packing rows`; the fixture for the zynthian copy:
-`tests/fixtures/layout-rows/` (`controls.json`, `expected-rows.json`, `expected-blocks.json`;
-`tests/lv2_test.py --update-layout-fixture` writes them again).
+**Layout rules:** `tools/lv2/electra_layout.py` `pack_rows(screens, columns, rows)`,
+`pages_of(screens, packing="blocks"|"rows")` and `layout_json(...)` (§10 "The row rules as
+built"); `lv2_to_electra.py --packing rows`; fixtures `tests/fixtures/layout-rows/` and
+`tests/fixtures/layout-zynthian/` (`tests/lv2_test.py --update-layout-fixture` writes them
+again).

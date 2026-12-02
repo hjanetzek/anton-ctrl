@@ -16,10 +16,12 @@ incoming NRPN moving the control. Exit status 0 when everything holds.
 The layout rules' packings (electra_layout.pages_of, "blocks" and "rows",
 docs/zynthian-page-model.md §10) on made-up screens, and on the neutral
 fixture tests/fixtures/layout-rows/controls.json against expected-blocks.json
-and expected-rows.json (electra_layout.layout_json). The zynthian copy of the
-rules (zyngine/electra_layout.py in zynthian-ui) must give the same output for
-that fixture. After an intended change of the rules, regenerate the expected
-files with --update-layout-fixture (and review the diff).
+and expected-rows.json (electra_layout.layout_json), and the real engines'
+screens of tests/fixtures/layout-zynthian/screens.json (zynthian-ui's fixture
+input) against its expected-rows.json (6 x 6 and 4 x 2). The zynthian copy of
+the rules (zyngine/electra_layout.py in zynthian-ui) is this file and must give
+the same output. After an intended change of the rules, regenerate the
+expected files with --update-layout-fixture (and review the diff).
 """
 import argparse
 import json
@@ -39,6 +41,8 @@ FIXTURE = REPO / "tests" / "fixtures" / "lv2" / "mapping-test.lv2"
 CONVERT = REPO / "tools" / "lv2" / "lv2_to_electra.py"
 CHECK = REPO / "tools" / "lv2" / "check_presets.py"
 LAYOUT_FIXTURE = REPO / "tests" / "fixtures" / "layout-rows"
+ZYNTHIAN_FIXTURE = REPO / "tests" / "fixtures" / "layout-zynthian"
+ZYNTHIAN_SIZES = [(6, 6), (4, 2)]   # the mk2's grid, the Mini's
 
 failures = []
 
@@ -195,19 +199,20 @@ def placed(pages):
     return [(p.name, [(c.row, c.col, c.span, c.ports[0].symbol) for c in p.cells]) for p in pages]
 
 
-def grid_ok(cells, what):
-    """cells: [(row, col, span, vspan)]: inside the 6 x 6 grid, no overlaps."""
+def grid_ok(cells, what, columns=6, rows=6):
+    """cells: [(row, col, span, vspan)]: inside the grid (6 x 6), no overlaps."""
     taken = set()
     for row, col, span, vspan in cells:
         for r in range(row, row + vspan + 1):
             for c in range(col, col + span):
-                check(0 <= r < 6 and 0 <= c < 6, "%s: cell %d,%d outside the grid" % (what, r, c))
+                check(0 <= r < rows and 0 <= c < columns, "%s: cell %d,%d outside the grid" % (what, r, c))
                 check((r, c) not in taken, "%s: cell %d,%d taken twice" % (what, r, c))
                 taken.add((r, c))
 
 
 def test_rows():
     rows = lambda *g: electra_layout.pages_of(made_up(*g), "rows")  # noqa: E731
+    adsr = ("attack", "decay", "sustain", "release")
     # rows of 6, in order
     (name, cells), = placed(rows(("Osc", 8)))
     check(name == "Osc" and [(r, c) for r, c, _, _ in cells]
@@ -225,19 +230,44 @@ def test_rows():
     pages = placed(rows(("Osc", 24), ("Steps", 13)))
     check([n for n, _ in pages] == ["Osc", "Steps"] and pages[1][1][0][:2] == (0, 0),
           "rows: page break for a section that does not fit %r" % [n for n, _ in pages])
-    # a section larger than a page goes on from the next row, split across pages
+    # a section larger than a page starts a new page (as in "blocks") and fills pages; a short
+    # section after it shares its last row
     pages = placed(rows(("Osc", 4), ("Steps", 40), ("Master", 2)))
-    check([n for n, _ in pages] == ["Osc/Steps", "Steps/Master"],
+    check([n for n, _ in pages] == ["Osc", "Steps", "Steps/Master"],
           "rows: oversize section page names %r" % [n for n, _ in pages])
-    check(len(pages[0][1]) == 34 and pages[0][1][4][:2] == (1, 0)
-          and [c[:2] for c in pages[1][1]] == [(0, i) for i in range(6)] + [(1, 0), (1, 1), (1, 2),
-                                                                           (1, 3), (2, 0), (2, 1)],
-          "rows: oversize section split row-wise %r" % pages[1][1])
+    check(len(pages[1][1]) == 36 and [c[:2] for c in pages[2][1]] == [(0, i) for i in range(6)],
+          "rows: oversize section split row-wise, Master after it %r" % pages[2][1])
     pages = placed(rows(("Steps", 40)))
     check([n for n, _ in pages] == ["Steps", "Steps 2"] and len(pages[1][1]) == 4,
           "rows: a section of 40 %r" % [n for n, _ in pages])
+    # short sections (one row of at most 3) share a row when the rest of it holds them, whole
+    (name, cells), = placed(rows(("Gain", 3), ("Mute", 1), ("Send", 2), ("Pan", 1)))
+    check([c[:2] for c in cells] == [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (1, 0)],
+          "rows: short sections share a row %r" % cells)
+    (name, cells), = placed(rows(("Osc", 4), ("Mute", 3)))
+    check([c[:2] for c in cells][4:] == [(1, 0), (1, 1), (1, 2)], "rows: a short section that "
+          "does not fit the rest of the row starts a new one %r" % cells)
+    (name, cells), = placed(rows(("Mute", 2), ("Osc", 4)))
+    check([c[:2] for c in cells][2:] == [(1, i) for i in range(4)],
+          "rows: a section of 4 is not short %r" % cells)
+    (name, cells), = placed(rows(("Osc", 8), ("Mute", 3)))
+    check(name == "Osc/Mute" and [c[:2] for c in cells][8:] == [(1, 2), (1, 3), (1, 4)],
+          "rows: a short section after the last row of a longer one %r" % cells)
+    page, = rows(("Osc", 3), ("Flt Env", 0, ("attack", "decay", "release")))
+    check([(c.row, c.col, c.span) for c in page.cells] == [(0, 0, 1), (0, 1, 1), (0, 2, 1), (0, 3, 3)],
+          "rows: an adr section (3 columns) is short")
+    pages = placed(rows(("Steps", 36), ("Mute", 2)))
+    check([n for n, _ in pages] == ["Steps", "Mute"], "rows: a full page leaves no row %r" % pages)
+    # other grids: the Mini's 4 x 2; an envelope wider than a row stays controls
+    pages = electra_layout.pages_of(made_up(("Osc", 3), ("Mute", 2), ("Amp Env", 0, adsr)), "rows", 4, 2)
+    check([[(c.row, c.col, c.span) for c in p.cells] for p in pages]
+          == [[(0, 0, 1), (0, 1, 1), (0, 2, 1), (1, 0, 1), (1, 1, 1)], [(0, 0, 4)]],
+          "rows 4x2: %r" % [[(c.row, c.col, c.span) for c in p.cells] for p in pages])
+    page, = electra_layout.pages_of(made_up(("Amp Env", 0, adsr)), "rows", 3, 2)
+    check([(c.row, c.col, c.span, c.envelope) for c in page.cells]
+          == [(0, 0, 1, None), (0, 1, 1, None), (0, 2, 1, None), (1, 0, 1, None)],
+          "rows 3x2: an envelope wider than a row stays controls")
     # envelopes: a cell per stage, in one row
-    adsr = ("attack", "decay", "sustain", "release")
     page, = rows(("Amp Out", 2), ("Amp Env", 0, adsr))
     env = page.cells[2]
     check(env.envelope == "adsr" and (env.row, env.col, env.span, env.vspan) == (0, 2, 4, 0)
@@ -284,11 +314,46 @@ def expected_layout(packing):
             "pages": electra_layout.layout_json(fixture_screens(), packing)}
 
 
+def zynthian_cases():
+    """The zynthian fixture's cases: [(name, screens)] (screens.json: real
+    engines' screens, copied from zynthian-ui's layout fixture)."""
+    data = json.loads((ZYNTHIAN_FIXTURE / "screens.json").read_text())
+    cases = []
+    for case in data["cases"]:
+        screens = []
+        for s in case["screens"]:
+            controls = []
+            for c in s["controls"]:
+                args = dict(c)
+                args["points"] = [tuple(p) for p in args.get("points", ())]
+                controls.append(electra_layout.Control(**args))
+            screens.append((s["page"], s["key"], s["group"], controls))
+        cases.append((case["name"], screens))
+    return cases
+
+
+def expected_zynthian():
+    """expected-rows.json of the zynthian fixture: layout_json(screens,
+    "rows") on each grid size, a case a line."""
+    cases = []
+    for name, screens in zynthian_cases():
+        cases.append({"name": name, "rows": {"%dx%d" % size: electra_layout.layout_json(screens, "rows", *size)
+                                             for size in ZYNTHIAN_SIZES}})
+    head = {"_comment": ["electra_layout.layout_json(screens.json's screens, \"rows\", columns, rows) for the mk2's",
+                         "6 x 6 and the Mini's 4 x 2. Generated by python3 tests/lv2_test.py",
+                         "--update-layout-fixture; do not edit by hand."]}
+    lines = [json.dumps(case, separators=(",", ":")) for case in cases]
+    return json.dumps(head, indent=1)[:-2] + ',\n "cases": [\n' + ",\n".join(lines) + "\n ]\n}\n"
+
+
 def update_layout_fixture():
     for packing in electra_layout.PACKINGS:
         path = LAYOUT_FIXTURE / ("expected-%s.json" % packing)
         path.write_text(json.dumps(expected_layout(packing), indent=1) + "\n")
         print("wrote %s" % path)
+    path = ZYNTHIAN_FIXTURE / "expected-rows.json"
+    path.write_text(expected_zynthian())
+    print("wrote %s" % path)
 
 
 def test_layout_fixture():
@@ -303,6 +368,33 @@ def test_layout_fixture():
                     "fixture %s %s" % (packing, page["name"]))
 
 
+def test_zynthian_fixture():
+    """Real engines' screens (zynthian-ui's fixture input) against
+    expected-rows.json; every control placed once, in zynthian's order."""
+    expected = json.loads((ZYNTHIAN_FIXTURE / "expected-rows.json").read_text())["cases"]
+    got = json.loads(expected_zynthian())["cases"]
+    check([c["name"] for c in got] == [c["name"] for c in expected], "zynthian fixture: cases")
+    for g, e in zip(got, expected):
+        check(g == e, "zynthian fixture: %s differs (regenerate with --update-layout-fixture if "
+              "intended)" % g["name"])
+    for (name, screens), case in zip(zynthian_cases(), got):
+        symbols = [c.symbol for s in screens for c in s[3] if c.kind != "path"]
+        for size, pages in case["rows"].items():
+            columns, rows = map(int, size.split("x"))
+            seen = []
+            for page in pages:
+                grid_ok([(c["row"], c["col"], c["span"], c["rows"] - 1) for c in page["cells"]],
+                        "zynthian fixture %s %s %s" % (name, size, page["name"]), columns, rows)
+                for c in page["cells"]:
+                    seen += [s["symbol"] for s in c["stages"]] if "stages" in c else [c["symbol"]]
+            check(sorted(seen) == sorted(symbols), "zynthian fixture %s %s: controls placed" % (name, size))
+    # the short-section rule on the engines without groups
+    rows_of = {c["name"]: c["rows"]["6x6"] for c in got}
+    count = lambda name: sum(len({c["row"] for c in p["cells"]}) for p in rows_of[name])  # noqa: E731
+    check(count("Mixer") == 3 and len(rows_of["Mixer"]) == 1, "zynthian fixture: the mixer in 3 rows")
+    check(count("ZynAddSubFX") == 9, "zynthian fixture: ZynAddSubFX in 9 rows")
+
+
 def test_rows_preset(out):
     """--packing rows end to end: the preset's controls on the 6 x 6 grid of
     their page, no overlaps."""
@@ -310,7 +402,8 @@ def test_rows_preset(out):
     blocks = convert(out / "blocks")
     check(len(preset["controls"]) == len(blocks["controls"]) == 43, "rows preset: 43 controls")
     names = [p["name"] for p in preset["pages"]]
-    check(names == ["Master/Amp/Osc +", "Params/Steps"], "rows preset pages %r" % names)
+    # (Mod Env, 3 controls, shares the row of Filter Env: Params fits on the first page)
+    check(names == ["Master/Amp/Osc +", "Steps"], "rows preset pages %r" % names)
     by_page = {}
     for c in preset["controls"]:
         x, y, w, h = c["bounds"]
@@ -356,7 +449,7 @@ def main():
     parser.add_argument("--no-emulator", action="store_true")
     parser.add_argument("--port", type=int, default=5610)
     parser.add_argument("--update-layout-fixture", action="store_true",
-                        help="rewrite tests/fixtures/layout-rows/expected-*.json")
+                        help="rewrite tests/fixtures/layout-rows/expected-*.json and layout-zynthian/expected-rows.json")
     args = parser.parse_args()
     if args.update_layout_fixture:
         update_layout_fixture()
@@ -365,6 +458,7 @@ def main():
     test_model()
     test_rows()
     test_layout_fixture()
+    test_zynthian_fixture()
     with tempfile.TemporaryDirectory(prefix="lv2test-") as tmp:
         epr = test_preset(Path(tmp))
         epr_rows = test_rows_preset(Path(tmp) / "rows")

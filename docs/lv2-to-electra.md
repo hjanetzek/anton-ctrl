@@ -20,12 +20,19 @@ tools/lv2/check_presets.py /tmp/presets/*.epr --port 5601       # load each: par
 tests/lv2_test.py                                               # the fixture test
 ```
 
-`--packing rows` (docs/zynthian-page-model.md §10): the controls fill rows of 6 in zynthian's
-order, a section starts on a new row, a page holds 36; a section that does not fit the rest
-of a page starts a new one (one larger than a page continues row by row); an A/D/S/R or A/D/R
-screen takes a cell a stage, in one row. `electra_layout.pages_of(screens, packing)` and
-`layout_json()`; the zynthian copy's fixture is `tests/fixtures/layout-rows/`. The default
-stays `blocks`.
+`--packing rows` (docs/zynthian-page-model.md §10, the rules zynthian's Electra-like pages use):
+the controls fill rows of 6 in zynthian's order, a page holds 36; a section starts on a new row,
+except a short one (one row of at most 3 controls) that the rest of the current row holds; a
+section that does not fit the rest of a page starts a new one, one larger than a page fills
+pages ("Steps", "Steps 2"); an A/D/S/R or A/D/R screen is one envelope cell spanning a column
+per stage, in one row, each stage on its own encoder. `electra_layout.pack_rows(screens,
+columns, rows)` is the one implementation (any grid: mk2 6 x 6, Mini 4 x 2; zynthian-ui's
+`zyngine/electra_layout.py` is a copy of this file); `pages_of(screens, packing)` and
+`layout_json()` serve both packings, `name_pages()` names the pages of both. Fixtures:
+`tests/fixtures/layout-rows/` (made-up controls, both packings) and
+`tests/fixtures/layout-zynthian/` (real engines' screens from zynthian-ui's fixture, rows on
+6 x 6 and 4 x 2). Over the 49 bundles `rows` gives 165 pages (`blocks` 165 too); all 56 presets
+load. The default stays `blocks`.
 
 Options: `--out DIR`, `--name`, `--uri` (one plugin of a bundle with several, e.g. calf.lv2),
 `--source DIR` (where names and URIs are looked up, default `~/bastel/github/zynthian-data/lv2-custom`),
@@ -154,7 +161,7 @@ controls' colour.
 | list (≥ 2 scale points) | list | overlay of the labels in value order, item values 0..n−1 (the index), default the nearest point |
 | toggle | pad, toggle | off 0, on 1; default on when the default is above the minimum |
 | trigger | pad, momentary | off 0, on 1 |
-| a zynthian page that is exactly attack, decay, sustain, release (designations, or names in a group called "...Env...", "ADSR", "EG") | `adsr` over the 2 × 2 block | each stage a value as a float above, its own NRPN, its own knob: the knob in the corner where zynthian has that stage |
+| a zynthian page that is exactly attack, decay, sustain, release (designations, or names in a group called "...Env...", "ADSR", "EG") | `adsr` over the 2 × 2 block (`--packing rows`: one cell spanning 4 columns of a row, stages in order A D S R) | each stage a value as a float above, its own NRPN, its own knob: the knob in the corner where zynthian has that stage (rows: the knob under its column) |
 | same with attack, decay, release | `adr` | same, 3 knobs |
 | delay / hold / fade stages, mixed pages | faders | (2 stages in Calf Monosynth) |
 | `epp:notOnGUI` | left out | as zynthian |
@@ -400,8 +407,8 @@ and the end message, knob 1 sends its NRPN, and an incoming NRPN moves the list.
    bottom right) mirrors the zynthian knobs but reads column-wise on the Electra; row-wise (A D /
    S R) reads better on the Electra's screen. Keep zynthian's?
 5. **Density**: groups of 3 leave a cell empty, and small sections leave blocks empty at a page's
-   end (1140 zynthian pages in 165 Electra pages, 77 % of the blocks used). A denser mode (rows of
-   6 per group) would lose the alignment with zynthian's pages: wanted as an option?
+   end (1140 zynthian pages in 165 Electra pages, 77 % of the blocks used). The denser mode is
+   `--packing rows` (above); it loses the alignment with zynthian's pages.
 6. **Big plugins**: Surge XT and Vaporizer2 need 3 presets each. Split by section into themed
    presets (Oscillators, LFOs, FX) instead of by 12 pages? Or leave such plugins to the L1 driver,
    which shows any page on demand?
