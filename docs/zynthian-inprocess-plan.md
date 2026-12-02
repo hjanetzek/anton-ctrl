@@ -47,7 +47,7 @@ zynthian UI process
  │     ├─ JACK: one client per source ("electra-NN", MIDI out = that context's output),
  │     │        transport from zynseq (timebase master) into the transport shims
  │     ├─ rings: lanes, value events, page-view changes (read by zynthian's ticks)
- │     └─ Lua widget painter: QPainter into caller-provided buffers (§5)
+ │     └─ Lua widgets: paint callbacks recorded as display lists (§5)
  └─ Qt UI: the Electra layout; Lua widget cells show the painted buffers
 ```
 
@@ -114,8 +114,9 @@ int ze_state_get(ze_runtime *, int slot, const char *path);  /* the electra-stat
 int ze_state_set(ze_runtime *, int slot, const char *path);
 
 /* Lua widgets (§5) */
-int ze_paint_control(ze_runtime *, int slot, int control, int width, int height, float scale,
-                     void *argb32, int stride);   /* sync; 0 = painted, 1 = unchanged since last */
+int ze_request_paint(ze_runtime *, int slot, int control);     /* async; "frame ready" view event */
+int ze_widget_frame(ze_runtime *, int slot, int control,         /* the latest display list (§5) */
+                    const void **ops, int *len, uint32_t *generation);
 int ze_touch_control(ze_runtime *, int slot, int control, int event, float x, float y, int id);
 int ze_pot_control(ze_runtime *, int slot, int control, int event, int delta);
 ```
@@ -131,24 +132,43 @@ Custom controls draw through a Lua paint callback (`control:setPaintCallback`,
 `Components/CustomControl.cpp:138-159`) using `graphics.*` (`src/Lua/luaGraphics.cpp`): rects,
 round rects, lines, arcs, circles, triangles, text with fonts and alignments.
 
-- **A QPainter backend for `graphics.*`:** `ze_paint_control` runs that control's paint
-  callback on the firmware thread with `graphics.*` bound to a QPainter on a QImage that wraps
-  the caller's buffer, sized to the zynthian cell (width × height, `scale` for the device
-  pixel ratio). The callback sees the control's logical size (its Electra bounds) and the
-  painter maps it to the cell, so it draws sharp at any size. The hi-res renderer's QPainter
-  primitives (`host/hires/hires.cpp`) are the starting point; text uses the same font mapping.
-- **Repaint:** the library marks a widget dirty when its values change or its callback calls
-  `repaint()`; `ze_paint_control` returns 1 (unchanged) otherwise, so zynthian can poll
-  cheaply. A view event tells zynthian which widgets to repaint.
+- **The core records, it doesn't rasterise (no Qt in the core).** `ze_request_paint` runs the
+  control's paint callback on the firmware thread against a *recording* `graphics` backend:
+  each call (`drawPixel`, `drawLine`, `draw/fillRect`, `draw/fillRoundRect`,
+  `draw/fillTriangle`, `draw/fillCircle`, `draw/fillEllipse`, `fillCurve`, `drawArc`, `print`;
+  colours resolved from `setColor`/`setBackgroundColor`/`rgb`/`blend`/`dim`) becomes an op in a
+  per-widget **display list**, in the control's logical coordinates (its Electra bounds). When
+  the callback returns, the list is swapped into a double buffer with a generation number and a
+  "frame ready" view event is queued. `getTextWidth`/`getTextHeight` are answered from the
+  Electra's own font metrics, so a script's layout matches the device.
+- **Format:** a compact binary op list (opcode, ARGB colour, float coordinates, a string table
+  for `print` with face/size/alignment), versioned, documented in `docs/` and read with
+  `ze_widget_frame` (the pointer stays valid until the next call for that widget). A JSON dump
+  for tests. A cap per frame (e.g. 4096 ops): a script that exceeds it (per-pixel drawing) gets a
+  single 1× bitmap op for that frame instead.
+- **Replay in a native QML item (`ElectraWidget`, C++)**, a `QQuickPaintedItem` registered as a
+  QML type and loaded into zynthian's PySide app. It replays the list with QPainter at the
+  cell's size and device pixel ratio (sharp at any size; re-scaling needs no Lua run), without
+  per-op Python cost. It is built against **PySide's Qt**: the dynamic linker matches by soname,
+  so the item's `libQt6*.so.6` resolve to the copies PySide already loaded (the wheel's on
+  ZynthianOS, the system's on Nura); building against distribution Qt 6 headers works as long
+  as that Qt is not newer than PySide's (Qt 6 keeps its public ABI upward compatible). To be
+  verified on a ZynthianOS image in L3.
+- **Fallbacks:** if the item can't be loaded, a small Python replayer (`zynelectra.py`) draws
+  the same list with PySide's QPainter into the cell's image; a Tk replayer is possible later.
+  Lua never runs on zynthian's UI thread in any of them.
+- **Repaint:** the core marks a widget dirty when its values change or its callback calls
+  `repaint()`; only dirty widgets with a visible cell are re-recorded, at most at the display
+  rate.
 - **Input:** touches on the cell → `ze_touch_control` → the control's `setTouchCallback`
   (DOWN/MOVE/UP, CLICK, DOUBLECLICK, with cell coordinates mapped back to the control's);
   encoder turns on the cell → `ze_pot_control` → `setPotCallback`/`setPotTouchCallback`.
   Euclidean's and Cartesian's step grids then work as zynthian cells.
 - **On zynthian's side:** a cell kind "lua widget" in the Electra layout (`ElectraModel` gets
-  it from the page view: a Custom control with a paint callback), a QML item showing the
-  buffer as a texture, forwarding touches and the encoder row.
-- The same backend can later paint Custom controls in the standalone emulator's hi-res mode
-  (phase 9) instead of upscaling the 1× drawing.
+  it from the page view: a Custom control with a paint callback, its bounds giving the span),
+  showing an `ElectraWidget`, forwarding touches and the encoder row.
+- The same display lists can later paint Custom controls sharply in the standalone emulator's
+  hi-res mode instead of upscaling the 1× drawing.
 
 ## 6. Steps
 
@@ -156,7 +176,7 @@ round rects, lines, arcs, circles, triangles, text with fonts and alignments.
 | --- | --- | --- | --- |
 | L1 | `libzynelectra.so`: the core as a library, the C API of §4 except widgets, one source; build hygiene of §2; a Python ctypes wrapper and test harness (load Send LFO, read lanes, page view, set value, state round trip); the standalone emulator rebuilt on the same core | electra-one | the harness passes plain, ASan, TSan; the existing test suites pass on the standalone build |
 | L2 | several sources in one runtime: contexts per slot, a JACK client per source, MIDI output per context, transport shared; the two transport requests (rolling `onReady`, stalled tick) | electra-one | Euclidean and Send LFO as two sources in one runtime, each on its own JACK client, both following zynseq's transport |
-| L3 | Lua widgets: the QPainter backend for `graphics.*`, `ze_paint_control`, touch and pot input, dirty tracking | electra-one | Euclidean's grid painted into a 300×120 buffer at scale 2 matches the hi-res render; a touch toggles a step |
+| L3 | Lua widgets: the recording `graphics` backend and display-list format, `ze_request_paint`/`ze_widget_frame`, touch and pot input, dirty tracking; the `ElectraWidget` QML item (C++) and the Python fallback replayer; the soname check on a ZynthianOS image | electra-one | Euclidean's grid replayed into a 300×120 item at DPR 2 matches the hi-res render; a touch toggles a step; the item loads in PySide from the wheel and from system Qt |
 | L4 | the zynthian engine on the library backend (process backend kept), Lua widget cells in the Electra layout | zynthian-ui (electra-engine) | M4's three checks pass on the library backend; Euclidean's grid is a touchable cell |
 
 L1-L3 here, L4 on zynthian's side; L1's API is reviewed by electra-engine before L2.
@@ -184,17 +204,17 @@ the widget cells.
 **A. No Qt in the core.** Two libraries:
 - `libzynelectra.so` **without Qt**: runtime, MIDI, transport, lanes, values, state; the 1×
   display memory the firmware needs (`host/ra8876`) works without Qt, as the headless build shows;
-- `libzynelectra-paint.so` (optional) for the Lua widget painter, linked against the **same Qt
-  PySide uses**: on Nura the system Qt 6.12; on ZynthianOS PySide6 comes from PyPI wheels with
-  their own Qt, so the painter is built against the wheel's Qt or skipped (the widget falls back
-  to a plain cell). Upstream's Tk UI has no Qt. Two Qt copies in one process must never happen.
+- ~~`libzynelectra-paint.so`~~ (superseded, see §5): the core records Lua drawing as display
+  lists; a native QML item `ElectraWidget` (C++, built against PySide's Qt, matched by soname)
+  replays them, with a Python replayer as fallback. Upstream's Tk UI has no Qt. Two Qt copies in
+  one process must never happen.
 
 **B. No waiting on the UI thread.**
 - Every sync call takes `timeout_ms` and returns `ZE_EBUSY`/`ZE_ETIMEDOUT`; the engine calls
   them from worker threads where possible.
-- Painting is asynchronous: `ze_request_paint(rt, slot, control, w, h, scale)`, a library-owned
-  double buffer per widget read with `ze_widget_frame(rt, slot, control, &ptr, &stride,
-  &generation)`, and a view event "frame ready". A sync variant stays for tests.
+- Painting is asynchronous: `ze_request_paint(rt, slot, control)`, a library-owned double
+  buffer of display lists per widget read with `ze_widget_frame(rt, slot, control, &ops, &len,
+  &generation)`, and a view event "frame ready" (§5: the size is the replayer's business).
 - No callbacks into Python: rings only (ctypes releases the GIL during calls).
 
 **C. MIDI in per source.** Each source's JACK client's `Port 1 in` feeds **only its own
@@ -222,10 +242,10 @@ context**, not all contexts.
    L4 passes and the fuzzing is done, then `library`; automatic fallback to `process` (log line,
    one-time UI notice) if the library or `ze_create` fails.
 3. A nura-builds package `electra-one` built from this repository: `/usr/lib/libzynelectra.so`
-   (+ `-paint.so`), the standalone `/usr/bin/electra` and its `tools/`, bundled presets in the
+   (the `ElectraWidget` QML module beside it), the standalone `/usr/bin/electra` and its `tools/`, bundled presets in the
    system bank `<zynthian-data>/presets/electra`; zynthian-ui carries only
    `zynlibs/zynelectra/zynelectra.py`. Alpine: `cmake samurai g++ zlib-dev alsa-lib-dev
-   pipewire-jack-dev`, `qt6-qtbase-dev` only for the painter.
+   pipewire-jack-dev`, `qt6-qtbase-dev qt6-qtdeclarative-dev` only for `ElectraWidget`.
 4. Spanning widgets: ElectraModel adds row spans to its column spans; a Custom control's Electra
    bounds map to (columns, rows) of the grid (mk2: about width/170, height/100, rounded, at
    least 1×1); the packer treats a widget as its own section starting a row; the widget gets the
