@@ -14,11 +14,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
+#include <time.h>
 
 bool midiTrace = false;
 bool midiAlsa = false;
 bool midiJack = false;
 bool midiDropClockIn = false;
+bool midiTaggedSysexThrough = false;
 
 /* a whole transport message: Clock, Start, Continue, Stop, or Song Position */
 static bool isTransportMessage(const uint8_t *bytes, size_t length)
@@ -62,6 +64,126 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
     hostMidiIn(port, bytes, length);
 }
 
+/* --- SysEx for the Electra itself on a source's input (the library) ---
+ *
+ * On the USB device ports (Port 1, Port 2) the firmware hands every message
+ * with Electra's manufacturer id (F0 00 21 45) to its SysEx API
+ * (SysexCallbacks.cpp: "accepting Electra SysEx messages on non-CTRL
+ * port"), whatever follows; no preset ever sees one there. Every command of
+ * that API acts on the whole runtime, not on the source whose input it came
+ * in: reboot (7F 78) and update mode (7F 7F) stop the firmware for good
+ * (ZE_EDEAD), the logger and its port (7F 7D, 14 7D), window repaints
+ * (7F 7A), uploads, removals, swaps and staged commits into the card (01,
+ * 04, 05, 06, 07), Lua run in the screen's context (08), preset, page and
+ * set switches (09), MIDI learn (03), live control of the screen's preset
+ * (14) and the memory markers (14 7E); its requests (02) answer on the
+ * screen's port, not the source's. So in the library they
+ * are dropped there (and CTRL in, which is the API's own port, is not read
+ * at all). Other SysEx - a device's patch dump, a response a preset asked
+ * for - goes the board's own way, untagged: every context hears it (midi.
+ * onSysex, the devices' response matching, which check the device and the
+ * header anyway). The MIDI ports (MIDI 1, MIDI 2) never reach the API: an
+ * Electra SysEx there is a preset's like any other and is kept. */
+
+namespace
+{
+std::atomic<uint64_t> sysexIgnored{ 0 };
+std::atomic<uint64_t> sysexIgnoredLogged{ 0 };
+std::atomic<uint64_t> sysexLastLogMs{ 0 };
+/* the rest of a message being dropped, per tag and port: only that tag's
+ * client's delivery thread touches its entries */
+bool droppingSysex[73][hostMidiPorts];
+
+uint64_t nowMs(void)
+{
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+const char *electraCommandName(const uint8_t *bytes, size_t length)
+{
+    if (length < 6) {
+        return "a command";
+    }
+    const uint8_t command = bytes[4], object = bytes[5];
+    if (command == 0x7F) {
+        switch (object) {
+            case 0x78:
+                return "reboot";
+            case 0x7F:
+                return "update mode";
+            case 0x7D:
+                return "the logger";
+            case 0x7A:
+                return "window repaints";
+            default:
+                return "a system call";
+        }
+    }
+    switch (command) {
+        case 0x01:
+            return "an upload";
+        case 0x02:
+            return "a request";
+        case 0x03:
+            return "MIDI learn";
+        case 0x04:
+            return "an update";
+        case 0x05:
+            return "a removal";
+        case 0x06:
+            return "a swap";
+        case 0x07:
+            return "a creation";
+        case 0x08:
+            return "Lua to run";
+        case 0x09:
+            return "a switch";
+        case 0x14:
+            return "live control";
+        default:
+            return "a command";
+    }
+}
+
+/* one line a second at most, with the number ignored meanwhile */
+void logIgnoredSysex(int tag, int port, const uint8_t *bytes, size_t length)
+{
+    const uint64_t count = ++sysexIgnored;
+    const uint64_t now = nowMs();
+    uint64_t last = sysexLastLogMs.load();
+    if (last != 0 && now - last < 1000) {
+        return;
+    }
+    if (!sysexLastLogMs.compare_exchange_strong(last, now)) {
+        return;
+    }
+    const uint64_t before = sysexIgnoredLogged.exchange(count);
+    char head[40] = "";
+    size_t at = 0;
+    for (size_t i = 0; i < length && i < 8 && at + 4 < sizeof head; i++) {
+        at += (size_t)snprintf(head + at, sizeof head - at, "%s%02X", i ? " " : "", bytes[i]);
+    }
+    const uint64_t skipped = count - before - 1;
+    char more[64] = "";
+    if (skipped > 0) {
+        snprintf(more, sizeof more, ", %llu more since the last line",
+                 (unsigned long long)skipped);
+    }
+    static const char *const portNames[] = { "Port 1", "Port 2", "CTRL", "MIDI 1", "MIDI 2" };
+    hostLogf("host: slot %d: Electra SysEx on %s in ignored, it acts on the whole runtime "
+             "(%s%s: %s%s)",
+             tag - 1, port >= 0 && port < 5 ? portNames[port] : "?", head,
+             length > 8 ? " ..." : "", electraCommandName(bytes, length), more);
+}
+} // namespace
+
+uint64_t midiSysexIgnored(void)
+{
+    return sysexIgnored;
+}
+
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
                            const char *source)
 {
@@ -70,6 +192,25 @@ bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int ta
     }
     if (midiTrace) {
         trace("in ", port, 0, bytes, length, source);
+    }
+    const bool apiPort = port == 0 || port == 1;
+    const bool tagOk = tag >= 0 && tag <= 72 && port >= 0 && port < hostMidiPorts;
+    if (bytes[0] == 0xF0 || bytes[0] < 0x80) {
+        bool &dropping = tagOk ? droppingSysex[tag][port] : droppingSysex[0][0];
+        if (bytes[0] == 0xF0) {
+            dropping = apiPort && tagOk && !midiTaggedSysexThrough && length >= 4 && bytes[1] == 0x00 && bytes[2] == 0x21
+                       && bytes[3] == 0x45;
+            if (dropping) {
+                logIgnoredSysex(tag, port, bytes, length);
+            }
+        }
+        if (dropping) {
+            /* this message's, up to its F7 */
+            if (memchr(bytes, 0xF7, length)) {
+                dropping = false;
+            }
+            return true;
+        }
     }
     if (bytes[0] == 0xF0 || length > 3) {
         /* SysEx: the board's own way, for every context */

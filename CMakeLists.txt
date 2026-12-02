@@ -222,8 +222,14 @@ if(HOST_LINUX_SOURCES)
 	target_compile_options(electra PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
 	# the allocator is wrapped (host/bsp/hostmemory.cpp); unused code is
 	# dropped, as in the firmware's own link
+	# the wrappers have default visibility and are exported (hostmemory.cpp:
+	# with musl the linker wraps the shared libraries' unversioned malloc
+	# references too, and refuses hidden wrappers), so glibc and musl link
+	# alike
 	target_link_options(electra PRIVATE "LINKER:--gc-sections"
 		"LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"
+		"LINKER:--export-dynamic-symbol=__wrap_malloc,--export-dynamic-symbol=__wrap_calloc"
+		"LINKER:--export-dynamic-symbol=__wrap_realloc,--export-dynamic-symbol=__wrap_free"
 		${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
 	target_link_libraries(electra PRIVATE Threads::Threads ZLIB::ZLIB)
 	# the ALSA sequencer client (host/linux/alsamidi.cpp), when ALSA is there

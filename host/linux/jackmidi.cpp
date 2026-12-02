@@ -37,8 +37,10 @@
  * zynseq's timebase gives it), else it is the beat's start. The clock it
  * feeds:
  *   - stopped -> rolling: Start (FA) when the transport starts at frame 0 or
- *     on the first beat of a bar, otherwise Song Position (F2, the next
- *     sixteenth) and Continue (FB);
+ *     at a bar (less than a pulse or a cycle after it: the bar's downbeat
+ *     pulse follows at once, the first Clock after Start being the
+ *     downbeat), otherwise Song Position (F2, the next sixteenth) and
+ *     Continue (FB);
  *   - rolling: a Clock (F8) at every 1/24 quarter note of the position, at
  *     its frame: phase-locked to the bar, at the transport's tempo;
  *   - a jump while rolling (a relocation, more than a pulse off): Stop, Song
@@ -46,8 +48,12 @@
  *   - rolling -> stopped: Stop (FC);
  *   - a join (jackTransportJoin: a preset that has run its onReady while
  *     the transport rolls): Song Position and Continue for that context
- *     only, just before the clock of the next sixteenth.
- * All of these reach every context (tag 0) but a join's. The tempo
+ *     only, just before the downbeat clock of the next bar.
+ * All of these reach every context (tag 0) but a join's and the clock,
+ * which reaches every context but those loaded since the last Start or
+ * Continue that reached every one, until their join (hostMidiTagTransport:
+ * a preset counting clocks from its load is not out of phase meanwhile).
+ * The tempo
  * (beats_per_minute while BBT is valid, 0 otherwise) goes to the
  * firmware's transport (hostSetTransportClock): transport.getTempo(),
  * getBpm() and the presets' internal clocks follow it.
@@ -65,6 +71,7 @@
 #include <errno.h>
 #include <math.h>
 #include <mutex>
+#include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>
 #include <string.h>
@@ -88,7 +95,7 @@ struct RecordHeader {
     uint64_t timeUs;  /* CLOCK_MONOTONIC: when it is due (in) or was sent (out) */
     uint32_t length;  /* bytes after the header */
     uint8_t port;     /* board port; in: | 0x80 for the transport's own */
-    uint8_t tag;      /* in, the transport's own: the context it is for, 0 all */
+    uint8_t tag;      /* in, the transport's own: its context, 0 all, 0xFF the clock */
     uint8_t pad[2];
 };
 
@@ -278,8 +285,10 @@ struct TransportFollower {
     double anchorQuarter = 0;
     jack_nframes_t anchorFrame = 0;
     bool interpolating = false;
-    /* joins waiting for the next sixteenth */
+    /* joins waiting for the next bar */
     uint64_t pendingJoins[2] = { 0, 0 };
+    /* pulses in a bar (the BBT's meter; 4/4 without one) */
+    int64_t pulsesPerBar = 96;
 } follower;
 
 bool isPowerOfTwoBeat(float beatType)
@@ -312,15 +321,16 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
                      && position.ticks_per_beat > 0 && position.beats_per_bar > 0;
 
     double quarterPerBeat = 1;
+    double beatsPerBar = 4;
     double bpm = follower.fallbackBpm;
     double start;
-    double inBeat = 0; /* how far into the beat (BBT) */
     if (bbt) {
         if (isPowerOfTwoBeat(position.beat_type)) {
             quarterPerBeat = 4.0 / position.beat_type;
         }
         bpm = position.beats_per_minute;
         follower.fallbackBpm = bpm;
+        beatsPerBar = position.beats_per_bar;
         const double beatStart =
             (position.bar - 1) * (double)position.beats_per_bar + (position.beat - 1);
         double beats = beatStart + position.tick / position.ticks_per_beat;
@@ -335,7 +345,6 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
                 beats = fromFrames;
             }
         }
-        inBeat = beats - beatStart;
         const double fromBbt = beats * quarterPerBeat;
         const double perFrameNow = bpm / 60.0 / rate * quarterPerBeat;
         /* a stalled tick: the BBT as in the cycle before while the frames
@@ -374,12 +383,19 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
     }
     const double perFrame = bpm / 60.0 / rate * quarterPerBeat; /* quarter notes */
     const double end = start + nframes * perFrame;
+    {
+        const double barPulses = beatsPerBar * quarterPerBeat * 24;
+        follower.pulsesPerBar =
+            (barPulses >= 1 && fabs(barPulses - floor(barPulses + 0.5)) < 1e-6)
+                ? (int64_t)floor(barPulses + 0.5)
+                : 96;
+    }
     transportBpm = bbt ? (float)position.beats_per_minute : 0.0f;
     transportRolling = rolling;
     transportQuarter = start;
 
     /* joins asked for since the last cycle: while rolling, at the next
-     * sixteenth; while stopped, nothing (the Start or Continue to come
+     * bar; while stopped, nothing (the Start or Continue to come
      * reaches every context) */
     const uint64_t asked0 = joinWords[0].exchange(0, std::memory_order_acq_rel);
     const uint64_t asked1 = joinWords[1].exchange(0, std::memory_order_acq_rel);
@@ -393,14 +409,24 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
     const uint64_t at = cycleStart + latency; /* frame 0 of this cycle, delivered */
     bool everyoneTold = false;
     if (rolling && !follower.wasRolling) {
-        const bool fromTheTop =
-            position.frame == 0 || start < 1e-9
-            || (bbt && position.beat == 1 && inBeat * 48.0 < 1.0);
+        /* a roll that starts at a bar, or less than a pulse or a cycle
+         * after it (a master that starts a cycle late), starts from the
+         * top */
+        const double late = std::max(1.0 / 24, nframes * perFrame) + 1e-9;
+        const double barStart =
+            bbt ? (position.bar - 1) * (double)position.beats_per_bar * quarterPerBeat : 0;
+        const bool nearBar = start - barStart > -1e-9 && start - barStart < late;
+        const bool fromTheTop = nearBar || position.frame == 0 || start < 1e-9;
         if (fromTheTop) {
-            /* the next pulse on the grid: the start of the bar */
-            int64_t first = (int64_t)ceil(start * 24 - 1e-6);
+            /* MIDI: the first Clock after Start is the downbeat. Near a bar
+             * that is the bar's pulse, not the next pulse after the position
+             * (a roll that began a fraction of a pulse into the bar had every
+             * source started then a pulse behind the grid, and so behind a
+             * source that joined later); a pulse already past goes out at
+             * once */
             self->addOwn(at, 0, 0xFA);
-            follower.nextPulse = first;
+            follower.nextPulse = nearBar ? (int64_t)floor(barStart * 24 + 1e-6)
+                                         : (int64_t)ceil(start * 24 - 1e-6);
             starts++;
         } else {
             int64_t sixteenth = (int64_t)ceil(start * 4 - 1e-6);
@@ -440,10 +466,14 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
                 frame = nframes - 1;
             }
             const uint64_t when = at + (uint64_t)(frame * 1e6 / rate);
-            if (follower.nextPulse % 6 == 0
+            if (follower.nextPulse % follower.pulsesPerBar == 0
                 && (follower.pendingJoins[0] | follower.pendingJoins[1])) {
                 /* the contexts that joined: where the transport is, before
-                 * this sixteenth's clock */
+                 * this bar's downbeat clock. At a bar, not at the next
+                 * sixteenth: a preset that ignores Song Position (Euclidean
+                 * steps its patterns from where it stands, step 0 after a
+                 * load) then plays the same step as the sources that started
+                 * at a bar, for patterns of whole bars */
                 for (int word = 0; word < 2; word++) {
                     for (int bit = 0; bit < 64; bit++) {
                         if (follower.pendingJoins[word] & (1ull << bit)) {
@@ -456,7 +486,9 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
                 }
                 follower.pendingJoins[0] = follower.pendingJoins[1] = 0;
             }
-            self->addOwn(when, 0, 0xF8);
+            /* the clock: every context told where the transport is (not
+             * one loaded since, until its join) */
+            self->addOwn(when, (uint8_t)hostMidiTagTransport, 0xF8);
             follower.nextPulse++;
             sent++;
             pulses++;
@@ -582,6 +614,8 @@ int onXrun(void *arg)
 
 void deliverThread(JackMidiClient::Impl *self)
 {
+    /* JACK's own process threads are libjack's (pipewire names them) */
+    pthread_setname_np(pthread_self(), "electra-jackin");
     std::vector<uint8_t> bytes;
     while (!self->stopping) {
         timespec wait;

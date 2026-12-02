@@ -494,7 +494,7 @@ DrivenByMoss. The emulator side:
         onReady runs while rolling) and the stalled-tick interpolation; the python3 children
         spawned without stray descriptors, their end and stderr in the log.
   - [ ] L2 leftovers (§11 "Open"): SysEx in is not tagged (every context hears a source's
-        SysEx); held notes (`schedule.whenNotes`' keys down) are shared across contexts; a
+        SysEx; the Electra's own on Port 1/2 is dropped since §13); held notes (`schedule.whenNotes`' keys down) are shared across contexts; a
         preset load blocks the firmware thread while it parses and runs its main chunk (the
         other sources' clocks wait: within ±3 ms here, more on a Pi); the stalled-tick phase at a
         roll's start comes from the frames only for a constant tempo since frame 0.
@@ -510,6 +510,25 @@ DrivenByMoss. The emulator side:
         own touch gestures (the library makes none: CLICK/DOUBLECLICK come from the caller or the
         item); text beyond ASCII (the unit draws none, the replayers neither; a replayer could
         draw the UTF-8 string).
+  - [x] L4 feedback (§13, API 4): the join one pulse early and a sixteenth off (the roll's
+        first Clock after Start was the next pulse, not the bar's; Euclidean ignores Song
+        Position, so joins wait for the next bar); the Electra's own SysEx on a source's Port
+        1/2 in dropped (reboot and update mode stopped the runtime); `ze_alive` and `ZE_EDEAD`
+        from the drained rings; `ze_destroy` closes a dead runtime's JACK clients; the musl
+        link of `build/electra` (default-visibility malloc wrappers, checked in Alpine 3.22);
+        named threads; the firmware's LOG_ERROR chatter sorted into debug/warning/error,
+        Lua's print as `ZE_LOG_LUA` (debug); the page view's `hasPotCallback`/
+        `hasTouchCallback`; the knob step scale documented, `ZE_POT_TURN`(`_FINE`) for knob
+        steps scaled as the unit's knob.
+  - [ ] L4 feedback leftovers: the join waits up to a bar (2.4 s at 100 BPM) and lines up a
+        Song-Position-ignoring preset only with sources that started at a bar, for patterns of
+        whole bars (a source that started mid-song by Continue, or a 12-step pattern, cannot
+        be lined up from outside); the log sorting is by words in the firmware's text (a new
+        firmware message may land at the wrong level); the standalone and the library's tests
+        were run on Alpine only as far as the link and `tests/run.sh` (no JACK server there);
+        `ze_turn_pot` on a source off screen still steps one value per delta (the unit's
+        scaling only on screen; a `ZE_POT_TURN`-like flag for it if zynthian turns knobs that
+        way).
   - [ ] `tools/load_preset.py` and `tools/state_tool.py restore` in C++ for the library (no
         python3 child processes inside zynthian's process).
   - [ ] Fuzz the library's SysEx and JSON entry points before the backend becomes the default

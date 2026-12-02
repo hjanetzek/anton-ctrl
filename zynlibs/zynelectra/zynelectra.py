@@ -28,10 +28,11 @@
 # ******************************************************************************
 
 import ctypes
+import logging
 import json
 import os
 
-ZE_API_VERSION = 3
+ZE_API_VERSION = 4
 
 ZE_OK = 0
 ZE_EINVAL = -1
@@ -88,6 +89,8 @@ ZE_TOUCH_DOUBLECLICK = 6
 ZE_POT_TOUCH_DOWN = 1
 ZE_POT_CHANGE = 2
 ZE_POT_TOUCH_UP = 3
+ZE_POT_TURN = 4       # delta knob steps of 1/64 turn, scaled as the unit's knob (API 4)
+ZE_POT_TURN_FINE = 5  # delta knob steps of 1/512 turn
 
 ZE_LOG_ERROR = 0
 ZE_LOG_WARNING = 1
@@ -95,6 +98,18 @@ ZE_LOG_INFO = 2
 ZE_LOG_TRACE = 3
 ZE_LOG_LUA = 4
 ZE_LOG_HOST = 5
+ZE_LOG_DEBUG = 6
+
+# a log line's level -> its severity for Python's logging (include/zynelectra.h)
+LOG_SEVERITY = {
+	ZE_LOG_ERROR: logging.ERROR,
+	ZE_LOG_WARNING: logging.WARNING,
+	ZE_LOG_INFO: logging.INFO,
+	ZE_LOG_HOST: logging.INFO,
+	ZE_LOG_DEBUG: logging.DEBUG,
+	ZE_LOG_LUA: logging.DEBUG,
+	ZE_LOG_TRACE: logging.DEBUG,
+}
 
 
 class ze_options(ctypes.Structure):
@@ -217,6 +232,7 @@ class zynelectra:
 			"ze_options_init": (None, [ctypes.POINTER(ze_options)]),
 			"ze_create": (p, [ctypes.POINTER(ze_options)]),
 			"ze_destroy": (None, [p]),
+			"ze_alive": (i, [p]),
 			"ze_last_error": (i, [p, ctypes.c_char_p, i]),
 			"ze_free": (None, [p]),
 			"ze_source_load": (i, [p, i, s, s, s, i, i]),
@@ -298,9 +314,16 @@ class zynelectra:
 		return self
 
 	def destroy(self):
+		"""Also of a dead runtime: its JACK clients close."""
 		if self.rt:
 			self.libze.ze_destroy(self.rt)
 			self.rt = None
+
+	def alive(self):
+		"""True while the runtime runs; False once it is dead (ZE_EDEAD: the
+		firmware asked for a reset; read_log tells why) or there is none.
+		Lock-free: for every tick."""
+		return bool(self.rt) and self.libze.ze_alive(self.rt) == 1
 
 	# --- sources ---
 
@@ -359,7 +382,9 @@ class zynelectra:
 		return self._check("ze_step_active_value", self.libze.ze_step_active_value(
 			self.rt, slot, control, direction, timeout_ms))
 
-	# --- rings (non-blocking); each returns (entries, overflowed) ---
+	# --- rings (non-blocking); each returns (entries, overflowed); a dead
+	# runtime's values, lanes and view raise ZynElectraError(ZE_EDEAD) once
+	# drained, read_log keeps working ---
 
 	def read_values(self):
 		"""[(slot, control, value_id, value, midi_value|None, origin, text)], overflowed"""
@@ -442,7 +467,9 @@ class zynelectra:
 
 	def pot_control(self, slot, control, pot, event, delta=0, timeout_ms=1000):
 		"""Knob pot (1-12, one of the control's inputs) to the widget's knob
-		callbacks: ZE_POT_CHANGE by delta, or a touch."""
+		callbacks: ZE_POT_CHANGE by delta (the callback's own units), a touch,
+		or ZE_POT_TURN/ZE_POT_TURN_FINE: delta knob steps scaled as the unit
+		scales its knob (an encoder detent: 3 ZE_POT_TURN steps)."""
 		return self._check("ze_pot_control", self.libze.ze_pot_control(
 			self.rt, slot, control, pot, event, delta, timeout_ms))
 

@@ -107,9 +107,10 @@ private:
  * client shut down by the server told */
 void jackMidiPoll(void);
 /* a context (tag: its slot 1-72) has run its onReady: while the transport
- * rolls, it gets Song Position and Continue at the transport's position
- * (at the next sixteenth), and no other context does; nothing while it is
- * stopped. Any thread. */
+ * rolls, it gets Song Position and Continue just before the downbeat clock
+ * of the next bar, and no other context does (the shared clock reaches it
+ * from then on: hostMidiInWaitForTransport); nothing while it is stopped.
+ * Any thread. */
 void jackTransportJoin(int tag);
 struct JackTransportStats {
     bool following = false;  /* a client runs the follower */

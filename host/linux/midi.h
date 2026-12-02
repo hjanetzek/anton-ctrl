@@ -21,18 +21,26 @@ extern bool midiJack;
  * cables) are dropped; the firmware's transport hears only the JACK
  * transport's (jack) or nothing from outside (internal) */
 extern bool midiDropClockIn;
+/* test only: midiFromOutsideTagged lets the Electra SysEx through (the
+ * library's ZYNELECTRA_TEST_SYSEX_THROUGH=1, to reach the reset path) */
+extern bool midiTaggedSysexThrough;
 
 /* bytes from the outside into a port (any thread); source for the trace */
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source);
 /* the same, meant for one preset context (tag: its slot 1-72; the
  * library's JACK clients): channel and system messages reach only it
- * (hostMidiInTagged), SysEx goes into the port for every context; false
+ * (hostMidiInTagged), SysEx goes into the port for every context, except
+ * SysEx for the Electra itself (F0 00 21 45) on Port 1 or Port 2, which the
+ * firmware would hand to its SysEx API (acting on the whole runtime: reboot,
+ * update mode, uploads...): dropped, a log line a second at most; false
  * when the tagged queue is full (dropped) */
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
                            const char *source);
 /* the host transport's own clock, Start, Stop, Continue, Song Position into
  * a port (any thread): not dropped by midiDropClockIn */
 void midiFromTransport(int port, const uint8_t *bytes, size_t length);
+/* the Electra SysEx dropped by midiFromOutsideTagged so far */
+uint64_t midiSysexIgnored(void);
 /* bytes from a cable (0-15) of the device in USB host socket slot (0, 1) */
 void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t length,
                            const char *source);

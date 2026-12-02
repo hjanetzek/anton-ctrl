@@ -365,6 +365,7 @@ static long inputPoolFailures(void)
 
 static void deliverThread(void)
 {
+    pthread_setname_np(pthread_self(), "electra-alsaout");
     std::deque<Chunk> batch;
     for (;;) {
         {
@@ -386,6 +387,7 @@ static void deliverThread(void)
 
 static void inputThread(void)
 {
+    pthread_setname_np(pthread_self(), "electra-alsain");
     /* first in line for the CPU when it can be had (RLIMIT_RTPRIO); the
      * default otherwise */
     sched_param priority = {};

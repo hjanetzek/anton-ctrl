@@ -331,7 +331,7 @@ there, so every preset's `transport.onX` and `setClockSource` work as with a MID
 
 | JACK transport | The firmware gets |
 | --- | --- |
-| stopped → rolling, at frame 0 or on the first beat of a bar | Start (`FA`), then the clock |
+| stopped → rolling, at frame 0 or at a bar (less than a pulse or a period after it) | Start (`FA`), then the clock from the bar's downbeat (the first Clock after Start is the downbeat; one already past goes out at once) |
 | stopped → rolling, elsewhere | Song Position (`F2`, the next sixteenth), Continue (`FB`), then the clock from that sixteenth |
 | rolling | a Clock (`F8`) at every 1/24 quarter note of the position, at its frame: 24 ppq at the transport's tempo, phase-locked to the bar |
 | a jump while rolling (more than two pulses and a period off) | Stop, Song Position, Continue |
@@ -411,7 +411,7 @@ tests/jack_test.py        # the JACK client and transport (skipped without a JAC
 ## The library (libzynelectra.so)
 
 The same core as a shared library for zynthian's process (docs/zynthian-inprocess-plan.md,
-steps L1, L2 and L3 done): `build/libzynelectra.so` beside `build/electra`, its C API in
+steps L1, L2 and L3 done, and the fixes from L4's first runs: API 4): `build/libzynelectra.so` beside `build/electra`, its C API in
 `include/zynelectra.h` (the reference, in the header's comments), a ctypes wrapper in
 `zynlibs/zynelectra/zynelectra.py` (for zynthian-ui to carry unchanged, in the style of
 zynseq.py). One runtime per process; up to 16 sources (presets in slots of the runtime's card)
@@ -438,8 +438,16 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   independent, every symbol hidden but `ze_*` (`-fvisibility=hidden`, a version script; Lua and
   the Arduino names stay inside). Nothing goes to stdout or stderr: the firmware's log, the
   host's lines and Lua's own writes go to a ring (`ze_read_log`; the firmware's trace lines
-  only with `log_trace`). A reset the firmware asks for stops the runtime (`ZE_EDEAD`) instead
-  of exec'ing the host process.
+  only with `log_trace`). The firmware writes nearly everything at its "error" level (the one
+  its logger always shows), so its lines are sorted by what they say: errors (failed, cannot,
+  invalid, refused, a script's Lua error), warnings (missing, ignored), else `ZE_LOG_DEBUG`;
+  the scripts' `print`/`logger.write` are `ZE_LOG_LUA`, a debug severity
+  (`zynelectra.LOG_SEVERITY` maps every level to Python's logging). A reset the firmware asks
+  for stops the runtime (`ZE_EDEAD`) instead of exec'ing the host process: `ze_alive` turns 0
+  (lock-free, for the ticks), the rings hand out what is left and then answer `ZE_EDEAD`,
+  `ze_read_log` still reads (the cause), and `ze_destroy` closes its JACK clients.
+- **Threads:** named (`electra-fw` the firmware's, `electra-jackin` each JACK client's
+  delivery thread; JACK's process threads are libjack's own).
 - **Threads:** the firmware runs on its own thread; every call is thread-safe and queues a
   command that runs between two main loop passes; the calls that wait take `timeout_ms`
   (`ZE_ETIMEDOUT`; 0: queue and return). Events come through rings (value events 1024,
@@ -461,11 +469,15 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   foreground preset into that slot and leaves the other sources running.
 - **MIDI per source:** each source's JACK client carries only what its preset context sent
   (midi_out as `jack_out` says, the port outputs as they are), and what comes in on its inputs
-  reaches only that context (SysEx excepted: every context hears it; CTRL in is not read). One
-  JACK transport follower for the runtime (in one of the clients) feeds every context's clock;
+  reaches only that context (SysEx excepted: every context hears it; CTRL in is not read). SysEx
+  for the Electra itself (`F0 00 21 45`) on Port 1 in or Port 2 in is dropped, with a log line
+  a second at most: the firmware hands it to its SysEx API, whose every command acts on the
+  whole runtime (`7F 78` reboot and `7F 7F` update mode would stop it for good). One JACK
+  transport follower for the runtime (in one of the clients) feeds every context's clock;
   a source that has run its `onReady` while the transport rolls gets Song Position and Continue
-  for itself; a timebase master whose tick stalls within the beat (stock zynseq) is
-  interpolated from the frames.
+  for itself at the next bar (so a preset that ignores Song Position, as Euclidean does, plays
+  the same pattern step as the sources that started at a bar, on the same pulses); a timebase
+  master whose tick stalls within the beat (stock zynseq) is interpolated from the frames.
 - **Lua widgets (L3):** a Custom control with a paint callback (the page view's `hasPaint`) is
   recorded, not rasterised: its paint callback runs in its source's context against a
   recording `graphics` backend, and every call becomes an op of a display list in the control's
@@ -477,7 +489,10 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   event, and read with `ze_widget_frame` (no copy). A frame of more than `widget_op_cap` (4096)
   drawing calls is one 1x bitmap from the firmware's own renderer. Touches and knobs go to the
   control's callbacks: `ze_touch_control` (DOWN, MOVE, UP, CLICK, DOUBLECLICK in logical
-  coordinates), `ze_pot_control`.
+  coordinates), `ze_pot_control` (`ZE_POT_CHANGE`: the callback's delta as is; `ZE_POT_TURN`:
+  knob steps of 1/64 turn scaled as the unit's knob, 3 a detent of a 24-detent encoder; the
+  scale is in the header's "Knob steps"); the page view's `hasPotCallback` and
+  `hasTouchCallback` say which a control takes.
 - **Tools:** loads and state restores run `tools/load_preset.py` and `tools/state_tool.py`
   with python3, spawned (`posix_spawn`, never `fork`) with nothing of the process's
   descriptors but stdin, stdout and stderr; each one's end and stderr go to the log ring.
@@ -518,7 +533,10 @@ itself again with `LD_PRELOAD` (and `tests/zynelectra-tsan.supp`: pipewire-jack 
 instrumented). With `--jack` it uses `build/jacktest` (tests/tools/jacktest.c, built when
 missing) as the other end and as the timebase master. The standalone `electra` is a front end
 over the same core (`host/core/runtime.cpp`: the firmware thread; window, control port and
-command line in `host/linux`, `host/qt`). `-DLIBRARY=OFF` builds without the library.
+command line in `host/linux`, `host/qt`). `-DLIBRARY=OFF` builds without the library. The
+standalone links with `--wrap=malloc,…` (its RAM model); the wrappers have default visibility
+and are exported, which musl's link needs (there the linker wraps the shared libraries'
+unversioned `malloc` references too): checked with Alpine 3.22 in a container.
 
 ## Cards and tests
 
