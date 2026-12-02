@@ -387,6 +387,7 @@ public:
     /* the generic provider (6c, MainWindowSurface.cpp) */
     void sendPageView(uint8_t port, uint8_t pageId = 0) override;
     void pageViewChanged(void) override;
+    void groupViewChanged(const Group &group);
     bool setActiveValue(uint16_t controlId, const char *valueId) override;
     bool stepActiveValue(uint16_t controlId, int8_t direction) override;
     const char *getActiveValueId(uint16_t controlId) override;

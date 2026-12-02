@@ -221,6 +221,11 @@ One message, written a piece at a time as `01 41`; keys in this order:
      "value":1,"midiValue":32,"text":"Square","message":{…},
      "items":[{"value":0,"label":"Saw"},{"value":32,"label":"Square"}, …]}]},
   …],
+ "groups":[
+  {"id":1,"name":"ENVELOPE","color":"FFFFFF","variant":"default","visible":true,
+   "bounds":[14,6,325,16],"cell":{"row":1,"column":1},"span":{"columns":2,"rows":1}},
+  {"id":2,"name":"FILTER","color":"529DEC","variant":"highlighted","visible":true,
+   "bounds":[348,96,158,81],"cell":{"row":2,"column":3},"span":{"columns":1,"rows":1}}],
  "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},
           {"potId":2,"controlId":null,"valueId":null}, …]}
 ```
@@ -249,18 +254,30 @@ One message, written a piece at a time as `01 41`; keys in this order:
   1024 x 600 screen); one whose script set a knob callback
   (`setPotCallback` or `setPotTouchCallback`); one with a touch callback
   (`setTouchCallback`).
+- `groups`: every group of the page (the labelled frames and label bars
+  drawn around controls), hidden ones included, in id order, as the firmware
+  has them now: Lua's `group:setLabel`, `setColor`, `setVisible`,
+  `setBounds`, `setSlot`, `setHorizontalSpan`, `setVerticalSpan` and
+  `setVariant` included (`02 01`, the file, does not have them). `name` is
+  the label (a group whose label Lua sets empty is hidden, as on the
+  screen); `color` RGB in hex; `variant` the name a preset writes
+  (`default`, `highlighted`, `buttonlike`); `bounds` its place on the
+  1024 x 600 screen; `cell` and `span` as a control's: a frame is in the row
+  of the controls it holds, a label bar (16 pixels high) in the row of the
+  controls under it.
 - `knobs`: the twelve knobs of the active control set, each with the control
   and value it turns (`null`: none). A Custom control listens to all its
   inputs' knobs, each turning its own value; every other control to its first
   input's.
 - Changed - a control moved, hidden, shown, renamed, recoloured, given another
-  shape, knob, overlay, range or text by Lua or SysEx, any page renamed or
+  shape, knob, overlay, range or text by Lua or SysEx, a group relabelled,
+  recoloured, hidden, shown, moved or given another variant, any page renamed or
   hidden or shown (not only the current one), a handle switched, the
   control set, the page or the preset switched - it is announced with
   `7E 62 [page id]` on the event port while the control-set events are
   subscribed (`14 79` bit 1), at most one every 50 ms and the last of a burst
-  always, for a control of the current page only (a page's name or flag: any
-  page). The host fetches `02 52`
+  always, for a control or group of the current page only (a page's name or
+  flag: any page). The host fetches `02 52`
   again; `02 01` (the preset file) does not have Lua's changes.
 
 #### Setting a value — `14 55`

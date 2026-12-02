@@ -78,6 +78,18 @@ const char *variantName(Control::Variant variant)
     }
 }
 
+const char *groupVariantName(Group::Variant variant)
+{
+    switch (variant) {
+        case Group::Variant::Highlighted:
+            return ("highlighted");
+        case Group::Variant::Buttonlike:
+            return ("buttonlike");
+        default:
+            return ("default");
+    }
+}
+
 const char *modeName(Control::Mode mode)
 {
     switch (mode) {
@@ -518,6 +530,59 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
                      : ",\"hasPotCallback\":false");
         out.text(hasTouchCallback(control) ? ",\"hasTouchCallback\":true}"
                                            : ",\"hasTouchCallback\":false}");
+    }
+
+    /* the page's groups (the labelled frames), as the firmware has them now:
+     * Lua's group:setLabel, setColor, setVisible, setBounds, setSlot, the
+     * spans and setVariant included; cell and span as a control's */
+    out.text("],\"groups\":[");
+
+    bool firstGroup = true;
+
+    for (const auto &entry : preset->groups) {
+        const Group &group = entry.second;
+
+        if (!group.isValid() || group.getPageId() != viewPageId) {
+            continue;
+        }
+
+        const Rectangle bounds = group.getBounds();
+        const int row = gridRow(bounds);
+        const int column = gridColumn(bounds);
+        char colour[8];
+
+        snprintf(colour,
+                 sizeof(colour),
+                 "%06lX",
+                 (unsigned long)(group.getColour() & 0xFFFFFF));
+
+        out.text(firstGroup ? "{\"id\":" : ",{\"id\":");
+        firstGroup = false;
+        out.number(group.getId());
+        out.text(",\"name\":");
+        out.string(group.getLabel());
+        out.text(",\"color\":");
+        out.string(colour);
+        out.text(",\"variant\":");
+        out.string(groupVariantName(group.getVariant()));
+        out.text(group.isVisible() ? ",\"visible\":true" : ",\"visible\":false");
+        out.text(",\"bounds\":[");
+        out.number(bounds.getX());
+        out.text(",");
+        out.number(bounds.getY());
+        out.text(",");
+        out.number(bounds.getWidth());
+        out.text(",");
+        out.number(bounds.getHeight());
+        out.text("],\"cell\":{\"row\":");
+        out.number(row);
+        out.text(",\"column\":");
+        out.number(column);
+        out.text("},\"span\":{\"columns\":");
+        out.number(gridSpan(bounds.getWidth(), gridColumnPitch, column));
+        out.text(",\"rows\":");
+        out.number(gridSpan(bounds.getHeight(), gridRowPitch, row));
+        out.text("}}");
     }
 
     out.text("],\"knobs\":[");

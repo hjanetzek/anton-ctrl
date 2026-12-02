@@ -235,6 +235,36 @@ void BackgroundDelegate::setGroupVariant(uint16_t groupId, uint8_t newVariant)
     }
 }
 
+/* as MainWindow's: the zynelectra library's page view lists the groups */
+void BackgroundDelegate::setGroupSlot(uint16_t groupId,
+                                      uint8_t newSlot,
+                                      uint8_t newWidth,
+                                      uint8_t newHeight)
+{
+    Group &group = preset.getGroup(groupId);
+    if (group.isValid()) {
+        group.setBounds(groupSlotToBounds(newSlot, newWidth, newHeight));
+    }
+}
+
+void BackgroundDelegate::setGroupHorizontalSpan(uint16_t groupId, uint8_t newWidth)
+{
+    Group &group = preset.getGroup(groupId);
+    if (group.isValid()) {
+        const Rectangle bounds = group.getBounds();
+        group.setBounds(groupBoundsWithWidth(bounds, controlBoundsToSlot(bounds), newWidth));
+    }
+}
+
+void BackgroundDelegate::setGroupVerticalSpan(uint16_t groupId, uint8_t newHeight)
+{
+    Group &group = preset.getGroup(groupId);
+    if (group.isValid()) {
+        const Rectangle bounds = group.getBounds();
+        group.setBounds(groupBoundsWithHeight(bounds, controlBoundsToSlot(bounds), newHeight));
+    }
+}
+
 /* the page and control set it will show when it comes forward */
 bool BackgroundDelegate::switchPage(uint8_t pageId)
 {

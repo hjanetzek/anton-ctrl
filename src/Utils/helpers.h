@@ -83,6 +83,9 @@ uint16_t getRange(uint8_t bitWidth);
 uint8_t reverse(uint8_t n);
 Rectangle controlSlotToBounds(uint8_t slot);
 uint8_t controlBoundsToSlot(Rectangle bounds);
+Rectangle groupBoundsWithWidth(Rectangle bounds, uint8_t slot, uint8_t width);
+Rectangle groupBoundsWithHeight(Rectangle bounds, uint8_t slot, uint8_t height);
+Rectangle groupSlotToBounds(uint8_t slot, uint8_t width, uint8_t height);
 uint8_t getControlSetIdFromScreenY(uint16_t y);
 
 #endif /* _HELPERS_H */

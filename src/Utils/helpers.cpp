@@ -334,6 +334,40 @@ uint8_t controlBoundsToSlot(Rectangle bounds)
     return (row * 6 + col + 1);
 }
 
+/* A group's width and height in slots (Lua's group:setSlot, setHorizontalSpan,
+ * setVerticalSpan): as wide as that many control slots and their gaps, never
+ * past the right edge; as high as that many rows less a gap, or a label bar
+ * (16 pixels) for height 0. */
+Rectangle groupBoundsWithWidth(Rectangle bounds, uint8_t slot, uint8_t width)
+{
+    const int rowPosition = (slot - 1) % 6;
+
+    if ((rowPosition + width) > 7) {
+        width -= rowPosition;
+    }
+    bounds.setWidth((width * 158) + (width - 1) * 9);
+    return (bounds);
+}
+
+Rectangle groupBoundsWithHeight(Rectangle bounds, uint8_t slot, uint8_t height)
+{
+    const int colPosition = (slot - 1) / 6;
+
+    if ((colPosition + height) > 6) {
+        height -= colPosition;
+    }
+    bounds.setHeight((height > 0) ? (height * 90 - 9) : 16);
+    return (bounds);
+}
+
+Rectangle groupSlotToBounds(uint8_t slot, uint8_t width, uint8_t height)
+{
+    return (groupBoundsWithHeight(
+        groupBoundsWithWidth(controlSlotToBounds(slot), slot, width),
+        slot,
+        height));
+}
+
 uint8_t getControlSetIdFromScreenY(uint16_t y)
 {
     if (y < 222) {

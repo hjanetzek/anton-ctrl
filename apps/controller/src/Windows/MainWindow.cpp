@@ -918,11 +918,21 @@ void MainWindow::setControlValueRange(uint16_t controlId,
     }
 }
 
+/* A group of the current page changed: the page view (01 52) lists the
+ * page's groups, so 7E 62 follows (docs/surface-link.md 6c). */
+void MainWindow::groupViewChanged(const Group &group)
+{
+    if (group.getPageId() == currentPageId) {
+        pageViewChanged();
+    }
+}
+
 void MainWindow::setGroupLabel(uint16_t groupId, const char *newLabel)
 {
     Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setLabel(newLabel);
+        groupViewChanged(group);
 
         if (strlen(newLabel) == 0) {
             group.setVisible(false);
@@ -949,6 +959,7 @@ void MainWindow::setGroupColour(uint16_t groupId, uint32_t newColour)
     Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setColour(newColour);
+        groupViewChanged(group);
         if (Component *component = group.getComponent()) {
             component->repaint();
         }
@@ -961,6 +972,7 @@ void MainWindow::setGroupVisible(uint16_t groupId, bool shouldBeVisible)
     if (group.isValid()) {
         if (group.isVisible() != shouldBeVisible) {
             group.setVisible(shouldBeVisible);
+            groupViewChanged(group);
             if (Component *component = group.getComponent()) {
                 component->setVisible(shouldBeVisible);
                 repaintPage();
@@ -974,6 +986,7 @@ void MainWindow::setGroupBounds(uint16_t groupId, const Rectangle &bounds)
     Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setBounds(bounds);
+        groupViewChanged(group);
         if (Component *component = group.getComponent()) {
             component->setBounds(bounds);
             repaintPage();
@@ -981,6 +994,8 @@ void MainWindow::setGroupBounds(uint16_t groupId, const Rectangle &bounds)
     }
 }
 
+/* The slot arithmetic is helpers.cpp's (groupSlotToBounds and friends),
+ * which the background contexts share (BackgroundDelegate). */
 void MainWindow::setGroupSlot(uint16_t groupId,
                               uint8_t newSlot,
                               uint8_t newWidth,
@@ -988,36 +1003,7 @@ void MainWindow::setGroupSlot(uint16_t groupId,
 {
     Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
-        Rectangle bounds = controlSlotToBounds(newSlot);
-
-        // Keep width within the boundaries
-        int rowPosition = (newSlot - 1) % 6;
-
-        if ((rowPosition + newWidth) > 7) {
-            newWidth -= rowPosition;
-        }
-
-        bounds.setWidth((newWidth * 158) + (newWidth - 1) * 9);
-
-        // Keep height within the boundaries
-        int colPosition = (newSlot - 1) / 6;
-
-        if ((colPosition + newHeight) > 6) {
-            newHeight -= colPosition;
-        }
-
-        if (newHeight > 0) {
-            bounds.setHeight(newHeight * 90 - 9);
-        } else {
-            bounds.setHeight(16);
-        }
-
-        group.setBounds(bounds);
-
-        if (Component *component = group.getComponent()) {
-            component->setBounds(bounds);
-            repaintPage();
-        }
+        setGroupBounds(groupId, groupSlotToBounds(newSlot, newWidth, newHeight));
     }
 }
 
@@ -1025,22 +1011,11 @@ void MainWindow::setGroupHorizontalSpan(uint16_t groupId, uint8_t newWidth)
 {
     Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
-        Rectangle bounds = group.getBounds();
+        const Rectangle bounds = group.getBounds();
 
-        int slot = controlBoundsToSlot(bounds);
-        int rowPosition = (slot - 1) % 6;
-
-        if ((rowPosition + newWidth) > 7) {
-            newWidth -= rowPosition;
-        }
-
-        bounds.setWidth((newWidth * 158) + (newWidth - 1) * 9);
-        group.setBounds(bounds);
-
-        if (Component *component = group.getComponent()) {
-            component->setBounds(bounds);
-            repaintPage();
-        }
+        setGroupBounds(groupId,
+                       groupBoundsWithWidth(
+                           bounds, controlBoundsToSlot(bounds), newWidth));
     }
 }
 
@@ -1048,30 +1023,11 @@ void MainWindow::setGroupVerticalSpan(uint16_t groupId, uint8_t newHeight)
 {
     Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
-        Rectangle bounds = group.getBounds();
+        const Rectangle bounds = group.getBounds();
 
-        int slot = controlBoundsToSlot(bounds);
-        System::logger.write(LOG_ERROR, "slot: %d", slot);
-
-        // Keep height within the boundaries
-        int colPosition = (slot - 1) / 6;
-
-        if ((colPosition + newHeight) > 6) {
-            newHeight -= colPosition;
-        }
-
-        if (newHeight > 0) {
-            bounds.setHeight(newHeight * 90 - 9);
-        } else {
-            bounds.setHeight(16);
-        }
-
-        group.setBounds(bounds);
-
-        if (Component *component = group.getComponent()) {
-            component->setBounds(bounds);
-            repaintPage();
-        }
+        setGroupBounds(groupId,
+                       groupBoundsWithHeight(
+                           bounds, controlBoundsToSlot(bounds), newHeight));
     }
 }
 
@@ -1080,6 +1036,7 @@ void MainWindow::setGroupVariant(uint16_t groupId, uint8_t newVariant)
     Group &group = preset->getGroup(groupId);
     if (group.isValid()) {
         group.setVariant((Group::Variant)newVariant);
+        groupViewChanged(group);
 
         /* The component reads the variant off the group when it paints, so
          * there is nothing to push into it - and nothing to get wrong: this
