@@ -30,7 +30,7 @@ zynseq, zynmixer: zynthian-ui `docs/architecture.md` §1.2). An Electra library 
 
 | Risk | Containment |
 | --- | --- |
-| No crash isolation: a firmware bug or a memory error takes the zynthian UI process down | the process backend stays selectable (M4's engine keeps both, §7); ASan/UBSan/TSan runs of the library's test harness; Lua errors are already caught (pcall) and logged; fuzz the SysEx/JSON entry points before switching the default |
+| No crash isolation: a firmware bug or a memory error takes the zynthian UI process down | **library only** in zynthian (owner, 2026-12-02: no automatic fallback, see §8 answer 2); ASan/UBSan/TSan runs of the library's test harness; Lua errors are already caught (pcall) and logged; fuzz the SysEx/JSON entry points before release |
 | The host build wraps `malloc`/`free` (`CMakeLists.txt:153`, RAM model and zeroing) | the library is built without the wrap (`ZERO_MALLOC=OFF`, RAM model `unlimited`) |
 | Symbol clashes (Arduino names `millis`, `micros`, the firmware's own Lua 5.4) | `-fvisibility=hidden`, a version script exporting only `ze_*`; Lua linked statically into the library with hidden symbols |
 | One `QGuiApplication` per process | the library never creates one and never sets `QT_QPA_PLATFORM`; it uses zynthian's (`QCoreApplication::instance()`); without one (standalone tests) it creates an offscreen one as the emulator does now |
@@ -180,7 +180,7 @@ round rects, lines, arcs, circles, triangles, text with fonts and alignments.
 | L1 | `libzynelectra.so`: the core as a library, the C API of §4 except widgets, one source; build hygiene of §2; a Python ctypes wrapper and test harness (load Send LFO, read lanes, page view, set value, state round trip); the standalone emulator rebuilt on the same core | electra-one | the harness passes plain, ASan, TSan; the existing test suites pass on the standalone build |
 | L2 | several sources in one runtime: contexts per slot, a JACK client per source, MIDI output per context, transport shared; the two transport requests (rolling `onReady`, stalled tick) | electra-one | Euclidean and Send LFO as two sources in one runtime, each on its own JACK client, both following zynseq's transport |
 | L3 | Lua widgets: the recording `graphics` backend and display-list format, `ze_request_paint`/`ze_widget_frame`, touch and pot input, dirty tracking; the `ElectraWidget` QML item (C++) and the Python fallback replayer; the soname check on a ZynthianOS image | electra-one | Euclidean's grid replayed into a 300×120 item at DPR 2 matches the hi-res render; a touch toggles a step; the item loads in PySide from the wheel and from system Qt |
-| L4 | the zynthian engine on the library backend (process backend kept), Lua widget cells in the Electra layout | zynthian-ui (electra-engine) | M4's three checks pass on the library backend; Euclidean's grid is a touchable cell |
+| L4 | the zynthian engine on the library (library only; the process backend only as a manual comparison setting until L4 passes, then removed), Lua widget cells in the Electra layout | zynthian-ui (electra-engine) | M4's three checks pass on the library backend; Euclidean's grid is a touchable cell |
 
 L1-L3 here, L4 on zynthian's side; L1's API is reviewed by electra-engine before L2.
 
@@ -241,9 +241,18 @@ context**, not all contexts.
 **§7 answers.**
 1. One JACK client per source (autoconnect and chain routing address processors by client
    name; `get_ports(jackname)` is a regex, `[0]`); zero-padded jacknames `electra-NN`.
-2. One process-wide setting `ZYNTHIAN_ELECTRA_BACKEND=process|library`; default `process` until
-   L4 passes and the fuzzing is done, then `library`; automatic fallback to `process` (log line,
-   one-time UI notice) if the library or `ze_create` fails.
+2. ~~One process-wide setting with automatic fallback to `process`~~. **Superseded by the owner
+   (2026-12-02): library only.** The automatic fallback would have meant two engine code paths
+   for every feature (widget cells included), live migration of running sources on `ZE_EDEAD`
+   and snapshots compatible across backends, while not catching the failure that matters (a
+   crash inside the library takes zynthian down before any fallback runs). Instead:
+   - the engine uses the library only; a load failure, an API mismatch or `ze_create` failing
+     shows "Electra engine unavailable" with the reason (log line and UI notice); `ZE_EDEAD`
+     shows "Electra runtime stopped, reload the snapshot". No migration;
+   - the process backend stays only as a manual comparison setting while L4 is proven, then is
+     removed from the engine (the standalone `electra` keeps the process route for debugging and
+     the existing tests);
+   - crash isolation is replaced by sanitizer and fuzz runs before release.
 3. A nura-builds package `electra-one` built from this repository: `/usr/lib/libzynelectra.so`
    (the `ElectraWidget` QML module beside it), the standalone `/usr/bin/electra` and its `tools/`, bundled presets in the
    system bank `<zynthian-data>/presets/electra`; zynthian-ui carries only
