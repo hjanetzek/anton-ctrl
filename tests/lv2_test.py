@@ -42,6 +42,7 @@ CONVERT = REPO / "tools" / "lv2" / "lv2_to_electra.py"
 CHECK = REPO / "tools" / "lv2" / "check_presets.py"
 LAYOUT_FIXTURE = REPO / "tests" / "fixtures" / "layout-rows"
 ZYNTHIAN_FIXTURE = REPO / "tests" / "fixtures" / "layout-zynthian"
+ZYNTHIAN_INPUTS = ("screens.json", "widgets.json")
 ZYNTHIAN_SIZES = [(6, 6), (4, 2)]   # the mk2's grid, the Mini's
 
 failures = []
@@ -282,6 +283,7 @@ def test_rows():
     pages = rows(("Steps", 34), ("Steps Env", 0, adsr))
     check(len(pages) == 2 and (pages[1].cells[0].row, pages[1].cells[0].col) == (0, 0),
           "rows: an envelope that does not fit the last row goes to the next page")
+    test_spans()
     # blocks stays the default
     screens = made_up(("Osc", 8), ("Amp", 4))
     check(placed(electra_layout.pages_of(screens)) == placed(electra_layout.pages_of(screens, "blocks"))
@@ -290,6 +292,69 @@ def test_rows():
     for page in rows(("Osc", 7), ("Amp Env", 0, adsr), ("Steps", 30)) \
             + electra_layout.pages_of(made_up(("Osc", 7), ("Amp Env", 0, adsr), ("Steps", 30))):
         grid_ok([(c.row, c.col, c.span, c.vspan) for c in page.cells], "pages_of %s" % page.name)
+
+
+def spanned(*groups):
+    """screens from (group name, [(name, (columns, rows))]): widget controls
+    with a span"""
+    screens = []
+    for name, controls in groups:
+        controls = [electra_layout.Control(n, n.lower().replace(" ", "_"), "widget", group_name=name, span=span)
+                    for n, span in controls]
+        for i in range(0, len(controls), 4):
+            screens.append((name, name, name, controls[i:i + 4]))
+    return screens
+
+
+def test_spans():
+    """Control.span (Lua widgets): wide cells, tall cells and their reserved rows"""
+    def cells(pages):
+        return [[(c.row, c.col, c.span, c.rows, c.ports[0].symbol) for c in p.cells] for p in pages]
+
+    def rows(*groups, size=(6, 6)):
+        return electra_layout.pages_of(spanned(*groups), "rows", *size)
+
+    one = [("x%d" % i, (1, 1)) for i in range(8)]
+    # a wide cell on the row when it has room, else on the next row (as an envelope)
+    check(cells(rows(("A", one[:3] + [("w", (3, 1))] + one[3:4])))
+          == [[(0, 0, 1, 1, "x0"), (0, 1, 1, 1, "x1"), (0, 2, 1, 1, "x2"), (0, 3, 3, 1, "w"), (1, 0, 1, 1, "x3")]],
+          "spans: a wide cell on the row with room")
+    check(cells(rows(("A", one[:4] + [("w", (3, 1))])))[0][4] == (1, 0, 3, 1, "w"),
+          "spans: a wide cell on the next row")
+    # a tall cell starts a row at column 0; its rows are reserved whole, even right of a narrow one
+    page, = electra_layout.pack_rows(spanned(("A", one[:2] + [("t", (2, 3))] + one[2:4])))
+    check([type(r).__name__ for r in page.rows] == ["list", "list", "ReservedRow", "ReservedRow", "list"]
+          and [[(c.column, c.span, c.rows) for c in r] for r in page.rows]
+          == [[(0, 1, 1), (1, 1, 1)], [(0, 2, 3)], [], [], [(0, 1, 1), (1, 1, 1)]]
+          and [lab[0] for lab in page.labels] == [0, 1, 4], "spans: a tall cell's rows %r" % page.rows)
+    # a short section never joins a reserved row
+    check(cells(rows(("A", [("t", (6, 2))]), ("B", one[:2])))
+          == [[(0, 0, 6, 2, "t"), (2, 0, 1, 1, "x0"), (2, 1, 1, 1, "x1")]],
+          "spans: a short section after a tall cell starts a row")
+    # nor the row of a narrow tall cell
+    check(cells(rows(("A", one[:6]), ("B", [("t", (2, 2))]), ("C", one[:2])))[0][6:]
+          == [(1, 0, 2, 2, "t"), (3, 0, 1, 1, "x0"), (3, 1, 1, 1, "x1")],
+          "spans: a short section after a narrow tall cell starts a row")
+    # a section holding a tall cell is not split (it starts a new page when it doesn't fit)
+    pages = rows(("A", one * 3), ("B", [("t", (6, 4))]))
+    check([p.name for p in pages] == ["A", "B"] and cells(pages)[1] == [(0, 0, 6, 4, "t")],
+          "spans: a tall section on the next page")
+    # in a section larger than a page a page break never falls inside a tall cell's rows
+    pages = rows(("A", one * 3 + [("t", (6, 3))] + one[:2]))
+    check([p.name for p in pages] == ["A", "A 2"] and cells(pages)[1][:1] == [(0, 0, 6, 3, "t")]
+          and len(electra_layout.pack_rows(spanned(("A", one * 3 + [("t", (6, 3))] + one[:2])))[0].rows) == 4,
+          "spans: a tall cell to the next page whole %r" % cells(pages))
+    # spans clamped to the grid
+    check(cells(rows(("A", [("t", (9, 9))]), size=(4, 2))) == [[(0, 0, 4, 2, "t")]]
+          and cells(rows(("A", [("t", (9, 9))]), size=(4, 1))) == [[(0, 0, 4, 1, "t")]],
+          "spans: clamped to the grid")
+    # the 2 x 2 blocks ignore spans
+    check(cells(electra_layout.pages_of(spanned(("A", [("t", (6, 4)), ("u", (2, 1))]))))
+          == [[(0, 0, 1, 1, "t"), (1, 0, 1, 1, "u")]], "spans: blocks ignore them")
+    for size in ((6, 6), (4, 2)):
+        for page in rows(("A", one[:5]), ("B", [("t", (6, 4)), ("q", (1, 1))]), ("C", [("w", (3, 1))] + one),
+                         size=size):
+            grid_ok([(c.row, c.col, c.span, c.vspan) for c in page.cells], "spans %s" % page.name, *size)
 
 
 def fixture_screens():
@@ -316,10 +381,10 @@ def expected_layout(packing):
 
 def zynthian_cases():
     """The zynthian fixture's cases: [(name, screens)] (screens.json: real
-    engines' screens, copied from zynthian-ui's layout fixture)."""
-    data = json.loads((ZYNTHIAN_FIXTURE / "screens.json").read_text())
+    engines' screens, copied from zynthian-ui's layout fixture; widgets.json:
+    made-up screens with Lua widgets, controls with a span)."""
     cases = []
-    for case in data["cases"]:
+    for case in [case for f in ZYNTHIAN_INPUTS for case in json.loads((ZYNTHIAN_FIXTURE / f).read_text())["cases"]]:
         screens = []
         for s in case["screens"]:
             controls = []
@@ -388,11 +453,27 @@ def test_zynthian_fixture():
                 for c in page["cells"]:
                     seen += [s["symbol"] for s in c["stages"]] if "stages" in c else [c["symbol"]]
             check(sorted(seen) == sorted(symbols), "zynthian fixture %s %s: controls placed" % (name, size))
+            check(seen == symbols, "zynthian fixture %s %s: in zynthian's order" % (name, size))
     # the short-section rule on the engines without groups
     rows_of = {c["name"]: c["rows"]["6x6"] for c in got}
     count = lambda name: sum(len({c["row"] for c in p["cells"]}) for p in rows_of[name])  # noqa: E731
     check(count("Mixer") == 3 and len(rows_of["Mixer"]) == 1, "zynthian fixture: the mixer in 3 rows")
     check(count("ZynAddSubFX") == 9, "zynthian fixture: ZynAddSubFX in 9 rows")
+    # the widget cases (widgets.json)
+    cells = lambda name, size: [[(c["row"], c["col"], c["span"], c["rows"], c.get("symbol")) for c in p["cells"]]  # noqa: E731
+                                for p in {c["name"]: c["rows"] for c in got}[name][size]]
+    pages = {c["name"]: c["rows"] for c in got}
+    euclid = cells("Euclidean-like", "6x6")
+    check([p["name"] for p in pages["Euclidean-like"]["6x6"]] == ["Main/Patterns", "Channel"]
+          and euclid[0][4:] == [(1, 0, 6, 4, "widget1"), (5, 0, 1, 1, "widget2"), (5, 1, 1, 1, "widget3")],
+          "zynthian fixture: Euclidean-like 6x6, PATTERNS 6 x 4 under Main %r" % euclid)
+    euclid = cells("Euclidean-like", "4x2")
+    check([p["name"] for p in pages["Euclidean-like"]["4x2"]][:3] == ["Main", "Patterns", "Patterns 2"]
+          and euclid[1] == [(0, 0, 4, 2, "widget1")] and euclid[2] == [(0, 0, 1, 1, "widget2"), (0, 1, 1, 1, "widget3")],
+          "zynthian fixture: Euclidean-like 4x2, PATTERNS clamped to the page %r" % euclid[:3])
+    steps = [c for c in cells("Cartesian-like", "6x6")[0] if (c[4] or "").startswith("widget")]
+    check([c[:4] for c in steps] == [(i // 6, i % 6, 1, 1) for i in range(16)],
+          "zynthian fixture: Cartesian-like, 16 STEP widgets flow in rows %r" % steps)
 
 
 def test_rows_preset(out):

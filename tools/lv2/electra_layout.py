@@ -30,7 +30,9 @@ The rules:
   encoders drives a row): the controls fill rows of `columns` cells in
   zynthian's order, a page `rows` rows (mk2 6 x 6; Mini 4 x 2); a section
   starts a new row, except a short one (one row of at most half the columns)
-  that the rest of the current row holds;
+  that the rest of the current row holds; a control with a span
+  (Control.span, a Lua widget) is a cell that many columns wide (on a row
+  with room) and, taller than a row, starts a row and takes its rows whole;
 - a list for 2 or more labelled values, a pad for a toggle (momentary for a
   trigger), a fader otherwise (integer steps for integers, a formatter for
   units, fractions and logarithmic values); a zynthian page that is exactly
@@ -61,12 +63,19 @@ class Control:
     address: the NRPN number (Options.midi "zynthian")
     cc_hint: a CC the plugin itself suggests (LV2 midi:binding), or None
     index: the LV2 port index, for the map (None when it has none)
+    span: (columns, rows) the control takes in a row-packed page (a Lua
+      widget's, from its Electra bounds; (1, 1) for anything else): wider
+      than 1 it goes on a row with room, taller than 1 it starts a row at
+      column 0 and the rows under it are reserved (pack_rows); the 2 x 2
+      blocks ignore it
     """
 
     def __init__(self, name, symbol, kind, minimum=0.0, maximum=1.0, default=None,
                  points=(), logarithmic=False, unit="", envelope=None, group_name=None,
-                 address=None, cc_hint=None, index=None):
+                 address=None, cc_hint=None, index=None, span=(1, 1)):
         self.name, self.symbol, self.kind = name, symbol, kind
+        columns, rows = span or (1, 1)
+        self.span = (max(1, int(columns)), max(1, int(rows)))
         self.minimum, self.maximum = minimum, maximum
         self.default = minimum if default is None else default
         self.points = list(points)
@@ -444,34 +453,53 @@ def name_pages(pages):
 #   decay, sustain, release), so each stage keeps its own encoder; it starts
 #   the next row when it doesn't fit in what is left of the row, and stays
 #   plain controls when a row is narrower than its stages;
+# - a control with a span (Control.span: a Lua widget) wider than one column
+#   is placed like an envelope (on the row when the rest of it holds it, else
+#   on the next row); one taller than one row starts a row at column 0 and
+#   takes its rows whole: the rows under its first are ReservedRows (no
+#   cells, nothing joins them, no labels), and a page break never falls
+#   inside them. Spans are clamped to the grid;
 # - "path" controls are left out unless keep_paths (zynthian keeps them: a
 #   file selector on press);
 # - labels: a run of one group's cells in a row gets label_text().
 
 class RowCell:
-    """A cell of a row-packed page: column, span (1; an envelope its stages),
-    controls (one; an envelope's in stage order), kind (the control's, or
-    "adsr" / "adr"), name (control_name(); an envelope its group's label),
-    group_key, group_name, section (its index in sections_of()), section_name,
-    prefixed (the section is named by its groups' prefix), block (the
-    zynthian page it comes from)."""
+    """A cell of a row-packed page: column, span (columns: 1; an envelope its
+    stages; a control its Control.span), controls (one; an envelope's in
+    stage order), kind (the control's, or "adsr" / "adr"), name
+    (control_name(); an envelope its group's label), group_key, group_name,
+    section (its index in sections_of()), section_name, prefixed (the section
+    is named by its groups' prefix), block (the zynthian page it comes from),
+    rows (the rows it spans, its own included: 1, or a tall control's height; the
+    rows under it are ReservedRows)."""
 
     def __init__(self, column, span, controls, kind, name, group_key, group_name, section, section_name,
-                 prefixed=False, block=None):
+                 prefixed=False, block=None, rows=1):
         self.column, self.span, self.controls, self.kind, self.name = column, span, controls, kind, name
         self.group_key, self.group_name = group_key, group_name
         self.section, self.section_name, self.prefixed = section, section_name, prefixed
         self.block = block
+        self.rows = rows
 
     def __repr__(self):
-        return "RowCell(%d+%d %s %s)" % (self.column, self.span, self.kind, self.name)
+        return "RowCell(%d+%d%s %s %s)" % (self.column, self.span, "x%d" % self.rows if self.rows > 1 else "",
+                                         self.kind, self.name)
+
+
+class ReservedRow(list):
+    """A row under a tall cell (RowCell.rows > 1): empty (iterating it gives
+    no cells), and full: nothing joins it."""
+
+    def __repr__(self):
+        return "ReservedRow()"
 
 
 class RowPage:
     """A row-packed page: name, rows ([[RowCell]] in column order, at most
-    `rows` of them, each at most `columns` wide), labels ([(row, first
-    column, last column, text, group key)]), sections (their names, in
-    order)."""
+    `rows` of them, each at most `columns` wide; the rows a tall cell
+    reaches into are empty ReservedRows, so a row's index is its grid row),
+    labels ([(row, first column, last column, text, group key)]), sections
+    (their names, in order)."""
 
     def __init__(self, name, rows, labels, sections):
         self.name, self.rows, self.labels, self.sections = name, rows, labels, sections
@@ -483,8 +511,8 @@ class RowPage:
 ENVELOPE_ORDER = ["attack", "decay", "sustain", "release"]
 
 
-def _section_rows(name, prefixed, blocks, section, columns):
-    """The rows of one section: [[RowCell]]"""
+def _section_rows(name, prefixed, blocks, section, columns, grid_rows=ROWS):
+    """The rows of one section: [[RowCell] or ReservedRow]"""
     rows = [[]]
     used = [0]
 
@@ -507,13 +535,34 @@ def _section_rows(name, prefixed, blocks, section, columns):
                                     block.group_name, section, name, prefixed, block))
             continue
         for port in block.ports:
-            column = place(1)
-            rows[-1].append(RowCell(column, 1, [port], port.kind, control_name(port, strip), block.group_key,
+            span, height = getattr(port, "span", (1, 1))
+            span, height = min(span, columns), min(height, grid_rows)
+            if height > 1:
+                # a tall control: a row of its own from column 0, the rows under it reserved
+                if rows[-1]:
+                    rows.append([])
+                rows[-1].append(RowCell(0, span, [port], port.kind, control_name(port, strip), block.group_key,
+                                        block.group_name, section, name, prefixed, block, rows=height))
+                rows.extend(ReservedRow() for _ in range(height - 1))
+                rows.append([])
+                used[0] = 0
+                continue
+            column = place(span)
+            rows[-1].append(RowCell(column, span, [port], port.kind, control_name(port, strip), block.group_key,
                                     block.group_name, section, name, prefixed, block))
-    return [r for r in rows if r]
+    return [r for r in rows if r or isinstance(r, ReservedRow)]
 
 
-def _row_width(row):
+def _row_height(row):
+    """The rows a row needs on its page: its own and the ones its tall cell
+    reserves"""
+    return max([1] + [cell.rows for cell in row])
+
+
+def _row_width(row, columns):
+    """The columns a row uses; a tall cell's rows are full"""
+    if isinstance(row, ReservedRow) or _row_height(row) > 1:
+        return columns
     return sum(cell.span for cell in row)
 
 
@@ -546,11 +595,11 @@ def pack_rows(screens, columns=COLUMNS, rows=ROWS, keep_paths=False):
         pages.append([[], []])
 
     for section, (name, prefixed, blocks) in enumerate(sections_of(screens)):
-        srows = _section_rows(name, prefixed, blocks, section, columns)
-        if pages and pages[-1][1] and len(srows) == 1 and _row_width(srows[0]) <= short \
-                and _row_width(pages[-1][1][-1]) + _row_width(srows[0]) <= columns:
+        srows = _section_rows(name, prefixed, blocks, section, columns, rows)
+        if pages and pages[-1][1] and len(srows) == 1 and _row_width(srows[0], columns) <= short \
+                and _row_width(pages[-1][1][-1], columns) + _row_width(srows[0], columns) <= columns:
             # a short section on the rest of the current row
-            row, used = pages[-1][1][-1], _row_width(pages[-1][1][-1])
+            row, used = pages[-1][1][-1], _row_width(pages[-1][1][-1], columns)
             for cell in srows[0]:
                 cell.column += used
             row.extend(srows[0])
@@ -561,7 +610,8 @@ def pack_rows(screens, columns=COLUMNS, rows=ROWS, keep_paths=False):
             new_page()
         part = 1
         for row in srows:
-            if len(pages[-1][1]) == rows:
+            # (a tall cell and its reserved rows on one page: its height is at most `rows`)
+            if len(pages[-1][1]) + _row_height(row) > rows:
                 new_page()
                 part += 1
             names = pages[-1][0]
@@ -577,7 +627,7 @@ def pack_rows(screens, columns=COLUMNS, rows=ROWS, keep_paths=False):
 
 class Cell:
     """A control placed on a page: grid row and column (0-5), span (columns)
-    and vspan (extra rows); its ports (one, or an envelope's stages with the
+    and vspan (extra rows; rows: the rows it spans, vspan + 1); its ports (one, or an envelope's stages with the
     grid cell, row and column, of each in spots); the block (zynthian page)
     and section it comes from; text: its group's label; name: what the
     control shows (None: the builder names it, control_name(), or an
@@ -588,6 +638,10 @@ class Cell:
         self.row, self.col, self.span, self.vspan = row, col, span, vspan
         self.ports, self.block, self.envelope, self.spots = ports, block, envelope, spots
         self.section_name, self.prefixed, self.text, self.name = section_name, prefixed, text, name
+
+    @property
+    def rows(self):
+        return self.vspan + 1
 
 
 class Label:
@@ -621,7 +675,7 @@ def row_page(page):
             spots = [(r, rc.column + i) for i in range(rc.span)] if envelope else None
             text = label_text(rc.block, rc.section_name, rc.prefixed, alone)
             cells.append(Cell(r, rc.column, rc.controls, rc.block, rc.section_name, rc.prefixed, text,
-                              span=rc.span, envelope=envelope, spots=spots, name=rc.name))
+                              span=rc.span, vspan=rc.rows - 1, envelope=envelope, spots=spots, name=rc.name))
             at[(r, rc.column)] = rc.block
     labels = [Label(r, first, last - first + 1, text, at[(r, first)])
               for r, first, last, text, _ in page.labels]
@@ -1020,7 +1074,7 @@ def layout_json(screens, packing="blocks", columns=COLUMNS, rows=ROWS):
         for cell in page.cells:
             block = cell.block
             strip = [block.group_name, split_prefix(block.group_name)[1], cell.section_name]
-            entry = {"row": cell.row, "col": cell.col, "span": cell.span, "rows": cell.vspan + 1}
+            entry = {"row": cell.row, "col": cell.col, "span": cell.span, "rows": cell.rows}
             if cell.envelope:
                 stages = []
                 for port, (r, c) in zip(cell.ports, cell.spots):

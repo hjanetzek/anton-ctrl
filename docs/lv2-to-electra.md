@@ -131,6 +131,9 @@ packed onto Electra pages in zynthian's order:
   on, its pages named "Name 2", "Name 3";
 - 12 pages are a preset; more give another preset.
 
+(`Control.span`, the cells zynthian's Lua widgets span in the row packing, docs/zynthian-page-model.md
+§10 rule 8, does not apply here: blocks ignore it, and the converter's controls have none.)
+
 **Names.**
 - Page: the section's prefix (`"Filter 1"`), the common first words of its groups (`"OP1"`,
   `"Mono LFO"`), or the group name for a section of one group; a page with several sections
