@@ -14,7 +14,7 @@ std::string stateCollect(std::string *json, int onlySlot = 0);
  * values to be recalled at their loads, the one on screen switched to; ""
  * when under way (stateRestorePoll says when it is done), or what went
  * wrong. intoSlot (1-72): only the state's foreground preset, into that
- * slot (state_tool.py restore --slot) */
+ * slot (as state_tool.py restore --slot) */
 std::string stateRestoreBegin(const std::string &file, int intoSlot = 0);
 /* while a restore is under way: 0 still going, 1 done, -1 failed; *reply
  * what to answer */
@@ -24,8 +24,9 @@ int stateRestorePoll(std::string *reply);
  * memory left as they are (nothing unpinned, nothing switched), in steps:
  *   1. stateStageSlot (any thread): the state's foreground preset (else its
  *      first) written for slot intoSlot (1-72) into the card at stageCard
- *      (a staging card beside the real one: tools/state_tool.py restore
- *      --slot), its files and its values (ctrlv2/host/restore-pNNN.map);
+ *      (a staging card beside the real one: presetFilesRestore, as
+ *      tools/state_tool.py restore --slot does), its files and its values
+ *      (ctrlv2/host/restore-pNNN.map);
  *   2. the caller ends the slot's old context (its onExit may persist into
  *      the real card), moves the staged files into the real card, asks for
  *      the values at the next load (hostRequestMapRestore) and loads the

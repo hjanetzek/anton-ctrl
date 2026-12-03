@@ -339,7 +339,8 @@ class zynelectra:
 			timeout_ms=30000):
 		"""A preset (.epr with lua, or the .lua beside it; or an .eproj) as the
 		source in slot (0-71), its JACK client named jackname (None: none); the
-		other sources run on. Runs python3 on this thread: not the UI's."""
+		other sources run on. The files are checked and written on this thread
+		(in-process, milliseconds); the wait for onReady is the long part."""
 		return self._check("ze_source_load", self.libze.ze_source_load(
 			self.rt, slot, _bytes(str(preset)), _bytes(lua and str(lua)), _bytes(jackname),
 			jack_out, timeout_ms))

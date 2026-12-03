@@ -406,7 +406,7 @@ Every preset in memory (on screen, pinned, suspended), in slot order. `values` i
 parameter map's state format (`02 41`'s content without the controls). A file that is not a
 JSON object is given as a string. A state with a script is larger than a datagram (Euclidean's
 is 315 KB): use the FILE variants. `state set` writes the presets' files into the card
-(`tools/state_tool.py restore`), ends what of those slots is in memory, recalls the values at
+(as `tools/state_tool.py restore` does, in-process), ends what of those slots is in memory, recalls the values at
 each load (before the script, as a kept state is) and once more after its `onReady` (as if
 they came in: the values' functions run; Euclidean sets its values in `onReady`), loads the
 foreground (the same slot is loaded again) and the pinned ones, and answers when all have run
@@ -465,7 +465,7 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   view events 256, log 256 × 160 bytes, lanes a latest-value table of 64 with sequence
   numbers), each with an overflow flag; nothing calls back.
 - **Sources:** `ze_source_load(slot, preset, lua, jackname, jack_out)` writes the preset
-  (`tools/load_preset.py`, into a staging card on the caller's thread), makes its JACK client
+  (as `tools/load_preset.py` does, into a staging card on the caller's thread), makes its JACK client
   (named exactly `jackname`, M3's ports in M3's order; `NULL`: none), ends the slot's old preset,
   loads the new one as a pinned preset context and waits until its `onReady` has run. The
   firmware's screen stays on an empty slot; `ze_source_foreground(slot)` puts a source on it
@@ -515,11 +515,13 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   `ze_stats` `widgets.impure` (`total`, `byApi`, `byControl`); refuse also skips the call (nil
   to the script; not a Lua error, which would cut the paint short). The calls covered are
   listed in the header. The presets in `data/` make none (docs/zynthian-inprocess-plan.md §15).
-- **Tools:** loads and state restores run `tools/load_preset.py` and `tools/state_tool.py`
-  with python3, spawned (`posix_spawn`, never `fork`) with nothing of the process's
-  descriptors but stdin, stdout and stderr; each one's end and stderr go to the log ring.
-  Found in `ze_options.tools_dir`, else `$ELECTRA_TOOLS`, else `../tools` beside the library,
-  else `/usr/share/electra-one/tools`.
+- **No python3, no child processes:** a load's and a state restore's files are checked and
+  written in-process (`host/linux/presetfiles.cpp`, the C++ port of `tools/load_preset.py`,
+  `tools/eproj_convert.py` and `tools/state_tool.py restore`; JSON as Python's `json` reads
+  and writes it, `host/linux/pyjson.cpp`), byte for byte what the tools write
+  (`tests/presetfiles_test.py`). Euclidean's files take about 6 ms (the tool took 50 ms).
+  `ze_options.tools_dir` is ignored; the Python tools stay for the command line. build/electra
+  (`--load`, the control port's `load` and `state set`) uses the same code.
 
 ```sh
 tests/zynelectra_test.py                                   # the harness (data/ presets)
@@ -573,6 +575,8 @@ tests/pipes.sh                      # data pipes from a pinned preset (--pin), o
 tests/engine_test.py                # as a zynthian engine: --instance, ready, lanes, state
 tests/jack_test.py                  # the JACK MIDI client and JACK transport (needs a server)
 tests/zynelectra_test.py            # libzynelectra.so through its Python wrapper (above)
+tests/presetfiles_test.sh           # the core's preset and state files against the Python
+                                    # tools', byte for byte (every preset in data/; build/presetfiles)
 tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
                                     # (ALSA; tests/tools/seqtiming.c stamps each event)
 EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running
@@ -617,6 +621,10 @@ switched to.
 ```sh
 tools/electra_ctl.py load "data/Send LFO.eproj" 3
 ```
+
+`build/electra` does the work of `tools/load_preset.py` in-process (no python3 at run time);
+the tool stays for the command line (`tools/load_preset.py FILE --card DIR --slot N`), and
+`build/presetfiles load FILE --card DIR --slot N` runs the C++ side the same way.
 
 An upload that is not whole JSON (`01 01`, or a staged File Transfer commit) is refused with a
 NACK, so the editor or electraone-cli reports an error, and the slot keeps what it had. The log

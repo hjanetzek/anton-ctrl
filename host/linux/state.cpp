@@ -22,7 +22,8 @@
  * keepPresetState keeps; 02 41's content without the controls). A file that
  * is not a JSON object is given as a string instead of an object.
  *
- * The restore (tools/state_tool.py writes the files; then here):
+ * The restore (presetfiles.cpp writes the files, as tools/state_tool.py
+ * restore does; then here):
  *   1. every pinned preset unpinned; the state's slots replaced (a context of
  *      one in the background ends); each slot's values to be recalled at its
  *      next load (hostRequestMapRestore: after the preset's initial values,
@@ -40,8 +41,8 @@
  */
 #include "state.h"
 #include "hostapi.h"
-#include "load.h"
 #include "midi.h"
+#include "presetfiles.h"
 
 #include <errno.h>
 #include <fstream>
@@ -219,6 +220,25 @@ void applyValues(int slot)
     }
 }
 
+/* presetFilesRestore, timed and logged */
+std::string stageFiles(const std::string &file, const std::string &card, int intoSlot,
+                       std::string *plan)
+{
+    timespec started;
+    clock_gettime(CLOCK_MONOTONIC, &started);
+    std::string problem = presetFilesRestore(file, card, intoSlot, plan);
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const double ms = (double)(now.tv_sec - started.tv_sec) * 1000
+                      + (now.tv_nsec - started.tv_nsec) / 1e6;
+    if (problem.empty()) {
+        hostLogf("host: state set: %s staged into %s (%.1f ms)", file.c_str(), card.c_str(), ms);
+    } else {
+        hostLogf("host: state set failed: %s", problem.c_str());
+    }
+    return problem;
+}
+
 void switchTo(int slot)
 {
     const uint8_t sw[] = { 0xF0, 0x00, 0x21, 0x45, 0x09, 0x08,
@@ -280,12 +300,7 @@ std::string stateRestoreBegin(const std::string &file, int intoSlot)
         return "a state set is under way";
     }
     std::string plan;
-    std::vector<std::string> arguments = { "restore", file, "--card", hostCardRoot() };
-    if (intoSlot) {
-        arguments.push_back("--slot");
-        arguments.push_back(std::to_string(intoSlot));
-    }
-    std::string problem = runTool("state_tool.py", arguments, &plan);
+    std::string problem = stageFiles(file, hostCardRoot(), intoSlot, &plan);
     if (!problem.empty()) {
         return problem;
     }
@@ -398,9 +413,7 @@ std::string stateStageSlot(const std::string &file, int intoSlot, const std::str
         return "a slot 1-72";
     }
     std::string plan;
-    std::string problem =
-        runTool("state_tool.py",
-                { "restore", file, "--card", stageCard, "--slot", std::to_string(intoSlot) }, &plan);
+    std::string problem = stageFiles(file, stageCard, intoSlot, &plan);
     if (!problem.empty()) {
         return problem;
     }

@@ -26,7 +26,8 @@
  *     read the rings and the lane table, which have their own locks (the
  *     firmware thread holds them only to copy an entry in or out; the JACK
  *     process threads never take them). A load's and a state restore's
- *     python3 child runs on the caller's thread, into a staging card; the
+ *     files are checked and written on the caller's thread, into a staging
+ *     card (host/linux/presetfiles.cpp, in-process: no child process); the
  *     firmware thread only moves the files.
  * Events: the firmware's 7E 63 (every context's, each sent for its context:
  * the MIDI output's owner tag says whose, hostMidiOutputOwner) and the
@@ -64,7 +65,6 @@
 #include <ctype.h>
 #include <deque>
 #include <dirent.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <functional>
@@ -1008,8 +1008,8 @@ std::string slotFileStem(int slot)
 
 const char *const presetExtensions[] = { ".epr", ".lua", ".json", ".prf" };
 
-/* the staging card (ze_source_load's and ze_state_set's files, written by
- * the tools before the slot's old context ends): emptied */
+/* the staging card (ze_source_load's and ze_state_set's files, written
+ * on the caller's thread before the slot's old context ends): emptied */
 void clearStage(ze_runtime *rt)
 {
     const std::string dir = rt->stage + "/ctrlv2";
@@ -1182,28 +1182,6 @@ int loaded(Command &self, ze_runtime *rt)
     return pending;
 }
 
-std::string toolsDirectory(const char *asked)
-{
-    if (asked && asked[0]) {
-        return asked;
-    }
-    if (const char *tools = getenv("ELECTRA_TOOLS")) {
-        return tools;
-    }
-    Dl_info info;
-    if (dladdr((void *)&ze_api_version, &info) && info.dli_fname) {
-        std::string dir(info.dli_fname);
-        size_t slash = dir.rfind('/');
-        dir = slash == std::string::npos ? "." : dir.substr(0, slash);
-        std::string beside = dir + "/../tools";
-        struct stat st;
-        if (stat((beside + "/load_preset.py").c_str(), &st) == 0) {
-            return beside;
-        }
-    }
-    return "/usr/share/electra-one/tools";
-}
-
 /* the card's presets of an earlier life of the instance: gone (the sources
  * are loaded each time; the firmware's screen comes up on an empty slot) */
 void clearCardPresets(const std::string &card)
@@ -1355,7 +1333,6 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
 
     current = rt;
     hostSetLogSink(logSink);
-    runToolSetDirectory(toolsDirectory(options.tools_dir));
     hostCardSetRoot(rt->card.c_str());
     hostEepromSetFile(rt->eeprom.c_str());
     hostSetRamModel(HostRamModel::Unlimited);
@@ -1493,9 +1470,10 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
             return fail(ZE_EBUSY, "16 sources run already (the firmware's limit)");
         }
     }
-    /* the files, checked (tools/load_preset.py), here on the caller's
-     * thread into the staging card: the firmware thread moves them into
-     * the card once the slot's old preset has ended */
+    /* the files, checked (presetfiles.cpp, as tools/load_preset.py does),
+     * here on the caller's thread into the staging card: the firmware
+     * thread moves them into the card once the slot's old preset has
+     * ended */
     clearStage(rt);
     std::string problemText =
         loadPreset(epr_path, slot + 1, lua_path ? lua_path : "", rt->stage, "");
