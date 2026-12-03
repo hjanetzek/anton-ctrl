@@ -81,6 +81,10 @@ set(HOST_INCLUDES "${HOST}/bsp" "${HOST}/ra8876" "${HOST}/storage" "${HOST}/inpu
 set(FW_FLAGS -fshort-enums -funsigned-char -ffunction-sections -fdata-sections
 	-include "${HOST}/hostcompat.h")
 set(FW_CXX_FLAGS -fexceptions -Wno-reorder)
+# clang refuses C++17's removed "register" (lib/TaskScheduler) unless told
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+	list(APPEND FW_CXX_FLAGS -Wno-register)
+endif()
 
 option(SANITIZE "AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(ZERO_MALLOC "zeroed allocations (host/bsp/hostmemory.cpp)" ON)
@@ -95,7 +99,18 @@ option(PROFILE "frame pointers for profiling with perf" OFF)
 if(PROFILE)
 	add_compile_options(-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer)
 endif()
-if(SANITIZE)
+# the libFuzzer harnesses (tests/fuzz, docs/fuzzing.md): clang only, in
+# their own build directory (build-fuzz/); everything instrumented for
+# libFuzzer, ASan and UBSan (a UBSan report is a crash), and only the
+# harnesses built
+option(FUZZ "the libFuzzer harnesses with ASan + UBSan (clang; build-fuzz/)" OFF)
+if(FUZZ)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "FUZZ needs clang (-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)")
+	endif()
+	set(SANITIZE_FLAGS -fsanitize=fuzzer-no-link,address,undefined
+		-fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+elseif(SANITIZE)
 	set(SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
 elseif(SANITIZE_THREAD)
 	set(SANITIZE_FLAGS -fsanitize=thread -fno-omit-frame-pointer)
@@ -196,6 +211,13 @@ target_include_directories(presetfiles PRIVATE "${HOST}/linux")
 target_compile_options(presetfiles PRIVATE -Wall -Wextra -Wno-unused-parameter ${SANITIZE_FLAGS})
 target_link_options(presetfiles PRIVATE ${SANITIZE_FLAGS})
 set_target_properties(presetfiles PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# the fuzz harnesses (FUZZ) and, in the other builds, build/fuzz_replay:
+# their regression inputs replayed (tests/fuzz_replay.sh)
+include(cmake/Fuzz.cmake)
+if(FUZZ)
+	return()
+endif()
 
 # --- libzynelectra.so: the core as a library, the C API of
 # include/zynelectra.h (docs/zynthian-inprocess-plan.md, README "The

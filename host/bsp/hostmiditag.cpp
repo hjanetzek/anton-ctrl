@@ -240,6 +240,12 @@ void hostMidiTaggedStats(uint64_t *takenSoFar, uint64_t *droppedSoFar)
     *droppedSoFar = dropped;
 }
 
+size_t hostMidiTaggedPending(void)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    return count;
+}
+
 void hostMidiTaggedSysexStats(uint64_t *takenSoFar, uint64_t *droppedSoFar)
 {
     std::lock_guard<std::mutex> guard(lock);

@@ -219,6 +219,14 @@ struct Command {
 
     void finish(int code)
     {
+        /* once: a reset (failAll) may answer a command the firmware thread
+         * had in hand */
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            if (finished) {
+                return;
+            }
+        }
         if (done) {
             done(code);
         }
@@ -311,6 +319,9 @@ struct ze_runtime {
     std::mutex queueLock;
     std::deque<CommandPtr> queue;
     std::vector<CommandPtr> polled;
+    /* the ones betweenPasses has taken out of both and is running: a reset
+     * in the middle of one (a script's) answers them too (failAll) */
+    std::vector<CommandPtr> inHand;
 
     /* a load, an unload or a state restore under way */
     std::atomic<bool> busy{ false };
@@ -805,14 +816,26 @@ void failAll(ze_runtime *rt, int code, const char *message)
         std::lock_guard<std::mutex> guard(rt->queueLock);
         queued.swap(rt->queue);
         polled.swap(rt->polled);
+        /* what the firmware thread was running when it reset (it never
+         * comes back to them) */
+        polled.insert(polled.end(), rt->inHand.begin(), rt->inHand.end());
+        rt->inHand.clear();
     }
-    for (CommandPtr &command : queued) {
+    auto answer = [&](CommandPtr &command) {
+        {
+            std::lock_guard<std::mutex> guard(command->lock);
+            if (command->finished) {
+                return;
+            }
+        }
         command->error = message;
         command->finish(code);
+    };
+    for (CommandPtr &command : queued) {
+        answer(command);
     }
     for (CommandPtr &command : polled) {
-        command->error = message;
-        command->finish(code);
+        answer(command);
     }
 }
 
@@ -840,6 +863,7 @@ void betweenPasses(void)
     {
         std::lock_guard<std::mutex> guard(rt->queueLock);
         polled.swap(rt->polled);
+        rt->inHand = polled;
     }
     std::vector<CommandPtr> still;
     for (CommandPtr &command : polled) {
@@ -854,6 +878,7 @@ void betweenPasses(void)
     {
         std::lock_guard<std::mutex> guard(rt->queueLock);
         queued.swap(rt->queue);
+        rt->inHand.insert(rt->inHand.end(), queued.begin(), queued.end());
     }
     for (CommandPtr &command : queued) {
         int result = command->start(*command);
@@ -863,9 +888,10 @@ void betweenPasses(void)
             command->finish(result);
         }
     }
-    if (!still.empty()) {
+    {
         std::lock_guard<std::mutex> guard(rt->queueLock);
         rt->polled.insert(rt->polled.end(), still.begin(), still.end());
+        rt->inHand.clear();
     }
 
     if (rt->stallWindow && !rt->busy.load()) {
@@ -1359,6 +1385,12 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     hostSetRamModel(HostRamModel::Unlimited);
     hostSetControllerModel(model);
     hostSetRestartHandler(onRestart);
+    /* a preset's commands.run("reboot") or "sleep" refused: they would end
+     * or stall every source in the caller's process */
+    /* test only (tests/zynelectra_test.py test_power_commands): allowed,
+     * for a reset in the middle of a load */
+    const char *power = getenv("ZYNELECTRA_TEST_POWER_COMMANDS");
+    hostSetPowerCommands(power && strcmp(power, "1") == 0);
     hostSetWidgetRepaintHook(widgetRepaintHook);
     hostSetPaintPurity(options.paint_purity);
     /* the sources are pinned; nothing else is ever shown but the park */

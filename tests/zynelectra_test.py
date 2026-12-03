@@ -62,6 +62,10 @@
   engine fixture load and their states round-trip in-process
   (host/linux/presetfiles.cpp), no child process made (SIGCHLD counted),
   python3 never run, a broken preset refused with the reason in the log;
+- a preset's power commands (commands.run "sleep", "reboot"; child
+  runtimes): refused, the runtime alive; allowed by the test-only
+  ZYNELECTRA_TEST_POWER_COMMANDS=1, the reset in the middle of the load
+  answers it ZE_EDEAD at once (tests/fuzz found both);
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
@@ -358,6 +362,34 @@ def run_child(lib, mode, args):
         result["impure"] = ze.stats()["widgets"]["impure"]
         ze.destroy()
         mode = "purity-%d" % purity
+    elif mode == "power":
+        # a preset whose main chunk runs commands.run("reboot") (a power
+        # command): refused in the library; with the test-only
+        # ZYNELECTRA_TEST_POWER_COMMANDS=1 the reset happens in the middle
+        # of the load, which must answer ZE_EDEAD at once (the command the
+        # firmware thread had in hand), not time out
+        ze.create(str(work / "instance-power"), transport=z.ZE_TRANSPORT_INTERNAL,
+                  timeout_ms=120000)
+        epr = work / "power.epr"
+        epr.write_text('{"version":2,"name":"POWER","pages":[{"id":1,"name":"P"}],'
+                       '"devices":[],"controls":[]}')
+        (work / "power.lua").write_text('commands.run("sleep")\ncommands.run("reboot")\n'
+                                        'print("power: still here")\n')
+        started = time.time()
+        try:
+            ze.source_load(0, str(epr), timeout_ms=60000)
+            result["load"] = 0
+        except z.ZynElectraError as error:
+            result["load"] = error.code
+        result["seconds"] = time.time() - started
+        result["alive"] = ze.alive()
+        log = []
+        for _ in range(20):
+            log += [list(line) for line in ze.read_log()[0]]
+        result["log"] = log
+        if result["alive"]:
+            ze.destroy()
+        mode = "power-%s" % args[1]
     (work / ("child-%s.json" % mode)).write_text(json.dumps(result))
     return 0
 
@@ -1847,6 +1879,30 @@ def test_dead(lib, work):
           "(in %.2f s): %s" % (r["destroySeconds"], r["portsAfter"]))
 
 
+def test_power_commands(lib, work):
+    print("-- a preset's power commands (commands.run reboot, sleep): refused; a reset in "
+          "the middle of a load answers ZE_EDEAD at once")
+    for allowed in ("0", "1"):
+        status, out, err = child(lib, "power", [work, allowed],
+                                 env={"ZYNELECTRA_TEST_POWER_COMMANDS": allowed})
+        path = work / ("child-power-%s.json" % allowed)
+        if not check(status == 0 and path.exists(), "the child ran (exit %d) %s"
+                     % (status, err[-1500:])):
+            continue
+        r = json.loads(path.read_text())
+        texts = [text for _, _, text in r["log"]]
+        if allowed == "0":
+            check(r["load"] == 0 and r["alive"] == 1
+                  and sum("refused" in t for t in texts if "reboot" in t or "sleep" in t) == 2
+                  and any("power: still here" in t for t in texts),
+                  "refused: the preset loads, its script goes on, the runtime lives (%s, %s)"
+                  % (r["load"], [t for t in texts if "refused" in t]))
+        else:
+            check(r["load"] == z.ZE_EDEAD and r["alive"] == 0 and r["seconds"] < 10,
+                  "allowed (test only): the load answers EDEAD in %.1f s (%s)"
+                  % (r["seconds"], r["load"]))
+
+
 def test_no_python(lib, work, jack):
     print("-- no python3: loads and state round trips in-process, no child process")
     child_work = work / "nopython"
@@ -1950,6 +2006,7 @@ def main():
         if FIXTURE.exists():
             test_log_levels(ze, work)
         test_no_python(lib, work, args.jack)
+        test_power_commands(lib, work)
         if args.jack and FIXTURE.exists():
             test_dead(lib, work)
         print("-- the log, quiet")

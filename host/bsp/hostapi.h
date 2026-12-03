@@ -89,6 +89,13 @@ void hostSetLogSink(HostLogSink sink);
  * library: it must not exec its host process); called on the firmware
  * thread, it does not return */
 void hostSetRestartHandler(void (*handler)(void));
+/* the firmware's power commands (CommandManager's reboot and sleep, reached
+ * from a script's commands.run, SysEx 08 13 or a button) allowed: true by
+ * default; the library forbids them (refused, logged), as a preset must
+ * not end or put to sleep the runtime in its host's process (tests/fuzz).
+ * The SysEx API's own reboot (7F 78) is not one of them. */
+void hostSetPowerCommands(bool allowed);
+bool hostPowerCommands(void);
 
 /* --- the panel (host/ra8876/hostscreen.cpp) --- */
 /* the pixel the panel shows, 0xRRGGBB */
@@ -297,6 +304,18 @@ int hostPaintPurity(void);
 /* {"mode","total","byApi":{API:N},"byControl":[{"slot" (0-71),"control",
  * "api","count","where" (the Lua line of the first call)}]} */
 std::string hostPaintPurityJson(void);
+/* --- the Lua watchdog (hostluawatch.cpp; firmware src/Lua/luaExtensionBase.cpp):
+ * a call into a preset's Lua running longer than ms gets a Lua error; 0
+ * (the default): off. Set before the states it should watch are made (the
+ * fuzz harnesses, tests/fuzz). Firmware thread --- */
+struct lua_State;
+void hostSetLuaWatchdog(uint32_t ms);
+/* the errors it has raised so far */
+uint64_t hostLuaWatchdogFired(void);
+/* the firmware's side: a new state, and every call into Lua (lua_pcall) */
+void hostLuaWatchdogState(lua_State *L);
+void hostLuaWatchdogEnter(void);
+void hostLuaWatchdogLeave(void);
 /* the 1x display memory (host/ra8876/hostshadow.cpp) */
 const uint8_t *hostDisplayMemory(void);
 
@@ -365,6 +384,9 @@ void hostMidiTaggedSysexStats(uint64_t *taken, uint64_t *dropped);
 void hostMidiInWaitForTransport(int tag);
 /* the tagged messages taken and dropped so far */
 void hostMidiTaggedStats(uint64_t *taken, uint64_t *dropped);
+/* the tagged messages (SysEx included) not yet taken by the firmware (the
+ * fuzz harnesses wait for 0) */
+size_t hostMidiTaggedPending(void);
 void hostMidiStart(void);
 /* bytes into a port, from any thread, in fragments of any size */
 void hostMidiIn(int port, const uint8_t *bytes, size_t length);
