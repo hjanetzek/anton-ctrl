@@ -61,9 +61,12 @@ public:
             ListDataItem(value, label, bitmap, colour, colourIsSet));
     }
 
+    /* An index past the end (a list shown before its overlay has items, a
+     * value beyond them, an empty overlay; tests/fuzz) gives an empty item,
+     * not a read past the vector. */
     ListDataItem getByIndex(uint16_t index) const
     {
-        return (items[index]);
+        return ((index < items.size()) ? items[index] : ListDataItem());
     }
 
     ListDataItem getByValue(int16_t value) const
@@ -88,7 +91,7 @@ public:
 
     int16_t getValueByIndex(uint16_t index) const
     {
-        return (items[index].getValue());
+        return ((index < items.size()) ? items[index].getValue() : 0);
     }
 
         uint16_t getNumItems(void) const
