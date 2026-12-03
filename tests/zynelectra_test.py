@@ -1142,6 +1142,15 @@ def test_widgets(ze, work):
     check(pdl and (pdl.width, pdl.height) == tuple(patterns["bounds"][2:]),
           "PATTERNS: %d x %d, %d ops" % (pdl.width, pdl.height, len(pdl.ops)))
     (work / "widgets" / "euclidean-patterns.edl").write_bytes(pdata)
+    # a widget's own background, filled with a literal 0x000000, is tagged
+    # BACKGROUND (16) like the CLEAR, so a host's theme can remap it
+    # (CH1 MOD's card painter: setColor(opts.bgColor or 0x000000) + fillRect)
+    ze.request_paint(eslot, 136, timeout_ms=10000)
+    mdl, _, _ = frame_of(ze, eslot, 136)
+    blacks = [op.fields["palette"] for op in (mdl.ops if mdl else [])
+              if op.name == "setColor" and op.fields["argb"] & 0xFFFFFF == 0]
+    check(blacks and all(p == zw.PALETTE_BACKGROUND for p in blacks),
+          "CH1 MOD's black (its own background) as palette BACKGROUND: %s" % blacks[:5])
 
     # a touch toggles a step: QUICK MODE to STEP (three taps), then a tap on
     # channel 1's second step cycles its override

@@ -80,7 +80,7 @@ a theme token instead (`ElectraWidget.theme`, the Python replayer's `palette`):
 | 3 | `BLUE` | `FF529DEC` |
 | 4 | `GREEN` | `FF03A598` |
 | 5 | `PURPLE` | `FFC44795` |
-| 16 | `BACKGROUND` | the control's background (black) |
+| 16 | `BACKGROUND` | the control's background (black): the `CLEAR`, and any `SET_COLOR`/`SET_TEXT_BACKGROUND` of exactly that colour (scripts fill their own background with a literal `0x000000`) |
 | 255 | none | |
 
 The index is given by value: a script that writes `0xF45C51` gets `RED` as one

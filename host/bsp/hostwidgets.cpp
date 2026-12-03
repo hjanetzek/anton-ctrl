@@ -354,7 +354,15 @@ std::string encodeCalls(const Recorder &recorder, int width, int height, uint32_
         switch (c.op) {
             case opSetColour:
             case opSetTextBackground:
-                writeColour(w, c.op, c.colour, paletteOf(c.colour));
+                /* the control's background colour (black: scripts fill
+                 * their own background with a literal 0x000000) is tagged
+                 * BACKGROUND too, so a host's theme can remap it */
+                writeColour(w,
+                            c.op,
+                            c.colour,
+                            (c.colour & 0xFFFFFF) == (background & 0xFFFFFF)
+                                ? paletteBackground
+                                : paletteOf(c.colour));
                 break;
             case opText:
                 writeText(w, c);
