@@ -22,6 +22,7 @@
 #include "luaGroup.h"
 #include "Preset.h"
 #include "MainDelegate.h"
+#include "luaPaint.h"
 
 
 static Group *getGroup(lua_State *L, [[maybe_unused]] uint8_t stackPosition)
@@ -70,6 +71,7 @@ int group_getId(lua_State *L)
 
 int group_setLabel(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setLabel");
     lua_settop(L, 2);
 
     Group *group = getGroup(L, 1);
@@ -100,6 +102,7 @@ int group_getLabel(lua_State *L)
 
 int group_setColour(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setColor");
     lua_settop(L, 2);
 
     Group *group = getGroup(L, 1);
@@ -126,6 +129,7 @@ int group_getColour(lua_State *L)
 
 int group_setVisible(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setVisible");
     lua_settop(L, 2);
 
     Group *group = getGroup(L, 1);
@@ -152,6 +156,7 @@ int group_isVisible(lua_State *L)
 
 int group_setBounds(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setBounds");
     lua_settop(L, 2);
 
     Group *group = getGroup(L, 1);
@@ -195,6 +200,7 @@ int group_getBounds(lua_State *L)
 
 int group_setSlot(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setSlot");
     lua_settop(L, 4);
 
     Group *group = getGroup(L, 1);
@@ -233,6 +239,7 @@ int group_setSlot(lua_State *L)
 
 int group_setHorizontalSpan(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setHorizontalSpan");
     lua_settop(L, 2);
 
     Group *group = getGroup(L, 1);
@@ -254,6 +261,7 @@ int group_setHorizontalSpan(lua_State *L)
 
 int group_setVerticalSpan(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setVerticalSpan");
     lua_settop(L, 2);
 
     Group *group = getGroup(L, 1);
@@ -275,6 +283,7 @@ int group_setVerticalSpan(lua_State *L)
 
 int group_setVariant(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "group:setVariant");
     lua_settop(L, 2);
 
     Group *group = getGroup(L, 1);

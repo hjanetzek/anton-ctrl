@@ -34,8 +34,11 @@
 namespace
 {
     /* The scheduled functions and the note triggers are the context's (each
-     * preset context's are references in its own Lua state); the notes held
-     * on the inputs are everyone's. */
+     * preset context's are references in its own Lua state). The notes held
+     * on the inputs are everyone's on the unit, where every context hears
+     * every input; on the host, whose tagged input reaches one context
+     * (MidiOwner.h: the zynelectra library's sources, each with its own
+     * MIDI), each context keeps the ones it heard. */
     ScheduledFunctions &schedulerOf(lua_State *L)
     {
         return (ctx(L).state->scheduler);
@@ -46,7 +49,19 @@ namespace
         return (ctx(L).state->noteTriggers);
     }
 
+#ifdef ELECTRA_HOST
+    HeldNotes &heldNotesOf(lua_State *L)
+    {
+        return (ctx(L).state->heldNotes);
+    }
+#else
     HeldNotes heldNotes;
+
+    HeldNotes &heldNotesOf([[maybe_unused]] lua_State *L)
+    {
+        return (heldNotes);
+    }
+#endif
 
     /* A device's held notes, one per note number, ascending. */
     NoteTriggers::HeldNote dispatchNotes[HeldNotes::Capacity];
@@ -133,8 +148,10 @@ namespace
     {
         uint8_t count = 0;
 
-        for (uint8_t i = 0; i < heldNotes.size(); i++) {
-            const HeldNotes::Note &note = heldNotes.at(i);
+        const HeldNotes &held = heldNotesOf(L);
+
+        for (uint8_t i = 0; i < held.size(); i++) {
+            const HeldNotes::Note &note = held.at(i);
 
             if (!isDevicesNote(L, device, note)) {
                 continue;
@@ -698,6 +715,7 @@ void schedule_onMidiMessage(MidiInput midiInput,
 {
     const uint8_t port = midiInput.getPort();
 
+#ifndef ELECTRA_HOST
     if (!heldNotes.process(midiInput.getInterfaceType(),
                            port,
                            type,
@@ -707,9 +725,12 @@ void schedule_onMidiMessage(MidiInput midiInput,
                            millis())) {
         return;
     }
+#endif
 
-    /* the held notes are everyone's (updated above); the triggers each
-     * context's: every one that waits for notes, foreground first */
+    /* the held notes are everyone's on the unit (updated above), each
+     * context's own on the host (updated below, for the contexts the
+     * message reaches); the triggers each context's: every one that waits
+     * for notes, foreground first */
     PresetContexts &contexts = presetContexts();
     std::vector<PresetContext *> order;
     order.push_back(&contexts.foreground());
@@ -725,7 +746,21 @@ void schedule_onMidiMessage(MidiInput midiInput,
         }
         lua_State *L = context->L;
         if (!L || !context->preset || !context->state || context->suspended
-            || !midiInReaches(*context) || (triggersOf(L).getCount() == 0)) {
+            || !midiInReaches(*context)) {
+            continue;
+        }
+#ifdef ELECTRA_HOST
+        if (!context->state->heldNotes.process(midiInput.getInterfaceType(),
+                                               port,
+                                               type,
+                                               channel,
+                                               data1,
+                                               data2,
+                                               millis())) {
+            continue;
+        }
+#endif
+        if (triggersOf(L).getCount() == 0) {
             continue;
         }
         dispatchContext(L, port, channel, type, data1, data2);

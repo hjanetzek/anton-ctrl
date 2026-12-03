@@ -56,6 +56,10 @@ uint8_t readMidiUsbDevBudget = 4;
  */
 void readCtrlMidi(void)
 {
+    /* an interrupt, as readMidi() below */
+    MidiOwnerScope owner(0);
+    MidiInTargetScope target(0);
+
     handOverKeptSysex();
 
     if (!keptSysexHasRoom()) {
@@ -75,9 +79,13 @@ void readMidi(void)
 {
     PROFILE_BEGIN(MidiInIsr);
 
-    /* an interrupt: what the router sends is no context's, whatever the
-     * main loop was doing (MidiOwner.h) */
+    /* an interrupt: what the router sends is no context's, and what is read
+     * is meant for every context, whatever the main loop was doing (it may
+     * be inside processMidi() handling a message meant for one, when a
+     * script waits or the display lets the interrupt in; MidiOwner.h). The
+     * host's tagged input sets its own for each message. */
     MidiOwnerScope owner(0);
+    MidiInTargetScope target(0);
 
     /*
      * Not while a big SysEx is being streamed out, either - the main loop is
