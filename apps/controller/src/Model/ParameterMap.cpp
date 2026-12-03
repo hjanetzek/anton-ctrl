@@ -633,6 +633,13 @@ bool ParameterMap::parseParameters(File &file)
             parameterNumber = item["parameterNumber"].as<uint16_t>();
             midiValue = item["midiValue"].as<uint16_t>();
 
+            /* a type the firmware does not have (a state from elsewhere,
+             * a damaged file): skipped, not made a Message::Type outside
+             * its values (tests/fuzz) */
+            if (messageType > (uint8_t)Message::Type::none) {
+                continue;
+            }
+
             setValue(deviceId,
                      (Message::Type)messageType,
                      parameterNumber,
