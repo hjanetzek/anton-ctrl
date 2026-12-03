@@ -21,6 +21,7 @@
 
 #include "luaOverlay.h"
 #include "Preset.h"
+#include "luaPaint.h"
 
 
 static Overlay *getOverlay(lua_State *L, uint8_t stackPosition)
@@ -51,6 +52,7 @@ int overlay_create(lua_State *L)
 
 int overlay_createNew(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "overlays.create");
     if (!lua_isinteger(L, 1)) {
         return (luaL_error(
             L, "failed: expected an integer as the first argument (id)"));

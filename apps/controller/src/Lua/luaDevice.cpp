@@ -21,6 +21,7 @@
 
 #include "luaDevice.h"
 #include "Preset.h"
+#include "luaPaint.h"
 
 
 static const luaL_Reg devices_functions[] = { { "get", device_create },
@@ -57,6 +58,7 @@ int device_create(lua_State *L)
 
 int device_createNew(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "devices.create");
     lua_settop(L, 4);
     int deviceId = luaLE_checkDeviceId(L, 1);
     const char *name = luaL_checkstring(L, 2);
@@ -112,6 +114,7 @@ int device_getId(lua_State *L)
 
 int device_setName(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "device:setName");
     lua_settop(L, 2);
 
     Device *device = getDevice(L, 1);
@@ -141,6 +144,7 @@ int device_getName(lua_State *L)
 
 int device_setRate(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "device:setRate");
     lua_settop(L, 2);
 
     Device *device = getDevice(L, 1);
@@ -175,6 +179,7 @@ int device_getRate(lua_State *L)
 
 int device_setPort(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "device:setPort");
     lua_settop(L, 2);
 
     Device *device = getDevice(L, 1);
@@ -207,6 +212,7 @@ int device_getPort(lua_State *L)
 
 int device_setChannel(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "device:setChannel");
     lua_settop(L, 2);
 
     Device *device = getDevice(L, 1);

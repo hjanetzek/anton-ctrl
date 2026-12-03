@@ -22,6 +22,7 @@
 #include "luaHelpers.h"
 #include "SignMode.h"
 #include <cmath>
+#include "luaPaint.h"
 
 int luaopen_helpers(lua_State *L)
 {
@@ -75,6 +76,7 @@ int helpers_boundsToSlot(lua_State *L)
 
 int helpers_delay(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "helpers.delay");
     lua_settop(L, 1);
 
     int msecs = luaL_checkinteger(L, 1);

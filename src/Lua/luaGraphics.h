@@ -36,6 +36,8 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
+#include "luaPaint.h"
+
 int luaopen_graphics(lua_State *L);
 
 /**
@@ -45,12 +47,20 @@ int luaopen_graphics(lua_State *L);
  * set to the component being painted. One of these on the stack of a paint
  * callback is what tells the library the window means something; outside one,
  * a graphics call is an error rather than a shape in the wrong place.
+ *
+ * It is also the paint the purity check names (luaPaint.h): the control and
+ * its context's tag. runPaintCallback() opens one around every paint, on the
+ * screen and in the host's recorder alike. Scopes nest (the previous paint
+ * comes back when one ends).
  */
 class LuaGraphicsScope
 {
 public:
-    LuaGraphicsScope();
+    LuaGraphicsScope(int slot, uint16_t controlId);
     ~LuaGraphicsScope();
+
+private:
+    LuaPaint previous;
 };
 
 #ifdef ELECTRA_HOST

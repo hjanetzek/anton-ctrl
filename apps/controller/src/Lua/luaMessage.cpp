@@ -22,6 +22,7 @@
 #include "luaMessage.h"
 #include "Message.h"
 #include "ParameterMap.h"
+#include "luaPaint.h"
 
 static Message *getMessage(lua_State *L, uint8_t stackPosition)
 {
@@ -51,6 +52,7 @@ int message_delete(lua_State *L)
 
 int message_setType(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setType");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -79,6 +81,7 @@ int message_getType(lua_State *L)
 
 int message_setParameterNumber(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setParameterNumber");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -107,6 +110,7 @@ int message_getParameterNumber(lua_State *L)
 
 int message_setDeviceId(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setDeviceId");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -136,6 +140,7 @@ int message_getDeviceId(lua_State *L)
 
 int message_setValue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setValue");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -168,6 +173,7 @@ int message_getValue(lua_State *L)
 
 int message_setOnValue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setOnValue");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -194,6 +200,7 @@ int message_getOnValue(lua_State *L)
 
 int message_setOffValue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setOffValue");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -220,6 +227,7 @@ int message_getOffValue(lua_State *L)
 
 int message_setMin(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setMin");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -246,6 +254,7 @@ int message_getMin(lua_State *L)
 
 int message_setMax(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setMax");
     lua_settop(L, 2);
 
     Message *message = getMessage(L, 1);
@@ -271,6 +280,7 @@ int message_getMax(lua_State *L)
 
 int message_setRange(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "message:setRange");
     lua_settop(L, 3);
 
     Message *message = getMessage(L, 1);

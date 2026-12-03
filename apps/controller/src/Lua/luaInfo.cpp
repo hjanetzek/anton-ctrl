@@ -21,6 +21,7 @@
 
 #include "luaInfo.h"
 #include "MainDelegate.h"
+#include "luaPaint.h"
 
 
 int luaopen_info(lua_State *L)
@@ -31,6 +32,7 @@ int luaopen_info(lua_State *L)
 
 int info_setText(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "info.setText");
     lua_settop(L, 1);
     const char *text = luaL_checkstring(L, 1);
 

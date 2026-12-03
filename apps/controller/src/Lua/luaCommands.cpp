@@ -28,6 +28,7 @@
 #include "luaCommands.h"
 #include "CommandManager.h"
 #include "System.h"
+#include "luaPaint.h"
 
 CommandManager *luaCommandManager = nullptr;
 
@@ -46,6 +47,7 @@ int luaopen_commands(lua_State *L)
  */
 int commands_run(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "commands.run");
     const int numArguments = lua_gettop(L);
 
     const char *name = luaL_checkstring(L, 1);

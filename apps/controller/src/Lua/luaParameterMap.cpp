@@ -21,6 +21,7 @@
 
 #include "luaParameterMap.h"
 #include "luaExtension.h"
+#include "luaPaint.h"
 
 int luaopen_parameterMap(lua_State *L)
 {
@@ -28,8 +29,9 @@ int luaopen_parameterMap(lua_State *L)
     return 1;
 }
 
-int parameterMap_resetAll([[maybe_unused]] lua_State *L)
+int parameterMap_resetAll(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.resetAll");
     /* Resetting is setting every value to zero, which is what resetDevice()
      * does for one device. It used to call clear(), which throws the map away
      * along with every control's link into it: after one call the preset's
@@ -40,6 +42,7 @@ int parameterMap_resetAll([[maybe_unused]] lua_State *L)
 
 int parameterMap_resetDevice(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.resetDevice");
     lua_settop(L, 1);
     int deviceId = luaLE_checkDeviceId(L, 1);
     ctx(L).map->resetDeviceValues(deviceId);
@@ -48,6 +51,7 @@ int parameterMap_resetDevice(lua_State *L)
 
 int parameterMap_set(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.set");
     lua_settop(L, 4);
     int deviceId = luaLE_checkDeviceId(L, 1);
     int type = luaLE_checkParameterType(L, 2);
@@ -61,6 +65,7 @@ int parameterMap_set(lua_State *L)
 
 int parameterMap_apply(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.apply");
     lua_settop(L, 4);
 
     int deviceId = luaLE_checkDeviceId(L, 1);
@@ -75,6 +80,7 @@ int parameterMap_apply(lua_State *L)
 
 int parameterMap_modulate(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.modulate");
     lua_settop(L, 5);
 
     int deviceId = luaLE_checkDeviceId(L, 1);
@@ -91,6 +97,7 @@ int parameterMap_modulate(lua_State *L)
 
 int parameterMap_send(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.send");
     lua_settop(L, 3);
 
     /* Checked and then dropped: the arguments are still validated so that a
@@ -113,6 +120,7 @@ int parameterMap_send(lua_State *L)
  */
 int parameterMap_updateValue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.updateValue");
     lua_settop(L, 4);
 
     int deviceId = luaLE_checkDeviceId(L, 1);
@@ -172,6 +180,7 @@ int parameterMap_getValues(lua_State *L)
 
 int parameterMap_map(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.map");
     /* Exactly the three the closure captures. Without this a call with a
      * fourth argument made that argument the parameter number, because
      * lua_pushcclosure() takes the upvalues off the top of the stack. */
@@ -210,6 +219,7 @@ int parameterMap_map(lua_State *L)
 
 int parameterMap_keep(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.keep");
     lua_settop(L, 0);
 
     ctx(L).map->keep();
@@ -218,6 +228,7 @@ int parameterMap_keep(lua_State *L)
 
 int parameterMap_recall(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.recall");
     lua_settop(L, 0);
 
     ctx(L).map->recall();
@@ -226,6 +237,7 @@ int parameterMap_recall(lua_State *L)
 
 int parameterMap_forget(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "parameterMap.forget");
     lua_settop(L, 0);
 
     ctx(L).map->forget();

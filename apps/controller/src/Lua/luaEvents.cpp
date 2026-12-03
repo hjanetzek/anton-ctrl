@@ -21,6 +21,7 @@
 
 #include "luaEvents.h"
 #include "MainDelegate.h"
+#include "luaPaint.h"
 
 
 int luaopen_events(lua_State *L)
@@ -31,6 +32,7 @@ int luaopen_events(lua_State *L)
 
 int events_subscribe(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "events.subscribe");
     lua_settop(L, 1);
     int events = luaLE_checkEvents(L, 1);
     ctx(L).delegate->setSubscribedEvents(events);
@@ -39,6 +41,7 @@ int events_subscribe(lua_State *L)
 
 int events_setPort(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "events.setPort");
     lua_settop(L, 1);
     int port = luaLE_checkPort(L, 1);
     ctx(L).delegate->setControlPort(port);

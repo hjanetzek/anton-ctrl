@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <vector>
 #include <string>
+#include "luaPaint.h"
 
 #ifdef ELECTRA_HOST
 /* the host passes a sample on to whoever listens outside (control.cpp) */
@@ -248,6 +249,7 @@ namespace
 
     int pipe_acquire(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "pipe.acquire");
         const char *name = checkName(L, 1);
         PresetContext *owner = &ctx(L);
         uint8_t own = 0;
@@ -280,6 +282,7 @@ namespace
 
     int pipe_send(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "pipe.send");
         Pipe *pipe = findPipe(L, 1);
         const float value = (float)luaL_checknumber(L, 2);
 
@@ -300,6 +303,7 @@ namespace
 
     int pipe_release(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "pipe.release");
         Pipe *pipe = findPipe(L, 1);
 
         if (pipe) {
@@ -311,6 +315,7 @@ namespace
 
     int pipe_subscribe(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "pipe.subscribe");
         const lua_Integer bank = luaL_checkinteger(L, 1);
         const lua_Integer slot = luaL_checkinteger(L, 2);
         checkBankSlot(L, bank, slot);
@@ -358,6 +363,7 @@ namespace
 
     int pipe_unsubscribe(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "pipe.unsubscribe");
         const lua_Integer bank = luaL_checkinteger(L, 1);
         const lua_Integer slot = luaL_checkinteger(L, 2);
         const char *name = luaL_checkstring(L, 3);
