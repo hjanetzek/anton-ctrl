@@ -280,6 +280,19 @@ int hostWidgetPot(int slot, int controlId, int pot, int event, int delta);
  * the hook is called on the firmware thread; null for none */
 typedef void (*HostWidgetRepaintHook)(int slot, int controlId);
 void hostSetWidgetRepaintHook(HostWidgetRepaintHook hook);
+/* --- the paint purity check (hostpurity.cpp; firmware src/Lua/luaPaint.h,
+ * include/zynelectra.h "Paint purity"): calls with side effects made from a
+ * paint callback, on the screen or in the recorder; firmware thread --- */
+enum { HostPaintPurityOff = 0, HostPaintPurityWarn = 1, HostPaintPurityRefuse = 2 };
+/* off: nothing counted or logged; warn (the default): counted, a warning
+ * the first time for a control and API and then a count at most every
+ * 10 s, the call goes ahead; refuse: the same, and the call is skipped (it
+ * returns nil to the script) */
+void hostSetPaintPurity(int mode);
+int hostPaintPurity(void);
+/* {"mode","total","byApi":{API:N},"byControl":[{"slot" (0-71),"control",
+ * "api","count","where" (the Lua line of the first call)}]} */
+std::string hostPaintPurityJson(void);
 /* the 1x display memory (host/ra8876/hostshadow.cpp) */
 const uint8_t *hostDisplayMemory(void);
 

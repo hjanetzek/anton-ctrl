@@ -32,7 +32,7 @@ import logging
 import json
 import os
 
-ZE_API_VERSION = 4
+ZE_API_VERSION = 5
 
 ZE_OK = 0
 ZE_EINVAL = -1
@@ -51,6 +51,10 @@ ERROR_NAMES = {
 	ZE_ENOSOURCE: "ENOSOURCE", ZE_EREFUSED: "EREFUSED", ZE_EIO: "EIO", ZE_ENOTIMPL: "ENOTIMPL",
 	ZE_EDEAD: "EDEAD", ZE_EJACK: "EJACK"
 }
+
+ZE_PAINT_PURITY_OFF = 0
+ZE_PAINT_PURITY_WARN = 1
+ZE_PAINT_PURITY_REFUSE = 2
 
 ZE_TRANSPORT_INTERNAL = 0
 ZE_TRANSPORT_JACK = 1
@@ -125,6 +129,7 @@ class ze_options(ctypes.Structure):
 		("log_trace", ctypes.c_int),
 		("widget_op_cap", ctypes.c_int),
 		("widget_rate", ctypes.c_int),
+		("paint_purity", ctypes.c_int),
 	]
 
 
@@ -293,9 +298,11 @@ class zynelectra:
 
 	def create(self, directory, transport=ZE_TRANSPORT_JACK, lane_rate=200, model="mk2",
 			clock_port=ZE_PORT_DIN1, timeout_ms=30000, tools_dir=None, log_trace=False,
-			widget_op_cap=4096, widget_rate=30):
+			widget_op_cap=4096, widget_rate=30, paint_purity=ZE_PAINT_PURITY_WARN):
 		"""The runtime (one per process, created once): starts the firmware and
-		waits until it runs. directory: the instance directory (card, EEPROM)."""
+		waits until it runs. directory: the instance directory (card, EEPROM).
+		paint_purity: ZE_PAINT_PURITY_OFF, _WARN or _REFUSE (zynelectra.h
+		"Paint purity")."""
 		options = ze_options()
 		self.libze.ze_options_init(ctypes.byref(options))
 		self._keep = [_bytes(directory), _bytes(model), _bytes(tools_dir)]
@@ -307,6 +314,7 @@ class zynelectra:
 		options.log_trace = 1 if log_trace else 0
 		options.widget_op_cap = widget_op_cap
 		options.widget_rate = widget_rate
+		options.paint_purity = paint_purity
 		rt = self.libze.ze_create(ctypes.byref(options))
 		if not rt:
 			raise ZynElectraError("ze_create", ZE_EIO, self.last_error())

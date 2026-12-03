@@ -171,6 +171,16 @@ The control port: `button row1`…`row6 [down|up]` the row buttons, `row` the ac
 - `--model mk1|mk2`: what the info reply (`01 7F`) and Lua's `controller.getModel()` report
   (default mk2, the target since 2026-11-21). `mk1` changes only that: the mk2 Lua API and
   everything else stay.
+- `--paint-purity off|warn|refuse`: the paint purity check (the library's
+  `ze_options.paint_purity`, `include/zynelectra.h` "Paint purity"). A paint callback should
+  only draw; a call with a side effect from one (a value set, MIDI sent, a timer changed, data
+  persisted, a page switched, another control repainted, ...) is noticed: `warn` (the default)
+  logs a warning to stderr the first time for a control and API, with the Lua line (`paint
+  purity: slot 0 control 1 paint calls value:setValue at ctrlv2/p000.lua:17 (let through)`),
+  then a count at most every 10 s, and lets the call through; `refuse` also skips it (the
+  binding returns nil, the paint draws on); `off` checks nothing. The control port's `purity`
+  answers the counts as JSON. `tools/purity_survey.py PRESET...` runs presets through it
+  (every page, touches, knobs, MIDI clock).
 
 The firmware's log goes to stderr.
 
@@ -195,6 +205,7 @@ tools/electra_ctl.py pin 2          # slot 2 pinned: running in the background (
 tools/electra_ctl.py contexts       # the presets in memory: bank, slot, foreground, pinned, suspended
 tools/electra_ctl.py lua 2 'print(x)'   # Lua in the state of slot 2's preset (a pinned one too)
 tools/electra_ctl.py performance    # Toggle Performance: the preset's performance page, or back
+tools/electra_ctl.py purity         # the paint purity check's counts (--paint-purity), JSON
 tools/electra_ctl.py quit
 ```
 
@@ -411,7 +422,7 @@ tests/jack_test.py        # the JACK client and transport (skipped without a JAC
 ## The library (libzynelectra.so)
 
 The same core as a shared library for zynthian's process (docs/zynthian-inprocess-plan.md,
-steps L1, L2 and L3 done, and the fixes from L4's first runs: API 4): `build/libzynelectra.so` beside `build/electra`, its C API in
+steps L1, L2 and L3 done, the fixes from L4's first runs, and the paint purity check: API 5): `build/libzynelectra.so` beside `build/electra`, its C API in
 `include/zynelectra.h` (the reference, in the header's comments), a ctypes wrapper in
 `zynlibs/zynelectra/zynelectra.py` (for zynthian-ui to carry unchanged, in the style of
 zynseq.py). One runtime per process; up to 16 sources (presets in slots of the runtime's card)
@@ -493,6 +504,15 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   knob steps of 1/64 turn scaled as the unit's knob, 3 a detent of a 24-detent encoder; the
   scale is in the header's "Knob steps"); the page view's `hasPotCallback` and
   `hasTouchCallback` say which a control takes.
+- **Paint purity (API 5):** recording holds only for paint callbacks that just draw (only
+  watched widgets are re-recorded; a replay at another size runs no Lua). `ze_options.
+  paint_purity` (`ZE_PAINT_PURITY_WARN`, the default; `_REFUSE`; `_OFF`): a Lua call with a
+  side effect made while a paint callback runs (in the recorder and on the firmware's screen
+  alike) is logged as a `ZE_LOG_WARNING` line, once per control and API and then a count at
+  most every 10 s, naming the slot, the control, the API and the Lua line, and counted in
+  `ze_stats` `widgets.impure` (`total`, `byApi`, `byControl`); refuse also skips the call (nil
+  to the script; not a Lua error, which would cut the paint short). The calls covered are
+  listed in the header. The presets in `data/` make none (docs/zynthian-inprocess-plan.md §14).
 - **Tools:** loads and state restores run `tools/load_preset.py` and `tools/state_tool.py`
   with python3, spawned (`posix_spawn`, never `fork`) with nothing of the process's
   descriptors but stdin, stdout and stderr; each one's end and stderr go to the log ring.

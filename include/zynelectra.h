@@ -4,7 +4,10 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 4 (this version): several sources in one runtime (up to 16, the
+ * API 5 (this version): API 4 and the paint purity check (ze_options
+ * .paint_purity, ze_stats "widgets" "impure"; "Paint purity" below).
+ *
+ * API 4: several sources in one runtime (up to 16, the
  * firmware's limit of presets in memory), each a pinned preset context
  * with its own JACK client (L2); Lua widgets (Custom controls with a paint
  * callback) recorded as display lists, with their touch and knob input
@@ -96,7 +99,7 @@
 extern "C" {
 #endif
 
-#define ZE_API_VERSION 4
+#define ZE_API_VERSION 5
 
 /* --- error codes --- */
 #define ZE_OK 0
@@ -167,7 +170,16 @@ typedef struct {
                               cap */
     int widget_rate;       /* re-recordings of a watched widget per second at
                               most (1-240), default 30; 0: the default */
+    /* API 5 (an older caller's struct_size leaves the default) */
+    int paint_purity;      /* ZE_PAINT_PURITY_*: what a call with a side
+                              effect made from a paint callback gets ("Paint
+                              purity" below), default ZE_PAINT_PURITY_WARN */
 } ze_options;
+
+/* ze_options.paint_purity */
+#define ZE_PAINT_PURITY_OFF 0    /* nothing checked */
+#define ZE_PAINT_PURITY_WARN 1   /* counted and logged, the call goes ahead */
+#define ZE_PAINT_PURITY_REFUSE 2 /* counted and logged, the call skipped */
 
 /* the defaults into *options */
 void ze_options_init(ze_options *options);
@@ -464,7 +476,9 @@ int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms);
  * "midiIn":{"tagged","dropped","sysexIgnored"},"jack":{"running","clients","xruns",
  * "following","client","bpm","rolling","quarter","pulses","starts","stops",
  * "continues","relocations","joins","interpolatedCycles","stalls"},
- * "widgets":{"watched","frames","bitmaps","largestOps"},
+ * "widgets":{"watched","frames","bitmaps","largestOps","impure":{"mode",
+ * "total","byApi":{API:N},"byControl":[{"slot","control","api","count",
+ * "where"}]}} ("Paint purity" below),
  * "sources":[{"slot","jackname","jackOut","loaded","foreground",
  * "jack":{"running","shutDown","client","xruns","cycles","eventsIn",
  * "eventsOut","droppedIn","droppedOut"}}]}. "jack" is the runtime's: its
@@ -502,7 +516,59 @@ int ze_stats(ze_runtime *rt, char **json);
  *     that way when another control changes it). Widgets that are not
  *     watched are never recorded on their own.
  * A source's widgets go with the source (ze_source_unload); a reload of the
- * slot (a load, a state restore) keeps them watched and dirty. */
+ * slot (a load, a state restore) keeps them watched and dirty.
+ *
+ * Paint purity (API 5)
+ *   Recording assumes a paint callback only draws: only watched widgets
+ *   are re-recorded, on their own value changes and control:repaint(), and
+ *   a list replayed at another size runs no Lua. A paint that also changes
+ *   things (sets a value, sends MIDI, starts a timer, ...) behaves
+ *   differently here than on the unit, where every visible control paints
+ *   whenever the screen needs it. So while a paint callback runs (in the
+ *   recorder and on the firmware's screen alike: the check sits in the
+ *   firmware's runPaintCallback) every Lua binding with a side effect is
+ *   noticed:
+ *     values and the model: value:setValue, setDefault, setMin, setMax,
+ *       setRange, setSensitivity, setOverlayId, overrideValue,
+ *       cancelOverride, updateValue; parameterMap.set, apply, modulate,
+ *       send, updateValue, resetAll, resetDevice, map, keep, recall,
+ *       forget; control:setVisible, setName, setColor, setVariant, setPot,
+ *       setBounds, setSlot, setActiveValueId, setOverride, cancelOverride,
+ *       set*Callback; message:set*; devices.create, device:set*;
+ *       overlays.create, overlay:addItem; page:setName, setHidden,
+ *       lockActiveControlSet; info.setText;
+ *     MIDI: midi.send* (SysEx too), midi.flush, midi.at; patch.requestAll;
+ *     persistence: persist, persistJson, snapshots.save, load, remove,
+ *       move;
+ *     time and transport: timer.enable, disable, setPeriod, setBpm;
+ *       transport.enable, disable, setTempo, enableClock, disableClock,
+ *       startClock, stopClock, continueClock, setClockSource,
+ *       clearClockSource, setClockOutputs; schedule.after, every, cancel,
+ *       whenNotes; helpers.delay;
+ *     the screen and the rest: pages.display, setActiveControlSet,
+ *       setControlSetIndicatorVisible; surface.setRow, select; window.*
+ *       (addAndMakeVisible, clear, stop, resume, repaint); pipe.acquire,
+ *       send, release, subscribe, unsubscribe; events.subscribe, setPort;
+ *       commands.run;
+ *     control:repaint() of another control (its own is harmless: one
+ *       repaint request, one re-recording).
+ *   Not checked: group:set* (pending; TODO.md), fields a script keeps on
+ *   its own objects, print and logger.write. A call a checked call causes
+ *   (an onChange function a setValue runs) still counts as the paint's.
+ *   ze_options.paint_purity:
+ *     ZE_PAINT_PURITY_WARN (default): the call goes ahead; a ZE_LOG_WARNING
+ *       line "paint purity: slot S control C paint calls API at LUA:LINE
+ *       (let through)" the first time for a control and API, then at most
+ *       every 10 s "...: N more in 10 s"; counted in ze_stats "widgets"
+ *       "impure": "total", "byApi" (calls per API) and "byControl" (one
+ *       entry per slot, control and API: its "count" and "where", the Lua
+ *       line of its first call);
+ *     ZE_PAINT_PURITY_REFUSE: the same, "(refused)", and the call is
+ *       skipped: the binding does nothing and returns nil. It does not
+ *       raise a Lua error: that would end the paint where it stands and
+ *       record half a widget; skipped, the paint draws to its end;
+ *     ZE_PAINT_PURITY_OFF: nothing counted or logged.
+ *   The check costs one flag test per call outside a paint. */
 
 /* The widget's paint callback recorded now (whether watched or not); a
  * FRAME_READY follows. timeout_ms 0: queued; else waits until the frame is

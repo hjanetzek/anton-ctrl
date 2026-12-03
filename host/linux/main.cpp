@@ -92,7 +92,14 @@ static void usage(const char *program)
             "                             \"pin SLOT\" does the same at any time)\n"
             "  --max-suspended N          presets left (not pinned) kept in memory, suspended,\n"
             "                             resumed as they were when shown again (0-15,\n"
-            "                             default 4; 0: a preset left ends, onExit)\n",
+            "                             default 4; 0: a preset left ends, onExit)\n"
+            "  --paint-purity off|warn|refuse\n"
+            "                             calls with side effects (values set, MIDI sent, timers,\n"
+            "                             persist, page switches, other controls repainted, ...)\n"
+            "                             from a paint callback: warn (the default) logs each\n"
+            "                             control and API once, then a count every 10 s, and\n"
+            "                             lets the call through; refuse skips it too (nil to the\n"
+            "                             script); off checks nothing (control port: purity)\n",
             program);
 }
 
@@ -337,6 +344,18 @@ int main(int argc, char **argv)
                 ramModel = HostRamModel::Unlimited;
             } else {
                 usage(argv[0]);
+                return 2;
+            }
+        } else if (option == "--paint-purity") {
+            std::string mode = value();
+            if (mode == "off") {
+                hostSetPaintPurity(HostPaintPurityOff);
+            } else if (mode == "warn") {
+                hostSetPaintPurity(HostPaintPurityWarn);
+            } else if (mode == "refuse") {
+                hostSetPaintPurity(HostPaintPurityRefuse);
+            } else {
+                fprintf(stderr, "%s: --paint-purity off|warn|refuse\n", argv[0]);
                 return 2;
             }
         } else if (option == "--help" || option == "-h") {
