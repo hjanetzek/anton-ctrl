@@ -27,11 +27,11 @@
 
 #include "LookAndFeel.h"
 
-/* A point of a knob's ring as a screen coordinate: held to 0-65535, as
- * the ARM's conversion saturates. A float out of a uint16_t's range is
- * undefined in C++ (a knob near the top of a tall control, a preset's
- * bounds from anywhere: tests/fuzz). */
-static uint16_t ringCoordinate(float v)
+/* A float as a screen coordinate or length: held to 0-65535, as the ARM's
+ * conversion saturates. A float out of a uint16_t's range, or NaN, is
+ * undefined in C++ (a knob's ring above the top of the screen, a list's bar
+ * of one item, a preset's bounds from anywhere: tests/fuzz). */
+static uint16_t screenCoordinate(float v)
 {
     if (!(v > 0.0f)) {
         return (0);
@@ -427,13 +427,13 @@ void LookAndFeel::paintKnob(Graphics &g,
     uint16_t yCentre = radius + y;
 
     // Track start and end points
-    uint16_t xTrackStart = ringCoordinate(cosf(angleTrackStart) * (float)radius + xCentre);
-    uint16_t yTrackStart = ringCoordinate(sinf(angleTrackStart) * (float)radius + yCentre);
-    uint16_t xTrackEnd = ringCoordinate(cosf(angleTrackEnd) * (float)radius + xCentre);
-    uint16_t yTrackEnd = ringCoordinate(sinf(angleTrackEnd) * (float)radius + yCentre);
+    uint16_t xTrackStart = screenCoordinate(cosf(angleTrackStart) * (float)radius + xCentre);
+    uint16_t yTrackStart = screenCoordinate(sinf(angleTrackStart) * (float)radius + yCentre);
+    uint16_t xTrackEnd = screenCoordinate(cosf(angleTrackEnd) * (float)radius + xCentre);
+    uint16_t yTrackEnd = screenCoordinate(sinf(angleTrackEnd) * (float)radius + yCentre);
 
-    uint16_t xOrigin = ringCoordinate(cosf(angleZero) * (float)radius + xCentre);
-    uint16_t yOrigin = ringCoordinate(sinf(angleZero) * (float)radius + yCentre);
+    uint16_t xOrigin = screenCoordinate(cosf(angleZero) * (float)radius + xCentre);
+    uint16_t yOrigin = screenCoordinate(sinf(angleZero) * (float)radius + yCentre);
 
     // Paint and apply the active arc
     paintKnobValue(g,
@@ -529,10 +529,10 @@ void LookAndFeel::drawKnobCurve(Graphics &g,
                                 float angleEnd)
 {
     // Translate angles to coordinates
-    uint16_t xStart = ringCoordinate(cosf(angleStart) * (float)radius + xCentre);
-    uint16_t yStart = ringCoordinate(sinf(angleStart) * (float)radius + yCentre);
-    uint16_t xEnd = ringCoordinate(cosf(angleEnd) * (float)radius + xCentre);
-    uint16_t yEnd = ringCoordinate(sinf(angleEnd) * (float)radius + yCentre);
+    uint16_t xStart = screenCoordinate(cosf(angleStart) * (float)radius + xCentre);
+    uint16_t yStart = screenCoordinate(sinf(angleStart) * (float)radius + yCentre);
+    uint16_t xEnd = screenCoordinate(cosf(angleEnd) * (float)radius + xCentre);
+    uint16_t yEnd = screenCoordinate(sinf(angleEnd) * (float)radius + yCentre);
 
     // Find the quadrants the start and end points are in
     uint8_t quadrantStart = getKnobQuadrant(angleStart);
@@ -1495,8 +1495,9 @@ void LookAndFeel::paintBar(Graphics &g,
     uint32_t light = Colours565::lighter(colour, 0.5);
 
     uint16_t fullFaderLength = bounds.getWidth() * 0.9;
-    float step = (float)fullFaderLength / (float)lastItem;
-    fullFaderLength += step;
+    /* one item (lastItem 0): no steps, the item is the whole track */
+    float step = (lastItem > 0) ? (float)fullFaderLength / (float)lastItem : 0.0f;
+    fullFaderLength = screenCoordinate(fullFaderLength + step);
     uint16_t paddingFader = (bounds.getWidth() - fullFaderLength) / 2;
     const uint16_t top = bounds.getY();
     const uint16_t bottom = top + ((height > 0) ? height - 1 : 0);
@@ -1533,9 +1534,11 @@ void LookAndFeel::paintBar(Graphics &g,
      * round is drawn at the shortest length it rounds safely where it stands
      * against an end of the track, and the overhang painted back - which
      * paints over the separators under it, so those are drawn again. */
-    const uint16_t activeFrom = paddingFader + (uint16_t)(step * activeIndex);
+    const uint16_t activeFrom =
+        paddingFader + screenCoordinate(step * activeIndex);
     const uint16_t activeTo =
-        std::min((uint16_t)(activeFrom + step),
+        std::min((lastItem > 0) ? screenCoordinate(activeFrom + step)
+                                : (uint16_t)(paddingFader + fullFaderLength),
                  (uint16_t)(paddingFader + fullFaderLength));
 
     run.paint(activeFrom, activeTo, true, true, light, dark, dark);
