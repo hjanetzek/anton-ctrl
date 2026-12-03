@@ -27,6 +27,18 @@
 
 #include "LookAndFeel.h"
 
+/* A point of a knob's ring as a screen coordinate: held to 0-65535, as
+ * the ARM's conversion saturates. A float out of a uint16_t's range is
+ * undefined in C++ (a knob near the top of a tall control, a preset's
+ * bounds from anywhere: tests/fuzz). */
+static uint16_t ringCoordinate(float v)
+{
+    if (!(v > 0.0f)) {
+        return (0);
+    }
+    return ((v >= 65535.0f) ? 65535 : (uint16_t)v);
+}
+
 #ifdef ELECTRA_HOST
 #include "HiResGraphics.h"
 
@@ -415,13 +427,13 @@ void LookAndFeel::paintKnob(Graphics &g,
     uint16_t yCentre = radius + y;
 
     // Track start and end points
-    uint16_t xTrackStart = cosf(angleTrackStart) * (float)radius + xCentre;
-    uint16_t yTrackStart = sinf(angleTrackStart) * (float)radius + yCentre;
-    uint16_t xTrackEnd = cosf(angleTrackEnd) * (float)radius + xCentre;
-    uint16_t yTrackEnd = sinf(angleTrackEnd) * (float)radius + yCentre;
+    uint16_t xTrackStart = ringCoordinate(cosf(angleTrackStart) * (float)radius + xCentre);
+    uint16_t yTrackStart = ringCoordinate(sinf(angleTrackStart) * (float)radius + yCentre);
+    uint16_t xTrackEnd = ringCoordinate(cosf(angleTrackEnd) * (float)radius + xCentre);
+    uint16_t yTrackEnd = ringCoordinate(sinf(angleTrackEnd) * (float)radius + yCentre);
 
-    uint16_t xOrigin = cosf(angleZero) * (float)radius + xCentre;
-    uint16_t yOrigin = sinf(angleZero) * (float)radius + yCentre;
+    uint16_t xOrigin = ringCoordinate(cosf(angleZero) * (float)radius + xCentre);
+    uint16_t yOrigin = ringCoordinate(sinf(angleZero) * (float)radius + yCentre);
 
     // Paint and apply the active arc
     paintKnobValue(g,
@@ -517,10 +529,10 @@ void LookAndFeel::drawKnobCurve(Graphics &g,
                                 float angleEnd)
 {
     // Translate angles to coordinates
-    uint16_t xStart = cosf(angleStart) * (float)radius + xCentre;
-    uint16_t yStart = sinf(angleStart) * (float)radius + yCentre;
-    uint16_t xEnd = cosf(angleEnd) * (float)radius + xCentre;
-    uint16_t yEnd = sinf(angleEnd) * (float)radius + yCentre;
+    uint16_t xStart = ringCoordinate(cosf(angleStart) * (float)radius + xCentre);
+    uint16_t yStart = ringCoordinate(sinf(angleStart) * (float)radius + yCentre);
+    uint16_t xEnd = ringCoordinate(cosf(angleEnd) * (float)radius + xCentre);
+    uint16_t yEnd = ringCoordinate(sinf(angleEnd) * (float)radius + yCentre);
 
     // Find the quadrants the start and end points are in
     uint8_t quadrantStart = getKnobQuadrant(angleStart);
