@@ -48,15 +48,21 @@ void put(const std::string &path, const std::string &data)
 
 void roundTrip(const std::string &text)
 {
+    /* as the staging reads a file: strict UTF-8 first (pyjson.h: parse's
+     * wtf8 mode is for strings out of a JSON document, which are valid
+     * WTF-8 by construction, not for raw bytes) */
+    if (!pyjson::validUtf8(text)) {
+        return;
+    }
     pyjson::Value value;
     std::string error;
-    if (!pyjson::parse(text, &value, &error, true)) {
+    if (!pyjson::parse(text, &value, &error)) {
         return;
     }
     const std::string once = pyjson::dump(value);
     const std::string sorted = pyjson::dump(value, true);
     pyjson::Value again;
-    if (!pyjson::parse(once, &again, &error, true)) {
+    if (!pyjson::parse(once, &again, &error)) {
         fprintf(stderr, "fuzz: pyjson cannot read what it wrote (%s): %s\n", error.c_str(),
                 once.substr(0, 200).c_str());
         abort();
@@ -64,6 +70,20 @@ void roundTrip(const std::string &text)
     if (pyjson::dump(again) != once) {
         fprintf(stderr, "fuzz: pyjson writes a document read back differently\n");
         abort();
+    }
+    /* a string of the document as a state's "epr" is read (wtf8) */
+    for (const pyjson::Member &member : value.members) {
+        if (member.second.isString()) {
+            pyjson::Value inner;
+            if (pyjson::parse(member.second.text, &inner, &error, true)) {
+                const std::string first = pyjson::dump(inner);
+                pyjson::Value back;
+                if (!pyjson::parse(first, &back, &error, true) || pyjson::dump(back) != first) {
+                    fprintf(stderr, "fuzz: pyjson's wtf8 round trip differs\n");
+                    abort();
+                }
+            }
+        }
     }
     (void)sorted;
     pyjson::truthy(value);
