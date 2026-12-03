@@ -7,12 +7,18 @@
 #include "hostapi.h"
 #include "midi.h"
 
+#include <dirent.h>
 #include <mutex>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+/* the sanitizers' (weak: the replay build may have none) */
+extern "C" void __sanitizer_print_stack_trace(void) __attribute__((weak));
 
 #ifndef FUZZ_SOURCE_DIR
 #define FUZZ_SOURCE_DIR "."
@@ -103,9 +109,42 @@ ze_runtime *runtime(void)
     return rt;
 }
 
+/* a hang: the firmware thread's stack, printed by itself (SIGUSR2 to the
+ * thread named electra-fw) */
+static void printStack(int)
+{
+    if (__sanitizer_print_stack_trace) {
+        __sanitizer_print_stack_trace();
+    }
+}
+
+static void firmwareStack(void)
+{
+    signal(SIGUSR2, printStack);
+    DIR *tasks = opendir("/proc/self/task");
+    while (dirent *task = tasks ? readdir(tasks) : nullptr) {
+        char path[64], name[32] = "";
+        snprintf(path, sizeof path, "/proc/self/task/%s/comm", task->d_name);
+        FILE *comm = fopen(path, "r");
+        if (!comm) {
+            continue;
+        }
+        if (fgets(name, sizeof name, comm) && strncmp(name, "electra-fw", 10) == 0) {
+            fprintf(stderr, "fuzz: the firmware thread (%s):\n", task->d_name);
+            syscall(SYS_tgkill, getpid(), atoi(task->d_name), SIGUSR2);
+            usleep(500000);
+        }
+        fclose(comm);
+    }
+    if (tasks) {
+        closedir(tasks);
+    }
+}
+
 int check(int result, const char *call)
 {
     if (result == ZE_ETIMEDOUT) {
+        firmwareStack();
         char why[256];
         ze_last_error(runtime(), why, sizeof why);
         fprintf(stderr, "fuzz: %s timed out (%s): the firmware hangs outside Lua\n", call, why);
