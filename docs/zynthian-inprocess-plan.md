@@ -3,7 +3,7 @@
 Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2 built
 (2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3 built
 (2026-12-02, §12: branch `l3`, firmware `electra-host-l3`; what L4 needs for a widget cell
-there); L4 to come; groups in the page view (2026-12-03, §14: branch `groups`);
+there); L4 built on zynthian's side; groups in the page view (2026-12-03, §14: branch `groups`); paint purity (2026-12-03, §15: branch `purity`, API 5);
 agreed with the zynthian-ui session
 "electra-engine" (which built M1, M2, M4, M5: `docs/zynthian-page-model.md` §11-§13). Decided by
 the owner in this session: go for the in-process integration instead of hardening the
@@ -940,3 +940,114 @@ setters now go through `setGroupBounds`.
 All green: `tests/run.sh` 40/40, `tests/engine_test.py`, `tests/lv2_test.py`,
 `tests/jack_test.py`, `tests/widget_test.py`; `tests/zynelectra_test.py` 169 checks (was 145),
 with `--jack`, and under ASan + UBSan (`build-asan`), all ok.
+
+## 15. Paint purity (2026-12-03)
+
+Branch `purity` (firmware `electra-host-purity`). `ZE_API_VERSION` 5.
+
+**Why.** Recording (§12) assumes a paint callback only draws. Only watched widgets are
+re-recorded, on their own value changes and `control:repaint()`, and a replay at another size
+runs no Lua. On the unit, by contrast, every visible control paints whenever the screen needs
+it. So a paint that also sets a value, sends MIDI or starts a timer behaves differently in
+zynthian: the side effect happens only when the widget is recorded, and never for a widget
+that isn't watched. The firmware already refused graphics calls outside a paint. This adds
+the other direction.
+
+**The check.** The firmware's `runPaintCallback()` (luaHooks.cpp) opens the
+`LuaGraphicsScope` around every paint, with the control and its context's tag. That is the
+one place both the screen (`CustomControl::paint`, which no longer opens its own scope) and
+the recorder (`host/bsp/hostwidgets.cpp`) go through, so both paths are covered alike.
+`src/Lua/luaPaint.h` holds the paint state (`luaPaint`) and `LUA_PAINT_PURITY(L, "api")`.
+That is the first line of 124 bindings with side effects, plus `control:repaint()` of another
+control (repainting itself is harmless: one request, one re-recording). Outside a paint the
+cost is one flag test. Inside one, the call goes to `host/bsp/hostpurity.cpp`, which counts
+it (total, per API, per slot, control and API, with the Lua line of the first call: the
+nearest Lua frame up the stack, since `midi.*` is reached through C). It logs a warning the
+first time and then `N more in 10 s` at most every 10 s, and says whether the call may run.
+Covered: values and the model (`value:set*`, `overrideValue`, `cancelOverride`,
+`updateValue`; `parameterMap.set/apply/modulate/send/updateValue/reset*/map/keep/recall/
+forget`; `control:setVisible/setName/setColor/setVariant/setPot/setBounds/setSlot/
+setActiveValueId/setOverride/cancelOverride/set*Callback`; `message:set*`; `devices.create`,
+`device:set*`; `overlays.create`, `overlay:addItem`; `page:setName/setHidden/
+lockActiveControlSet`; `info.setText`), MIDI (`midi.send*` with SysEx, `midi.flush`,
+`midi.at`, `patch.requestAll`), persistence (`persist`, `persistJson`, `snapshots.save/load/
+remove/move`), time (`timer.enable/disable/setPeriod/setBpm`, `transport.*` setters and clock
+control, `schedule.after/every/cancel/whenNotes`, `helpers.delay`), and the rest
+(`pages.display/setActiveControlSet/setControlSetIndicatorVisible`, `surface.setRow/select`,
+`window.*`, `pipe.acquire/send/release/subscribe/unsubscribe`, `events.subscribe/setPort`,
+`commands.run`). Not covered yet: `group:set*` (the page-view group work is changing the group
+bindings in parallel; TODO.md), and fields a script keeps on its own tables. The paint count
+per control is kept too (`painted`, `paints`), so a survey can show that every widget painted.
+
+**Modes.** `ze_options.paint_purity` (appended; an older `struct_size` keeps the default)
+and the standalone's `--paint-purity off|warn|refuse`:
+- **warn** (the default) lets the call run.
+- **refuse** skips it: the binding does nothing and returns nil. It doesn't raise a Lua error,
+  because that would end the paint where it stands and record half a widget. Skipped, the
+  paint draws to its end.
+- **off** counts and logs nothing.
+
+Counts: `ze_stats` `widgets.impure` {`mode`, `total`, `byApi`, `byControl` [{`slot`,
+`control`, `api`, `count`, `where`}], `paints`, `painted`}, and the control port's `purity`.
+
+**Survey** (`tools/purity_survey.py`, the standalone, i.e. the screen's paint path). Every
+preset in `data/` with paint callbacks was run: Euclidean 1.2, CARTESIAN 1.0, Send LFO,
+Key Zones, Tea for One, Chord Arp, Acid Machine 0.9.3.1, HARP 2.4, XY Pad and LFO. Each
+was loaded and paged through every page, with two touches on every Custom control and every
+knob turned both ways on each page. Then it ran 5 s on its first page, all the while with
+MIDI clock at 120 BPM (Start, then pulses) and a C major chord on alternate quarter notes on
+MIDI IO 1 and Port 1. Every Custom control on every page painted. **No preset made a single
+impure call:**
+
+| preset | pages | widgets painted | paints | impure calls |
+|---|---|---|---|---|
+| Euclidean 1.2 | 6 | 25 / 25 | 408 | 0 |
+| CARTESIAN 1.0 | 8 | 90 / 90 | 4536 | 0 |
+| Send LFO | 2 | 1 / 1 | 261 | 0 |
+| Key Zones | 8 | 1 / 1 | 19 | 0 |
+| Tea for One | 4 | 4 / 4 | 15 | 0 |
+| Chord Arp | 4 | 1 / 1 | 5 | 0 |
+| Acid Machine 0.9.3.1 | 3 | 1 / 1 | 417 | 0 |
+| HARP 2.4 | 4 | 5 / 5 | 48 | 0 |
+| XY Pad and LFO | 2 | 2 / 2 | 18 | 0 |
+
+A static read of the paint functions (and the functions they call, three levels deep) agrees.
+The paints write only their locals and tables they build themselves. Euclidean's
+`paintPatterns`, `paintRingDial` and the card painters, and Cartesian's `paintStepImpl`,
+`paintGrooveDisplayImpl` and `paintSnakePreviewImpl`, build and read local tables and nothing
+else. Their `repaint*` helpers, which do call `control:repaint()`, are called from value
+handlers and timers, not from paints. Two observations beyond the check:
+- Acid Machine's `paintStepScope` fills a module-level scratch table (`stepSemi`, "filled
+  in-place, no table allocation") fully on every paint. That is idempotent and harmless.
+- Tea for One's strip painter has an opt-in incremental mode (`repaintIncremental`: the next
+  paint draws only the cells that changed since the last one, keeping a shadow in Lua). That
+  depends on the previous frame's pixels surviving, which a display list replayed alone can't
+  provide. The preset never calls `repaintIncremental`, so every paint is a full one, but a
+  preset that used it would record partial frames. The purity check can't see that
+  (no binding is involved). TODO.md.
+
+So the display-list model holds for every real preset we have. The recorder path was also
+exercised for Euclidean in the library test: all 25 widgets on its 6 pages recorded, touched
+and turned, with no impure call.
+
+**Tests.** `tests/zynelectra_test.py` `test_purity`:
+- The suite's paints before it (Send LFO, Euclidean, the widget fixture) counted, with nothing
+  impure.
+- Euclidean: every widget of every page recorded, touched and knob-turned, with impure calls
+  asserted equal to `EUCLIDEAN_IMPURE_CALLS` (0), so a regression shows.
+- The fixture `tests/fixtures/widgets/impure.*`: its paint sets another control's value,
+  sends a CC and changes the timer's period, drawing before and after. Warned: one
+  `ZE_LOG_WARNING` per API for three paints, each with its Lua line; counted (total 9, 3 per
+  API); the calls ran (TARGET's value events, the frame's "AFTER 3 403").
+- Refused, in a child runtime: one "(refused)" warning per API, counted, the calls skipped
+  (TARGET 0, no value event, the period unchanged), and the paint still drew to its end.
+- Off, in a child runtime: nothing logged or counted, the calls ran.
+- The fixture's pure widget (it repaints itself once): nothing logged or counted.
+
+The 10 s summary line was checked by hand in the standalone ("19 more in 10 s").
+`tests/run.sh` 40/40, `engine_test`, `lv2_test`, `jack_test`, `widget_test`, and
+`zynelectra_test` with and without `--jack` all pass, and `zynelectra_test` passes under
+ASan + UBSan.
+
+**API changes (5):** `ze_options.paint_purity` and `ZE_PAINT_PURITY_OFF/WARN/REFUSE`;
+`ze_stats` `widgets.impure`. The Python wrapper has `create(..., paint_purity=...)`.

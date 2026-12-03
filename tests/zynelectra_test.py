@@ -32,6 +32,15 @@
   FRAME_READY with each source's slot, a touch toggling one of Euclidean's
   steps (STEP mode) and its channel, an unknown op skipped by the decoder,
   the frames gone with the source;
+- paint purity (API 5): the suite's paints so far (Send LFO, Euclidean, the
+  widget fixture) and every widget of every page of Euclidean painted,
+  touched and turned make no impure call (EUCLIDEAN_IMPURE_CALLS, the
+  survey's finding); the impure fixture (tests/fixtures/widgets/impure.*:
+  another control's value set, MIDI sent, the timer's period changed from a
+  paint) warned (one ZE_LOG_WARNING per API with the Lua line, ze_stats
+  widgets.impure counted, the calls done), refused and off in child
+  runtimes (refused: skipped, the paint still drawn to its end); its pure
+  widget (its own repaint included) nothing;
 - L4 feedback (API 4): with --jack, two Euclidean sources at 100 BPM, the
   second restored while the transport rolls (a master 200 frames into the
   bar, and one whose tick stalls): every note of the joined source within
@@ -327,6 +336,26 @@ def run_child(lib, mode, args):
         result["seen"] = [json.loads(line) for line in seen.read_text().splitlines()]
         result["log"] = [line[2] for line in ze.read_log()[0]]
         ze.destroy()
+    elif mode == "purity":
+        # the impure fixture under another ze_options.paint_purity
+        purity = int(args[1])
+        ze.create(str(work / ("instance-purity-%d" % purity)),
+                  transport=z.ZE_TRANSPORT_INTERNAL, timeout_ms=120000, paint_purity=purity)
+        ze.source_load(0, args[2], timeout_ms=120000)
+        time.sleep(0.3)
+        ze.read_log()
+        ze.read_values()
+        for _ in range(2):
+            ze.request_paint(0, 1, timeout_ms=10000)
+        ze.request_paint(0, 3, timeout_ms=10000)
+        time.sleep(0.5)
+        result["texts"] = texts_of(frame_of(ze, 0, 1)[0])
+        result["pureTexts"] = texts_of(frame_of(ze, 0, 3)[0])
+        result["values"] = [list(e[:6]) for e in ze.read_values()[0]]
+        result["log"] = [list(line) for line in ze.read_log()[0]]
+        result["impure"] = ze.stats()["widgets"]["impure"]
+        ze.destroy()
+        mode = "purity-%d" % purity
     (work / ("child-%s.json" % mode)).write_text(json.dumps(result))
     return 0
 
@@ -593,6 +622,10 @@ def test_euclidean(ze, work, lib):
 
 FIXTURE = HERE / "fixtures" / "engine" / "source.epr"
 WIDGETS = HERE / "fixtures" / "widgets" / "widgets.epr"
+IMPURE = HERE / "fixtures" / "widgets" / "impure.epr"
+# the paint purity survey's finding (docs/zynthian-inprocess-plan.md 14):
+# Euclidean's paint callbacks make no call with a side effect
+EUCLIDEAN_IMPURE_CALLS = 0
 JACKTEST = REPO / "build" / "jacktest"
 
 
@@ -1153,6 +1186,137 @@ def test_widgets(ze, work):
     check(ze.stats()["widgets"]["watched"] == 0, "none watched")
 
 
+def purity_lines(log, slot):
+    return [(level, text) for level, _, text in log
+            if text.startswith("paint purity: slot %d " % slot)]
+
+
+def fixture_line(text):
+    """The line of the impure fixture's script that has text."""
+    lines = IMPURE.with_suffix(".lua").read_text().splitlines()
+    return next(i + 1 for i, line in enumerate(lines) if text in line)
+
+
+def test_purity(ze, work, lib):
+    print("-- paint purity (API 5): warn (the default) here, refuse and off in children")
+    impure = ze.stats()["widgets"]["impure"]
+    painted = {(e["slot"], e["control"]): e["paints"] for e in impure["painted"]}
+    check(impure["mode"] == "warn" and impure["total"] == 0 and impure["byControl"] == []
+          and impure["paints"] > 0,
+          "the suite so far (Send LFO, Euclidean, the widget fixture: %d paints of %d widgets) "
+          "made no impure call: %s" % (impure["paints"], len(painted),
+                                       {k: impure[k] for k in ("total", "byApi")}))
+    check(painted.get((20, 2), 0) > 0 and painted.get((20, 1), 0) > 0,
+          "the widget fixture painted (pure): PIXELS %d, PAD %d"
+          % (painted.get((20, 1), 0), painted.get((20, 2), 0)))
+
+    # Euclidean: every widget of every page painted, its touch widgets
+    # touched and its knob widgets turned
+    eslot = 23
+    ze.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    widgets = []
+    for page in ze.pages(eslot)["pages"]:
+        for c in ze.page_view(eslot, page["id"])["controls"]:
+            if c["hasPaint"]:
+                widgets.append(c)
+    for c in widgets:
+        ze.request_paint(eslot, c["id"], timeout_ms=10000 * SLOW)
+        w, h = c["bounds"][2:]
+        if c["hasTouchCallback"]:
+            for event in (z.ZE_TOUCH_DOWN, z.ZE_TOUCH_UP, z.ZE_TOUCH_CLICK):
+                ze.touch_control(eslot, c["id"], event, w / 3, h / 3, timeout_ms=10000 * SLOW)
+        if c["hasPotCallback"] and c["inputs"]:
+            ze.pot_control(eslot, c["id"], c["inputs"][0]["potId"], z.ZE_POT_TURN, 3,
+                           timeout_ms=10000 * SLOW)
+        ze.request_paint(eslot, c["id"], timeout_ms=10000 * SLOW)
+    impure = ze.stats()["widgets"]["impure"]
+    mine = [e for e in impure["byControl"] if e["slot"] == eslot]
+    paints = sum(e["paints"] for e in impure["painted"] if e["slot"] == eslot)
+    check(len(widgets) >= 20 and paints >= 2 * len(widgets),
+          "Euclidean: %d widgets on %d pages, %d paints" % (len(widgets),
+                                                            len(ze.pages(eslot)["pages"]), paints))
+    check(sum(e["count"] for e in mine) == EUCLIDEAN_IMPURE_CALLS,
+          "Euclidean's paints: %d impure calls, as the survey found: %s"
+          % (EUCLIDEAN_IMPURE_CALLS, mine))
+    ze.source_unload(eslot, timeout_ms=30000 * SLOW)
+
+    # the impure fixture, warned: logged once per API, counted, the calls
+    # go ahead
+    slot = 22
+    ze.source_load(slot, IMPURE, timeout_ms=60000 * SLOW)
+    time.sleep(0.3)
+    ze.read_log()
+    ze.read_values()
+    for _ in range(3):
+        ze.request_paint(slot, 1, timeout_ms=10000 * SLOW)
+    texts = texts_of(frame_of(ze, slot, 1)[0])
+    check(texts == ["BEFORE 3", "AFTER 3 403"],
+          "warn: the calls went ahead (TARGET set to 3, the timer's period 403), the paint "
+          "drew to its end: %s" % texts)
+    values = [e for e in collect_values(ze, 0.5) if e[0] == slot and e[1] == 2]
+    check(values and values[-1][3] == 3 and all(e[5] == z.ZE_ORIGIN_LUA for e in values),
+          "TARGET's value events (coalesced), Lua's, the last 3: %s" % [e[:6] for e in values])
+    log = []
+    for _ in range(5):
+        log += ze.read_log()[0]
+    lines = purity_lines(log, slot)
+    expected = {"value:setValue": fixture_line("target:setValue"),
+                "midi.sendControlChange": fixture_line("midi.sendControlChange"),
+                "timer.setPeriod": fixture_line("timer.setPeriod")}
+    check(len(lines) == 3 and all(level == z.ZE_LOG_WARNING for level, _ in lines)
+          and all(any(("control 1 paint calls %s at " % api) in text
+                      and text.endswith(":%d (let through)" % line) for _, text in lines)
+                  for api, line in expected.items()),
+          "warn: one ZE_LOG_WARNING per API for three paints, with the Lua line: %s"
+          % [text for _, text in lines])
+    impure = ze.stats()["widgets"]["impure"]
+    mine = {e["api"]: e for e in impure["byControl"] if e["slot"] == slot}
+    check(impure["total"] == 9 and impure["byApi"] == {api: 3 for api in expected}
+          and set(mine) == set(expected) and all(e["control"] == 1 and e["count"] == 3
+                                                 for e in mine.values()),
+          "ze_stats widgets.impure: total 9, byApi %s, byControl %s"
+          % (impure["byApi"], [(e["control"], e["api"], e["count"], e["where"])
+                               for e in mine.values()]))
+    # a pure paint (it reads, draws, and repaints itself once): nothing
+    ze.request_paint(slot, 3, timeout_ms=10000 * SLOW)
+    ze.request_paint(slot, 3, timeout_ms=10000 * SLOW)
+    time.sleep(0.2)
+    log = ze.read_log()[0]
+    check(ze.stats()["widgets"]["impure"]["total"] == 9 and not purity_lines(log, slot)
+          and texts_of(frame_of(ze, slot, 3)[0]) == ["PURE 0"],
+          "PURE's paint, its own repaint included: no warning, nothing counted")
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+
+    # refuse and off: fresh runtimes
+    for purity, name in ((z.ZE_PAINT_PURITY_REFUSE, "refuse"), (z.ZE_PAINT_PURITY_OFF, "off")):
+        status, out, err = child(lib, "purity", [work, purity, IMPURE])
+        path = work / ("child-purity-%d.json" % purity)
+        if not check(status == 0 and path.exists(),
+                     "%s: the child ran (exit %d) %s" % (name, status, err[-1500:])):
+            continue
+        r = json.loads(path.read_text())
+        lines = purity_lines(r["log"], 0)
+        target = [e for e in r["values"] if e[1] == 2]
+        if purity == z.ZE_PAINT_PURITY_REFUSE:
+            period = r["texts"][1].split()[-1] if len(r["texts"]) == 2 else "?"
+            check(r["texts"][:1] == ["BEFORE 2"] and r["texts"][1:2] == ["AFTER 0 " + period]
+                  and period != "402" and target == [],
+                  "refuse: the calls skipped (TARGET stays 0, no value event, the period "
+                  "unchanged: %s), the paint still drew to its end: %s" % (period, r["texts"]))
+            check(len(lines) == 3 and all(level == z.ZE_LOG_WARNING
+                                          and text.endswith("(refused)") for level, text in lines),
+                  "refuse: one warning per API, refused: %s" % [t for _, t in lines])
+            check(r["impure"]["mode"] == "refuse" and r["impure"]["total"] == 6,
+                  "refuse: counted (total %d)" % r["impure"]["total"])
+        else:
+            check(r["texts"] == ["BEFORE 2", "AFTER 2 402"] and target and target[-1][3] == 2,
+                  "off: the calls go ahead: %s, TARGET's events %s" % (r["texts"], target))
+            check(lines == [] and r["impure"]["mode"] == "off" and r["impure"]["total"] == 0
+                  and r["impure"]["paints"] == 0,
+                  "off: nothing logged or counted")
+        check(r["pureTexts"] == ["PURE 0"], "%s: PURE paints as ever" % name)
+
+
 def test_midi_per_source(ze, work):
     print("-- MIDI per source: the engine fixture in slots 10 and 11 (ze-a, ze-b)")
     if not build_jacktest():
@@ -1531,6 +1695,7 @@ def main():
             test_sysex_ignored(ze, work)
         if WIDGETS.exists():
             test_widgets(ze, work)
+            test_purity(ze, work, lib)
         if FIXTURE.exists():
             test_log_levels(ze, work)
         test_children(lib, work, args.jack)

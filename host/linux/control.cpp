@@ -83,6 +83,9 @@
  *                     presets are up: "ok state restored foreground N pinned
  *                     M", or an error
  *   jack           -> the JACK client: rate, period, transport, tempo, counts
+ *   purity         -> the paint purity check (--paint-purity): its mode and
+ *                     counts as JSON, {"mode","total","byApi","byControl"}
+ *                     (include/zynelectra.h "Paint purity")
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
@@ -937,6 +940,9 @@ static std::string handle(const char *command, const sockaddr_in &sender)
 #else
         return "error: jack: built without JACK";
 #endif
+    }
+    if (strcmp(word, "purity") == 0) {
+        return hostPaintPurityJson();
     }
     if (strcmp(word, "pin") == 0 || strcmp(word, "unpin") == 0) {
         int slot = 0;

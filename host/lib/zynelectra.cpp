@@ -1243,6 +1243,7 @@ ZE_EXPORT void ze_options_init(ze_options *options)
     options->timeout_ms = 30000;
     options->widget_op_cap = 4096;
     options->widget_rate = 30;
+    options->paint_purity = ZE_PAINT_PURITY_WARN;
 }
 
 ZE_EXPORT int ze_api_version(void)
@@ -1319,6 +1320,11 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
         fail(ZE_EINVAL, "widget_rate: 1-240");
         return nullptr;
     }
+    if (options.paint_purity < ZE_PAINT_PURITY_OFF
+        || options.paint_purity > ZE_PAINT_PURITY_REFUSE) {
+        fail(ZE_EINVAL, "paint_purity: ZE_PAINT_PURITY_OFF, _WARN or _REFUSE");
+        return nullptr;
+    }
     bool never = false;
     if (!everCreated.compare_exchange_strong(never, true)) {
         fail(ZE_EBUSY, "one runtime per process, created once (the firmware is global state)");
@@ -1356,6 +1362,7 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     hostSetControllerModel(model);
     hostSetRestartHandler(onRestart);
     hostSetWidgetRepaintHook(widgetRepaintHook);
+    hostSetPaintPurity(options.paint_purity);
     /* the sources are pinned; nothing else is ever shown but the park */
     hostSetMaxSuspended(0);
     midiDropClockIn = options.transport != ZE_TRANSPORT_MIDI;
@@ -2253,7 +2260,8 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
         out += ",\"widgets\":{\"watched\":" + std::to_string(watched)
                + ",\"frames\":" + std::to_string(rt->widgetFramesMade)
                + ",\"bitmaps\":" + std::to_string(rt->widgetBitmaps)
-               + ",\"largestOps\":" + std::to_string(rt->widgetLargestOps) + "}";
+               + ",\"largestOps\":" + std::to_string(rt->widgetLargestOps)
+               + ",\"impure\":" + hostPaintPurityJson() + "}";
         std::vector<Source> sources;
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);

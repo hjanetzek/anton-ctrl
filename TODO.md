@@ -534,6 +534,18 @@ DrivenByMoss. The emulator side:
         `ze_turn_pot` on a source off screen still steps one value per delta (the unit's
         scaling only on screen; a `ZE_POT_TURN`-like flag for it if zynthian turns knobs that
         way).
+  - [x] Paint purity (§15, API 5): calls with side effects from a paint callback (values,
+        the model, MIDI, persistence, timers, transport, schedule, pages, pipes, window, other
+        controls' repaints) noticed on the screen and in the recorder alike; `ze_options.
+        paint_purity` and `--paint-purity off|warn|refuse` (warn: a warning per control and API,
+        then a count every 10 s; refuse: the call skipped, nil); `ze_stats` `widgets.impure`,
+        the control port's `purity`; `tools/purity_survey.py`. The nine presets with paint
+        callbacks in `data/` make none.
+  - [ ] Paint purity leftovers: `group:set*` not checked yet (the page-view group work touches
+        the group bindings; add `LUA_PAINT_PURITY` there after it lands); a paint that keeps
+        state between paints (Tea for One's opt-in incremental repaint, unused there: it draws
+        only the cells that changed since the last paint, which a display list cannot replay)
+        is not detectable this way.
   - [ ] `tools/load_preset.py` and `tools/state_tool.py restore` in C++ for the library (no
         python3 child processes inside zynthian's process).
   - [ ] Fuzz the library's SysEx and JSON entry points before the backend becomes the default
