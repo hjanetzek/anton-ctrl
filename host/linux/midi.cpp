@@ -15,6 +15,7 @@
 #include <string.h>
 #include <string>
 #include <time.h>
+#include <vector>
 
 bool midiTrace = false;
 bool midiAlsa = false;
@@ -80,19 +81,18 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
  * screen's port, not the source's. So in the library they
  * are dropped there (and CTRL in, which is the API's own port, is not read
  * at all). Other SysEx - a device's patch dump, a response a preset asked
- * for - goes the board's own way, untagged: every context hears it (midi.
- * onSysex, the devices' response matching, which check the device and the
- * header anyway). The MIDI ports (MIDI 1, MIDI 2) never reach the API: an
- * Electra SysEx there is a preset's like any other and is kept. */
+ * for - is the source's like its other messages: assembled per source and
+ * port from however many JACK events it came in (a long one is often split)
+ * and handed whole to the tagged input (hostMidiInTaggedSysex), which gives
+ * it to that source's context alone (midi.onSysex, onMessage, the devices'
+ * response matching). The MIDI ports (MIDI 1, MIDI 2) never reach the API:
+ * an Electra SysEx there is a preset's like any other and is kept. */
 
 namespace
 {
 std::atomic<uint64_t> sysexIgnored{ 0 };
 std::atomic<uint64_t> sysexIgnoredLogged{ 0 };
 std::atomic<uint64_t> sysexLastLogMs{ 0 };
-/* the rest of a message being dropped, per tag and port: only that tag's
- * client's delivery thread touches its entries */
-bool droppingSysex[73][hostMidiPorts];
 
 uint64_t nowMs(void)
 {
@@ -184,40 +184,152 @@ uint64_t midiSysexIgnored(void)
     return sysexIgnored;
 }
 
+namespace
+{
+/* the SysEx being assembled per tag and port, from however many events it
+ * comes in: only that tag's client's delivery thread touches its entries
+ * (not a real-time thread: the vector grows here) */
+struct SysexAssembly {
+    std::vector<uint8_t> bytes;
+    bool active = false;
+    bool tooLong = false;
+};
+SysexAssembly sysexAssembly[73][hostMidiPorts];
+
+/* the bytes a message with this status has, 0 for none known */
+size_t messageLength(uint8_t status)
+{
+    if (status < 0xF0) {
+        const uint8_t type = status & 0xF0;
+        return (type == 0xC0 || type == 0xD0) ? 2 : 3;
+    }
+    switch (status) {
+        case 0xF1:
+        case 0xF3:
+            return 2;
+        case 0xF2:
+            return 3;
+        case 0xF6:
+        case 0xF8:
+        case 0xFA:
+        case 0xFB:
+        case 0xFC:
+        case 0xFE:
+        case 0xFF:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+bool deliverTagged(int port, const uint8_t *bytes, size_t length, int tag)
+{
+    if (midiDropClockIn && isTransportMessage(bytes, length)) {
+        return true;
+    }
+    return hostMidiInTagged(port, bytes, length, tag);
+}
+
+/* a whole SysEx message of a source: for its context alone, unless it is
+ * for the Electra itself on Port 1 or 2 (above) */
+bool deliverSysex(SysexAssembly &a, int port, int tag)
+{
+    const std::vector<uint8_t> &m = a.bytes;
+    if (a.tooLong) {
+        hostMidiInTaggedSysex(port, nullptr, 0, tag); /* counted as dropped */
+        return false;
+    }
+    const bool apiPort = port == 0 || port == 1;
+    if (apiPort && !midiTaggedSysexThrough && m.size() >= 4 && m[1] == 0x00 && m[2] == 0x21
+        && m[3] == 0x45) {
+        logIgnoredSysex(tag, port, m.data(), m.size());
+        return true;
+    }
+    return hostMidiInTaggedSysex(port, m.data(), m.size(), tag);
+}
+} // namespace
+
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
                            const char *source)
 {
-    if (length == 0 || (midiDropClockIn && isTransportMessage(bytes, length))) {
+    if (length == 0 || tag < 0 || tag > 72 || port < 0 || port >= hostMidiPorts) {
         return true;
     }
     if (midiTrace) {
         trace("in ", port, 0, bytes, length, source);
     }
-    const bool apiPort = port == 0 || port == 1;
-    const bool tagOk = tag >= 0 && tag <= 72 && port >= 0 && port < hostMidiPorts;
-    if (bytes[0] == 0xF0 || bytes[0] < 0x80) {
-        bool &dropping = tagOk ? droppingSysex[tag][port] : droppingSysex[0][0];
-        if (bytes[0] == 0xF0) {
-            dropping = apiPort && tagOk && !midiTaggedSysexThrough && length >= 4 && bytes[1] == 0x00 && bytes[2] == 0x21
-                       && bytes[3] == 0x45;
-            if (dropping) {
-                logIgnoredSysex(tag, port, bytes, length);
+    SysexAssembly &a = sysexAssembly[tag][port];
+    bool ok = true;
+    uint8_t runningStatus = 0;
+    size_t i = 0;
+    while (i < length) {
+        const uint8_t b = bytes[i];
+        if (a.active) {
+            if (b >= 0xF8) {
+                /* real time, inside a SysEx: on its own, at once */
+                ok = deliverTagged(port, &b, 1, tag) && ok;
+                i++;
+                continue;
             }
-        }
-        if (dropping) {
-            /* this message's, up to its F7 */
-            if (memchr(bytes, 0xF7, length)) {
-                dropping = false;
+            if (b < 0x80 || b == 0xF7) {
+                if (a.bytes.size() < hostMidiTaggedSysexMax) {
+                    a.bytes.push_back(b);
+                } else {
+                    a.tooLong = true;
+                }
+                i++;
+                if (b == 0xF7) {
+                    ok = deliverSysex(a, port, tag) && ok;
+                    a.active = false;
+                    a.tooLong = false;
+                    a.bytes.clear();
+                }
+                continue;
             }
-            return true;
+            /* another status ends an unterminated SysEx: it is dropped (as the
+             * USB packetizer drops it), the status taken as it is */
+            hostMidiInTaggedSysex(port, nullptr, 0, tag);
+            a.active = false;
+            a.tooLong = false;
+            a.bytes.clear();
         }
+        if (b == 0xF0) {
+            a.active = true;
+            a.tooLong = false;
+            a.bytes.clear();
+            a.bytes.push_back(b);
+            runningStatus = 0;
+            i++;
+            continue;
+        }
+        uint8_t status = b;
+        size_t at = i + 1;
+        if (b < 0x80) {
+            /* running status within the event; a stray data byte otherwise */
+            if (runningStatus == 0) {
+                i++;
+                continue;
+            }
+            status = runningStatus;
+            at = i;
+        }
+        const size_t need = messageLength(status);
+        if (need == 0) {
+            i = at; /* F4, F5, a stray F7: nothing */
+            continue;
+        }
+        uint8_t message[3] = { status, 0, 0 };
+        size_t have = 1;
+        while (have < need && at < length && bytes[at] < 0x80) {
+            message[have++] = bytes[at++];
+        }
+        if (have == need) {
+            ok = deliverTagged(port, message, need, tag) && ok;
+        }
+        runningStatus = status < 0xF0 ? status : (status < 0xF8 ? 0 : runningStatus);
+        i = at > i ? at : i + 1;
     }
-    if (bytes[0] == 0xF0 || length > 3) {
-        /* SysEx: the board's own way, for every context */
-        hostMidiIn(port, bytes, length);
-        return true;
-    }
-    return hostMidiInTagged(port, bytes, length, tag);
+    return ok;
 }
 
 void midiFromTransport(int port, const uint8_t *bytes, size_t length)

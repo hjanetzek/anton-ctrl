@@ -4,8 +4,17 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 5 (this version): API 4 and the paint purity check (ze_options
- * .paint_purity, ze_stats "widgets" "impure"; "Paint purity" below).
+ * API 6 (this version): API 5 and the leftovers of L2-L4 (docs/zynthian-
+ * inprocess-plan.md §16): ZE_POT_KNOB_STEPS (ze_turn_pot scaled as the
+ * unit's knob on a source off screen too, "Knob steps"); SysEx in per
+ * source like the other messages ("MIDI"); held notes per source
+ * (schedule.whenNotes); group:set* checked by the paint purity check;
+ * ze_stats "firmware" "longestStallMs", "lastLoadBlockMs",
+ * "longestLoadBlockMs", "loadsMeasured" and "midiIn" "sysex",
+ * "sysexDropped"; the transport's phase from a master's JackBBTFrameOffset.
+ *
+ * API 5: API 4 and the paint purity check (ze_options .paint_purity,
+ * ze_stats "widgets" "impure"; "Paint purity" below).
  *
  * API 4: several sources in one runtime (up to 16, the
  * firmware's limit of presets in memory), each a pinned preset context
@@ -40,10 +49,13 @@
  *   (its script, its values, its clock, its value events on CTRL out);
  *   what the firmware sends for no source goes out of the client of the
  *   source on screen, if any. What comes in on its inputs reaches only
- *   that source's context (its map, its midi.onX, its clock); SysEx is the
- *   exception (every running context hears it, as on one unit), and CTRL
- *   in is not read (the SysEx API would act on the whole runtime; the calls
- *   here replace it). SysEx for the Electra itself (F0 00 21 45 ...) on
+ *   that source's context (its map, its midi.onX, its clock, the notes its
+ *   schedule.whenNotes sees held), SysEx too (API 6: midi.onSysex,
+ *   midi.onMessage, its devices' patch responses; a long one split over
+ *   several JACK events is put together first, up to 256 KiB; ze_stats
+ *   "midiIn" "sysex", "sysexDropped"). CTRL in is not read (the SysEx API
+ *   would act on the whole runtime; the calls here replace it). SysEx for
+ *   the Electra itself (F0 00 21 45 ...) on
  *   Port 1 in or Port 2 in is dropped: the firmware hands any such message
  *   there to its SysEx API, never to a preset, and every command of it acts
  *   on the whole runtime (reboot and update mode stop it for good, uploads,
@@ -66,7 +78,12 @@
  *   plays the same step as the sources that started at a bar, for patterns
  *   of whole bars, on the same pulses. A timebase master whose tick does
  *   not advance within a beat (stock zynseq) is followed from the frames at
- *   its tempo until its BBT moves again.
+ *   its tempo until its BBT moves again. Where in the beat a roll starts
+ *   comes from the master's JackBBTFrameOffset when it sets one (bbt_offset:
+ *   its BBT was that many frames ago; exact after tempo changes, API 6),
+ *   else from the frames at the tempo when they fall into the beat its BBT
+ *   names (right for a constant tempo since frame 0), else the beat's start
+ *   (put right at the next beat, one relocation).
  *
  * Threads and waiting
  *   Every call is thread-safe. Calls that touch the firmware queue a
@@ -101,7 +118,7 @@
 extern "C" {
 #endif
 
-#define ZE_API_VERSION 5
+#define ZE_API_VERSION 6
 
 /* --- error codes --- */
 #define ZE_OK 0
@@ -314,9 +331,19 @@ int ze_reset_value(ze_runtime *rt, int slot, int control, const char *value_id,
  * one moves an entry per 8 steps.
  *   - ze_turn_pot on the source on screen: exactly that, through the same
  *     scaling as the knob (14 53). On a source not on screen (every library
- *     source unless ze_source_foreground put it on screen) it is a plain
- *     value step per delta instead (ZE_POT_FINE: delta / 8, at least one),
- *     as ze_step_value: no scaling, nothing banked.
+ *     source unless ze_source_foreground put it on screen) the same with
+ *     ZE_POT_KNOB_STEPS (API 6): the knob's value (page view "knobs")
+ *     scaled as the unit scales it (a list or pad an entry per 8 steps, a
+ *     proportional value its span in 53.3), the fractions banked per slot,
+ *     knob and control until ze_touch_pot(on 0) or ZE_POT_WITH_TOUCH's end;
+ *     a Custom control's turn to its knob callback as ZE_POT_TURN. Without
+ *     the flag (the default, kept for API 5 callers) it is a plain value
+ *     step per delta (ZE_POT_FINE: delta / 8, at least one), as
+ *     ze_step_value: no scaling, nothing banked. A list's knob on screen
+ *     steps from the index its component shows, which the repaint pass
+ *     brings up to date within 25 ms (the unit's ListControl::stepIndex):
+ *     turns of a list faster than that may start from a stale index there,
+ *     not off screen.
  *   - ze_pot_control with ZE_POT_CHANGE hands delta to the script's knob
  *     callback as event.delta unchanged. On the unit event.delta is the
  *     scaled change above for the value on that knob, so delta 1 there is
@@ -338,13 +365,18 @@ int ze_reset_value(ze_runtime *rt, int slot, int control, const char *value_id,
  * fine) also works, but its speed depends on each value's range. */
 #define ZE_POT_FINE 1       /* steps of 1/512 turn instead of 1/64 */
 #define ZE_POT_WITH_TOUCH 2 /* a touch begin before the turn, an end after */
+#define ZE_POT_KNOB_STEPS 4 /* API 6: delta is knob steps on a source off screen
+                               too, scaled as the unit's knob (see "Knob
+                               steps"); on screen it changes nothing */
 /* 14 53: knob pot (1-12, of the current control set) turned by delta steps
  * of 1/64 turn, as the hardware does it (the firmware does the value
- * math). A source not on screen: the knob's value (page view "knobs")
- * stepped by delta (ZE_POT_FINE: delta / 8), as ze_step_value */
+ * math). A source not on screen: with ZE_POT_KNOB_STEPS the same scaling
+ * (above); without it the knob's value (page view "knobs") stepped by delta
+ * (ZE_POT_FINE: delta / 8), as ze_step_value */
 int ze_turn_pot(ze_runtime *rt, int slot, int pot, int delta, int flags, int timeout_ms);
-/* 14 54: knob pot touched (on 1) or let go (0); nothing for a source not
- * on screen */
+/* 14 54: knob pot touched (on 1) or let go (0); for a source not on
+ * screen only the end means something: it forgets the knob steps banked
+ * towards the next value (ZE_POT_KNOB_STEPS), as the unit's touch end does */
 int ze_touch_pot(ze_runtime *rt, int slot, int pot, int on, int timeout_ms);
 /* 14 56: the value a control's knob turns (its handle); a control of the
  * current page (not on screen: any value of a multi-value control) */
@@ -492,9 +524,11 @@ int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms);
 /* --- statistics --- */
 
 /* JSON (ze_free): {"api","version","firmware":{"running","passes",
- * "longestPassUs","load","shownSlot"},"rings":{"values":{"queued",
+ * "longestPassUs","load","shownSlot","longestStallMs","lastLoadBlockMs",
+ * "longestLoadBlockMs","loadsMeasured"},"rings":{"values":{"queued",
  * "overflows"},"view":{...},"log":{...},"lanes":{"count","overflows"}},
- * "midiIn":{"tagged","dropped","sysexIgnored"},"jack":{"running","clients","xruns",
+ * "midiIn":{"tagged","dropped","sysex","sysexDropped","sysexIgnored"},
+ * "jack":{"running","clients","xruns",
  * "following","client","bpm","rolling","quarter","pulses","starts","stops",
  * "continues","relocations","joins","interpolatedCycles","stalls"},
  * "widgets":{"watched","frames","bitmaps","largestOps","impure":{"mode",
@@ -504,7 +538,18 @@ int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms);
  * "jack":{"running","shutDown","client","xruns","cycles","eventsIn",
  * "eventsOut","droppedIn","droppedOut"}}]}. "jack" is the runtime's: its
  * clients and the transport follower ("client" the one that runs it);
- * each source's "jack" its own client's (absent without one). */
+ * each source's "jack" its own client's (absent without one).
+ * The firmware thread's stalls (API 6): a stall is the time between two
+ * chances for its MIDI interrupt (which takes the clock and every source's
+ * input in) to run; "longestStallMs" the longest since ze_create's boot;
+ * "lastLoadBlockMs" the longest while the last load, unload or state
+ * restore was under way (its parsing and main chunk hold up every other
+ * source's clock that long: 2-10 ms for the presets in data/ on a desktop
+ * x86), "longestLoadBlockMs" the longest of all "loadsMeasured" of them.
+ * "midiIn": "tagged" channel messages taken from the sources' inputs,
+ * "dropped" for a full queue, "sysex" SysEx messages taken, "sysexDropped"
+ * those that did not fit (over 256 KiB, a full ring, unterminated),
+ * "sysexIgnored" the Electra's own on Port 1/2 (above). */
 int ze_stats(ze_runtime *rt, char **json);
 
 /* --- Lua widgets (L3; docs/electra-display-list.md) ---
@@ -572,9 +617,11 @@ int ze_stats(ze_runtime *rt, char **json);
  *       send, release, subscribe, unsubscribe; events.subscribe, setPort;
  *       commands.run;
  *     control:repaint() of another control (its own is harmless: one
- *       repaint request, one re-recording).
- *   Not checked: group:set* (pending; TODO.md), fields a script keeps on
- *   its own objects, print and logger.write. A call a checked call causes
+ *       repaint request, one re-recording);
+ *     groups (API 6): group:setLabel, setColor, setVisible, setBounds,
+ *       setSlot, setHorizontalSpan, setVerticalSpan, setVariant.
+ *   Not checked: fields a script keeps on its own objects, print and
+ *   logger.write. A call a checked call causes
  *   (an onChange function a setValue runs) still counts as the paint's.
  *   ze_options.paint_purity:
  *     ZE_PAINT_PURITY_WARN (default): the call goes ahead; a ZE_LOG_WARNING

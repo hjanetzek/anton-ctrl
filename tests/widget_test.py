@@ -19,6 +19,10 @@ libzynelectra.so, as zynthian will run them:
   control's bounds, scaled to the item's pixels where the size differs).
   The metric: the mean absolute difference per channel (0-255) and the share
   of pixels that differ by more than 64 in some channel;
+- text beyond ASCII (the text fixture: UTF-8, DEL, a control character):
+  drawn as the unit draws it, a space per byte - the item, the Python
+  replayer and the emulator each draw UTF8 exactly as they draw ASCII, the
+  same text with spaces;
 - an unknown op in a frame skipped by the item (and the picture unchanged);
   clip, save and restore (a list made by hand); a theme replacing the
   palette's colours;
@@ -51,6 +55,7 @@ DATA = Path(os.environ.get("ELECTRA_DATA", REPO / "data"))
 EUCLIDEAN = DATA / "Euclidean 1.2.eproj"
 GALLERY = HERE / "fixtures" / "gallery" / "gallery-custom.epr"
 WIDGETS = HERE / "fixtures" / "widgets" / "widgets.epr"
+TEXT = HERE / "fixtures" / "widgets" / "text.epr"
 OUT = HERE / "build" / "widgets"
 # the firmware's window starts 25 pixels down the screen (the status bar):
 # a control's bounds are the window's
@@ -283,8 +288,10 @@ def main():
     ze.source_load(1, EUCLIDEAN)
     ze.source_load(2, GALLERY)
     ze.source_load(3, WIDGETS)
+    ze.source_load(4, TEXT)
     cases = []  # (name, slot, control, bounds, size)
-    for slot, names in ((1, ("PATTERNS", "QUICK MODE")), (2, None), (3, ("PIXELS", "PAD"))):
+    for slot, names in ((1, ("PATTERNS", "QUICK MODE")), (2, None), (3, ("PIXELS", "PAD")),
+                        (4, None)):
         for c in ze.page_view(slot)["controls"]:
             if c["hasPaint"] and (names is None or c["name"] in names):
                 size = (300, 120) if c["name"] == "PATTERNS" else tuple(c["bounds"][2:])
@@ -295,22 +302,25 @@ def main():
         ze.request_paint(slot, control)
         frames[name] = ze.widget_frame(slot, control)[0]
         (OUT / ("%s.json" % name)).write_text(zw.to_json(frames[name], indent=1))
-    check(len(frames) == 12 and zw.decode(frames["3-pixels"]).bitmap,
+    check(len(frames) == 14 and zw.decode(frames["3-pixels"]).bitmap,
           "%d frames recorded (PIXELS as a bitmap)" % len(frames))
     ze.destroy()
 
     print("-- the emulator's hi-res frames")
-    hires = hires_frames(args.electra, [(1, EUCLIDEAN), (2, GALLERY), (3, WIDGETS)], work)
+    hires = hires_frames(args.electra, [(1, EUCLIDEAN), (2, GALLERY), (3, WIDGETS), (4, TEXT)],
+                         work)
 
     print("-- replayed: the item and the Python replayer at DPR %d" % DPR)
     renderer = ItemRenderer(args.qml)
     worst = {}
+    pictures = {}
     for name, slot, control, bounds, size in cases:
         data = frames[name]
         item = renderer.render(data, *size)
         python = zw.render(data, size[0], size[1], DPR, background="black")
         pixels = (size[0] * DPR, size[1] * DPR)
         reference = crop(hires[slot], bounds, pixels) if slot in hires else None
+        pictures[name] = (item, python, reference)
         item.save(str(OUT / ("%s-item.png" % name)))
         python.save(str(OUT / ("%s-python.png" % name)))
         if reference is not None:
@@ -331,6 +341,17 @@ def main():
               "%.2f, off %.2f%%; python~hi-res mean %.2f, off %.2f%%" % (
                   name, size[0], size[1], DPR, ip[0], 100 * ip[1], ih[0], 100 * ih[1],
                   ph[0], 100 * ph[1]))
+
+    print("-- text beyond ASCII: a space per byte, as the unit draws it")
+    utf8, ascii = pictures["4-utf8"], pictures["4-ascii"]
+    for label, i in (("item", 0), ("python", 1), ("emulator", 2)):
+        if utf8[i] is None or ascii[i] is None:
+            check(False, "%s: no picture" % label)
+            continue
+        difference = compare(utf8[i], ascii[i])
+        check(difference == (0.0, 0.0), "%s: UTF8 (\"A\u00e9\u20acB\", \"x\\x7fy\\x01z\", "
+              "\"\u00dcBER\") drawn exactly as ASCII (the same with a space per byte): mean %.3f, "
+              "off %.2f%%" % (label, difference[0], 100 * difference[1]))
 
     print("-- an unknown op")
     data = frames["1-patterns"]

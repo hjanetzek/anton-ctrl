@@ -74,6 +74,7 @@ clients for the sources (needs a JACK server).
 """
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -351,6 +352,7 @@ def run_child(lib, mode, args):
         time.sleep(0.5)
         result["texts"] = texts_of(frame_of(ze, 0, 1)[0])
         result["pureTexts"] = texts_of(frame_of(ze, 0, 3)[0])
+        result["groups"] = [g["name"] for g in ze.page_view(0)["groups"]]
         result["values"] = [list(e[:6]) for e in ze.read_values()[0]]
         result["log"] = [list(line) for line in ze.read_log()[0]]
         result["impure"] = ze.stats()["widgets"]["impure"]
@@ -654,14 +656,17 @@ class JackTest:
         out, err = self.process.communicate(timeout=120 * SLOW)
         rate = 48000
         events, acts = [], {}
+        self.transport_events = []  # (transport frame, bytes)
         for line in out.splitlines():
             parts = line.split()
             if parts[:1] == ["rate"]:
                 rate = int(parts[1])
             elif parts[:1] == ["ev"]:
                 events.append((int(parts[1]), parts[3] == "1", bytes(int(b, 16) for b in parts[4:])))
+                self.transport_events.append((int(parts[2]), events[-1][2]))
             elif parts[:1] == ["act"]:
                 acts[parts[2]] = int(parts[1])
+        self.rate = rate
         events = [(frame / rate, rolling, data) for frame, rolling, data in events]
         acts = {name: frame / rate for name, frame in acts.items()}
         return rate, events, acts, err
@@ -1266,9 +1271,11 @@ def test_purity(ze, work, lib):
     for _ in range(3):
         ze.request_paint(slot, 1, timeout_ms=10000 * SLOW)
     texts = texts_of(frame_of(ze, slot, 1)[0])
-    check(texts == ["BEFORE 3", "AFTER 3 403"],
-          "warn: the calls went ahead (TARGET set to 3, the timer's period 403), the paint "
-          "drew to its end: %s" % texts)
+    check(texts == ["BEFORE 3", "AFTER 3 403", "LABEL G3"],
+          "warn: the calls went ahead (TARGET set to 3, the timer's period 403, group 1 "
+          "relabelled G3), the paint drew to its end: %s" % texts)
+    check([g["name"] for g in ze.page_view(slot)["groups"]] == ["G3"],
+          "warn: the group's label in the page view: %s" % ze.page_view(slot)["groups"])
     values = [e for e in collect_values(ze, 0.5) if e[0] == slot and e[1] == 2]
     check(values and values[-1][3] == 3 and all(e[5] == z.ZE_ORIGIN_LUA for e in values),
           "TARGET's value events (coalesced), Lua's, the last 3: %s" % [e[:6] for e in values])
@@ -1278,8 +1285,9 @@ def test_purity(ze, work, lib):
     lines = purity_lines(log, slot)
     expected = {"value:setValue": fixture_line("target:setValue"),
                 "midi.sendControlChange": fixture_line("midi.sendControlChange"),
-                "timer.setPeriod": fixture_line("timer.setPeriod")}
-    check(len(lines) == 3 and all(level == z.ZE_LOG_WARNING for level, _ in lines)
+                "timer.setPeriod": fixture_line("timer.setPeriod"),
+                "group:setLabel": fixture_line("group:setLabel")}
+    check(len(lines) == 4 and all(level == z.ZE_LOG_WARNING for level, _ in lines)
           and all(any(("control 1 paint calls %s at " % api) in text
                       and text.endswith(":%d (let through)" % line) for _, text in lines)
                   for api, line in expected.items()),
@@ -1287,10 +1295,10 @@ def test_purity(ze, work, lib):
           % [text for _, text in lines])
     impure = ze.stats()["widgets"]["impure"]
     mine = {e["api"]: e for e in impure["byControl"] if e["slot"] == slot}
-    check(impure["total"] == 9 and impure["byApi"] == {api: 3 for api in expected}
+    check(impure["total"] == 12 and impure["byApi"] == {api: 3 for api in expected}
           and set(mine) == set(expected) and all(e["control"] == 1 and e["count"] == 3
                                                  for e in mine.values()),
-          "ze_stats widgets.impure: total 9, byApi %s, byControl %s"
+          "ze_stats widgets.impure: total 12, byApi %s, byControl %s"
           % (impure["byApi"], [(e["control"], e["api"], e["count"], e["where"])
                                for e in mine.values()]))
     # a pure paint (it reads, draws, and repaints itself once): nothing
@@ -1298,7 +1306,7 @@ def test_purity(ze, work, lib):
     ze.request_paint(slot, 3, timeout_ms=10000 * SLOW)
     time.sleep(0.2)
     log = ze.read_log()[0]
-    check(ze.stats()["widgets"]["impure"]["total"] == 9 and not purity_lines(log, slot)
+    check(ze.stats()["widgets"]["impure"]["total"] == 12 and not purity_lines(log, slot)
           and texts_of(frame_of(ze, slot, 3)[0]) == ["PURE 0"],
           "PURE's paint, its own repaint included: no warning, nothing counted")
     ze.source_unload(slot, timeout_ms=30000 * SLOW)
@@ -1314,18 +1322,21 @@ def test_purity(ze, work, lib):
         lines = purity_lines(r["log"], 0)
         target = [e for e in r["values"] if e[1] == 2]
         if purity == z.ZE_PAINT_PURITY_REFUSE:
-            period = r["texts"][1].split()[-1] if len(r["texts"]) == 2 else "?"
+            period = r["texts"][1].split()[-1] if len(r["texts"]) == 3 else "?"
             check(r["texts"][:1] == ["BEFORE 2"] and r["texts"][1:2] == ["AFTER 0 " + period]
+                  and r["texts"][2:] == ["LABEL FRAME"] and r["groups"] == ["FRAME"]
                   and period != "402" and target == [],
                   "refuse: the calls skipped (TARGET stays 0, no value event, the period "
-                  "unchanged: %s), the paint still drew to its end: %s" % (period, r["texts"]))
-            check(len(lines) == 3 and all(level == z.ZE_LOG_WARNING
+                  "unchanged: %s, the group's label kept: %s), the paint still drew to its "
+                  "end: %s" % (period, r["groups"], r["texts"]))
+            check(len(lines) == 4 and all(level == z.ZE_LOG_WARNING
                                           and text.endswith("(refused)") for level, text in lines),
                   "refuse: one warning per API, refused: %s" % [t for _, t in lines])
-            check(r["impure"]["mode"] == "refuse" and r["impure"]["total"] == 6,
+            check(r["impure"]["mode"] == "refuse" and r["impure"]["total"] == 8,
                   "refuse: counted (total %d)" % r["impure"]["total"])
         else:
-            check(r["texts"] == ["BEFORE 2", "AFTER 2 402"] and target and target[-1][3] == 2,
+            check(r["texts"] == ["BEFORE 2", "AFTER 2 402", "LABEL G2"] and r["groups"] == ["G2"]
+                  and target and target[-1][3] == 2,
                   "off: the calls go ahead: %s, TARGET's events %s" % (r["texts"], target))
             check(lines == [] and r["impure"]["mode"] == "off" and r["impure"]["total"] == 0
                   and r["impure"]["paints"] == 0,
@@ -1504,7 +1515,8 @@ def test_join_euclidean(ze, work):
         grid = [(t - hits_b[0]) / sixteenth for t in hits_a if t >= hits_b[0] - 0.003]
         steps = sorted({round(g) % 16 for g in grid})
         check(len(steps) == 5 and all(abs(g - round(g)) * sixteenth < 0.003 for g in grid),
-              "the running source meanwhile: 5 hits in 16 steps %s, on the grid" % steps)
+              "the running source meanwhile: 5 hits in 16 steps %s, on the grid (off by %.1f ms "
+              "at most)" % (steps, max([abs(g - round(g)) * sixteenth * 1000 for g in grid] or [0])))
         offsets = [min((tb - ta for ta in hits_a), key=abs) * 1000 for tb in hits_b]
         check(max(abs(o) for o in offsets) <= 3.0,
               "every note of the joined source on one of the running source's (+-3 ms): "
@@ -1551,6 +1563,210 @@ def test_sysex_ignored(ze, work):
     check(not any("sysex ran" in text for _, _, text in log), "the Lua in one did not run")
     check(any(e[0] == slot and e[1] == 1 and e[3] == 77 for e in events),
           "a CC after them still reaches the source")
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+
+
+INPUTS = HERE / "fixtures" / "inputs" / "inputs.epr"
+
+
+def value_of(ze, slot, control):
+    c = next(c for c in ze.page_view(slot)["controls"] if c["id"] == control)
+    return c["values"][0]["value"]
+
+
+def test_knob_steps(ze, work):
+    """API 6: ze_turn_pot with ZE_POT_KNOB_STEPS on a source off screen
+    scales a turn as the unit's knob does on screen (a proportional fader,
+    a discrete list), the steps banked until the knob's touch end."""
+    print("-- knob steps off screen (ZE_POT_KNOB_STEPS) as on screen: a fader and a list")
+    slot = 30
+    ze.source_load(slot, INPUTS, timeout_ms=60000 * SLOW)
+    turns = [("turn", 10), ("turn", 1), ("up",), ("turn", 1), ("fine", -9), ("turn", -2),
+             ("up",), ("turn", 60), ("up",), ("turn", -40)]
+    lturns = [("turn", 7), ("turn", 1), ("turn", 16), ("turn", 4), ("up",), ("turn", 4),
+              ("fine", 63), ("fine", 1), ("turn", -8), ("turn", -30)]
+
+    def run(pot, control, sequence, flags):
+        # a pause after each change: on screen a list's knob steps from the
+        # index its component shows, which the repaint pass brings up to
+        # date (ListControl::stepIndex; the unit's too)
+        ze.set_value(slot, control, 0, "value")
+        ze.touch_pot(slot, pot, 0)
+        time.sleep(0.1)
+        seen = []
+        for step in sequence:
+            if step[0] == "up":
+                ze.touch_pot(slot, pot, 0)
+                continue
+            f = flags | (z.ZE_POT_FINE if step[0] == "fine" else 0)
+            ze.turn_pot(slot, pot, step[1], f)
+            time.sleep(0.1)
+            seen.append(value_of(ze, slot, control))
+        return seen
+
+    plain = run(1, 1, [("turn", 3), ("fine", 9)], 0)
+    check(plain == [3, 4], "without the flag, off screen: a value step per delta (fine: per 8) "
+          "as before: %s" % plain)
+    off_fader = run(1, 1, turns, z.ZE_POT_KNOB_STEPS)
+    off_list = run(2, 2, lturns, z.ZE_POT_KNOB_STEPS)
+    check(off_fader[:3] == [23, 26, 28],
+          "the fader (0-127) off screen: 10 knob steps 23 values (2.38 a step: 23.8, the rest "
+          "banked), 1 more 3 (0.8 + 2.4), after a touch end 2 (the rest forgotten): %s"
+          % off_fader)
+    check(off_list[:6] == [0, 1, 3, 3, 3, 4],
+          "the list (5 items) off screen: an item per 8 knob steps (45 degrees): 7 nothing, "
+          "1 more an item, 16 two, 4 nothing, after a touch end 4 more nothing, then 63 fine "
+          "an item: %s" % off_list)
+    ze.source_foreground(slot)
+    on_fader = run(1, 1, turns, 0)
+    on_list = run(2, 2, lturns, 0)
+    on_fader_flag = run(1, 1, turns, z.ZE_POT_KNOB_STEPS)
+    ze.source_foreground(-1)
+    check(off_fader == on_fader and off_list == on_list,
+          "off screen with ZE_POT_KNOB_STEPS exactly as on screen (the unit's knob): fader %s, "
+          "list %s" % (on_fader, on_list))
+    check(on_fader_flag == on_fader, "on screen the flag changes nothing")
+    ok, _ = expect_error(z.ZE_EINVAL, ze.turn_pot, slot, 1, 1, 8)
+    check(ok, "an unknown flag: EINVAL")
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+
+
+def test_load_block(ze, work):
+    """The firmware thread's stalls while a preset loads (ze_stats firmware
+    longestStallMs, lastLoadBlockMs)."""
+    print("-- the firmware thread's longest stall during a load")
+    before = ze.stats()["firmware"]
+    slot = 33
+    ze.source_load(slot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    after = ze.stats()["firmware"]
+    check(after["loadsMeasured"] == before["loadsMeasured"] + 1
+          and 0 < after["lastLoadBlockMs"] <= after["longestStallMs"]
+          and after["longestLoadBlockMs"] >= after["lastLoadBlockMs"],
+          "Euclidean's load: the longest stall %.1f ms (the runtime's longest %.1f ms, the "
+          "longest of %d loads, unloads and restores %.1f ms)"
+          % (after["lastLoadBlockMs"], after["longestStallMs"], after["loadsMeasured"],
+             after["longestLoadBlockMs"]))
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    check(ze.stats()["firmware"]["loadsMeasured"] == before["loadsMeasured"] + 2,
+          "the unload measured too")
+
+
+def test_inputs_per_source(ze, work):
+    """SysEx and held notes per source: what comes in on a source's client
+    reaches its context alone (midi.onSysex, schedule.whenNotes), a long
+    SysEx split over several JACK events too."""
+    print("-- SysEx and held notes per source: the inputs fixture in slots 31 (ze-in-a) and "
+          "32 (ze-in-b)")
+    a, b = 31, 32
+    ze.source_load(a, INPUTS, jackname="ze-in-a", timeout_ms=60000 * SLOW)
+    ze.source_load(b, INPUTS, jackname="ze-in-b", timeout_ms=60000 * SLOW)
+    ze.read_values()
+    before = ze.stats()["midiIn"]
+    into_a = JackTest("ze-in-a", "0.4:sysex=F07D0102030405F7", "0.7:longsysex=1000,100",
+                      "1.2:on=60", "1.3:on=64", "2.2:on=67", "2.6:off=64", "2.7:off=60",
+                      "2.8:off=67", seconds=3.2)
+    into_b = JackTest("ze-in-b", "0.5:sysex=F07D11F7", "1.7:on=67", "1.9:off=67", seconds=3.2)
+    events = collect_values(ze, 4.5 * SLOW)
+    _, _, _, err_a = into_a.result()
+    _, _, _, err_b = into_b.result()
+
+    def series(slot, control):
+        return [(round(e[3])) for e in events if e[0] == slot and e[1] == control]
+
+    long_sum = (0x7D + sum(k % 128 for k in range(2, 999))) % 128
+    check(series(a, 3)[-1:] == [2] and series(a, 4)[-1:] == [1000 % 128]
+          and series(a, 5)[-1:] == [long_sum],
+          "slot %d's midi.onSysex heard its two messages, the last 1000 bytes in 10 JACK "
+          "events assembled whole (length %% 128 %d, sum %d): SYSEX %s LENGTH %s SUM %s %s"
+          % (a, 1000 % 128, long_sum, series(a, 3), series(a, 4), series(a, 5), err_a[-200:]))
+    check(series(b, 3) == [1] and series(b, 4) == [4] and series(b, 5) == [(0x7D + 0x11) % 128],
+          "slot %d heard only its own (F0 7D 11 F7): SYSEX %s LENGTH %s SUM %s %s"
+          % (b, series(b, 3), series(b, 4), series(b, 5), err_b[-200:]))
+    after = ze.stats()["midiIn"]
+    check(after["sysex"] - before["sysex"] == 3 and after["sysexDropped"] == before["sysexDropped"],
+          "ze_stats midiIn: 3 SysEx taken, none dropped: %s" % after)
+    chord_a, chord_b = series(a, 6), series(b, 6)
+    check(chord_b == [],
+          "slot %d's whenNotes(C E G): G held on its input while C and E were held on slot "
+          "%d's does not fire it (the held notes are each context's): %s" % (b, a, chord_b))
+    check(chord_a == [1, 0],
+          "slot %d's fires once G joins C and E on its own input, and releases: %s"
+          % (a, chord_a))
+    ze.source_unload(a, timeout_ms=30000 * SLOW)
+    ze.source_unload(b, timeout_ms=30000 * SLOW)
+
+
+TEXT = HERE / "fixtures" / "widgets" / "text.epr"
+
+
+def test_text_beyond_ascii(ze, work):
+    """A widget's text beyond ASCII: each such byte laid out as the unit
+    lays it out (the space's glyph: no ink, a space's advance), so its print
+    op has the pens of the same text with a space for each of them
+    (tests/widget_test.py replays both and compares the pictures)."""
+    print("-- text beyond ASCII in a widget: laid out as the unit does (a space per byte)")
+    slot = 35
+    ze.source_load(slot, TEXT, timeout_ms=60000 * SLOW)
+    ze.request_paint(slot, 1, timeout_ms=10000 * SLOW)
+    ze.request_paint(slot, 2, timeout_ms=10000 * SLOW)
+    utf8 = [op.fields for op in frame_of(ze, slot, 1)[0].ops if op.name == "text"]
+    ascii = [op.fields for op in frame_of(ze, slot, 2)[0].ops if op.name == "text"]
+    check([f["text"] for f in utf8] == ["A\u00e9\u20acB", "x\x7fy\x01z", "\u00dcBER"]
+          and [f["text"] for f in ascii] == ["A     B", "x y z", "  BER"],
+          "the scripts' strings, as given: %s / %s" % ([f["text"] for f in utf8],
+                                                       [f["text"] for f in ascii]))
+    same = all(u["pens"] == a["pens"] and u["textWidth"] == a["textWidth"] and u["x"] == a["x"]
+               for u, a in zip(utf8, ascii)) and len(utf8) == len(ascii) == 3
+    check(same, "every byte beyond 0x20-0x7E advanced the pen by a space, left, centred and "
+          "right aligned alike: pens %s" % [f["pens"] for f in utf8][:1])
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+
+
+def tempo_map_beats(frame, rate, bpm, change_frame, change_bpm):
+    if frame < change_frame:
+        return frame / rate * bpm / 60.0
+    return change_frame / rate * bpm / 60.0 + (frame - change_frame) / rate * change_bpm / 60.0
+
+
+def test_tempo_change_phase(ze, work):
+    """The phase at a roll's start under a stalled tick after a tempo change:
+    from the master's JackBBTFrameOffset when it gives one."""
+    print("-- a roll mid-beat after a tempo change, the tick stalled: the phase from "
+          "JackBBTFrameOffset")
+    slot = 34
+    ze.source_load(slot, FIXTURE, jackname="ze-tempo", timeout_ms=60000 * SLOW)
+    ze.set_value(slot, 3, 61)
+    change, bpm, later = 48000, 100.0, 150.0
+    results = {}
+    for offset in (True, False):
+        stats0 = ze.stats()["jack"]
+        args = ["--master", bpm, "--stall", "--tempo-change", "%d:%g" % (change, later)]
+        if offset:
+            args.append("--bbt-offset")
+        # 300000 frames: well after the change, part way into a beat
+        master = JackTest("ze-tempo", *(args + ["0.2:locate=300000", "0.6:start"]), seconds=5)
+        master.result()
+        rate = master.rate
+        stats = ze.stats()["jack"]
+        quarters = [(tf, d[1]) for tf, d in master.transport_events
+                    if len(d) == 3 and d[0] == 0x90 and d[1] in (61, 73) and d[2] > 0]
+        beats = [(tempo_map_beats(tf, rate, bpm, change, later), n) for tf, n in quarters]
+        # the notes come a constant latency after their clock: their phase in the beat
+        phases = [b - math.floor(b) for b, _ in beats[2:]]
+        latency = sorted(phases)[len(phases) // 2] if phases else 0
+        spread = max(min(abs(p - latency), 1 - abs(p - latency)) for p in phases) if phases else 1
+        bars = [b for b, n in beats[2:] if n == 73]
+        bars_ok = bool(bars) and all(round(b - latency) % 4 == 0 for b in bars)
+        relocations = stats["relocations"] - stats0["relocations"]
+        results[offset] = (len(quarters), spread * 60.0 / later, bars_ok, relocations)
+    n, spread, bars_ok, relocations = results[True]
+    check(n >= 8 and spread < 0.003 * SLOW and bars_ok and relocations == 0,
+          "with bbt_offset: %d quarter notes on the master's beats after the change (within "
+          "%.4f s), the bar notes on its bars, no relocation" % (n, spread))
+    n, spread, bars_ok, relocations = results[False]
+    check(True, "without it (a constant tempo since frame 0 assumed, wrong after the change): "
+          "within %.4f s, bars %s, %d relocation(s) (for comparison)"
+          % (spread, "aligned" if bars_ok else "off", relocations))
     ze.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
@@ -1709,8 +1925,15 @@ def main():
             test_transport(ze, work)
             test_join_euclidean(ze, work)
             test_sysex_ignored(ze, work)
+            if INPUTS.exists():
+                test_inputs_per_source(ze, work)
+            test_tempo_change_phase(ze, work)
+        if INPUTS.exists():
+            test_knob_steps(ze, work)
+        test_load_block(ze, work)
         if WIDGETS.exists():
             test_widgets(ze, work)
+            test_text_beyond_ascii(ze, work)
             test_purity(ze, work, lib)
         if FIXTURE.exists():
             test_log_levels(ze, work)

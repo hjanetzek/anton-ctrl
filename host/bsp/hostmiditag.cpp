@@ -14,29 +14,50 @@
  * every one but those waiting for their join (the shared transport's
  * clock).
  *
- * Only channel and system messages: SysEx goes the board's own way (the
- * bytes into the port), untagged.
+ * SysEx too (hostMidiInTaggedSysex): a whole message, F0 to F7, assembled
+ * by the caller from however many pieces it came in, into a byte ring, with
+ * a marker in the record ring where it came, so the order between a
+ * source's SysEx and its other messages holds. The interrupt hands it to
+ * the firmware's SysEx handlers for that port (SysexCallbacks.cpp:
+ * handleMidiUsbDevSysEx, handleMidiIoSysExPort0/1), in the USB driver's
+ * pieces of 128 bytes, all at once (no other message on the port can come
+ * between two of them), with the message's context as the target
+ * (MidiInTargetScope: midi.onSysex, onMessage, the devices' response
+ * matching each hear it only in that context) and the owner of what is
+ * sent in answer (MidiOwnerScope: the router's SysEx thru goes out of the
+ * source's client). Not while the display is busy (System::displayBusy:
+ * the handlers would keep it aside, without its tag): it waits for the
+ * next interrupt, and the messages behind it with it.
  *
- * Producers: any thread (the clients' delivery threads); a lock around a
- * fixed ring, held to copy a record in or out.
+ * Producers: any thread (the clients' delivery threads); a lock around
+ * fixed rings, held to copy a record in or out.
  */
 #include "hostapi.h"
 #include "MidiOwner.h"
 #include "MidiMessageTransport.h"
 #include "MidiInputCallback.h"
 #include "TaskReadMidi.h"
+#include "System.h"
 
 #define CIRCULAR_BUFFER_INT_SAFE
 #include "CircularBuffer.h"
 
+#include <algorithm>
 #include <mutex>
+#include <string.h>
 
 extern CircularBuffer<MidiMessageTransport, 100> incomingQueueL2;
 bool runRouteMessageCallback(MidiInput &midiInput, MidiMessage &midiMessage);
+/* SysexCallbacks.cpp (MidiUsbDev.h, MidiIo.h) */
+void handleMidiUsbDevSysEx(uint8_t cable, const uint8_t *sysExData, uint16_t sysExSize,
+                           bool complete);
+void handleMidiIoSysExPort0(const uint8_t *sysExData, uint16_t sysExSize, bool complete);
+void handleMidiIoSysExPort1(const uint8_t *sysExData, uint16_t sysExSize, bool complete);
 
 namespace
 {
 
+/* length 0: the next message of the SysEx ring */
 struct Tagged {
     uint8_t port;
     uint8_t tag;
@@ -51,6 +72,55 @@ size_t head = 0;
 size_t count = 0;
 uint64_t taken = 0;
 uint64_t dropped = 0;
+
+/* the SysEx messages: each a uint32_t length and its bytes, wrapping */
+const size_t sysexRingSize = 1 << 20;
+uint8_t sysexRing[sysexRingSize];
+size_t sysexHead = 0;
+size_t sysexUsed = 0;
+uint64_t sysexTaken = 0;
+uint64_t sysexDropped = 0;
+/* the interrupt's copy of the message it hands over (firmware thread) */
+uint8_t sysexMessage[hostMidiTaggedSysexMax];
+/* what one interrupt hands over at most (a longer message goes whole) */
+const size_t sysexBudget = 4096;
+/* the USB MIDI driver's piece (bsp/usb/usb_midi.h USB_MIDI_SYSEX_MAX) */
+const size_t sysexPiece = 128;
+
+void sysexCopyIn(size_t at, const uint8_t *from, size_t length)
+{
+    at %= sysexRingSize;
+    const size_t first = std::min(length, sysexRingSize - at);
+    memcpy(sysexRing + at, from, first);
+    memcpy(sysexRing, from + first, length - first);
+}
+
+void sysexCopyOut(size_t at, uint8_t *to, size_t length)
+{
+    at %= sysexRingSize;
+    const size_t first = std::min(length, sysexRingSize - at);
+    memcpy(to, sysexRing + at, first);
+    memcpy(to + first, sysexRing, length - first);
+}
+
+/* a whole message to the firmware's SysEx handlers of its port, in the USB
+ * driver's pieces, meant for its context alone */
+void deliverSysex(uint8_t port, uint8_t tag, const uint8_t *bytes, size_t length)
+{
+    MidiInTargetScope target(tag);
+    MidiOwnerScope owner(tag);
+    for (size_t at = 0; at < length; at += sysexPiece) {
+        const size_t piece = std::min(sysexPiece, length - at);
+        const bool complete = at + piece >= length;
+        if (port <= 1) {
+            handleMidiUsbDevSysEx(port, bytes + at, (uint16_t)piece, complete);
+        } else if (port == 3) {
+            handleMidiIoSysExPort0(bytes + at, (uint16_t)piece, complete);
+        } else if (port == 4) {
+            handleMidiIoSysExPort1(bytes + at, (uint16_t)piece, complete);
+        }
+    }
+}
 
 /* the firmware's reading of a message: channel 1-16, a note-on of velocity
  * 0 a note-off (the MIDI library's default) */
@@ -129,6 +199,35 @@ bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag)
     return (true);
 }
 
+bool hostMidiInTaggedSysex(int port, const uint8_t *bytes, size_t length, int tag)
+{
+    /* CTRL (2) is the SysEx API's own port, which the library does not read */
+    if ((port < 0) || (port >= hostMidiPorts) || (port == 2) || !bytes || (length < 2)
+        || (length > hostMidiTaggedSysexMax) || (bytes[0] != 0xF0)
+        || (bytes[length - 1] != 0xF7) || (tag < 0) || (tag > 72)) {
+        std::lock_guard<std::mutex> guard(lock);
+        sysexDropped++;
+        return (false);
+    }
+    Tagged record = {};
+    record.port = (uint8_t)port;
+    record.tag = (uint8_t)tag;
+    record.length = 0;
+    const uint32_t size = (uint32_t)length;
+    std::lock_guard<std::mutex> guard(lock);
+    if ((count == ringSize) || (sysexUsed + sizeof size + length > sysexRingSize)) {
+        sysexDropped++;
+        return (false);
+    }
+    const size_t tail = sysexHead + sysexUsed;
+    sysexCopyIn(tail, (const uint8_t *)&size, sizeof size);
+    sysexCopyIn(tail + sizeof size, bytes, length);
+    sysexUsed += sizeof size + length;
+    ring[(head + count) % ringSize] = record;
+    count++;
+    return (true);
+}
+
 void hostMidiInWaitForTransport(int tag)
 {
     midiInSetWaiting((uint8_t)tag, true);
@@ -141,8 +240,16 @@ void hostMidiTaggedStats(uint64_t *takenSoFar, uint64_t *droppedSoFar)
     *droppedSoFar = dropped;
 }
 
-/* the firmware's MIDI interrupt (readMidi): as many as its queue has room
- * for, a tick's worth at most */
+void hostMidiTaggedSysexStats(uint64_t *takenSoFar, uint64_t *droppedSoFar)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    *takenSoFar = sysexTaken;
+    *droppedSoFar = sysexDropped;
+}
+
+/* the firmware's MIDI interrupt (readMidi): as many channel messages as its
+ * queue has room for, a tick's worth at most, and SysEx up to sysexBudget
+ * bytes (a whole message at least), in the order they came */
 void hostReadTaggedMidi(void)
 {
     const size_t room = 100 - incomingQueueL2.size();
@@ -151,31 +258,59 @@ void hostReadTaggedMidi(void)
     if (want > budget) {
         want = budget;
     }
-    if (want == 0) {
-        return;
-    }
-    Tagged batch[budget];
-    size_t n = 0;
-    {
-        std::lock_guard<std::mutex> guard(lock);
-        while (n < want && count > 0) {
-            batch[n++] = ring[head];
-            head = (head + 1) % ringSize;
-            count--;
+    const bool sysexOk = !System::displayBusy();
+    size_t sysexBytes = 0;
+    for (;;) {
+        Tagged batch[budget];
+        size_t n = 0;
+        bool sysex = false;
+        Tagged marker = {};
+        size_t sysexLength = 0;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            while (n < want && count > 0 && ring[head].length != 0) {
+                batch[n++] = ring[head];
+                head = (head + 1) % ringSize;
+                count--;
+            }
+            taken += n;
+            want -= n;
+            if (n == 0 && count > 0 && ring[head].length == 0 && sysexOk
+                && sysexBytes < sysexBudget) {
+                /* the SysEx message next in line */
+                marker = ring[head];
+                head = (head + 1) % ringSize;
+                count--;
+                uint32_t size = 0;
+                sysexCopyOut(sysexHead, (uint8_t *)&size, sizeof size);
+                sysexCopyOut(sysexHead + sizeof size, sysexMessage, size);
+                sysexHead = (sysexHead + sizeof size + size) % sysexRingSize;
+                sysexUsed -= sizeof size + size;
+                sysexTaken++;
+                sysex = true;
+                sysexLength = size;
+            }
         }
-        taken += n;
-    }
-    for (size_t i = 0; i < n; i++) {
-        MidiMessageTransport message;
-        if (!toTransport(batch[i], message)) {
+        for (size_t i = 0; i < n; i++) {
+            MidiMessageTransport message;
+            if (!toTransport(batch[i], message)) {
+                continue;
+            }
+            MidiInput midiInput(message.getInterfaceType(), message.getPort());
+            /* the router's thru is sent for the context it was meant for */
+            MidiOwnerScope owner(batch[i].tag == midiTagTransport ? 0 : batch[i].tag);
+            if (!runRouteMessageCallback(midiInput, message)) {
+                continue;
+            }
+            incomingQueueL2.push(message);
+        }
+        if (sysex) {
+            deliverSysex(marker.port, marker.tag, sysexMessage, sysexLength);
+            sysexBytes += sysexLength;
             continue;
         }
-        MidiInput midiInput(message.getInterfaceType(), message.getPort());
-        /* the router's thru is sent for the context it was meant for */
-        MidiOwnerScope owner(batch[i].tag == midiTagTransport ? 0 : batch[i].tag);
-        if (!runRouteMessageCallback(midiInput, message)) {
-            continue;
+        if (n == 0) {
+            return; /* nothing more, no room, or a SysEx that waits */
         }
-        incomingQueueL2.push(message);
     }
 }

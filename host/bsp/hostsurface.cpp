@@ -23,6 +23,8 @@
 #include "Model/ParameterMap.h"
 #include "Windows/SurfaceView.h"
 #include "PotListener.h"
+#include "ChangeAccumulator.h"
+#include "settings.h"
 
 #include <map>
 #include <string.h>
@@ -321,10 +323,63 @@ bool hostSurfaceStepActiveValue(int slot, int controlId, int direction)
     return (true);
 }
 
-/* 14 53's arithmetic (SysexApi::turnSurfaceKnob) on screen; in the
- * background the knob's value stepped (a step per 1/64 turn, a fine one per
- * 1/512), as 14 55's steps */
-bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch)
+namespace
+{
+/* ze_turn_pot's knob steps on a source off screen (ZE_POT_KNOB_STEPS): what
+ * the unit's ChangeAccumulator makes of a turn for the value on the knob,
+ * one accumulator per slot, knob and control, as one per component on
+ * screen (PotListener::computeRate), forgotten at the knob's touch end
+ * (PotBroadcaster: resetStepCount) */
+typedef ChangeAccumulator<POT_SWEEP_COUNTS, POT_ENCODER_DETENT_COUNTS> TurnAccumulator;
+std::map<uint64_t, TurnAccumulator> turnAccumulators;
+
+uint64_t turnKey(int slot, int pot, uint16_t controlId)
+{
+    return ((uint64_t)slot << 24) | ((uint64_t)pot << 16) | controlId;
+}
+
+void forgetTurns(int slot, int pot)
+{
+    for (auto it = turnAccumulators.begin(); it != turnAccumulators.end();) {
+        if ((it->first >> 16) == (((uint64_t)slot << 8) | (uint64_t)pot)) {
+            it = turnAccumulators.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+/* steps of 1/64 turn (fine: 1/512) through the scaling the unit's knob gets
+ * for the value it drives: a proportional value spans its range in
+ * POT_SWEEP_DEGREES, a list or pad (encoder mode: ListControl, PadControl),
+ * a short range or no value steps once per POT_ENCODER_DETENT_DEGREES; the
+ * value's sensitivity scales both. The whole values of the change */
+int32_t scaledTurn(TurnAccumulator &rate, const Control &control, uint8_t valueIndex, int steps,
+                   bool fine)
+{
+    const ControlValue &cv = control.getValue(valueIndex);
+    const bool encoderMode =
+        (control.getType() == Control::Type::List) || (control.getType() == Control::Type::Pad);
+    const int32_t perStep = POT_COUNTS_PER_REVOLUTION / (fine ? 512 : 64);
+    int32_t counts = steps * perStep;
+    int32_t change = 0;
+    while (counts != 0) {
+        /* the size a knob reports at most (a half turn, as 14 53 cuts it) */
+        const int32_t chunk = counts > 4096 ? 4096 : (counts < -4096 ? -4096 : counts);
+        change += rate.compute((int16_t)chunk, cv.getPotSteps(), cv.getSensitivity(), encoderMode);
+        counts -= chunk;
+    }
+    return change;
+}
+} // namespace
+
+/* 14 53's arithmetic (SysexApi::turnSurfaceKnob) on screen. In the
+ * background, the knob's value: with knobSteps scaled as on screen
+ * (scaledTurn; a Custom control's turn to its knob callback, as
+ * ZE_POT_TURN), else stepped once a step (a fine step per 8), as 14 55's
+ * steps */
+bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch,
+                        bool knobSteps)
 {
     PresetContext *context = contextWithPreset(slot);
     if (!context || pot < 0 || pot > 11 || steps < -8192 || steps > 8191) {
@@ -336,6 +391,33 @@ bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch)
         uint8_t valueIndex = 0;
         if (!backgroundKnobTarget(*context, (uint8_t)pot, target, valueIndex)) {
             return (true); /* a knob with nothing on it, as on screen */
+        }
+        if (knobSteps) {
+            if (target->getType() == Control::Type::Custom) {
+                /* CustomControl: the turn and the touches are its script's
+                 * (nothing without a knob callback, as on screen) */
+                const uint16_t id = target->getId();
+                if (withTouch) {
+                    hostWidgetPot(slot, id, pot, 1, 0);
+                }
+                hostWidgetPot(slot, id, pot, fine ? 5 : 4, steps);
+                if (withTouch) {
+                    hostWidgetPot(slot, id, pot, 3, 0);
+                }
+                return (true);
+            }
+            const int32_t change =
+                scaledTurn(turnAccumulators[turnKey(slot, pot, target->getId())], *target,
+                           valueIndex, steps, fine);
+            if (change != 0) {
+                applySurfaceValueChange(*context->map, *target, valueIndex,
+                                        target->translateValueId(valueIndex),
+                                        MainDelegate::SurfaceValueChange::step, change);
+            }
+            if (withTouch) {
+                forgetTurns(slot, pot);
+            }
+            return (true);
         }
         int amount = fine ? steps / 8 : steps;
         if (amount == 0 && steps != 0) {
@@ -368,8 +450,10 @@ bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch)
     return (true);
 }
 
-/* a touch is the window's (the knob's listeners, events.onPotTouch): in the
- * background it means nothing and is taken */
+/* a touch is the window's (the knob's listeners, events.onPotTouch); in the
+ * background it means nothing but that its end forgets the knob steps
+ * banked towards the next value (ZE_POT_KNOB_STEPS), as the unit's touch
+ * end does */
 bool hostSurfaceTouchPot(int slot, int pot, bool on)
 {
     PresetContext *context = contextWithPreset(slot);
@@ -377,6 +461,9 @@ bool hostSurfaceTouchPot(int slot, int pot, bool on)
         return (false);
     }
     if (!onScreen(*context)) {
+        if (!on) {
+            forgetTurns(slot, pot);
+        }
         return (true);
     }
     SurfaceOrigin::Scope origin(SurfaceOrigin::sysex);

@@ -32,10 +32,14 @@
  * tick within a beat) is taken as stalled: the position is the last one the
  * BBT gave plus the frames since, at the tempo, until the BBT moves again
  * and the follower locks onto it. A tick of 0 tells nothing of where in the
- * beat the transport is: that comes from the frames at the tempo when they
- * fall inside the beat the BBT names (a constant tempo since frame 0, as
- * zynseq's timebase gives it), else it is the beat's start. The clock it
- * feeds:
+ * beat the transport is: a master that sets JackBBTFrameOffset says how many
+ * frames before the cycle its BBT was (bbt_offset: then the position is the
+ * BBT plus those frames at the tempo, exact after any tempo change, and the
+ * BBT counts as moving every cycle); without it the phase comes from the
+ * frames at the tempo when they fall inside the beat the BBT names (a
+ * constant tempo since frame 0, as zynseq's timebase gives it), else it is
+ * the beat's start (bar_start_tick does not help: it counts the ticks to
+ * the bar, not the frame the bar began at). The clock it feeds:
  *   - stopped -> rolling: Start (FA) when the transport starts at frame 0 or
  *     at a bar (less than a pulse or a cycle after it: the bar's downbeat
  *     pulse follows at once, the first Clock after Start being the
@@ -334,12 +338,20 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
         const double beatStart =
             (position.bar - 1) * (double)position.beats_per_bar + (position.beat - 1);
         double beats = beatStart + position.tick / position.ticks_per_beat;
-        if (position.tick == 0) {
+        /* the BBT of a frame before this cycle's (JackBBTFrameOffset): that
+         * many frames at the tempo since */
+        const bool offset = (position.valid & JackBBTFrameOffset) != 0;
+        if (offset) {
+            beats += position.bbt_offset / (double)rate * bpm / 60.0;
+        } else if (position.tick == 0) {
             /* a tick at the beat's start may be one that does not advance
              * (stock zynseq): where in the beat the transport is, from the
              * frames at the tempo, when that falls inside the beat the BBT
              * names (a master that changed tempo before does not: then the
-             * beat's start) */
+             * beat's start). The rest of the position says no more:
+             * bar_start_tick counts the ticks to the bar's start, not the
+             * frame it began at (and pipewire's JACK passes it on only
+             * while stopped) */
             const double fromFrames = position.frame / (double)rate * bpm / 60.0;
             if (fromFrames >= beatStart && fromFrames < beatStart + 1) {
                 beats = fromFrames;
@@ -348,8 +360,9 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
         const double fromBbt = beats * quarterPerBeat;
         const double perFrameNow = bpm / 60.0 / rate * quarterPerBeat;
         /* a stalled tick: the BBT as in the cycle before while the frames
-         * roll on */
-        const bool moved = !follower.haveBbt || position.bar != follower.lastBar
+         * roll on (with a frame offset the BBT says where the transport is
+         * every cycle) */
+        const bool moved = offset || !follower.haveBbt || position.bar != follower.lastBar
                            || position.beat != follower.lastBeat
                            || position.tick != follower.lastTick || !rolling
                            || !follower.wasRolling;

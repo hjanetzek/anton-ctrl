@@ -420,6 +420,10 @@ bool paint(QPainter &p, const QByteArray &data, const QRectF &target,
                 p.setPen(colour);
                 for (quint32 i = 0; i < n; i++) {
                     const uchar ch = text[i];
+                    /* the unit's fonts have 0x20-0x7E; any other byte (each
+                     * of a UTF-8 sequence, a control character, DEL) is its
+                     * space glyph (TextAtlas::glyphIndex): no ink, and the
+                     * pens already advanced by a space */
                     if (ch <= 0x20 || ch > 0x7E) {
                         continue;
                     }

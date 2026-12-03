@@ -380,6 +380,9 @@ def paint(painter, data, rect=None, palette=None, preserve_aspect=False):
 			painter.setFont(font)
 			painter.setPen(colour)
 			baseline = f["y"] + f["baseline"]
+			# the unit's fonts have 0x20-0x7E; any other byte (each of a UTF-8
+			# sequence, a control character, DEL) is its space glyph
+			# (TextAtlas::glyphIndex): no ink, the pens advanced by a space
 			for i, byte in enumerate(f["bytes"]):
 				if byte <= 0x20 or byte > 0x7E or i >= len(f["pens"]):
 					continue

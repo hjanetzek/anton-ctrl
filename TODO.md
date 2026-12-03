@@ -493,11 +493,17 @@ DrivenByMoss. The emulator side:
         transport follower with the join (Song Position + Continue for a context whose
         onReady runs while rolling) and the stalled-tick interpolation; the python3 children
         spawned without stray descriptors, their end and stderr in the log.
-  - [ ] L2 leftovers (§11 "Open"): SysEx in is not tagged (every context hears a source's
-        SysEx; the Electra's own on Port 1/2 is dropped since §13); held notes (`schedule.whenNotes`' keys down) are shared across contexts; a
-        preset load blocks the firmware thread while it parses and runs its main chunk (the
-        other sources' clocks wait: within ±3 ms here, more on a Pi); the stalled-tick phase at a
-        roll's start comes from the frames only for a constant tempo since frame 0.
+  - [x] L2 leftovers (§16, API 6): SysEx in per source (assembled across JACK events, handed
+        whole to its context's handlers, in order with its other messages); held notes per
+        context (`schedule.whenNotes`); the load block measured (`ze_stats`
+        `firmware.longestStallMs`, `lastLoadBlockMs`: 2-10 ms for the presets in `data/` on x86;
+        parsing already yields to the MIDI interrupt, `onReady` already runs in a later pass);
+        the stalled-tick phase from a master's `JackBBTFrameOffset`.
+  - [ ] L2 leftovers still open: the load block on a Pi (measure on the targets; not shortened:
+        parsing off the firmware thread is not safe without restructuring `parseInto`, the
+        main chunk cannot be split); without `bbt_offset` (stock zynseq) the phase at a roll's
+        start still assumes a constant tempo since frame 0 (`bar_start_tick` cannot help: it
+        counts ticks to the bar, not its frame, and pipewire passes it on only while stopped).
   - [x] L3 (§12): Lua widgets recorded as display lists in the core
         (`docs/electra-display-list.md`; `ze_request_paint`, `ze_widget_watch` with dirty
         tracking and a rate cap, `ze_widget_frame`, FRAME_READY per slot, the op cap's 1x
@@ -508,8 +514,9 @@ DrivenByMoss. The emulator side:
         with system Qt 6.12.1 and a PyPI PySide6-Essentials 6.12.0 wheel in a venv; **deferred to
         the very end** by the owner: test on Nura targets and the QEMU VMs meanwhile); a widget's
         own touch gestures (the library makes none: CLICK/DOUBLECLICK come from the caller or the
-        item); text beyond ASCII (the unit draws none, the replayers neither; a replayer could
-        draw the UTF-8 string).
+        item). Text beyond ASCII done (§16): the unit draws each such byte as a space (no ink,
+        a space's advance), the replayers and the recorder agree, checked against the emulator;
+        UTF-8 not drawn on purpose (docs/electra-display-list.md).
   - [x] L4 feedback (§13, API 4): the join one pulse early and a sixteenth off (the roll's
         first Clock after Start was the next pulse, not the bar's; Euclidean ignores Song
         Position, so joins wait for the next bar); the Electra's own SysEx on a source's Port
@@ -530,10 +537,11 @@ DrivenByMoss. The emulator side:
         whole bars (a source that started mid-song by Continue, or a 12-step pattern, cannot
         be lined up from outside); the log sorting is by words in the firmware's text (a new
         firmware message may land at the wrong level); the standalone and the library's tests
-        were run on Alpine only as far as the link and `tests/run.sh` (no JACK server there);
-        `ze_turn_pot` on a source off screen still steps one value per delta (the unit's
-        scaling only on screen; a `ZE_POT_TURN`-like flag for it if zynthian turns knobs that
-        way).
+        were run on Alpine only as far as the link and `tests/run.sh` (no JACK server there).
+        `ze_turn_pot` off screen: done (§16, `ZE_POT_KNOB_STEPS`, opt-in so the engine's
+        one-step-a-detent turns keep working). Found then: on screen a list's knob steps from
+        the index its component shows, refreshed by the repaint pass (`ListControl::stepIndex`,
+        the unit's too): fast turns can start from a stale index.
   - [x] Paint purity (§15, API 5): calls with side effects from a paint callback (values,
         the model, MIDI, persistence, timers, transport, schedule, pages, pipes, window, other
         controls' repaints) noticed on the screen and in the recorder alike; `ze_options.
@@ -541,8 +549,7 @@ DrivenByMoss. The emulator side:
         then a count every 10 s; refuse: the call skipped, nil); `ze_stats` `widgets.impure`,
         the control port's `purity`; `tools/purity_survey.py`. The nine presets with paint
         callbacks in `data/` make none.
-  - [ ] Paint purity leftovers: `group:set*` not checked yet (the page-view group work touches
-        the group bindings; add `LUA_PAINT_PURITY` there after it lands); a paint that keeps
+  - [ ] Paint purity leftovers: `group:set*` done (§16); a paint that keeps
         state between paints (Tea for One's opt-in incremental repaint, unused there: it draws
         only the cells that changed since the last paint, which a display list cannot replay)
         is not detectable this way.

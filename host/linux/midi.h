@@ -28,12 +28,15 @@ extern bool midiTaggedSysexThrough;
 /* bytes from the outside into a port (any thread); source for the trace */
 void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *source);
 /* the same, meant for one preset context (tag: its slot 1-72; the
- * library's JACK clients): channel and system messages reach only it
- * (hostMidiInTagged), SysEx goes into the port for every context, except
- * SysEx for the Electra itself (F0 00 21 45) on Port 1 or Port 2, which the
- * firmware would hand to its SysEx API (acting on the whole runtime: reboot,
- * update mode, uploads...): dropped, a log line a second at most; false
- * when the tagged queue is full (dropped) */
+ * library's JACK clients; length any, one or more whole messages or a
+ * piece of a SysEx): channel and system messages reach only it
+ * (hostMidiInTagged), and so does SysEx, assembled per tag and port across
+ * calls and handed over whole (hostMidiInTaggedSysex), except SysEx for the
+ * Electra itself (F0 00 21 45) on Port 1 or Port 2, which the firmware would
+ * hand to its SysEx API (acting on the whole runtime: reboot, update mode,
+ * uploads...): dropped, a log line a second at most; false when the tagged
+ * queue is full (dropped). One thread per tag (the client's delivery
+ * thread). */
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
                            const char *source);
 /* the host transport's own clock, Start, Stop, Continue, Song Position into

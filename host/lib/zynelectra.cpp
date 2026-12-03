@@ -314,6 +314,12 @@ struct ze_runtime {
 
     /* a load, an unload or a state restore under way */
     std::atomic<bool> busy{ false };
+    /* the firmware thread's: the stalls while one was under way (hostcore.cpp
+     * hostStallWindow*: the longest gap between two chances for the MIDI
+     * interrupt, the other sources' clocks, to run) */
+    bool stallWindow = false;
+    uint32_t lastLoadBlockUs = 0, longestLoadBlockUs = 0;
+    uint64_t loadsMeasured = 0;
 
     std::mutex sourceLock;
     Source sources[maxSources];
@@ -821,6 +827,14 @@ void betweenPasses(void)
     }
     rt->foregroundSlot = hostForegroundSlot();
 
+    /* a load, an unload or a restore: the longest stall while it is under
+     * way (opened here once the caller has set busy, closed below once its
+     * command has released it) */
+    if (!rt->stallWindow && rt->busy.load()) {
+        hostStallWindowBegin();
+        rt->stallWindow = true;
+    }
+
     /* the commands under way, then the new ones */
     std::vector<CommandPtr> polled;
     {
@@ -852,6 +866,13 @@ void betweenPasses(void)
     if (!still.empty()) {
         std::lock_guard<std::mutex> guard(rt->queueLock);
         rt->polled.insert(rt->polled.end(), still.begin(), still.end());
+    }
+
+    if (rt->stallWindow && !rt->busy.load()) {
+        rt->stallWindow = false;
+        rt->lastLoadBlockUs = hostStallWindowEnd();
+        rt->longestLoadBlockUs = std::max(rt->longestLoadBlockUs, rt->lastLoadBlockUs);
+        rt->loadsMeasured++;
     }
 
     flushLanes(rt);
@@ -1755,12 +1776,13 @@ ZE_EXPORT int ze_turn_pot(ze_runtime *rt, int slot, int pot, int delta, int flag
     if (problem) {
         return problem;
     }
-    if (pot < 1 || pot > 12 || delta < -8192 || delta > 8191 || (flags & ~3)) {
+    if (pot < 1 || pot > 12 || delta < -8192 || delta > 8191
+        || (flags & ~(ZE_POT_FINE | ZE_POT_WITH_TOUCH | ZE_POT_KNOB_STEPS))) {
         return fail(ZE_EINVAL, "pot 1-12, delta -8192..8191, flags ZE_POT_*");
     }
     CommandPtr c = command([slot, pot, delta, flags](Command &self) {
         if (!hostSurfaceTurnPot(slot + 1, pot - 1, delta, flags & ZE_POT_FINE,
-                                flags & ZE_POT_WITH_TOUCH)) {
+                                flags & ZE_POT_WITH_TOUCH, flags & ZE_POT_KNOB_STEPS)) {
             return self.failWith(ZE_EREFUSED, "the turn was refused");
         }
         return ZE_OK;
@@ -2197,9 +2219,12 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
         char text[512];
         snprintf(text, sizeof text,
                  ",\"firmware\":{\"running\":true,\"passes\":%llu,\"longestPassUs\":%u,"
-                 "\"load\":%.3f,\"shownSlot\":%d}",
+                 "\"load\":%.3f,\"shownSlot\":%d,\"longestStallMs\":%.1f,"
+                 "\"lastLoadBlockMs\":%.1f,\"longestLoadBlockMs\":%.1f,\"loadsMeasured\":%llu}",
                  (unsigned long long)loopStats.passes, loopStats.longestPassUs, runtimeLoad(),
-                 hostShownSlot() - 1);
+                 hostShownSlot() - 1, hostLongestStallUs() / 1000.0,
+                 rt->lastLoadBlockUs / 1000.0, rt->longestLoadBlockUs / 1000.0,
+                 (unsigned long long)rt->loadsMeasured);
         out += text;
         size_t queued;
         uint64_t lost;
@@ -2221,10 +2246,13 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
             out += ",\"lanes\":{\"count\":" + std::to_string(count)
                    + ",\"overflows\":" + std::to_string(rt->lanesOverflows) + "}}";
         }
-        uint64_t taken = 0, dropped = 0;
+        uint64_t taken = 0, dropped = 0, sysexTaken = 0, sysexDropped = 0;
         hostMidiTaggedStats(&taken, &dropped);
+        hostMidiTaggedSysexStats(&sysexTaken, &sysexDropped);
         out += ",\"midiIn\":{\"tagged\":" + std::to_string(taken)
                + ",\"dropped\":" + std::to_string(dropped)
+               + ",\"sysex\":" + std::to_string(sysexTaken)
+               + ",\"sysexDropped\":" + std::to_string(sysexDropped)
                + ",\"sysexIgnored\":" + std::to_string(midiSysexIgnored()) + "}";
 #ifdef HOST_WITH_JACK
         const JackTransportStats transport = jackTransportStats();

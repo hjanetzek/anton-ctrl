@@ -187,10 +187,70 @@ void IntervalTimer::end()
 static bool preempting = false;
 static uint64_t preemptRuns = 0;
 
+/* the stalls: the time between two chances for the timers (the "ISRs": the
+ * MIDI interrupt, which takes the clock and the tagged input in, the 1 ms
+ * tasks' timers) to run, whether they were due or not. Firmware thread,
+ * but for the longest, which any thread may read. */
+static bool stallsMeasured = false;
+static uint64_t lastTimersUs = 0;
+static std::atomic<uint32_t> longestStallUs{ 0 };
+static bool stallWindowOpen = false;
+static uint32_t stallWindowUs = 0;
+
+void hostStallsStart(void)
+{
+    stallsMeasured = true;
+    lastTimersUs = 0;
+}
+
+uint32_t hostLongestStallUs(void)
+{
+    return longestStallUs.load(std::memory_order_relaxed);
+}
+
+void hostStallWindowBegin(void)
+{
+    stallWindowOpen = true;
+    stallWindowUs = 0;
+}
+
+uint32_t hostStallWindowEnd(void)
+{
+    /* the stall under way counts too (the window may end inside one) */
+    if (stallsMeasured && lastTimersUs != 0) {
+        const uint64_t gap = nowMicros() - lastTimersUs;
+        if (gap > stallWindowUs) {
+            stallWindowUs = gap > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)gap;
+        }
+    }
+    stallWindowOpen = false;
+    return stallWindowUs;
+}
+
+static void noteTimersChance(uint64_t nowUs)
+{
+    if (!stallsMeasured) {
+        return;
+    }
+    if (lastTimersUs != 0 && nowUs > lastTimersUs) {
+        const uint64_t gap64 = nowUs - lastTimersUs;
+        const uint32_t gap = gap64 > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)gap64;
+        if (gap > longestStallUs.load(std::memory_order_relaxed)) {
+            longestStallUs.store(gap, std::memory_order_relaxed);
+        }
+        if (stallWindowOpen && gap > stallWindowUs) {
+            stallWindowUs = gap;
+        }
+    }
+    lastTimersUs = nowUs;
+}
+
 static int runDueTimers(bool preempt)
 {
     int count = 0;
-    double now = (double)nowMicros();
+    const uint64_t nowUs = nowMicros();
+    noteTimersChance(nowUs);
+    double now = (double)nowUs;
     inTimer = true;
     /* by index: a callback may begin() or end() timers */
     for (size_t i = 0; i < timers().size(); i++) {

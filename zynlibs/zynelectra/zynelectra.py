@@ -32,7 +32,7 @@ import logging
 import json
 import os
 
-ZE_API_VERSION = 5
+ZE_API_VERSION = 6
 
 ZE_OK = 0
 ZE_EINVAL = -1
@@ -69,6 +69,7 @@ ZE_JACK_OUT_MERGE = -1
 
 ZE_POT_FINE = 1
 ZE_POT_WITH_TOUCH = 2
+ZE_POT_KNOB_STEPS = 4  # API 6: knob steps on a source off screen too
 
 ZE_ORIGIN_INTERNAL = 0
 ZE_ORIGIN_MIDI = 1
