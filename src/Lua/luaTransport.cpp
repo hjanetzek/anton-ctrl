@@ -27,6 +27,7 @@
 
 #include <string.h>
 #include <vector>
+#include "luaPaint.h"
 
 /*
  * The internal clock: the mk2's transport is a clock master as well as a
@@ -197,6 +198,7 @@ int luaopen_transport(lua_State *L)
 
 int transport_enable(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.enable");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
 
@@ -207,6 +209,7 @@ int transport_enable(lua_State *L)
 
 int transport_disable(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.disable");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
 
@@ -279,6 +282,7 @@ void transport_onMidi(PresetContext &context,
 
 int transport_setTempo(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.setTempo");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 1);
     lua_Number bpm = luaL_checknumber(L, 1);
@@ -340,6 +344,7 @@ int transport_getBpm(lua_State *L)
 
 int transport_enableClock(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.enableClock");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
     t.clock.armed = true;
@@ -349,6 +354,7 @@ int transport_enableClock(lua_State *L)
 
 int transport_disableClock(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.disableClock");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
     __disable_irq();
@@ -367,6 +373,7 @@ int transport_isClockEnabled(lua_State *L)
 
 int transport_startClock(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.startClock");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
     if (t.clock.armed) {
@@ -377,6 +384,7 @@ int transport_startClock(lua_State *L)
 
 int transport_stopClock(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.stopClock");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
     if (t.clock.armed) {
@@ -387,6 +395,7 @@ int transport_stopClock(lua_State *L)
 
 int transport_continueClock(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.continueClock");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
     if (t.clock.armed) {
@@ -397,6 +406,7 @@ int transport_continueClock(lua_State *L)
 
 int transport_setClockSource(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.setClockSource");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 2);
     int interface = luaL_checkinteger(L, 1);
@@ -414,6 +424,7 @@ int transport_setClockSource(lua_State *L)
 
 int transport_clearClockSource(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.clearClockSource");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 0);
     t.source.set = false;
@@ -423,6 +434,7 @@ int transport_clearClockSource(lua_State *L)
 
 int transport_setClockOutputs(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "transport.setClockOutputs");
     TransportState &t = ctx(L).transport;
     lua_settop(L, 1);
     luaL_checktype(L, 1, LUA_TTABLE);

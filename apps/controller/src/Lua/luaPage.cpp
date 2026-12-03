@@ -24,6 +24,7 @@
 #include "MainDelegate.h"
 #include "luaPreset.h"
 #include "SurfaceOrigin.h"
+#include "luaPaint.h"
 
 
 static Page *getPage(lua_State *L, uint8_t stackPosition)
@@ -98,6 +99,7 @@ int pages_getActive(lua_State *L)
 
 int pages_display(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "pages.display");
     int numParameters = lua_gettop(L);
     int pageId = 1;
     int controlSetId = 0;
@@ -119,6 +121,7 @@ int pages_display(lua_State *L)
 
 int pages_setActiveControlSet(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "pages.setActiveControlSet");
     lua_settop(L, 1);
     int controlSetId = luaLE_checkControlSetId(L, 1);
     controlSetId--;
@@ -145,6 +148,7 @@ int pages_getActiveControlSet(lua_State *L)
  */
 int pages_setControlSetIndicatorVisible(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "pages.setControlSetIndicatorVisible");
     lua_settop(L, 1);
     ctx(L).preset->setControlSetIndicatorVisible(lua_toboolean(L, 1));
     ctx(L).delegate->refreshControlSetIndicator();
@@ -179,6 +183,7 @@ int page_getId(lua_State *L)
 
 int page_setName(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "page:setName");
     lua_settop(L, 2);
 
     Page *page = getPage(L, 1);
@@ -212,6 +217,7 @@ int page_getName(lua_State *L)
  */
 int page_setHidden(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "page:setHidden");
     lua_settop(L, 2);
 
     Page *page = getPage(L, 1);
@@ -253,6 +259,7 @@ int page_isHidden(lua_State *L)
  */
 int page_lockActiveControlSet(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "page:lockActiveControlSet");
     lua_settop(L, 2);
 
     Page *page = getPage(L, 1);

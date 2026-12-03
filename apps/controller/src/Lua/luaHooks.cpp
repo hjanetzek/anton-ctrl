@@ -4,6 +4,7 @@
 #include "Control.h"
 #include "Preset.h"
 #include "luaContext.h"
+#include "luaGraphics.h"
 #include "System.h"
 #include "Trace.h"
 
@@ -252,6 +253,12 @@ void runPaintCallback(const Control &control)
     if (!entry || !pushCallback(L, control, entry->paint)) {
         return;
     }
+
+    /* the graphics library opens for the paint, and the purity check knows
+     * whose it is (luaPaint.h): the same on the screen
+     * (CustomControl::paint) and in the host's recorder
+     * (host/bsp/hostwidgets.cpp) */
+    LuaGraphicsScope scope(contextTag(ctx(L)), control.getId());
 
     call(L, "runPaintCallback", 1);
 }

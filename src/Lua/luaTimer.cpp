@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <vector>
+#include "luaPaint.h"
 
 /*
  * timer.*: each preset context has a timer of its own (a task of the
@@ -95,6 +96,7 @@ int luaopen_timer(lua_State *L)
 
 int timer_enable(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "timer.enable");
     lua_settop(L, 0);
     taskOf(L).enable();
 
@@ -103,6 +105,7 @@ int timer_enable(lua_State *L)
 
 int timer_disable(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "timer.disable");
     lua_settop(L, 0);
     taskOf(L).disable();
 
@@ -117,6 +120,7 @@ int timer_isEnabled(lua_State *L)
 
 int timer_setPeriod(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "timer.setPeriod");
     lua_settop(L, 1);
 
     /* A fraction is rounded to the millisecond, as the mk2 does (its
@@ -149,6 +153,7 @@ int timer_getPeriod(lua_State *L)
 
 int timer_setBpm(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "timer.setBpm");
     lua_settop(L, 1);
 
     int bpm = luaL_checkinteger(L, 1);

@@ -29,6 +29,7 @@
 #include "luaContext.h"
 #include <map>
 #include <set>
+#include "luaPaint.h"
 
 /*
  * midi.at(time), the mk2's (documented): every message the script sends
@@ -176,6 +177,7 @@ int luaopen_midi(lua_State *L)
 
 int midi_at(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.at");
     lua_settop(L, 1);
 
     PresetContext &context = ctx(L);
@@ -326,6 +328,7 @@ void midi_resetPending(PresetContext &context)
  */
 int midi_sendMessage(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendMessage");
     MidiInterface::Type interface =
         static_cast<MidiInterface::Type>(LUA_MIDI_INTERFACE_MIDI_ALL);
 
@@ -453,6 +456,7 @@ int midi_sendMessage(lua_State *L)
  */
 int midi_sendControlChange(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendControlChange");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 4);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -485,6 +489,7 @@ int midi_sendControlChange(lua_State *L)
  */
 int midi_sendNoteOn(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendNoteOn");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 4);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -517,6 +522,7 @@ int midi_sendNoteOn(lua_State *L)
  */
 int midi_sendNoteOff(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendNoteOff");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 4);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -548,6 +554,7 @@ int midi_sendNoteOff(lua_State *L)
  */
 int midi_sendPitchBend(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendPitchBend");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 3);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -577,6 +584,7 @@ int midi_sendPitchBend(lua_State *L)
  */
 int midi_sendAfterTouchPoly(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendAfterTouchPoly");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 4);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -608,6 +616,7 @@ int midi_sendAfterTouchPoly(lua_State *L)
  */
 int midi_sendAfterTouchChannel(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendAfterTouchChannel");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 3);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -632,6 +641,7 @@ int midi_sendAfterTouchChannel(lua_State *L)
  */
 int midi_sendClock(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendClock");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 1);
     int port = luaL_checkinteger(L, nextIndex);
@@ -651,6 +661,7 @@ int midi_sendClock(lua_State *L)
  */
 int midi_sendStart(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendStart");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 1);
     int port = luaL_checkinteger(L, nextIndex);
@@ -670,6 +681,7 @@ int midi_sendStart(lua_State *L)
  */
 int midi_sendStop(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendStop");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 1);
     int port = luaL_checkinteger(L, nextIndex);
@@ -689,6 +701,7 @@ int midi_sendStop(lua_State *L)
  */
 int midi_sendContinue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendContinue");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 1);
     int port = luaL_checkinteger(L, nextIndex);
@@ -708,6 +721,7 @@ int midi_sendContinue(lua_State *L)
  */
 int midi_sendActiveSensing(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendActiveSensing");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 1);
     int port = luaL_checkinteger(L, nextIndex);
@@ -728,6 +742,7 @@ int midi_sendActiveSensing(lua_State *L)
  */
 int midi_sendSystemReset(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendSystemReset");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 1);
     int port = luaL_checkinteger(L, nextIndex);
@@ -749,6 +764,7 @@ int midi_sendSystemReset(lua_State *L)
  */
 int midi_sendSongSelect(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendSongSelect");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 2);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -772,6 +788,7 @@ int midi_sendSongSelect(lua_State *L)
  */
 int midi_sendSongPosition(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendSongPosition");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 2);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -794,6 +811,7 @@ int midi_sendSongPosition(lua_State *L)
  */
 int midi_sendTuneRequest(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendTuneRequest");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 1);
     int port = luaL_checkinteger(L, nextIndex);
@@ -816,6 +834,7 @@ int midi_sendTuneRequest(lua_State *L)
  */
 int midi_sendProgramChange(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendProgramChange");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 3);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -846,6 +865,7 @@ int midi_sendProgramChange(lua_State *L)
  */
 int midi_sendSysEx(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendSysex");
     int interface = LUA_MIDI_INTERFACE_MIDI_ALL;
     int portIndex = 1;
     int dataIndex = 2;
@@ -971,6 +991,7 @@ int midi_sendSysEx(lua_State *L)
  */
 int midi_sendNrpn(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendNrpn");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 4);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -1007,6 +1028,7 @@ int midi_sendNrpn(lua_State *L)
  */
 int midi_sendRpn(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendRpn");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 4);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -1040,6 +1062,7 @@ int midi_sendRpn(lua_State *L)
  */
 int midi_sendControlChange14Bit(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.sendControlChange14Bit");
     int nextIndex = 0;
     int interface = getInterface(L, &nextIndex, 4);
     int port = luaL_checkinteger(L, nextIndex++);
@@ -1067,6 +1090,7 @@ int midi_sendControlChange14Bit(lua_State *L)
 
 int midi_flush(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "midi.flush");
     lua_settop(L, 0);
     System::tasks.flushMidi();
 

@@ -3,6 +3,7 @@
 #include "luaCallbacks.h"
 #include "Preset.h"
 #include "MainDelegate.h"
+#include "luaPaint.h"
 
 #ifdef ELECTRA_HOST
 /* host/bsp/hostwidgets.cpp: a script asked for the control's repaint (slot
@@ -154,6 +155,17 @@ int control_repaint(lua_State *L)
     lua_settop(L, 1);
 
     if (Control *control = getControl(L, 1)) {
+        /* a paint asking for its own repaint is harmless (the repaint
+         * manager keeps one request; the host's widgets re-record it once);
+         * another control's repaint from a paint is a side effect: it can
+         * make two paints wake each other for ever, and a widget that is not
+         * watched in the host is never re-recorded (luaPaint.h) */
+        if (luaPaint.running
+            && !((control->getId() == luaPaint.controlId)
+                 && (contextTag(ctx(L)) == luaPaint.slot))
+            && !luaPaintImpureCall(L, "control:repaint")) {
+            return (0);
+        }
         if (Component *component = control->getComponent()) {
             component->repaint();
         }
@@ -193,26 +205,31 @@ static int setControlCallback(lua_State *L,
 
 int control_setPaintCallback(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setPaintCallback");
     return (setControlCallback(L, &ControlCallbacks::paint));
 }
 
 int control_setTouchCallback(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setTouchCallback");
     return (setControlCallback(L, &ControlCallbacks::touch));
 }
 
 int control_setPotCallback(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setPotCallback");
     return (setControlCallback(L, &ControlCallbacks::pot));
 }
 
 int control_setPotTouchCallback(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setPotTouchCallback");
     return (setControlCallback(L, &ControlCallbacks::potTouch));
 }
 
 int control_setSwitchCallback(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setSwitchCallback");
     return (setControlCallback(L, &ControlCallbacks::switchPress));
 }
 
@@ -237,6 +254,7 @@ int control_getId(lua_State *L)
 
 int control_setVisible(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setVisible");
     lua_settop(L, 2);
     Control *control = getControl(L, 1);
     bool shouldBeVisible = luaLE_checkBoolean(L, 2);
@@ -264,6 +282,7 @@ int control_isVisible(lua_State *L)
 
 int control_setName(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setName");
     lua_settop(L, 2);
     Control *control = getControl(L, 1);
     const char *name = luaL_checkstring(L, 2);
@@ -291,6 +310,7 @@ int control_getName(lua_State *L)
 
 int control_setColour(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setColor");
     lua_settop(L, 2);
     Control *control = getControl(L, 1);
     int colour = luaL_checkinteger(L, 2);
@@ -344,6 +364,7 @@ int control_getVariant(lua_State *L)
  */
 int control_setVariant(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setVariant");
     lua_settop(L, 2);
 
     Control *control = getControl(L, 1);
@@ -371,6 +392,7 @@ int control_setVariant(lua_State *L)
 
 int control_setPot(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setPot");
     lua_settop(L, 3);
 
     Control *control = getControl(L, 1);
@@ -397,6 +419,7 @@ int control_setPot(lua_State *L)
 
 int control_setBounds(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setBounds");
     lua_settop(L, 2);
 
     Control *control = getControl(L, 1);
@@ -441,6 +464,7 @@ int control_getBounds(lua_State *L)
 
 int control_setSlot(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setSlot");
     Control *control = getControl(L, 1);
     int slot = luaL_checkinteger(L, 2);
 
@@ -499,6 +523,7 @@ int control_getActiveValueId(lua_State *L)
  */
 int control_setActiveValueId(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setActiveValueId");
     lua_settop(L, 2);
 
     Control *control = getControl(L, 1);

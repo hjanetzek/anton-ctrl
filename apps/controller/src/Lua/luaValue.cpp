@@ -25,6 +25,7 @@
 #include "MainDelegate.h"
 #include "luaExtension.h"
 #include "ParameterMap.h"
+#include "luaPaint.h"
 
 static ControlValue *getControlValue(lua_State *L, uint8_t stackPosition)
 {
@@ -67,6 +68,7 @@ int value_getId(lua_State *L)
 
 int value_setDefault(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:setDefault");
     lua_settop(L, 2);
 
     ControlValue *value = getControlValue(L, 1);
@@ -93,6 +95,7 @@ int value_getDefault(lua_State *L)
 
 int value_setMin(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:setMin");
     lua_settop(L, 2);
 
     ControlValue *value = getControlValue(L, 1);
@@ -125,6 +128,7 @@ int value_getMin(lua_State *L)
 
 int value_setMax(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:setMax");
     lua_settop(L, 2);
 
     ControlValue *value = getControlValue(L, 1);
@@ -157,6 +161,7 @@ int value_getMax(lua_State *L)
 
 int value_setRange(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:setRange");
     lua_settop(L, 5);
 
     ControlValue *value = getControlValue(L, 1);
@@ -183,6 +188,7 @@ int value_setRange(lua_State *L)
 
 int value_setOverlayId(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:setOverlayId");
     lua_settop(L, 2);
 
     ControlValue *value = getControlValue(L, 1);
@@ -209,6 +215,7 @@ int value_setOverlayId(lua_State *L)
  */
 int value_setSensitivity(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:setSensitivity");
     lua_settop(L, 2);
 
     ControlValue *value = getControlValue(L, 1);
@@ -287,6 +294,7 @@ int value_getControl(lua_State *L)
 
 int value_overrideValue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:overrideValue");
     lua_settop(L, 2);
     ControlValue *value = getControlValue(L, 1);
     const char *textValue = luaL_checkstring(L, 2);
@@ -305,6 +313,7 @@ int value_overrideValue(lua_State *L)
 
 int value_cancelOverride(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:cancelOverride");
     lua_settop(L, 1);
     ControlValue *value = getControlValue(L, 1);
 
@@ -381,6 +390,7 @@ int value_getValue(lua_State *L)
  */
 int value_setValue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:setValue");
     lua_settop(L, 2);
 
     ControlValue *value = getControlValue(L, 1);

@@ -23,6 +23,7 @@
 #include "SysexBlock.h"
 #include "Device.h"
 #include "MainDelegate.h"
+#include "luaPaint.h"
 
 
 int luaopen_patch(lua_State *L)
@@ -73,6 +74,7 @@ void runOnRequest(lua_State *L, const Device &device)
 
 int patch_requestAll(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "patch.requestAll");
     lua_settop(L, 0);
 
     ctx(L).delegate->requestAllPatches();

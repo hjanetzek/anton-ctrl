@@ -36,6 +36,7 @@
 #include "ArduinoJson.h"
 
 #include <string.h>
+#include "luaPaint.h"
 
 
 namespace
@@ -103,6 +104,7 @@ namespace
  */
 int value_updateValue(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "value:updateValue");
     lua_settop(L, 2);
 
     ControlValue *value = checkValue(L, 1);
@@ -168,6 +170,7 @@ int value_getOverride(lua_State *L)
  */
 int control_setOverride(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:setOverride");
     const int arguments = lua_gettop(L);
     lua_settop(L, 3);
 
@@ -213,6 +216,7 @@ int control_getOverride(lua_State *L)
 /** cancelOverride([valueId]) */
 int control_cancelOverride(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "control:cancelOverride");
     const int arguments = lua_gettop(L);
     lua_settop(L, 2);
 
@@ -376,6 +380,7 @@ int overlay_getLabel(lua_State *L)
 /** addItem({ value, label, color, bitmap }): the new item's index. */
 int overlay_addItem(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "overlay:addItem");
     lua_settop(L, 2);
     Overlay *overlay = checkOverlay(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
@@ -478,6 +483,7 @@ namespace
 
     int snapshots_save(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "snapshots.save");
         uint8_t bank, slot;
         checkBankSlot(L, 1, bank, slot);
         const char *name = luaL_optstring(L, 3, "");
@@ -490,6 +496,7 @@ namespace
 
     int snapshots_load(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "snapshots.load");
         uint8_t bank, slot;
         checkBankSlot(L, 1, bank, slot);
         const char *projectId = checkProject(L);
@@ -505,6 +512,7 @@ namespace
 
     int snapshots_remove(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "snapshots.remove");
         uint8_t bank, slot;
         checkBankSlot(L, 1, bank, slot);
         const char *projectId = checkProject(L);
@@ -517,6 +525,7 @@ namespace
 
     int snapshots_move(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "snapshots.move");
         uint8_t fromBank, fromSlot, toBank, toSlot;
         checkBankSlot(L, 1, fromBank, fromSlot);
         checkBankSlot(L, 3, toBank, toSlot);
@@ -837,6 +846,7 @@ namespace
 
     int persistTable(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "persist");
         lua_settop(L, 1);
         luaL_checktype(L, 1, LUA_TTABLE);
 
@@ -891,6 +901,7 @@ namespace
 
     int persistText(lua_State *L)
     {
+        LUA_PAINT_PURITY(L, "persistJson");
         size_t length;
         const char *text = luaL_checklstring(L, 1, &length);
         lua_pushboolean(L, writeData(L, text, length));

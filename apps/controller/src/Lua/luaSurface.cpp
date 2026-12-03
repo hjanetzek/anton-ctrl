@@ -8,6 +8,7 @@
 #include "MainDelegate.h"
 #include "SurfaceOrigin.h"
 #include "System.h"
+#include "luaPaint.h"
 
 
 static const luaL_Reg surface_functions[] = {
@@ -26,6 +27,7 @@ int luaopen_surface(lua_State *L)
 
 int surface_setRow(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "surface.setRow");
     lua_settop(L, 1);
     const lua_Integer row = luaL_checkinteger(L, 1);
     SurfaceOrigin::Scope origin(SurfaceOrigin::lua);
@@ -43,6 +45,7 @@ int surface_getRow(lua_State *L)
 
 int surface_select(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "surface.select");
     lua_settop(L, 1);
     const lua_Integer controlId = luaL_checkinteger(L, 1);
     SurfaceOrigin::Scope origin(SurfaceOrigin::lua);

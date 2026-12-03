@@ -29,6 +29,7 @@
 #include "NoteTriggers.h"
 #include "HeldNotes.h"
 #include "System.h"
+#include "luaPaint.h"
 
 namespace
 {
@@ -452,16 +453,19 @@ int luaopen_schedule(lua_State *L)
 
 int schedule_after(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "schedule.after");
     return (scheduleFunction(L, false));
 }
 
 int schedule_every(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "schedule.every");
     return (scheduleFunction(L, true));
 }
 
 int schedule_cancel(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "schedule.cancel");
     lua_settop(L, 1);
 
     const lua_Integer handle = luaL_checkinteger(L, 1);
@@ -521,6 +525,7 @@ int schedule_stats(lua_State *L)
 
 int schedule_whenNotes(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "schedule.whenNotes");
     lua_settop(L, 3);
 
     checkPreset(L);

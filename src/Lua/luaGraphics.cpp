@@ -28,12 +28,27 @@
 #include "TextBase.h"
 #include <cmath>
 
-namespace
+/* Set for as long as a custom control is painting. See
+ * graphicsCallAllowed() and the purity check (luaPaint.h). */
+LuaPaint luaPaint;
+
+#ifdef ELECTRA_HOST
+/* host/bsp/hostpurity.cpp: reports the call, true when it may go ahead;
+ * counts the paints */
+bool hostPaintImpure(lua_State *L, int slot, uint16_t controlId, const char *api);
+void hostPaintBegins(int slot, uint16_t controlId);
+#endif
+
+bool luaPaintImpureCall(lua_State *L, const char *api)
 {
-    /* Set for as long as a custom control is painting. See
-     * graphicsCallAllowed(). */
-    bool paintingCustomControl = false;
-} // namespace
+#ifdef ELECTRA_HOST
+    return (hostPaintImpure(L, luaPaint.slot, luaPaint.controlId, api));
+#else
+    (void)L;
+    (void)api;
+    return (true);
+#endif
+}
 
 #ifdef ELECTRA_HOST
 LuaGraphicsRecorder *luaGraphicsRecorder = nullptr;
@@ -48,14 +63,20 @@ LuaGraphicsRecorder *luaGraphicsRecorder = nullptr;
 #define RECORDED(call)
 #endif
 
-LuaGraphicsScope::LuaGraphicsScope()
+LuaGraphicsScope::LuaGraphicsScope(int slot, uint16_t controlId)
+    : previous(luaPaint)
 {
-    paintingCustomControl = true;
+    luaPaint.running = true;
+    luaPaint.slot = slot;
+    luaPaint.controlId = controlId;
+#ifdef ELECTRA_HOST
+    hostPaintBegins(slot, controlId);
+#endif
 }
 
 LuaGraphicsScope::~LuaGraphicsScope()
 {
-    paintingCustomControl = false;
+    luaPaint = previous;
 }
 
 int luaopen_graphics(lua_State *L)
@@ -78,7 +99,7 @@ int luaopen_graphics(lua_State *L)
  */
 static bool graphicsCallAllowed(lua_State *L, const char *function)
 {
-    if (paintingCustomControl) {
+    if (luaPaint.running) {
         return (true);
     }
 #ifdef ELECTRA_HOST

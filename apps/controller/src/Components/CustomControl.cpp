@@ -152,10 +152,9 @@ void CustomControl::paint(Graphics &g)
                                     : LookAndFeel::backgroundColour);
 
     if (hasPaintCallback(control)) {
-        /* The scope is what lets the graphics library draw at all: outside a
-         * paint the chip's active window belongs to some other component. */
-        LuaGraphicsScope scope;
-
+        /* runPaintCallback() opens the graphics library's scope, which is
+         * what lets it draw at all: outside a paint the chip's active window
+         * belongs to some other component. */
         runPaintCallback(control);
     }
 

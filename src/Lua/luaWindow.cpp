@@ -28,6 +28,7 @@
 #include "luaWindow.h"
 #include "Component.h"
 #include "System.h"
+#include "luaPaint.h"
 
 bool lua_windowRepaintEnabled;
 
@@ -54,6 +55,7 @@ int luaopen_window(lua_State *L)
 
 int window_addAndMakeVisible(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "window.addAndMakeVisible");
     lua_settop(L, 1);
 
     /* Component, not Button. Every component inherits Component virtually, so
@@ -71,25 +73,29 @@ int window_addAndMakeVisible(lua_State *L)
     return (0);
 }
 
-int window_repaint([[maybe_unused]] lua_State *L)
+int window_repaint(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "window.repaint");
     System::windowManager.repaintActive();
     return (0);
 }
 
-int window_clear([[maybe_unused]] lua_State *L)
+int window_clear(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "window.clear");
     return (0);
 }
 
-int window_stop([[maybe_unused]] lua_State *L)
+int window_stop(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "window.stop");
     System::tasks.stopWindowRepaint();
     return (0);
 }
 
-int window_resume([[maybe_unused]] lua_State *L)
+int window_resume(lua_State *L)
 {
+    LUA_PAINT_PURITY(L, "window.resume");
     System::tasks.resumeWindowRepaint();
     return (0);
 }
