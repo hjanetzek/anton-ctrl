@@ -650,6 +650,15 @@ std::string floatRepr(double x)
     if (x == 0) {
         return signbit(x) ? "-0.0" : "0.0";
     }
+    /* repr's names; to_chars writes no exponent for them, and the digits
+     * below were looked for up to an 'e' that is not there (a stack buffer
+     * read past its end: eproj's round() of an Infinity; tests/fuzz) */
+    if (isnan(x)) {
+        return "nan";
+    }
+    if (isinf(x)) {
+        return x > 0 ? "inf" : "-inf";
+    }
     char buffer[64];
     auto result = std::to_chars(buffer, buffer + sizeof buffer, x, std::chars_format::scientific);
     std::string scientific(buffer, result.ptr);
