@@ -1514,7 +1514,9 @@ def test_join_euclidean(ze, work):
         # under TSan by a sixteenth and more)
         grid = [(t - hits_b[0]) / sixteenth for t in hits_a if t >= hits_b[0] - 0.003]
         steps = sorted({round(g) % 16 for g in grid})
-        check(len(steps) == 5 and all(abs(g - round(g)) * sixteenth < 0.003 for g in grid),
+        # (a sanitizer build stalls longer while the firmware thread loads:
+        # 7.6 ms seen under ASan before API 6 too, so the tolerance scales)
+        check(len(steps) == 5 and all(abs(g - round(g)) * sixteenth < 0.003 * SLOW for g in grid),
               "the running source meanwhile: 5 hits in 16 steps %s, on the grid (off by %.1f ms "
               "at most)" % (steps, max([abs(g - round(g)) * sixteenth * 1000 for g in grid] or [0])))
         offsets = [min((tb - ta for ta in hits_a), key=abs) * 1000 for tb in hits_b]

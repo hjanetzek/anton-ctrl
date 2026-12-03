@@ -1176,4 +1176,14 @@ banked knob steps. No struct or signature changed. The wrapper: `ZE_POT_KNOB_STE
 library's); TODO.md has the rest (L3's gestures, the ZynthianOS plugin check, the tools in
 C++, the paint that keeps state between paints).
 
-**Tests:** TESTS_PLACEHOLDER
+**Tests:** `tests/zynelectra_test.py` 200 checks, 257 with `--jack`, all ok (plain build), and
+with `--jack` under ASan + UBSan and under TSan, all ok, no sanitizer report.
+`tests/widget_test.py` all ok (14 frames, the text comparison); `tests/run.sh` 40/40,
+`tests/engine_test.py`, `tests/lv2_test.py`, `tests/jack_test.py` pass (jack_test once more on
+its own: run while another worktree's tests drove the same JACK transport, it saw their Starts
+too). Timing checks during a load while rolling are flaky under the sanitizers on the base
+commit (4430f2e, API 5) as well: run in full under TSan it failed "every quarter note 0.500 s
+apart, a load meanwhile" (0.43-0.57 s), as this branch did in two of three full runs; under
+ASan the join's "running source meanwhile" was off the grid by up to 7.6 ms on the base too,
+so its 3 ms now scale with the sanitizer's slowdown (`SLOW`). That is item 6's block,
+magnified by the sanitizer.
