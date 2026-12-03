@@ -1,15 +1,20 @@
 /*
  * hostluawatch.cpp - the Lua watchdog (hostapi.h hostSetLuaWatchdog;
  * firmware src/Lua/luaExtensionBase.cpp): a call into a preset's Lua that
- * runs longer than the limit gets a Lua error, as if the script had raised
- * one, and the firmware goes on.
+ * runs past the limit gets a Lua error, as if the script had raised one,
+ * and the firmware goes on.
  *
  * Every call into Lua goes through lua_pcall (the firmware has no
  * unprotected lua_call), and lapi.c tells electraLuaEnter/electraLuaLeave
- * about each one: the outermost starts the clock. A Lua pcall is one of
- * them too, and one whose function yields never comes back to its leave:
- * the count is started afresh at the first call of each main loop pass, so
- * such a leak lasts a pass at most.
+ * about each one. The limit is a budget per main loop pass: the first call
+ * of a pass starts the clock, and every call of the same pass shares it, so
+ * a pass spends the limit in Lua at most (plus the time to the next hook).
+ * A budget per call was not enough: a callback that runs into it on every
+ * message of a pass (a hundred onMessage calls) or every tick of a timer
+ * held the pass, and every caller, for minutes (tests/fuzz, sysexapi). A
+ * pass is counted by the main loop (host/core/runtime.cpp), not by the
+ * calls, as a Lua pcall whose function yields never comes back to its
+ * leave.
  *
  * A count hook, set on each state when it is made (while the watchdog is
  * on), looks at the clock every hookInstructions VM instructions. Past the
@@ -17,7 +22,7 @@
  * instruction of that thread and of its state's main thread (whose new
  * coroutines inherit it): a script's own pcall catches the error, but the
  * next instruction after it raises it again, until it reaches the
- * firmware's call. Back under no deadline, the hook goes back to every
+ * firmware's call. In a later pass the hook goes back to every
  * hookInstructions. Time spent in C (a long string.rep, a pattern) is not
  * cut short, only noticed at the next instruction; debug.sethook can take
  * the hook away.
@@ -47,7 +52,6 @@ namespace
 {
 
 uint32_t limitMs = 0;
-int depth = 0;
 uint64_t pass = 0;
 uint64_t deadlineMs = 0;
 uint64_t fired = 0;
@@ -64,7 +68,8 @@ uint64_t nowMs(void)
 void hook(lua_State *L, lua_Debug *)
 {
     if (!deadlineMs || nowMs() <= deadlineMs) {
-        if (!deadlineMs && lua_gethookcount(L) != hookInstructions) {
+        /* a later pass: every hookInstructions again */
+        if (lua_gethookcount(L) != hookInstructions) {
             lua_sethook(L, hook, LUA_MASKCOUNT, hookInstructions);
         }
         return;
@@ -101,20 +106,12 @@ void hostLuaWatchdogState(lua_State *L)
 
 void hostLuaWatchdogEnter(void)
 {
-    if (!limitMs) {
-        return;
-    }
-    if (depth == 0 || pass != loopStats.passes) {
-        depth = 0;
+    if (limitMs && (deadlineMs == 0 || pass != loopStats.passes)) {
         pass = loopStats.passes;
         deadlineMs = nowMs() + limitMs;
     }
-    depth++;
 }
 
 void hostLuaWatchdogLeave(void)
 {
-    if (depth > 0 && --depth == 0) {
-        deadlineMs = 0;
-    }
 }
