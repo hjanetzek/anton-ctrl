@@ -3,7 +3,7 @@
 Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2 built
 (2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3 built
 (2026-12-02, §12: branch `l3`, firmware `electra-host-l3`; what L4 needs for a widget cell
-there); L4 built on zynthian's side; groups in the page view (2026-12-03, §14: branch `groups`); paint purity (2026-12-03, §15: branch `purity`, API 5); the load and state tools in C++ (2026-12-03, §16: branch `tools-cpp`); the L2-L4 leftovers (2026-12-03, §17: branch `inputs`, API 6);
+there); L4 built on zynthian's side; groups in the page view (2026-12-03, §14: branch `groups`); paint purity (2026-12-03, §15: branch `purity`, API 5); the load and state tools in C++ (2026-12-03, §16: branch `tools-cpp`); the L2-L4 leftovers (2026-12-03, §17: branch `inputs`, API 6); fuzzing (2026-12-03, §18: branch `fuzz`, `docs/fuzzing.md`);
 agreed with the zynthian-ui session
 "electra-engine" (which built M1, M2, M4, M5: `docs/zynthian-page-model.md` §11-§13). Decided by
 the owner in this session: go for the in-process integration instead of hardening the
@@ -31,7 +31,7 @@ zynseq, zynmixer: zynthian-ui `docs/architecture.md` §1.2). An Electra library 
 
 | Risk | Containment |
 | --- | --- |
-| No crash isolation: a firmware bug or a memory error takes the zynthian UI process down | **library only** in zynthian (owner, 2026-12-02: no automatic fallback, see §8 answer 2); ASan/UBSan/TSan runs of the library's test harness; Lua errors are already caught (pcall) and logged; fuzz the SysEx/JSON entry points before release |
+| No crash isolation: a firmware bug or a memory error takes the zynthian UI process down | **library only** in zynthian (owner, 2026-12-02: no automatic fallback, see §8 answer 2); ASan/UBSan/TSan runs of the library's test harness; Lua errors are already caught (pcall) and logged; the SysEx/JSON entry points fuzzed before release (§18, `docs/fuzzing.md`) |
 | The host build wraps `malloc`/`free` (`CMakeLists.txt:153`, RAM model and zeroing) | the library is built without the wrap (`ZERO_MALLOC=OFF`, RAM model `unlimited`) |
 | Symbol clashes (Arduino names `millis`, `micros`, the firmware's own Lua 5.4) | `-fvisibility=hidden`, a version script exporting only `ze_*`; Lua linked statically into the library with hidden symbols |
 | One `QGuiApplication` per process | the library never creates one and never sets `QT_QPA_PLATFORM`; it uses zynthian's (`QCoreApplication::instance()`); without one (standalone tests) it creates an offscreen one as the emulator does now |
@@ -1255,3 +1255,143 @@ apart, a load meanwhile" (0.43-0.57 s), as this branch did in two of three full 
 ASan the join's "running source meanwhile" was off the grid by up to 7.6 ms on the base too,
 so its 3 ms now scale with the sanitizer's slowdown (`SLOW`). That is item 6's block,
 magnified by the sanitizer.
+
+## 18. Fuzzing (2026-12-03)
+
+Branch `fuzz` (firmware `electra-host-fuzz`). zynthian runs the library only (§8 answer 2):
+crash isolation is replaced by sanitizer and fuzz runs. `docs/fuzzing.md` has how to build
+and run the harnesses, the targets, corpora and dictionaries in detail.
+
+**The harnesses** (`tests/fuzz`, `-DFUZZ=ON` with clang: libFuzzer + ASan + UBSan, a UBSan
+report a crash; the normal builds get `build/fuzz_replay` for the regressions):
+`staging` (presetfiles/eproj/pyjson on arbitrary .epr, .eproj, .lua and states, as
+`ze_source_load`/`ze_state_set` stage them, and pyjson's round trip), `load` (a preset loaded
+and unloaded the library's way in one runtime: `Presets::parseInto`, the main chunk and
+`onReady`, page views, `ze_state_get`, on screen, widgets painted; or `ze_state_set`), `midi`
+(arbitrary MIDI into two sources' inputs through `midiFromOutsideTagged`), `sysexapi` (Electra
+SysEx through to the firmware's SysEx API), `api` (C API call sequences with arbitrary
+arguments, `FuzzedDataProvider`), `display` (the C++ replayer into a QImage), and
+`tests/fuzz/display_py_random.py` for the Python decoder and replayer. Every call has a
+timeout (a hang outside Lua aborts, as a dead runtime does); a script's endless loop is cut by
+the Lua watchdog (`host/bsp/hostluawatch.cpp`, 250 ms of Lua a main loop pass, on in the
+harnesses only); `load` and
+`staging` mutate half their inputs on the JSON tree (`tests/fuzz/json_mutator.h`), since the
+staging refuses broken JSON before the firmware's parser sees it.
+
+**Bugs found and fixed** (each with an input in `tests/fuzz/regressions/TARGET/`, replayed by
+`tests/fuzz_replay.sh`; firmware fixes on `electra-host-fuzz`):
+
+*In the zynthian process, on any preset or state (the library's real inputs):*
+1. `map()` of an empty input range (a value's min equal to its max: Euclidean 1.2 has one)
+   divided by zero (`host/bsp/compat.h`): the float map's NaN went into an int16 (undefined;
+   UBSan on the first load of the `api` harness), the integer map would trap (SIGFPE; the ARM
+   gives 0). `out_min` now, as the unit.
+2. `Preset::registerFunction`: a `"formatter"`/`"function"` that is not a string came as null
+   and crashed in `std::string` (`load`). Past 255 names its `uint8_t` loop never ended: a
+   preset hung the firmware thread (found reading the code after 2, confirmed; the 256th
+   name and later are ignored now).
+3. `Colours565/888::fromString(null)`: a colour that is not a string (an overlay item's, a
+   snapshot's, the SysEx API's) crashed in `strtol` (after 2; `sysexapi` regression).
+4. ArduinoJson `CollectionData::getSlot`: an empty array has no head; `"bounds": []` read
+   through null in `parseBounds` (`load`).
+5. `Preset::parseValues`: a Custom control whose values left a gap got fewer ids than values;
+   `CustomValueIds::find` walked off the ids (heap buffer overflow, `load`). One id per value,
+   and the lookups never read past the ids.
+6. `getUnsignedMidiValue`: a message range beyond 32767 (`"max": 65535`) overflowed an int16
+   before the clamp (undefined, `load`). Clamped as a float first.
+7. `ListData::getByIndex`: an index past an overlay's items (items that did not parse) read past
+   the vector while painting a list (`load`). An empty item now.
+8. `ParameterMap::parseParameters`: a stored value's message type 255 (a state's values) became
+   an out-of-range `Message::Type` (undefined, `load`). Skipped.
+9. `LookAndFeel::paintKnob`/`paintKnobValue`: the points of a knob's ring went straight from
+   float to `uint16_t`; above the screen's top (a tall control near y 0) negative (undefined;
+   the ARM saturates, `load`). Held to 0-65535 as the ARM does. `LookAndFeel::paintBar`
+   divided the track by the last item's index, 0 for a list of one item: an infinite or NaN
+   step into `uint16_t` lengths (`load`); one item is the whole track now.
+10. `control:getValue(id)` (and `setOverride`/`getOverride`/`cancelOverride`) indexed the
+    control's values unchecked: on a control without values a reference past them, and the
+    script got a `ControlValue` pointing there (`load`, from a paint callback). nil now.
+11. A control without `"inputs"`: the envelope, four-fader and XY pad components and the list
+    and fader detail views read `control.inputs[0]`, `control:setPot`/`setSlot` wrote it,
+    through an empty span, when the control was shown or moved (`load`, on screen). Checked.
+12. Lua binary chunks: `load(string.dump(f))` or a `"\27Lua..."` string loaded unverified
+   bytecode; a damaged chunk corrupted the heap (heap-use-after-free; found while writing the
+   Lua dictionary, confirmed with a script that damages a dump). The firmware's Lua loads text
+   only on the host now.
+13. `commands.run("reboot")` / `"sleep"` from a preset ended the runtime (`ZE_EDEAD`) or
+    stalled every source; the library refuses the power commands (`hostSetPowerCommands`).
+14. A command the firmware thread had in hand when the firmware reset (that reboot from a load's
+    main chunk) was never answered: `ze_source_load` waited out its timeout (forever with -1).
+    `failAll` answers those too (`ZE_EDEAD`), `finish` once.
+15. `pyjson::floatRepr` of an infinity or NaN read past its stack buffer (looking for an 'e'
+    that "inf" does not have): an .eproj placement of `1e999`, on the caller's thread during
+    `ze_source_load` (`staging`). repr's names now.
+
+*Reachable only from the SysEx API (the standalone's CTRL port, the unit; the library drops
+Electra SysEx on the sources' inputs):*
+16. `SysexHandlerCtrl`: a file upload shorter than its header (`F0 00 21 45 01 70 F7`, or with a
+    transaction id) wrapped its size to 65535 and decoded base64 far past `decodedData` (global
+    buffer overflow, `sysexapi`). Stripped only as far as the message goes; decoded in pieces.
+
+*The display-list replayers:*
+17. The Python decoder raised `struct.error` on a short payload and `OverflowError` on a huge
+    font size (`display_py_random.py`), neither `DisplayListError`. It reads now as the C++
+    replayer does (zeros past the end, non-finite floats 0, version 0 refused, the header at
+    least 16 bytes, bitmaps up to 4096).
+18. Both replayers took a list's font size as it came (the C++ one through `lround`, unspecified
+    for huge values, then a glyph raster of that size): held to 1-1024 pixels.
+
+Not bugs, but found on the way: the `sysexapi` harness first let a reboot through behind a
+transaction id (`F0 00 21 45 00 tt tt 7F 7F`); clang refused the firmware's `register`
+(`-Wno-register`); libFuzzer's `-fork` parent crashes after a child's crash (clang 23), so
+`run.sh` runs its own jobs.
+
+**Runs** (clang 23, `-O2 -g`, ASan + UBSan + libFuzzer; 48-core desktop, at most ~22 cores;
+`tests/fuzz/run.sh`). Round 1: an hour each, the first harnesses (it found most of the bugs
+above; each fix restarted the runtime targets). Round 2: with every fix, the corpora
+minimized first, then each target on with the final binaries (the runtime targets restarted
+after each later fix; the times given are with the last binary of each). Coverage: the edges
+of the minimized corpus (`tests/fuzz/merge.sh`), so comparable between rounds.
+
+| target | round 1 | round 2 (final binaries) | execs (1 + 2) | edges (1 / 2) | corpus |
+| --- | --- | --- | --- | --- | --- |
+| staging | 60 min, 4 jobs | 100 min, 3 jobs | 8.5 M + 10.7 M | 2568 / 2627 | 2627 |
+| api | 60 min, 4 jobs | 67 min, 5 jobs | 92 k + 148 k | 12033 / 12323 | 1777 |
+| load | 60 min, 4 jobs | 50 min, 10 jobs, then 25 min, 8 jobs after the last fix | 226 k + 810 k | 13161 / 13945 | 2462 |
+| midi | 60 min, 3 jobs | 67 min, 3 jobs | 2.3 M + 3.6 M | 6462 / 6484 | 2043 |
+| sysexapi | 60 min, 2 jobs | 67 min, 3 jobs, then 25 min | 263 k + 91 k | 7522 / 7596 | 948 |
+| display | 60 min, 2 jobs | 45 min, 1 job | 16.9 M + 7.2 M | 353 / 353 | 565 |
+
+Executions per second and job: staging ~1000 (450-650 with the JSON mutator), display ~2800,
+midi ~200, load 5-10 and api 3-8 (each input a load and unload, or up to 48 calls, every call
+a round trip to the firmware thread), sysexapi 2-35 (uploads and file requests answered
+synchronously). staging, api, midi and display plateaued (round 2 added 0-2.4 % edges and no
+new finding in its last hour); load kept finding bugs in the firmware's model and drawing code
+until its last fix (each fix lets it past to the next; round 2 added 6 % edges), then ran 25
+minutes on 8 jobs without one: closer to a plateau, but more runs before a release. The display harness and the Python random test (`display_py_random.py`, 12 600 lists
+a minute) found nothing more after 15/16 were fixed.
+
+**Hangs.** A script's endless loop is cut by the harnesses' Lua watchdog (also behind its own
+`pcall`, in coroutines, and — after the `sysexapi` harness timed out on callbacks each cut
+at 250 ms but called many times a pass — as a budget per main loop pass). No hang outside
+Lua was found in the library's paths (`load`, `midi`, `api`). The `sysexapi` harness timed out
+twice more (a 20 s `ze_pages`) after the per-pass budget, not reproducible from the input alone
+(it depends on what the inputs before it left: queued SysEx, uploaded files); the harness now
+prints the firmware thread's stack on a timeout for the next run. The SysEx API is not
+reachable through the library.
+
+**Not covered:** the JACK process callback and its rings (`jackmidi.cpp` before
+`midiFromOutsideTagged`) and JACK transport; the Qt Quick item beyond the replayer
+(`ElectraWidget.cpp`'s events); concurrency (the harnesses run one caller thread; TSan runs
+of `zynelectra_test.py` stay the check); resource limits (a script's memory, `string.rep`,
+patterns: the watchdog does not cut C calls); the firmware's Lua 5.4.3 itself beyond the random
+scripts (its known bugs, lua.org/bugs.html); the remaining float-to-integer conversions in the
+drawing code (the ARM saturates, x86 wraps and the drawing clips; the fuzzer found two, more
+are likely); the Lua watchdog in the library itself (TODO.md).
+
+**Tests:** `tests/fuzz_replay.sh` (every regression input through `build-asan/fuzz_replay`
+and, when there, `build-fuzz`'s harnesses; the display lists through the Python decoder):
+PASS, 19 load, 1 staging, 2 sysexapi, 2 display inputs, ~20 s. `tests/zynelectra_test.py`
+213 checks plain, 270 with `--jack`, 213 under ASan + UBSan (and 213 under TSan, once), all ok (`test_power_commands` new);
+`tests/run.sh` 40/40; `engine_test.py`, `lv2_test.py`, `jack_test.py`, `widget_test.py`,
+`presetfiles_test.py` (3084 checks) pass.
