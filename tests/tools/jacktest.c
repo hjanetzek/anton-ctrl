@@ -7,13 +7,21 @@
  *   - with --master BPM, is the timebase master (4/4, 1920 ticks a beat, BBT
  *     from the transport's frame at a constant tempo) - as zynseq is; with
  *     --stall as well, its tick does not advance within a beat (it stays 0
- *     while bar and beat move on), as stock zynseq's does;
+ *     while bar and beat move on), as stock zynseq's does; with
+ *     --tempo-change FRAME:BPM the tempo is BPM from that frame on (the BBT
+ *     and bar_start_tick from that tempo map); with --bbt-offset (and
+ *     --stall) it sets JackBBTFrameOffset: bbt_offset the frames since the
+ *     beat began, so the stalled BBT (tick 0) says where the beat began;
  *   - runs a script of actions at given times: start, stop, locate=FRAME,
- *     note=NUMBER (a note on and off into Port 1 in), sysex=HEXBYTES (one
- *     SysEx message into Port 1 in: sysex=F0002145027FF7), cc=NUMBER,VALUE (a
- *     control change on channel 1 into Port 1 in).
+ *     note=NUMBER (a note on and off into Port 1 in), on=NUMBER and
+ *     off=NUMBER (a note on, a note off), sysex=HEXBYTES (one SysEx message
+ *     into Port 1 in: sysex=F0002145027FF7), longsysex=LENGTH,PIECE (an
+ *     F0 7D ... F7 message of LENGTH bytes, byte k = k % 128 for k = 2 ..
+ *     LENGTH - 2, sent in events of PIECE bytes, one a cycle),
+ *     cc=NUMBER,VALUE (a control change on channel 1 into Port 1 in).
  *
- *   jacktest TARGET [--master BPM [--stall]] [--seconds S] [--wait S] [--trace] [T:ACTION ...]
+ *   jacktest TARGET [--master BPM [--stall] [--bbt-offset] [--tempo-change FRAME:BPM]]
+ *            [--seconds S] [--wait S] [--trace] [T:ACTION ...]
  *
  * --wait S: the target's ports may come up to S seconds later (a client
  * being made); connected as soon as they are there.
@@ -57,6 +65,16 @@ static atomic_uint evHead, evTail;
 
 /* notes and control changes to send, from main to the process thread */
 static atomic_int noteToSend = -1;
+static atomic_int noteOnToSend = -1, noteOffToSend = -1;
+/* longsysex: the message and how far it has gone (the process thread
+ * sends a piece a cycle) */
+static unsigned char longBytes[65536];
+static int longLength = 0, longPiece = 1;
+static atomic_int longAt = 0; /* < longLength: still to go */
+/* --tempo-change: bpm until changeFrame, changeBpm after */
+static double changeFrame = -1, changeBpm = 120;
+/* --bbt-offset */
+static int bbtOffset = 0;
 static atomic_int ccToSend = -1; /* number << 8 | value */
 static unsigned char sysexBytes[256];
 static atomic_int sysexToSend = 0; /* its length, when it is to go */
@@ -81,20 +99,33 @@ static void timebase(jack_transport_state_t state, jack_nframes_t nframes, jack_
     (void)nframes;
     (void)newPosition;
     (void)arg;
-    double minutes = pos->frame / ((double)pos->frame_rate * 60.0);
+    const double rate = (double)pos->frame_rate;
     double tpb = 1920;
-    long absTick = (long)(minutes * bpm * tpb);
+    /* beats at the frame, through the tempo map */
+    double beats, tempo = bpm;
+    if (changeFrame >= 0 && pos->frame >= changeFrame) {
+        beats = changeFrame / (rate * 60.0) * bpm + (pos->frame - changeFrame) / (rate * 60.0) * changeBpm;
+        tempo = changeBpm;
+    } else {
+        beats = pos->frame / (rate * 60.0) * bpm;
+    }
+    long absTick = (long)(beats * tpb);
     long absBeat = absTick / (long)tpb;
     pos->valid = JackPositionBBT;
     pos->beats_per_bar = 4;
     pos->beat_type = 4;
     pos->ticks_per_beat = tpb;
-    pos->beats_per_minute = bpm;
+    pos->beats_per_minute = tempo;
     pos->bar = (int32_t)(absBeat / 4);
     pos->beat = (int32_t)(absBeat - pos->bar * 4 + 1);
     pos->tick = stallTick ? 0 : (int32_t)(absTick - absBeat * (long)tpb);
     pos->bar_start_tick = pos->bar * 4 * tpb;
     pos->bar++;
+    if (bbtOffset && stallTick) {
+        /* the BBT (the beat's start) was frames ago */
+        pos->valid |= JackBBTFrameOffset;
+        pos->bbt_offset = (jack_nframes_t)((beats - (double)absBeat) * 60.0 / tempo * rate + 0.5);
+    }
 }
 
 static int process(jack_nframes_t nframes, void *arg)
@@ -142,6 +173,23 @@ static int process(jack_nframes_t nframes, void *arg)
         unsigned char off[3] = { 0x80, (unsigned char)note, 0 };
         jack_midi_event_write(ob, 0, on, 3);
         jack_midi_event_write(ob, nframes / 2, off, 3);
+    }
+    int on = atomic_exchange(&noteOnToSend, -1);
+    if (on >= 0) {
+        unsigned char m[3] = { 0x90, (unsigned char)on, 100 };
+        jack_midi_event_write(ob, 0, m, 3);
+    }
+    int off = atomic_exchange(&noteOffToSend, -1);
+    if (off >= 0) {
+        unsigned char m[3] = { 0x80, (unsigned char)off, 0 };
+        jack_midi_event_write(ob, 0, m, 3);
+    }
+    int at = atomic_load(&longAt);
+    if (at < longLength) {
+        int n = longLength - at < longPiece ? longLength - at : longPiece;
+        if (jack_midi_event_write(ob, 0, longBytes + at, (size_t)n) == 0) {
+            atomic_store(&longAt, at + n);
+        }
     }
     int cc = atomic_exchange(&ccToSend, -1);
     if (cc >= 0) {
@@ -204,6 +252,11 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--master") == 0 && i + 1 < argc) {
             master = 1;
             bpm = atof(argv[++i]);
+        } else if (strcmp(argv[i], "--bbt-offset") == 0) {
+            bbtOffset = 1;
+        } else if (strcmp(argv[i], "--tempo-change") == 0 && i + 1 < argc && strchr(argv[i + 1], ':')) {
+            changeFrame = atof(argv[++i]);
+            changeBpm = atof(strchr(argv[i], ':') + 1);
         } else if (strcmp(argv[i], "--stall") == 0) {
             stallTick = 1;
         } else if (strcmp(argv[i], "--trace") == 0) {
@@ -299,6 +352,32 @@ int main(int argc, char **argv)
                     sysexBytes[n++] = (unsigned char)strtol(pair, NULL, 16);
                 }
                 atomic_store(&sysexToSend, n);
+            } else if (strncmp(a, "on=", 3) == 0) {
+                atomic_store(&noteOnToSend, atoi(a + 3));
+            } else if (strncmp(a, "off=", 4) == 0) {
+                atomic_store(&noteOffToSend, atoi(a + 4));
+            } else if (strncmp(a, "longsysex=", 10) == 0 && strchr(a, ',')
+                       && atomic_load(&longAt) >= longLength) {
+                atomic_store(&longAt, 1 << 30); /* nothing goes while it is filled */
+                int length = atoi(a + 10);
+                if (length < 3) {
+                    length = 3;
+                }
+                if (length > (int)sizeof longBytes) {
+                    length = (int)sizeof longBytes;
+                }
+                longBytes[0] = 0xF0;
+                longBytes[1] = 0x7D;
+                for (int k = 2; k < length - 1; k++) {
+                    longBytes[k] = (unsigned char)(k % 128);
+                }
+                longBytes[length - 1] = 0xF7;
+                longPiece = atoi(strchr(a, ',') + 1);
+                if (longPiece < 1) {
+                    longPiece = 1;
+                }
+                longLength = length;
+                atomic_store(&longAt, 0);
             } else if (strncmp(a, "cc=", 3) == 0 && strchr(a, ',')) {
                 atomic_store(&ccToSend, (atoi(a + 3) << 8) | atoi(strchr(a, ',') + 1));
             }

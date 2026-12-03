@@ -230,8 +230,12 @@ bool hostSurfaceSetValue(int slot, int controlId, const char *valueId, int kind,
 /* 14 56 */
 bool hostSurfaceSetActiveValue(int slot, int controlId, const char *valueId);
 bool hostSurfaceStepActiveValue(int slot, int controlId, int direction);
-/* 14 53 (pot 0-11; steps of 1/64 turn, fine ones 1/8 of that) and 14 54 */
-bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch);
+/* 14 53 (pot 0-11; steps of 1/64 turn, fine ones 1/8 of that) and 14 54;
+ * a preset in the background: its knob's value stepped once per step, or
+ * with knobSteps scaled as the unit's knob scales a turn (the steps banked
+ * per slot, knob and control until the knob's touch end) */
+bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch,
+                        bool knobSteps = false);
 bool hostSurfaceTouchPot(int slot, int pot, bool on);
 /* the events 14 79 03 01 asks for (7E 60-7E 63) on the control port (CTRL),
  * and the value events (7E 63) of every context, each sent for its context
@@ -313,6 +317,20 @@ int hostActiveControlSetType(void);
  * firmware thread */
 void hostRaisePinInterrupt(int pin);
 
+/* --- stalls of the firmware thread (hostcore.cpp) ---
+ * A stall: the time between two chances for the timers (the MIDI interrupt
+ * that takes the clock and the tagged input in, the tasks' timers) to run:
+ * from the main loop, from delay(), from the display's preempt points. A
+ * preset load parsing its file and running its main chunk is one. */
+/* firmware thread: from now on (the main loop's start) */
+void hostStallsStart(void);
+/* the longest so far, in microseconds; any thread */
+uint32_t hostLongestStallUs(void);
+/* firmware thread: the longest within a window (a load), the one under way
+ * at its end included */
+void hostStallWindowBegin(void);
+uint32_t hostStallWindowEnd(void);
+
 /* --- MIDI (host/bsp/hostmidi.cpp, PLAN.md 3.5) --- */
 /* ports: 0, 1, 2 the USB device cables (Port 1, Port 2, CTRL),
  *        3, 4 the DIN ports (MIDI 1, MIDI 2),
@@ -331,6 +349,16 @@ int hostMidiOutputOwner(void);
  * (dropped). */
 static const int hostMidiTagTransport = 0xFF;
 bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag);
+/* a whole SysEx message (F0 ... F7, at most hostMidiTaggedSysexMax bytes)
+ * into a port (0, 1, 3, 4) of the board, meant for one preset context (tag:
+ * the slot 1-72, 0 every one): its SysEx handlers get it with that context
+ * as the only one to hear it (midi.onSysex, the devices' responses), in
+ * order with the tagged channel messages. Any thread; false when it does
+ * not fit (dropped, counted) */
+static const size_t hostMidiTaggedSysexMax = 256 * 1024;
+bool hostMidiInTaggedSysex(int port, const uint8_t *bytes, size_t length, int tag);
+/* the tagged SysEx messages handed to the firmware and dropped so far */
+void hostMidiTaggedSysexStats(uint64_t *taken, uint64_t *dropped);
 /* firmware thread: the context of slot (1-72) hears no more of the shared
  * transport's clock until a Start or Continue reaches it (its join's, or
  * one for every context): called as a source is loaded */

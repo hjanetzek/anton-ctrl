@@ -105,6 +105,7 @@ void runtimeRunFirmware(const RuntimeHooks &frontEnd)
     hostLogf("host: main loop");
 
     loopStats.mainLoopSinceMs = (uint32_t)(nowMicros() / 1000);
+    hostStallsStart();
     const uint64_t mainLoopStart = nowMicros();
     inMainLoop = true;
     bool announced = false;

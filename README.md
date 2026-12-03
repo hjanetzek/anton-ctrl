@@ -422,7 +422,8 @@ tests/jack_test.py        # the JACK client and transport (skipped without a JAC
 ## The library (libzynelectra.so)
 
 The same core as a shared library for zynthian's process (docs/zynthian-inprocess-plan.md,
-steps L1, L2 and L3 done, the fixes from L4's first runs, and the paint purity check: API 5): `build/libzynelectra.so` beside `build/electra`, its C API in
+steps L1, L2 and L3 done, the fixes from L4's first runs, the paint purity check and the
+leftovers of §17: API 6): `build/libzynelectra.so` beside `build/electra`, its C API in
 `include/zynelectra.h` (the reference, in the header's comments), a ctypes wrapper in
 `zynlibs/zynelectra/zynelectra.py` (for zynthian-ui to carry unchanged, in the style of
 zynseq.py). One runtime per process; up to 16 sources (presets in slots of the runtime's card)
@@ -472,7 +473,9 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   (-1: none). Every call's slot selects that source: page views (`ze_page_view`, any page;
   `ze_pages`), input (`ze_set_value`, `ze_step_value`, `ze_reset_value`, `ze_turn_pot`,
   `ze_touch_pot`, `ze_set_active_value`, `ze_step_active_value`; the generic provider's 02 52,
-  14 53-14 56 of docs/surface-link.md §6c as calls), lanes, state. Value events (7E 63) and
+  14 53-14 56 of docs/surface-link.md §6c as calls; `ze_turn_pot` with `ZE_POT_KNOB_STEPS`
+  scales a turn of a source off screen as the unit's knob does, as on screen; without it, off
+  screen is a value step per delta), lanes, state. Value events (7E 63) and
   view events carry their source's slot: page view changed and page switched (the screen's from
   7E 62, the others' from their page views), row and selection (7E 60/7E 61, the screen's),
   "controls changed" per source (a hash of each one's controls and groups, ten times a
@@ -482,7 +485,8 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   foreground preset into that slot and leaves the other sources running.
 - **MIDI per source:** each source's JACK client carries only what its preset context sent
   (midi_out as `jack_out` says, the port outputs as they are), and what comes in on its inputs
-  reaches only that context (SysEx excepted: every context hears it; CTRL in is not read). SysEx
+  reaches only that context, SysEx and the notes `schedule.whenNotes` sees held included (a long
+  SysEx split over several JACK events is put together first; CTRL in is not read). SysEx
   for the Electra itself (`F0 00 21 45`) on Port 1 in or Port 2 in is dropped, with a log line
   a second at most: the firmware hands it to its SysEx API, whose every command acts on the
   whole runtime (`7F 78` reboot and `7F 7F` update mode would stop it for good). One JACK
@@ -490,7 +494,13 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   a source that has run its `onReady` while the transport rolls gets Song Position and Continue
   for itself at the next bar (so a preset that ignores Song Position, as Euclidean does, plays
   the same pattern step as the sources that started at a bar, on the same pulses); a timebase
-  master whose tick stalls within the beat (stock zynseq) is interpolated from the frames.
+  master whose tick stalls within the beat (stock zynseq) is interpolated from the frames
+  (where in the beat a roll starts: from its `JackBBTFrameOffset` when it sets one).
+- **Stalls:** `ze_stats` `firmware.longestStallMs` is the firmware thread's longest time
+  without a chance for its MIDI interrupt (the other sources' clocks wait that long);
+  `lastLoadBlockMs` the longest during the last load, unload or restore (2-10 ms for the presets
+  in `data/` here: parsing yields to the interrupt, the main chunk and `onReady` run in passes
+  of their own).
 - **Lua widgets (L3):** a Custom control with a paint callback (the page view's `hasPaint`) is
   recorded, not rasterised: its paint callback runs in its source's context against a
   recording `graphics` backend, and every call becomes an op of a display list in the control's

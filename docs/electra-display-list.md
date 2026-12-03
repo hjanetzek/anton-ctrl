@@ -143,10 +143,25 @@ the unit does and a script's own layout holds.
 | `u8[n]` | text | the text as the script gave it (UTF-8), padded to 4 |
 
 The replayers draw each byte 0x21-0x7E as that character with its pen at
-(x + pens[i], y + baseline) in the family, weight and pixel size given. The unit
-draws only ASCII (other bytes are an invisible glyph, but advance the pen); a
-replayer that wants to show UTF-8 may draw the whole text from x + pens[0]
-instead.
+(x + pens[i], y + baseline) in the family, weight and pixel size given, and
+nothing for any other byte. That is exactly what the unit draws: its fonts have
+the glyphs 0x20-0x7E, and every other byte - each byte of a UTF-8 sequence, a
+control character, DEL - is drawn as the space (`TextAtlas::glyphIndex`): no
+ink, a space's advance. The recorder lays the text out with the same tables,
+so such a byte has its own pen, a space's width after the one before, and the
+measured width counts it so (`graphics.getTextWidth` agrees). "Aé€B" is drawn
+as "A", five spaces, "B": the same picture as the script printing that
+(`tests/widget_test.py` checks the item, the Python replayer and the emulator
+against each other on such strings; the text is not NUL-terminated in the op,
+but the firmware stops at a NUL, and so does the recorder).
+
+UTF-8 is deliberately not drawn: the pens and the measured width are the
+unit's, a space per byte, so a glyph drawn for "é" would sit in a two-space gap
+it does not fit, collide with the next character or run past a right-aligned
+box, and a script's own layout (which measured the same widths) would be off.
+Drawing it would show text the unit never shows. A replayer that wants it
+anyway may draw the whole string from x + pens[0] with its own font metrics,
+giving up the unit's layout.
 
 ### Bitmap
 

@@ -17,7 +17,20 @@
   }
  ],
  "overlays": [],
- "groups": [],
+ "groups": [
+  {
+   "id": 1,
+   "pageId": 1,
+   "name": "FRAME",
+   "color": "FFFFFF",
+   "bounds": [
+    14,
+    300,
+    325,
+    16
+   ]
+  }
+ ],
  "controls": [
   {
    "id": 1,

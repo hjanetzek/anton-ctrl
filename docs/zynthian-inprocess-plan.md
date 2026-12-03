@@ -3,7 +3,7 @@
 Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2 built
 (2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3 built
 (2026-12-02, §12: branch `l3`, firmware `electra-host-l3`; what L4 needs for a widget cell
-there); L4 built on zynthian's side; groups in the page view (2026-12-03, §14: branch `groups`); paint purity (2026-12-03, §15: branch `purity`, API 5);
+there); L4 built on zynthian's side; groups in the page view (2026-12-03, §14: branch `groups`); paint purity (2026-12-03, §15: branch `purity`, API 5); the load and state tools in C++ (2026-12-03, §16: branch `tools-cpp`); the L2-L4 leftovers (2026-12-03, §17: branch `inputs`, API 6);
 agreed with the zynthian-ui session
 "electra-engine" (which built M1, M2, M4, M5: `docs/zynthian-page-model.md` §11-§13). Decided by
 the owner in this session: go for the in-process integration instead of hardening the
@@ -1119,3 +1119,139 @@ child runtime with `PATH` led by a poisoned `python3` that records its runs and 
 `tools_dir` and `$ELECTRA_TOOLS` pointing at it. In it, Send LFO, Euclidean and the engine
 fixture load and their states round-trip; no child process is made (SIGCHLD counted);
 python3 never ran; a broken preset is refused with the reason in the log.
+
+## 17. Leftovers (2026-12-03)
+
+Branch `inputs` (firmware `electra-host-inputs`). `ZE_API_VERSION` 6. The open items of §11-§15
+that zynthian notices, each with a test.
+
+**1. SysEx in per source** (§11 "SysEx in untagged"). SysEx on a source's JACK inputs now
+reaches only that source's context, like its other messages. `host/linux/midi.cpp`
+(`midiFromOutsideTagged`, the client's delivery thread, not the process thread) puts each
+message together per source and port from however many JACK events it came in (a long one is
+often split: the first event without its F7, the rest data bytes; real-time bytes inside go on
+at once; a status byte ends an unterminated one, dropped), up to 256 KiB, then drops the
+Electra's own on Port 1/2 as before (§13) and hands the rest whole to
+`hostMidiInTaggedSysex` (`host/bsp/hostmiditag.cpp`): a 1 MiB byte ring beside the channel
+messages' record ring, with a marker record where it came, so a source's SysEx stays in order
+with its other messages. The firmware's MIDI interrupt (`hostReadTaggedMidi`) hands a message
+to the SysEx handlers of its port (`handleMidiUsbDevSysEx`, `handleMidiIoSysExPort0/1`, as the
+USB driver would, in its 128-byte pieces, all at once, so no other message on the port comes
+between two pieces), with the source's context as `MidiInTargetScope` (midi.onSysex,
+midi.onMessage, the devices' patch responses: the dispatchers already check `midiInReaches`)
+and as `MidiOwnerScope` (the router's SysEx thru goes out of the source's client); up to 4 KiB
+an interrupt, a whole message at least; not while the display is busy (the handlers would keep
+it aside without its tag): then it waits, and what came after it with it. Firmware:
+`readMidi()` and `readCtrlMidi()` now also set `MidiInTargetScope(0)` (an interrupt that came
+while `processMidi()` handled a message for one context, a script in `delay()`, made the
+board's untagged messages reach that context alone). The JACK process thread is unchanged (no
+lock, no allocation). `ze_stats` `midiIn.sysex`, `midiIn.sysexDropped`. Test
+(`test_inputs_per_source`, `--jack`; the new fixture `tests/fixtures/inputs`): the fixture in
+two slots, its `midi.onSysex` setting virtual values (count, length, byte sum): `F0 7D 01..05
+F7` and a 1000-byte message in 10 JACK events (`build/jacktest` `longsysex=1000,100`) into
+the first client, `F0 7D 11 F7` into the second: each heard exactly its own (2 and 1), the long
+one whole (length and sum right); 3 taken, none dropped.
+
+**2. Held notes per context** (§11). `schedule.whenNotes`' keys down (`HeldNotes`, the only
+reader of that state) were one set for every context. Under `ELECTRA_HOST` each context keeps
+its own (`ContextState::heldNotes`), updated by `schedule_onMidiMessage` for the contexts a
+message reaches (`midiInReaches`), so each follows only its own tagged input; on the unit,
+where every context hears every input, the shared set stays. A context's set starts empty at
+its load (the unit's follows from power-on: LUA-API.md says so now). Test (same fixture,
+`--jack`): C and E held on source A's input, G on B's: B's `whenNotes({60, 64, 67})` does not
+fire (it did with the shared set); G on A's then fires A's once, and its release.
+
+**3. `ze_turn_pot` off screen.** Decided: a flag, `ZE_POT_KNOB_STEPS` (4), not a new default.
+Without it a turn off screen is still a value step per delta: zynthian's engine sends its
+encoder's detents that way (one detent, one list entry), and with the unit's scaling a list
+would need 8 steps an entry, so a silent change would break it. With the flag, a source off
+screen gets exactly the knob's scaling (`host/bsp/hostsurface.cpp` `scaledTurn`: the unit's
+`ChangeAccumulator` with the value's pot steps and sensitivity, encoder mode for lists and
+pads as `ListControl`/`PadControl`, 1/64-turn steps (fine 1/512), the change applied as 14 55's
+steps, which is what the window's faders and lists do with it), the fractions banked per slot,
+knob and control until `ze_touch_pot(on 0)` or the end of `ZE_POT_WITH_TOUCH`; a Custom
+control's turn goes to its knob callback as `ZE_POT_TURN`. On screen the flag changes nothing.
+Test (`test_knob_steps`): the fixture's 0-127 fader and 5-item list, the same sequence of turns,
+fine turns and touch ends off screen with the flag and on screen (foregrounded) without:
+identical (fader 23, 26, 28, ..., list 0, 1, 3, 3, 3, 4, ...); without the flag off screen 3
+steps are still 3 values. Found on the way (the unit's own, not changed): on screen a list's
+knob steps from the index its component shows, refreshed by the repaint pass, so turns faster
+than that start from a stale index (`ListControl::stepIndex`; the faders read the map since
+an earlier fix); the test waits 0.1 s between turns, and off screen there is no such lag.
+
+**4. Paint purity for groups** (§15). `LUA_PAINT_PURITY` in `group:setLabel`, `setColor`,
+`setVisible`, `setBounds`, `setSlot`, `setHorizontalSpan`, `setVerticalSpan`, `setVariant`.
+Test: the impure fixture's paint also relabels its group (`group:setLabel`): warned (4 APIs,
+total 12, the label in the page view), refused (the label kept, total 8), off (relabelled,
+nothing counted).
+
+**5. Text beyond ASCII.** What the unit does: its fonts have the glyphs 0x20-0x7E, and
+`TextAtlas::glyphIndex` maps every other byte - each byte of a UTF-8 sequence, control
+characters, DEL - to glyph 0, the space: no ink, a space's advance; nothing is decoded, no box
+drawn. The recorder lays text out with the same tables (a pen per byte), and both replayers
+already drew nothing for those bytes (`ch <= 0x20 || ch > 0x7E`): the three agree. Checked and
+documented (docs/electra-display-list.md "Text"), not changed: no UTF-8 rendering, since the
+pens and widths are the unit's (a space per byte) and a glyph drawn into that gap would collide
+or overflow and break a script's own layout; it would show text the unit never shows. Tests:
+`tests/fixtures/widgets/text.*` (UTF8: "Aé€B", "x\x7fy\x01z", "ÜBER" left, centred, right;
+ASCII: the same with a space per byte): `zynelectra_test.py` (the print ops' pens and widths
+equal), `widget_test.py` (the item, the Python replayer and the emulator's hi-res frame each
+draw UTF8 pixel for pixel as ASCII).
+
+**6. The firmware thread's block during a load** (§11). Measured: `host/bsp/hostcore.cpp`
+notes the time between two chances for the timers (the MIDI interrupt that takes the clock
+and every source's input in) to run, from the main loop, `delay()` or a display preempt point;
+`ze_stats` `firmware.longestStallMs` (since the boot), `lastLoadBlockMs` (the longest while the
+last load, unload or state restore was under way: a window the library opens when the busy
+flag is set and closes when the command releases it, so nothing in the load path changed),
+`longestLoadBlockMs`, `loadsMeasured`. Here (x86, plain build): Send LFO 1.8 ms, Euclidean
+3.8 ms, CARTESIAN 7.7 ms, Tea for One 9.9 ms; on a Pi expect several times that. Where it goes
+(a timing probe, not kept): CARTESIAN's parse takes 27 ms, Tea for One's 7 ms, but parsing
+reaches the display's preempt points and lets the interrupt in, so its stretches are short;
+the main chunk (0.6-4.4 ms) runs in one piece; `onReady` already runs in a later main loop
+pass (the map's), with the timers between. Not shortened: parsing on the caller's thread would
+build the firmware's objects outside its thread and allocator (not safe without restructuring
+`Presets::parseInto`, and the load path is being moved to C++ by another branch); the main
+chunk cannot be split; the step between main chunk and `onReady` already yields. A Pi
+measurement belongs to the target tests. Test (`test_load_block`): Euclidean's load counted
+and measured (0 < last <= longest), the unload too.
+
+**7. The stalled-tick phase at a roll's start** (§11). The follower (`host/linux/jackmidi.cpp`)
+now takes a master's `JackBBTFrameOffset`: its BBT is for `bbt_offset` frames before the
+cycle, so the position is the BBT plus those frames at the tempo, exact after any tempo change
+(and the BBT counts as moving every cycle, nothing to interpolate). pipewire's JACK passes it
+through (checked: `valid` 0x50, the offset growing within the beat). Without it the old
+heuristic stays (the frames at the tempo when they fall inside the beat the BBT names, else the
+beat's start and one relocation at the next beat); `bar_start_tick` cannot do better: it counts
+the ticks up to the bar, not the frame where the bar began, and pipewire passes it on only
+while stopped. Stock zynseq sets no offset, so for it nothing changes; a zynseq that set
+`bbt_offset` (frames since its beat began, which it knows) would get exact starts. Test
+(`test_tempo_change_phase`, `--jack`): `build/jacktest` gained `--tempo-change FRAME:BPM` (its
+BBT and `bar_start_tick` from the tempo map) and `--bbt-offset`; a master at 100 BPM, 150 from
+frame 48000, tick stalled, the roll started at frame 300000 (mid-beat): with the offset every
+quarter note of the engine fixture on the master's beats (within 0.5 ms), its bar notes on the
+bars, no relocation; without (for comparison) the bars are off until a relocation.
+
+**API changes (6):** `ZE_POT_KNOB_STEPS`; SysEx on a source's inputs reaches only its context;
+`schedule.whenNotes` sees only the notes held on its source's input; `group:set*` are checked
+in paints; `ze_stats` `firmware.longestStallMs`, `lastLoadBlockMs`, `longestLoadBlockMs`,
+`loadsMeasured`, `midiIn.sysex`, `midiIn.sysexDropped`; `ze_touch_pot(on 0)` off screen forgets
+banked knob steps. No struct or signature changed. The wrapper: `ZE_POT_KNOB_STEPS`,
+`ZE_API_VERSION` 6.
+
+**Still open:** the Pi figures of the load block (target tests); zynseq without
+`bbt_offset` keeps the heuristic; the unit's stale list index on screen (firmware, not the
+library's); TODO.md has the rest (L3's gestures, the ZynthianOS plugin check, the tools in
+C++, the paint that keeps state between paints).
+
+**Tests:** `tests/zynelectra_test.py` 200 checks, 257 with `--jack`, all ok (plain build), and
+with `--jack` under ASan + UBSan and under TSan, all ok, no sanitizer report.
+`tests/widget_test.py` all ok (14 frames, the text comparison); `tests/run.sh` 40/40,
+`tests/engine_test.py`, `tests/lv2_test.py`, `tests/jack_test.py` pass (jack_test once more on
+its own: run while another worktree's tests drove the same JACK transport, it saw their Starts
+too). Timing checks during a load while rolling are flaky under the sanitizers on the base
+commit (4430f2e, API 5) as well: run in full under TSan it failed "every quarter note 0.500 s
+apart, a load meanwhile" (0.43-0.57 s), as this branch did in two of three full runs; under
+ASan the join's "running source meanwhile" was off the grid by up to 7.6 ms on the base too,
+so its 3 ms now scale with the sanitizer's slowdown (`SLOW`). That is item 6's block,
+magnified by the sanitizer.
