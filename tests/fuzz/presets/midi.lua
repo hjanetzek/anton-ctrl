@@ -36,8 +36,8 @@ function midi.onTuneRequest(midiInput) note("tune") end
 function midi.onSysex(midiInput, sysexBlock)
     local length = sysexBlock:getLength()
     local sum = 0
-    for i = 1, length do
-        sum = sum + (sysexBlock:peek(i - 1) or 0)
+    for i = 1, length - 1 do
+        sum = sum + (sysexBlock:peek(i) or 0)
     end
     if length > 4 then
         sysexBlock:seek(2)
@@ -48,10 +48,10 @@ end
 
 function patch.onResponse(device, responseId, sysexBlock)
     local length = sysexBlock:getLength()
-    for i = 1, math.min(length, 64) do
-        sysexBlock:peek(i - 1)
+    for i = 1, math.min(length - 1, 64) do
+        sysexBlock:peek(i)
     end
-    note("response", device:getId(), responseId)
+    note("response", responseId)
 end
 
 function preset.onReady()

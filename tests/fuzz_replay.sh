@@ -4,7 +4,8 @@
 # harnesses linked into build/fuzz_replay (no libFuzzer; any compiler), and the
 # display lists among them through the Python decoder and replayer too. In the
 # ASan + UBSan build by default: a regression comes back as a sanitizer report,
-# an abort (a hang outside Lua, a dead runtime) or a non-zero exit.
+# an abort (a hang outside Lua, a dead runtime) or a non-zero exit. With
+# build-fuzz there (FUZZ_BUILD), also through its libFuzzer harnesses.
 #
 #   tests/fuzz_replay.sh                 build-asan/fuzz_replay, else build/fuzz_replay
 #   FUZZ_REPLAY=build/fuzz_replay tests/fuzz_replay.sh
@@ -44,6 +45,24 @@ for target in "$@"; do
 	else
 		echo "FAIL $target"
 		tail -40 "$log"
+		failed=1
+	fi
+	rm -f "$log"
+done
+# and through the libFuzzer build's harnesses when there is one (clang's UBSan
+# checks what gcc's does not, float-to-integer overflow among them)
+FUZZ_BUILD=${FUZZ_BUILD:-$REPO/build-fuzz}
+for target in "$@"; do
+	dir=$HERE/fuzz/regressions/$target
+	binary=$FUZZ_BUILD/fuzz_$target
+	[ -d "$dir" ] && [ -x "$binary" ] || continue
+	log=$(mktemp)
+	if env -u LD_PRELOAD UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+		ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 "$binary" "$dir"/* > "$log" 2>&1; then
+		echo "PASS $target (build-fuzz)"
+	else
+		echo "FAIL $target (build-fuzz)"
+		grep -v '^log' "$log" | tail -40
 		failed=1
 	fi
 	rm -f "$log"
