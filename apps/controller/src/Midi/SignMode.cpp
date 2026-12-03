@@ -88,12 +88,19 @@ uint16_t getUnsignedMidiValue(int16_t value,
                            (float)midiMin,
                            (float)midiMax);
 
-    int16_t midiValue = round(fMidiValue);
-
     /* Make sure the output midiValue is within the range given by midiMin and
-	 * midiMax
-	 */
-    midiValue = constrain(midiValue, midiMin, midiMax);
+	 * midiMax: before the conversion, which overflowed int16_t for a value
+	 * outside its range (a preset's default beyond its max; undefined, and
+	 * on the ARM a wrapped value that the constrain then took for midiMin;
+	 * tests/fuzz). A range that is all one value gives midiMin. */
+    if (!(fMidiValue >= (float)midiMin)) {
+        fMidiValue = (float)midiMin;
+    } else if (fMidiValue > (float)midiMax) {
+        fMidiValue = (float)midiMax;
+    }
+
+    /* (as constrain() did, a range upside down included) */
+    uint16_t midiValue = (uint16_t)lroundf(fMidiValue);
 #ifdef DEBUG
     System::logger.write(
         ERROR,

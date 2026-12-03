@@ -1583,6 +1583,13 @@ void Preset::parseValues(File &file,
                     || (index >= MaxCustomValues)) {
                     continue;
                 }
+                /* One id for each value, those that did not come too (a
+                 * value that did not parse leaves a gap: its index is the
+                 * ordinal): with fewer ids than values the lookups ran off
+                 * the end of the ids (tests/fuzz). */
+                for (size_t gap = values.size(); gap < index; gap++) {
+                    customIds.push_back('\0');
+                }
                 values.resize(index + 1);
                 customIds.append(id.empty() ? "value" : id,
                                  0,

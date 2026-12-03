@@ -39,6 +39,8 @@ namespace
     struct Entry {
         const Control *control;
         const char *ids;
+        /* the bytes of ids, which never read past them */
+        size_t size;
         uint8_t count;
         /* the preset the control belongs to */
         const void *owner;
@@ -80,7 +82,7 @@ void CustomValueIds::set(const Control *control,
 
     memcpy(ids, packed, size);
 
-    const Entry entry{ control, ids, count, owner };
+    const Entry entry{ control, ids, size, count, owner };
 
     entries.insert(std::lower_bound(entries.begin(),
                                     entries.end(),
@@ -100,12 +102,16 @@ const char *CustomValueIds::get(const Control *control, uint8_t index)
     }
 
     const char *id = entry->ids;
+    const char *end = entry->ids + entry->size;
 
     for (uint8_t i = 0; i < index; i++) {
-        id += strlen(id) + 1;
+        id += strnlen(id, end - id) + 1;
+        if (id >= end) {
+            return (nullptr);
+        }
     }
 
-    return (id);
+    return ((memchr(id, '\0', end - id) != nullptr) ? id : nullptr);
 }
 
 bool CustomValueIds::find(const Control *control,
@@ -119,13 +125,16 @@ bool CustomValueIds::find(const Control *control,
     }
 
     const char *candidate = entry->ids;
+    const char *end = entry->ids + entry->size;
 
-    for (uint8_t i = 0; i < entry->count; i++) {
-        if (strcmp(candidate, id) == 0) {
+    for (uint8_t i = 0; (i < entry->count) && (candidate < end); i++) {
+        const size_t length = strnlen(candidate, end - candidate);
+
+        if ((length < (size_t)(end - candidate)) && (strcmp(candidate, id) == 0)) {
             index = i;
             return (true);
         }
-        candidate += strlen(candidate) + 1;
+        candidate += length + 1;
     }
 
     return (false);
