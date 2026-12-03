@@ -172,8 +172,10 @@ target_compile_definitions(hostmemory_lib PRIVATE HOST_NO_ZERO_MALLOC=1 HOST_NO_
 # the core's host side (no firmware headers): the firmware thread
 # (host/core), the MIDI ports, the JACK client, the preset loads and the
 # state (host/linux); built into both the standalone and the library
+set(HOST_PRESETFILES_SOURCES "${HOST}/linux/presetfiles.cpp" "${HOST}/linux/eproj.cpp"
+	"${HOST}/linux/pyjson.cpp")
 set(HOST_CORE_SOURCES "${HOST}/core/runtime.cpp" "${HOST}/linux/midi.cpp"
-	"${HOST}/linux/load.cpp" "${HOST}/linux/state.cpp")
+	"${HOST}/linux/load.cpp" "${HOST}/linux/state.cpp" ${HOST_PRESETFILES_SOURCES})
 set(HOST_CORE_JACK_SOURCES "${HOST}/linux/jackmidi.cpp")
 
 find_package(Threads REQUIRED)
@@ -183,6 +185,17 @@ option(JACK "the JACK MIDI client (--midi jack), when JACK is found" ON)
 if(PkgConfig_FOUND AND JACK)
 	pkg_check_modules(JACK2 IMPORTED_TARGET jack)
 endif()
+
+# build/presetfiles: the card's files for a preset or a state as the core
+# writes them (host/linux/presetfiles.h), on the command line with the
+# arguments of tools/load_preset.py and tools/state_tool.py restore; the
+# comparison test's driver (tests/presetfiles_test.py)
+add_executable(presetfiles "${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/presetfiles.cpp"
+	${HOST_PRESETFILES_SOURCES})
+target_include_directories(presetfiles PRIVATE "${HOST}/linux")
+target_compile_options(presetfiles PRIVATE -Wall -Wextra -Wno-unused-parameter ${SANITIZE_FLAGS})
+target_link_options(presetfiles PRIVATE ${SANITIZE_FLAGS})
+set_target_properties(presetfiles PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # --- libzynelectra.so: the core as a library, the C API of
 # include/zynelectra.h (docs/zynthian-inprocess-plan.md, README "The

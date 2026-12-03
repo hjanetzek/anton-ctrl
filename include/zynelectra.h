@@ -80,8 +80,10 @@
  *   ZE_EBUSY: another call that may not overlap (a load, an unload, a state
  *   restore, of any slot) is under way. Nothing calls back into the caller:
  *   events come through rings, read with the ze_read_* calls
- *   (non-blocking). ze_source_load and ze_state_set run their python3 tool
- *   on the caller's thread before they queue (also with timeout_ms 0).
+ *   (non-blocking). ze_source_load and ze_state_set check and write the
+ *   preset's files on the caller's thread before they queue (also with
+ *   timeout_ms 0): in-process, a few milliseconds (no child process, no
+ *   python3).
  *
  * Strings are UTF-8 (the firmware's own texts are 7-bit). JSON results are
  * returned in buffers the caller frees with ze_free().
@@ -157,11 +159,12 @@ typedef struct {
     int clock_port;        /* the input JACK transport's clock arrives on,
                               ZE_PORT_*, default ZE_PORT_DIN1 */
     int timeout_ms;        /* ze_create's wait for the boot, default 30000 */
-    const char *tools_dir; /* the repository's tools/ (load_preset.py,
-                              state_tool.py, run with python3); NULL:
-                              $ELECTRA_TOOLS, else ../tools beside the
-                              library's directory, else
-                              /usr/share/electra-one/tools */
+    const char *tools_dir; /* ignored (optional, NULL): the library used to
+                              run tools/load_preset.py and state_tool.py
+                              with python3 from here; it does their work
+                              in-process now and needs neither python3
+                              nor the tools (kept for the struct's
+                              layout) */
     int log_trace;         /* 1: the firmware's trace lines into the log ring
                               too (many: they push the others out); default
                               0 */
@@ -219,7 +222,8 @@ void ze_free(void *p);
 
 /* A preset as the source in slot: epr_path an .epr (lua_path its script, or
  * NULL for the .lua beside it) or an .eproj; checked and written
- * (tools/load_preset.py, on the caller's thread), then its JACK client made
+ * (as tools/load_preset.py does, in-process on the caller's thread), then
+ * its JACK client made
  * (jackname, of exactly that name, registered before the preset starts;
  * ports as M3: midi_out, Port 1 in, Port 1 out, Port 2 in/out, CTRL in/out,
  * MIDI 1 in/out, MIDI 2 in/out; NULL for none), the slot's old preset ended
@@ -480,7 +484,8 @@ int ze_read_log(ze_runtime *rt, ze_log_line *lines, int max, int *overflow);
 int ze_state_get(ze_runtime *rt, int slot, const char *path, int timeout_ms);
 /* a state file restored into slot: the state's foreground preset (else its
  * first, so a state saved from one slot comes back in another) written
- * (tools/state_tool.py, on the caller's thread), the slot's old preset
+ * (as tools/state_tool.py restore does, in-process on the caller's thread),
+ * the slot's old preset
  * ended, the state's files into the card, the preset loaded as a pinned
  * context with the state's values recalled at its load and set once more
  * after its onReady. The other sources are left as they are (nothing

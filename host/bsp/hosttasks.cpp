@@ -129,15 +129,11 @@ static bool says(const char *message, const char *const *words)
 
 static int firmwareLogLevel(uint8_t level, const char *message);
 
-/* the host's own lines (hostLogf): an error when a child failed or the line
- * says so, a warning when something was missing or ignored, else debug
- * (clients made, a child exiting with 0) */
+/* the host's own lines (hostLogf): an error when the line says so (a
+ * preset load or a state set failed), a warning when something was
+ * missing or ignored, else debug (clients made, a preset's files written) */
 static int hostLogLevel(const char *message)
 {
-    if (strstr(message, "killed by signal") || strstr(message, " ended (status")
-        || (strstr(message, "exited with ") && !strstr(message, "exited with 0 "))) {
-        return 0;
-    }
     return firmwareLogLevel(0, message);
 }
 

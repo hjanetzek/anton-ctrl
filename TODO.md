@@ -546,8 +546,15 @@ DrivenByMoss. The emulator side:
         state between paints (Tea for One's opt-in incremental repaint, unused there: it draws
         only the cells that changed since the last paint, which a display list cannot replay)
         is not detectable this way.
-  - [ ] `tools/load_preset.py` and `tools/state_tool.py restore` in C++ for the library (no
-        python3 child processes inside zynthian's process).
+  - [x] `tools/load_preset.py` and `tools/state_tool.py restore` in C++ for the library (no
+        python3 child processes inside zynthian's process; §16, 2026-12-03):
+        `host/linux/presetfiles.cpp`, `eproj.cpp`, `pyjson.cpp` (Python's json semantics),
+        byte for byte the tools' files for every preset in `data/` and the fixtures, the
+        state round trips, JSON's corners and 300 random states (`tests/presetfiles_test.py`,
+        `build/presetfiles`); the library and build/electra use them; `runTool`/`posix_spawn`
+        gone; `ze_options.tools_dir` ignored; Euclidean's `ze_source_load` 76 -> 31 ms.
+        Left: `str.upper()` of older projects' names only for Latin, Greek and Cyrillic;
+        nesting beyond 256 refused (Python 3.12+ goes deeper).
   - [ ] Fuzz the library's SysEx and JSON entry points before the backend becomes the default
         (§2).
 - [ ] **Electra-like UI in zynthian (path C, decided 2026-12-02):** `docs/zynthian-page-model.md`

@@ -395,7 +395,7 @@ standalone). The standalone on the shared core: `tests/run.sh` 40/40, `tests/eng
 - The state per source with several in memory (`stateCollect(onlySlot)` is there; the restore
   must not unpin the other sources, as `stateRestoreBegin` does now).
 - Optional: the load and state tools in C++ (no python3 child processes in zynthian's
-  process).
+  process). Done in §16.
 
 ## 11. L2 status (2026-12-02)
 
@@ -498,7 +498,7 @@ source `jackOut`, `loaded`, `foreground` and its client's `jack`.
 - The restore order changed: the slot's old preset ends before the state's files are moved in,
   so its `onExit` persist cannot overwrite the restored data (L1 restored over it; L1's test
   relied on that to get Euclidean's pattern data into the state, the test now reloads it).
-- The python3 children stay (load and state); porting them is still open.
+- The python3 children stay (load and state); porting them is still open (done since, §16).
 
 **Tests:** `tests/zynelectra_test.py` (89 checks; 114 with `--jack`): L1's, plus Euclidean and
 Send LFO as two sources in one runtime (each on its own JACK client with M3's ports), per-slot
@@ -541,8 +541,9 @@ failing one's stderr in the log). Plain, ASan + UBSan and TSan, with and without
   only its own messages. The JACK transport is followed once for all sources; a source loaded
   or restored while zynseq plays joins at the next sixteenth.
 - *Threading:* every call is thread-safe; waiting calls take `timeout_ms` (0: queue, except
-  the calls that hand back data and `ze_state_get`); `ze_source_load`/`ze_state_set` run their
-  python3 child on the calling thread even with 0, so never call them on the UI thread.
+  the calls that hand back data and `ze_state_get`); `ze_source_load`/`ze_state_set` write
+  their files on the calling thread even with 0 (python3 children then, a few milliseconds
+  in-process since §16) and then wait for `onReady`, so never call them on the UI thread.
   Nothing calls back; the rings are non-blocking; ctypes releases the GIL during calls.
 
 **Open (L2 leftovers, TODO.md):** SysEx in untagged; `schedule.whenNotes`' held notes shared
@@ -1051,3 +1052,70 @@ ASan + UBSan.
 
 **API changes (5):** `ze_options.paint_purity` and `ZE_PAINT_PURITY_OFF/WARN/REFUSE`;
 `ze_stats` `widgets.impure`. The Python wrapper has `create(..., paint_purity=...)`.
+
+## 16. The load and state tools in C++ (2026-12-03)
+
+`ze_create`, `ze_source_load` and `ze_state_set` no longer need python3: the work of
+`tools/load_preset.py` (with `tools/eproj_convert.py`) and `tools/state_tool.py restore` is
+done in-process by `host/linux/presetfiles.cpp` (the files of a preset or a state, the
+EEPROM's last active slot), `host/linux/eproj.cpp` (`.eproj` to mk2 `.epr`: the mk2 and mini
+layouts, the older format, hand-placed bounds, shared lists as overlays, upper-cased names of
+older projects) and `host/linux/pyjson.cpp`. The library has no child process left: `runTool`
+and its `posix_spawn` code are gone, and so is the library's search for the tools.
+`ze_options.tools_dir` is ignored (kept for the struct's layout). build/electra uses the same
+code for `--load`, the control port's `load` and `state set`. The Python tools stay in
+`tools/` for the command line.
+
+**Byte for byte.** The files on the card are what the tools write, and that's checked, not
+assumed. `pyjson` is not a general JSON library: it is `json.loads` and
+`json.dumps(separators=(",", ":"))` of CPython. Keys keep their order (a duplicate keeps the
+first one's place and the last one's value). Integers keep their digits (unbounded, as
+Python's). Doubles are written as `repr(float)` writes them (the shortest digits, `1e-05`,
+`1e+16`, `100.0`; `NaN`/`Infinity`). Strings come out `ensure_ascii`, lone surrogates
+included. It also follows Python's truthiness, `==` (1 == 1.0 == True), `int()` and the dict
+operations where the converter relies on them, and reads files as Python does (strict UTF-8,
+universal newlines for a Lua file). No new dependency: ArduinoJson writes floats its own way,
+so it couldn't match.
+
+`tests/presetfiles_test.py` (`tests/presetfiles_test.sh` skips with 77 without python3) runs
+both over:
+- every `.epr` and `.eproj` in `data/` and `tests/fixtures` (41), into a fresh card and into
+  a card with a stale script and an EEPROM;
+- scripts with CRLF, CR and a BOM, and an explicit `--lua`;
+- synthetic projects for the converter's corners;
+- a state per preset in four forms (the file's own text as `epr`, `epr` as a string, several
+  presets with flags, `--slot`);
+- JSON's corners, 300 random states (every double from its bits, big integers, every kind of
+  character), and the refusals (both refuse; the C++ side then writes nothing).
+
+The cards, stdout and the success line agree in all 3028 checks.
+
+Where they differ, it's on input the tools fail on anyway:
+- Python raises half-way through (a project's `"lua"` that is not a string, a lone surrogate in
+  a text to write) and leaves the files written so far; the C++ side writes nothing.
+- Nesting deeper than 256 is refused. Python before 3.12 refuses at about 1000; newer ones go
+  as deep as their stack allows. A level costs this parser about 300 bytes of the caller's
+  stack, and presets nest less than ten deep.
+- A file over 64 MiB is refused.
+- `str.upper()` for older projects' names covers Latin, Greek and Cyrillic only.
+
+**Timings** (Euclidean 1.2, RelWithDebInfo, the median of 7; the firmware thread's longest
+`betweenPasses` and longest pass measured with a temporary counter):
+
+| | python3 tools | in-process |
+|---|---|---|
+| the files alone (load / state restore) | 50 / 46 ms (a child each) | 5.7 / 3.3 ms |
+| `ze_source_load` (until `onReady`) | 76 ms | 31 ms |
+| `ze_state_set` (with its 150 ms settle) | 222 ms | 179 ms |
+| firmware thread: longest `betweenPasses` / pass | 16 / 9 ms | 16 / 9 ms |
+
+The firmware thread was never blocked by the tools: they ran on the caller's thread before
+the command was queued, and still do. What it does (moving the staged files, the preset's
+load) is unchanged. The gain is the caller's wait, a process per call, and python3 as a
+run-time dependency.
+
+**Tests.** `zynelectra_test` `test_no_python` replaces the python3-children check. It uses a
+child runtime with `PATH` led by a poisoned `python3` that records its runs and fails, and
+`tools_dir` and `$ELECTRA_TOOLS` pointing at it. In it, Send LFO, Euclidean and the engine
+fixture load and their states round-trip; no child process is made (SIGCHLD counted);
+python3 never ran; a broken preset is refused with the reason in the log.

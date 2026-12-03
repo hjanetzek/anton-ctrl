@@ -57,8 +57,11 @@
   recolours, hides, moves and re-varies its groups from a value function:
   the page view follows and ZE_VIEW_CONTROLS_CHANGED comes for its slot, in
   the background and on screen;
-- the python3 children (a child runtime with wrapper tools): spawned, no
-  descriptor of the parent beyond 0-2, their end and stderr in the log;
+- no python3 (a child runtime, PATH led by a poisoned python3 that records
+  its runs and fails, tools_dir pointing at it): Send LFO, Euclidean and the
+  engine fixture load and their states round-trip in-process
+  (host/linux/presetfiles.cpp), no child process made (SIGCHLD counted),
+  python3 never run, a broken preset refused with the reason in the log;
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
@@ -298,42 +301,39 @@ def run_child(lib, mode, args):
         ze.destroy()
         result["destroySeconds"] = time.time() - t
         result["portsAfter"] = jack_ports("^ze-dead")
-    elif mode == "fds":
-        # the python3 children: spawned (children of this process), with no
-        # descriptor of ours but stdin, stdout and stderr; their end and
-        # their stderr in the log
-        jack = args[2] == "1"
-        marker = os.open(str(work / "fd-marker"), os.O_CREAT | os.O_RDWR, 0o644)
-        os.set_inheritable(marker, True)
-        tools = work / "tools"
-        tools.mkdir(exist_ok=True)
-        seen = work / "fds.jsonl"
-        for name in ("load_preset.py", "state_tool.py"):
-            (tools / name).write_text(
-                "import json, os, runpy, sys\n"
-                "fds = {}\n"
-                "for fd in os.listdir('/proc/self/fd'):\n"
-                "    try:\n"
-                "        fds[fd] = os.readlink('/proc/self/fd/' + fd)\n"
-                "    except OSError:\n"
-                "        pass\n"
-                "with open(%r, 'a') as out:\n"
-                "    out.write(json.dumps({'tool': %r, 'ppid': os.getppid(), 'fds': fds}) + '\\n')\n"
-                "sys.argv[0] = %r\n"
-                "runpy.run_path(%r, run_name='__main__')\n"
-                % (str(seen), name, str(REPO / "tools" / name), str(REPO / "tools" / name)))
+    elif mode == "nopython":
+        # no python3 (PATH starts with a poisoned one that records its runs
+        # and fails) and an ignored tools_dir: the presets load and their
+        # states round-trip in-process, and no child process is made (a
+        # SIGCHLD would count it)
+        import signal
+        jack = args[1] == "1"
+        children = []
+        signal.signal(signal.SIGCHLD, lambda number, frame: children.append(number))
         ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_JACK if jack
-                  else z.ZE_TRANSPORT_INTERNAL, tools_dir=str(tools), timeout_ms=120000)
-        ze.source_load(0, args[1], jackname="ze-fds" if jack else None, timeout_ms=120000)
-        ze.state_get(0, str(work / "fds-state.json"), timeout_ms=60000)
-        ze.state_set(0, str(work / "fds-state.json"), timeout_ms=120000)
+                  else z.ZE_TRANSPORT_INTERNAL, tools_dir=str(work / "poison"), timeout_ms=120000)
+        result["states"] = {}
+        result["seconds"] = {}
+        for slot, (name, preset) in enumerate(json.loads(args[2])):
+            t = time.time()
+            ze.source_load(slot, preset, jackname=("ze-nopy-%d" % slot) if jack else None,
+                           timeout_ms=120000)
+            loaded = time.time() - t
+            time.sleep(0.3)
+            first, second = work / ("%s-1.json" % slot), work / ("%s-2.json" % slot)
+            ze.state_get(slot, str(first), timeout_ms=60000)
+            t = time.time()
+            ze.state_set(slot, str(first), timeout_ms=120000)
+            restored = time.time() - t
+            ze.state_get(slot, str(second), timeout_ms=60000)
+            result["states"][name] = [json.loads(first.read_text()), json.loads(second.read_text())]
+            result["seconds"][name] = [loaded, restored]
         try:
-            ze.source_load(1, str(work / "not-a-preset.epr"), timeout_ms=60000)
-        except z.ZynElectraError:
-            pass
-        result["pid"] = os.getpid()
-        result["marker"] = str(work / "fd-marker")
-        result["seen"] = [json.loads(line) for line in seen.read_text().splitlines()]
+            ze.source_load(9, str(work / "not-a-preset.epr"), timeout_ms=60000)
+            result["refused"] = None
+        except z.ZynElectraError as error:
+            result["refused"] = str(error)
+        result["children"] = len(children)
         result["log"] = [line[2] for line in ze.read_log()[0]]
         ze.destroy()
     elif mode == "purity":
@@ -1629,38 +1629,48 @@ def test_dead(lib, work):
           "(in %.2f s): %s" % (r["destroySeconds"], r["portsAfter"]))
 
 
-def test_children(lib, work, jack):
-    print("-- the python3 children: spawned, no stray descriptors, their end in the log")
-    child_work = work / "fds"
-    child_work.mkdir(exist_ok=True)
+def test_no_python(lib, work, jack):
+    print("-- no python3: loads and state round trips in-process, no child process")
+    child_work = work / "nopython"
+    poison = child_work / "poison"
+    poison.mkdir(parents=True, exist_ok=True)
+    marker = child_work / "python-ran"
+    for name in ("python3", "python"):
+        path = poison / name
+        path.write_text("#!/bin/sh\necho \"$0 $*\" >> '%s'\nexit 99\n" % marker)
+        path.chmod(0o755)
     (child_work / "not-a-preset.epr").write_text("{ this is not json")
-    status, out, err = child(lib, "fds", [child_work, SEND_LFO, "1" if jack else "0"])
+    presets = [(name, str(path)) for name, path in (("Send LFO", SEND_LFO),
+                                                     ("Euclidean", EUCLIDEAN),
+                                                     ("engine fixture", FIXTURE)) if path.exists()]
+    env = {"PATH": "%s:%s" % (poison, os.environ.get("PATH", "")), "ELECTRA_TOOLS": str(poison)}
+    status, out, err = child(lib, "nopython", [child_work, "1" if jack else "0",
+                                               json.dumps(presets)], env=env)
     check(status == 0 and out == "" and err == "", "the child ran (exit %d) %s" % (status, err[-1500:]))
     if status != 0:
         return
-    result = json.loads((child_work / "child-fds.json").read_text())
-    seen = result["seen"]
-    tools = sorted({s["tool"] for s in seen})
-    check(tools == ["load_preset.py", "state_tool.py"] and len(seen) >= 3,
-          "every child path ran: %s" % [s["tool"] for s in seen])
-    check(all(s["ppid"] == result["pid"] for s in seen),
-          "each a child of the library's process (posix_spawn)")
-    stray = []
-    for s in seen:
-        for fd, target in s["fds"].items():
-            if int(fd) > 2 and not target.startswith("/proc/"):
-                stray.append((s["tool"], fd, target))
-    check(not stray, "no descriptor of the parent beyond 0-2 (the marker, JACK's, pipes): %s"
-          % stray)
+    result = json.loads((child_work / "child-nopython.json").read_text())
+    check(not marker.exists(), "python3 never ran (the poisoned one on PATH): %s"
+          % (marker.read_text() if marker.exists() else ""))
+    check(result["children"] == 0, "no child process made during the loads and restores "
+          "(SIGCHLD %d times)" % result["children"])
+    for name, _ in presets:
+        first, second = result["states"][name]
+        load, restore = result["seconds"][name]
+        check(len(first["presets"]) == 1, "%s: loaded in %.2f s, its state: one preset"
+              % (name, load))
+        same_state(first, second, "%s round trip (no python3, restored in %.2f s)"
+                   % (name, restore))
+    check(result["refused"] and "not valid JSON" in result["refused"]
+          and "not-a-preset" in result["refused"],
+          "a broken preset refused in-process: %s" % result["refused"])
     log = result["log"]
-    exits = [line for line in log if " exited with " in line]
-    check(any("load_preset.py" in line and "exited with 0" in line for line in exits)
-          and any("state_tool.py" in line and "exited with 0" in line for line in exits)
-          and any("load_preset.py" in line and "exited with 1" in line for line in exits),
-          "each child's end in the log: %s" % exits)
-    check(any(line.startswith("host: load_preset.py: ") and "not-a-preset" in line
-              for line in log), "and the failing one's stderr: %s"
-          % [line for line in log if line.startswith("host: load_preset.py: ")][:2])
+    check(any(line.startswith("host: preset load failed: load: ") and "not-a-preset" in line
+              for line in log), "and the reason in the log: %s"
+          % [line for line in log if "failed" in line][:2])
+    check(any(line.startswith("host: load: ") and " -> " in line for line in log)
+          and any(line.startswith("host: state set: ") and "staged" in line for line in log),
+          "the loads and restores in the log (debug)")
 
 
 def main():
@@ -1714,7 +1724,7 @@ def main():
             test_purity(ze, work, lib)
         if FIXTURE.exists():
             test_log_levels(ze, work)
-        test_children(lib, work, args.jack)
+        test_no_python(lib, work, args.jack)
         if args.jack and FIXTURE.exists():
             test_dead(lib, work)
         print("-- the log, quiet")
