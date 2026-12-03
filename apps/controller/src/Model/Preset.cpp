@@ -362,7 +362,9 @@ Control &Preset::moveControlToSlot(uint16_t controlId,
 
         control.setBounds(bounds);
         control.setVisible(true);
-        control.inputs[0].setPotId(newPotId);
+        if (!control.inputs.empty()) {
+            control.inputs[0].setPotId(newPotId);
+        }
         control.setControlSetId(newControlSetId);
         control.setPageId(newPageId);
     }

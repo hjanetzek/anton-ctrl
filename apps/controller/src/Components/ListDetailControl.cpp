@@ -33,7 +33,10 @@ ListDetailControl::ListDetailControl(const Control &control,
       listItemWidth(getWidth()),
       listItemHeight(ListDetailLayout::columnItemHeight)
 {
-    assignPot(control.inputs[0].getPotId(), control.values[0].getNumSteps());
+    /* a control may come without inputs or values (tests/fuzz) */
+    if (!control.inputs.empty() && !control.values.empty()) {
+        assignPot(control.inputs[0].getPotId(), control.values[0].getNumSteps());
+    }
     showPageOf(index);
 }
 

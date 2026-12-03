@@ -32,7 +32,10 @@ EnvelopeControl::EnvelopeControl(const Control &control,
     points.resize(shape.getNumPoints());
 
     setValueRanges();
-    setActiveSegment(control.inputs[0].getValueId());
+    /* a control may come without inputs (tests/fuzz: inputs[0] of none) */
+    if (!control.inputs.empty()) {
+        setActiveSegment(control.inputs[0].getValueId());
+    }
     updateValueFromParameterMap();
 }
 

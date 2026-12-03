@@ -29,7 +29,10 @@ XyPadControl::XyPadControl(const Control &control, MainDelegate &newDelegate)
     values.resize(numHandles);
 
     setValueRanges();
-    setActiveSegment(control.inputs[0].getValueId());
+    /* a control may come without inputs (tests/fuzz: inputs[0] of none) */
+    if (!control.inputs.empty()) {
+        setActiveSegment(control.inputs[0].getValueId());
+    }
     updateValueFromParameterMap();
 }
 

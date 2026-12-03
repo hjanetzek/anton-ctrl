@@ -738,7 +738,9 @@ void MainWindow::setControlPot(uint16_t controlId,
                              newControlSetId,
                              newPotId);
         control.setControlSetId(newControlSetId - 1);
-        control.inputs[0].setPotId(newPotId - 1);
+        if (!control.inputs.empty()) {
+            control.inputs[0].setPotId(newPotId - 1);
+        }
 
         if (pageView) {
             pageView->reassignComponent(control);
@@ -777,7 +779,9 @@ void MainWindow::setControlSlot(uint16_t controlId, uint8_t newSlot)
 
         control.setBounds(bounds);
         control.setVisible(true);
-        control.inputs[0].setPotId(newPotId);
+        if (!control.inputs.empty()) {
+            control.inputs[0].setPotId(newPotId);
+        }
         control.setControlSetId(newControlSetId);
 
         if (Component *component = control.getComponent()) {

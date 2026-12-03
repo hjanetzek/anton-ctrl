@@ -25,7 +25,10 @@ FaderDetailControl::FaderDetailControl(const Control &control,
                                        MainDelegate &newDelegate)
     : FaderControl(control, newDelegate), previousScreenX(0)
 {
-    assignPot(control.inputs[0].getPotId(), control.values[0].getPotSteps());
+    /* a control may come without inputs or values (tests/fuzz) */
+    if (!control.inputs.empty() && !control.values.empty()) {
+        assignPot(control.inputs[0].getPotId(), control.values[0].getPotSteps());
+    }
     setColour(control.getColour565());
 }
 
