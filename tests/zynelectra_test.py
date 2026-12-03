@@ -1151,6 +1151,13 @@ def test_widgets(ze, work):
               if op.name == "setColor" and op.fields["argb"] & 0xFFFFFF == 0]
     check(blacks and all(p == zw.PALETTE_BACKGROUND for p in blacks),
           "CH1 MOD's black (its own background) as palette BACKGROUND: %s" % blacks[:5])
+    # a panel: the first drawing a dark fill covering the whole control
+    # (PATTERNS fills itself with 0x101010) is tagged BACKGROUND too; a lit
+    # accent colour is not
+    panel = [op.fields["palette"] for op in pdl.ops
+             if op.name == "setColor" and op.fields["argb"] & 0xFFFFFF == 0x101010]
+    check(panel and all(p == zw.PALETTE_BACKGROUND for p in panel),
+          "PATTERNS' panel colour 0x101010 as palette BACKGROUND: %s" % panel[:5])
 
     # a touch toggles a step: QUICK MODE to STEP (three taps), then a tap on
     # channel 1's second step cycles its override

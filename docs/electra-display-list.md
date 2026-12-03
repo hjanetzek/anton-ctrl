@@ -80,7 +80,7 @@ a theme token instead (`ElectraWidget.theme`, the Python replayer's `palette`):
 | 3 | `BLUE` | `FF529DEC` |
 | 4 | `GREEN` | `FF03A598` |
 | 5 | `PURPLE` | `FFC44795` |
-| 16 | `BACKGROUND` | the control's background (black): the `CLEAR`, and any `SET_COLOR`/`SET_TEXT_BACKGROUND` of exactly that colour (scripts fill their own background with a literal `0x000000`) |
+| 16 | `BACKGROUND` | the control's background (black): the `CLEAR`, and any `SET_COLOR`/`SET_TEXT_BACKGROUND` of exactly that colour (scripts fill their own background with a literal `0x000000`), and of the script's own **panel colour**: the colour of its first drawing when that is a `fillRect`/`fillRoundRect` from 0,0 covering the whole control in a dark colour (every channel ≤ `0x30`; Euclidean's cards: `0x101010`, `0x141414`). A lit button filling itself with an accent colour is not a panel |
 | 255 | none | |
 
 The index is given by value: a script that writes `0xF45C51` gets `RED` as one

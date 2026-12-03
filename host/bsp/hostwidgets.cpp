@@ -337,6 +337,40 @@ void writeHeader(Writer &w, int width, int height, uint32_t ops, uint16_t flags)
     w.u16(0);
 }
 
+/* The script's own panel colour: the colour of its first drawing when that
+ * is a fill covering the whole control (fillRect or fillRoundRect from 0,0
+ * at full size) in a dark colour (every channel at most 0x30: a panel, not
+ * a lit button filling itself with an accent). Euclidean fills its cards
+ * with 0x101010 or 0x000000 this way. 0xFFFFFFFF (none) otherwise. */
+uint32_t panelColour(const Recorder &recorder, int width, int height)
+{
+    const uint32_t none = 0xFFFFFFFF;
+    uint32_t colour = 0xFFFFFF; /* a paint starts in white */
+    for (const Call &c : recorder.calls) {
+        switch (c.op) {
+            case opSetColour:
+                colour = c.colour & 0xFFFFFF;
+                continue;
+            case opSetTextBackground:
+            case opSave:
+            case opRestore:
+            case opClipRect:
+                continue;
+            case opFillRect:
+            case opFillRoundRect: {
+                bool covers = c.v[0] <= 0 && c.v[1] <= 0 && c.v[0] + c.v[2] >= width
+                              && c.v[1] + c.v[3] >= height;
+                bool dark = ((colour >> 16) & 0xFF) <= 0x30 && ((colour >> 8) & 0xFF) <= 0x30
+                            && (colour & 0xFF) <= 0x30;
+                return covers && dark ? colour : none;
+            }
+            default:
+                return none;
+        }
+    }
+    return none;
+}
+
 /* the ops of the calls; the count goes into the header */
 std::string encodeCalls(const Recorder &recorder, int width, int height, uint32_t background)
 {
@@ -349,18 +383,20 @@ std::string encodeCalls(const Recorder &recorder, int width, int height, uint32_
     writeColour(w, opClear, background, paletteBackground);
     writeColour(w, opSetColour, 0xFFFFFF, paletteOf(0xFFFFFF));
     ops += 2;
+    const uint32_t panel = panelColour(recorder, width, height);
     for (const Call &c : recorder.calls) {
         size_t at;
         switch (c.op) {
             case opSetColour:
             case opSetTextBackground:
-                /* the control's background colour (black: scripts fill
-                 * their own background with a literal 0x000000) is tagged
-                 * BACKGROUND too, so a host's theme can remap it */
+                /* the control's background colour (black) and the script's
+                 * own panel colour are tagged BACKGROUND too, so a host's
+                 * theme can remap them */
                 writeColour(w,
                             c.op,
                             c.colour,
-                            (c.colour & 0xFFFFFF) == (background & 0xFFFFFF)
+                            ((c.colour & 0xFFFFFF) == (background & 0xFFFFFF)
+                             || (c.colour & 0xFFFFFF) == panel)
                                 ? paletteBackground
                                 : paletteOf(c.colour));
                 break;
