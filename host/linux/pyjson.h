@@ -101,7 +101,8 @@ bool equal(const Value &a, const Value &b);
 int64_t toInt(const Value &value);
 /* repr(value), roughly (for messages) */
 std::string repr(const Value &value);
-/* repr(float(x)) as json.dumps writes it (without the NaN/Infinity names) */
+/* repr(float(x)) as json.dumps writes it (NaN and the infinities as repr
+ * names them, "nan", "inf", "-inf"; json.dumps's own names are dump's) */
 std::string floatRepr(double x);
 
 } // namespace pyjson

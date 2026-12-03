@@ -475,9 +475,32 @@ DrivenByMoss. The emulator side:
       zynthian-ui fork): presets generated from zynthian's controller model for any engine,
       relative CC turns → `zctrl.nudge`, values and zynthian's texts back via `14 55`/`14 0E`,
       page ↔ controller screen sync, active-chain following, CUIA buttons.
-- [ ] **Fuzz the libzynelectra entry points** (state JSON, page-view/value input, SysEx) under
+- [x] **Fuzz the libzynelectra entry points** (state JSON, page-view/value input, SysEx) under
       ASan/UBSan before release: the replacement for crash isolation, since zynthian runs the
       library only (no process fallback; `docs/zynthian-inprocess-plan.md` §8 answer 2).
+      Done 2026-12-03 (branch `fuzz`, `docs/fuzzing.md`, plan §18): libFuzzer harnesses
+      (`-DFUZZ=ON`, clang) for the staging, the firmware's preset parser and Lua load, a
+      source's MIDI input, the SysEx API, the C API and both display-list replayers; 20 bugs
+      fixed, each with a regression input (`tests/fuzz_replay.sh`). Left:
+  - [ ] The Lua watchdog in the library (`hostSetLuaWatchdog`, a budget of Lua time per main
+        loop pass, on in the harnesses only): a preset's endless loop stops the firmware
+        thread, every source with it (the calls time out; zynthian lives on). A `ze_options`
+        field (API 7) and its limit to decide.
+  - [ ] Resource limits: a script's memory (`string.rep`, tables) is the process's (RAM model
+        `unlimited`); a Lua allocator with a cap per state would bound it. Pattern matching
+        and long C calls are not cut short by the watchdog.
+  - [ ] Lua 5.4.3's known bugs (lua.org/bugs.html; some crash on crafted scripts): update the
+        firmware's Lua to 5.4.6+ or take the patches. The `load` harness's random scripts did
+        not find one.
+  - [ ] Not fuzzed: the JACK process callback and its event rings (`jackmidi.cpp` before
+        `midiFromOutsideTagged`), JACK transport input, the Qt Quick item's event handling
+        (`ElectraWidget.cpp` beyond the replayer), concurrency (TSan of the harnesses).
+  - [ ] Run the harnesses before each release (`tests/fuzz/run.sh`, an hour each; corpora
+        kept in `build-fuzz/corpus`); `load` was still finding firmware bugs until its last
+        fix, and `sysexapi` timed out twice on a state it could not replay alone (the harness
+        prints the firmware thread's stack on the next one).
+  - [ ] The drawing code's other float-to-integer conversions (the fuzzer found two in
+        `LookAndFeel`; the ARM saturates, x86 wraps and clips).
 - [ ] **The Electra runtime in-process (zynelectra, decided 2026-12-02):** `docs/zynthian-inprocess-plan.md`
       steps L1-L4 (a shared library with a C API, several sources as contexts, the two
       transport requests from M4, Lua widgets painted into zynthian's grid cells; L4 on
@@ -562,8 +585,8 @@ DrivenByMoss. The emulator side:
         gone; `ze_options.tools_dir` ignored; Euclidean's `ze_source_load` 76 -> 31 ms.
         Left: `str.upper()` of older projects' names only for Latin, Greek and Cyrillic;
         nesting beyond 256 refused (Python 3.12+ goes deeper).
-  - [ ] Fuzz the library's SysEx and JSON entry points before the backend becomes the default
-        (§2).
+  - [x] Fuzz the library's SysEx and JSON entry points before the backend becomes the default
+        (§2): §18, `docs/fuzzing.md` (2026-12-03, branch `fuzz`).
 - [ ] **Electra-like UI in zynthian (path C, decided 2026-12-02):** `docs/zynthian-page-model.md`
       steps M1-M6; zynthian-ui side (model, Qt screen, modulation bindings, Electra source
       engine) by the plugin-widgets session; here M3 (JACK/client naming, headless instances,

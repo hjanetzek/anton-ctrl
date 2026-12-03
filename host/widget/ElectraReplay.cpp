@@ -105,7 +105,9 @@ const qreal stretches[] = { 1.0, 0.875, 1.0, 1.0 };
 QFont fontFor(int family, int weight, float pixelSize)
 {
     static std::map<quint64, QFont> fonts;
-    const int size = std::max(1, (int)std::lround(pixelSize));
+    /* held to 1-1024 pixels (a list's size can be anything: lround of a
+     * huge one is unspecified, and Qt would rasterise it) */
+    const int size = (int)std::lround(std::clamp(pixelSize, 1.0f, 1024.0f));
     const quint64 key = ((quint64)family << 40) | ((quint64)weight << 20) | (quint64)size;
     auto found = fonts.find(key);
     if (found != fonts.end()) {

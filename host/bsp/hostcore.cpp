@@ -421,6 +421,18 @@ void hostSetRestartHandler(void (*handler)(void))
     restartHandler = handler;
 }
 
+static bool powerCommands = true;
+
+void hostSetPowerCommands(bool allowed)
+{
+    powerCommands = allowed;
+}
+
+bool hostPowerCommands(void)
+{
+    return powerCommands;
+}
+
 /* a reset of the MCU: the process starts again with the same arguments (or
  * what the library does instead) */
 extern "C" void host_cpu_restart(void)

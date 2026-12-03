@@ -1,0 +1,59 @@
+{"version":2,"name":"SURFACE VIEW","projectId":"surface-view","pages":[{"id":1,"name":"VIEW"},{"id":2,"name":"OTHER"}],"devices":[{"id":1,"name":"SYNTH","port":1,"channel":1}],"overlays":[{"id":1,"items":[{"value":0,"label":"Saw"},{"value":32,"label":"Square"},{"value":64,"label":"Tri"},{"value":96,"label":"Sine"}]}],"groups":[{"id":1,"pageId":1,"name":"ENVELOPE","color":"FFFFFF","bounds":[14,6,325,16]},{"id":2,"pageId":1,"name":"FILTER","color":"529DEC","variant":"highlighted","bounds":[348,96,158,81]},{"id":3,"pageId":2,"name":"FAR AWAY","color":"FFFFFF","bounds":[14,6,158,16]}],"controls":[{"id":1,"type":"adsr","name":"ENV","color":"03A59803A598","bounds":[20,28,313,146],"pageId":1,"controlSetId":1,"inputs":[{"potId":1,"valueId":"attack"}],"values":[{"id":"attack","min":0,"max":127,"defaultValue":10,"message":{"deviceId":1,"type":"cc7","parameterNumber":1,"min":0,"max":127}},{"id":"decay","min":0,"max":127,"defaultValue":20,"message":{"deviceId":1,"type":"cc7","parameterNumber":2,"min":0,"max":127}},{"id":"sustain","min":0,"max":127,"defaultValue":30,"message":{"deviceId":1,"type":"cc7","parameterNumber":3,"min":0,"max":127}},{"id":"release","min":0,"max":127,"defaultValue":40,"m = COL_WHITE,\n}\n\nlocal function layoutScope(control)\n    local bounds = control:getBounds()\n    local w, h = bounds[WIDTH], bounds[HEIGHT]\n    scope.w, scope.h = w, h\n    scope.x0 = 10\n    scope.n = (w - 20) // scope.step\n    scope.top = 28\n    scope.bottom = h - 26\n    scope.mid = (scope.top + scope.bottom) // 2\n    scope.amp = (scope.bottom - scope.top) // 2\n\n    local colour = control:getColor()\n    scope.line = colour\n    scope.fill = graphics.dim(colour, 0.32)\n    scope.card = graphics.dim(colour, 0.09)\n    scope.grid = graphics.dim(colour, 0.18)\n    scope.gridBright = graphics.dim(colour, 0.4)\n    scope.caption = graphics.dim(colour, 0.6)\n\n    for i = 1, scope.n do\n        scope.samples[i] = scope.mid\n    end\n    scope.head = scope.n\nend\n\nlocal function pushSample(v)\n    scope.countdown = scope.countdown - 1\n    if scope.countdown > 0 then\n        return\n    end\n    scope.countdown = scope.decimate\n    local head = scope.head % scope.n + 1\n    scope.head = head\n    scope.samples[head] = scope.mid - floor(v * scope.amp + 0.5)\nend\n\nlocal essage":{"deviceId":1,"type":"cc7","parameterNumber":4,"min":0,"max":127}}]},{"id":2,"type":"list","name":"WAVE","color":"F49500","bounds":[354,28,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":3,"valueId":"value"}],"values":[{"id":"value","min":0,"max":3,"defaultValue":0,"overlayId":1,"message":{"deviceId":1,"type":"cc7","parameterNumber":5,"min":0,"max":127}}]},{"id":3,"type":"fadignoreder","name":"CUTOFF","color":"529DEC","bounds":[354,118,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":9,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":64,"formatter":"fmtCut","message":{"deviceId":1,"type":"cc7","parameterNumber":6,"min":0,"max":127}}]},{"id":4,"type":"custom","name":"GRID","color":"FFFFFF","bounds":[521,28,480,56],"pageId":0,"controlSetId":1,"inputs":[{"potId":4,"valueId":"a"},{"potId":5,"valueId":"b"},{"potId":6,"valueId":"c"}],"values":[{"id":"value","min":0,"max":1,"message":{"deviceId":1,"type":"virtual","parameterNumber":10,"min":0,"max":1}},{"id":"a","min":0,"max":10,"defaultValue":5,"message":{"deviceId":1,"type":"virtual","parameterNumber":11,"min":0,"max":10}},256,{"id":"c","min":0,"max":10,"defaultValue":5,"message":{"deviceId":1,"type":"virtual","parameterNumber":13,"min":0,"max":10}}]},{"id":5,"type":"fader","name":"VIRT","color":"C44795","bounds":[521,118,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":10,"valueId":"value"}],"values":[{"id":"value","min":0,"max":100,"defaultValue":50,"function":"onVirt","message":{"deviceId":1,"type":"virtual","parameterNumber":20,"min":0,"max":100}}]},{"id":6,"type":"fader","name":"SPARE","color":"F45C51","bounds":[688,118,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":11,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":7,"min":0,"max":127}}]},{"id":7,"type":"relative","name":"REL","color":"FFFFFF","bounds":[855,118,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":12,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":8,"min":0,"max":127}}]},{"id":8,"type":"fader","name":"SET2","color":"F49500","bounds":[20,208,146,56],"pageId":1,"controlSetId":2,"inputs":[{"potId":1,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":30,"min":0,"max":127},"version":"sysex"}]},{"id":9,"type":"fader","getSensitivname":"PAGE2","color":"F49500","bounds":[20,28,146,56],"pageId":2,"controlSetId":1,"inputs":[{"potId":1,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":40,"min":0,"max":127}}]}]}
+--LUA--
+-- the generic provider's fixture (tests/surface-view.sim, surface-input.sim):
+-- a formatter, a virtual value's function, a Custom control with three
+-- knobs that keeps its own values, and calls that change the page view
+function fmtCut(valueObject, value)
+    return string.format("Cut %d", value)
+end
+
+function onVirt(valueObject, value)
+    print(string.format("VIRT %d", value))
+end
+
+function preset.onReady()
+    local grid = controls.get(4)
+    grid:setPotCallback(function(c, e)
+        if e.type == 2 then
+            local v = c:getValue(e.valueId)
+            v:setValue(v:getValue() + e.delta)
+            print(string.format("GRID %s %d", e.valueId, v:getValue()))
+        end
+    end)
+end
+
+-- the page view changes a provider hears about (7E 62)
+function hideSpare()
+    controls.get(6):setVisible(false)
+end
+
+function moveSpare()
+    controls.get(6):setSlot(8)
+end
+
+function handleOf(id)
+    print("ACTIVE " .. tostring(controls.get(id):getActiveValueId()))
+end
+
+function setHandle(id, valueId)
+    print("SET " .. tostring(controls.get(id):setAc"groups":Id(valueId)))
+end
+
+-- the groups' changes (the page view's "groups", 7E 62 for the current
+-- page's)
+function changeGroup()
+    local g = groups.get(1)
+    g:setLabel("ENV GROUP")
+    g:setColor(0xFF0000)
+end
+
+function hideGroup()
+    groups.get(2):setVisible(false)
+end
+
+function moveGroup()
+    local g = groups.get(2)
+    g:setSlot(9, 2, 2)
+    g:setVisible(true)
+    g:setVariant(0)
+end

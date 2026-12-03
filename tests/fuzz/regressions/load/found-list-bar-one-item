@@ -1,0 +1,77 @@
+{"version":2,"name":"SURFACE VIEW","projectId":"surface-view","pages":[{"id":1,"name":"VIEW"},{"id":2,"name":"OTHER"}],"devices":[{"id":1,"name":"SYNTH","port":1,"channel":1}],"overlays":[{"id":1,"items":[{"value":0,"label":"Saw"},12,{"value":64,"label":"Tri"},{"value":96,"label":"Sine"}]}],"groups":[{"id":1,"pageId":1,"name":"ENVELOPE","color":"FFFFFF","bounds":[14,6,325,16]},{"id":2,"pageId":1,"name":"FILTER","color":"529DEC","variant":"highlighted","bounds":[348,96,158,81]},{"id":3,"pageId":2,"name":"FAR AWAY","color":"FFFFFF","bounds":[14,6,158,16]}],"controls":[{"id":1,"type":"adsr","name":"ENV","color":"03A598","bounds":[20,28,313,146],"pageId":1,"contropSetId":1,"inputs":[{"potId":1,"valueId":"attack"}],"values":[{"id":"attack","min":0,"max":127,"defaultValue":10,"message":{"deviceId":1,"type":"cc7","parameterNumber":1,"min":0,"max":127}},{"id":"decay","min":0,"max":127,"defaultValue":20,"message":{"deviceId":1,"type":"cc7","parameterNumber":2,"min":0,"max":127}},{"id":"sustain","min":0,"max":127,"defaultValue":30,"message":{"deviceId":1,"type":"cc7","parameterNumber":3,"min":0,"max":127}},{"id":"release","min":0,"max":127,"defaultValue":40,"message":{"deviceId":1,"type":"cc7","parameterNumber":4,"min":127,"max":127}}]},{"id":2,"type":"list","name":"WAVE","color":"F49500","bounds":32767,"pageId":1,"controlSetId":1,"inputs":[{"potId":3,"valueId":"value"}],"values":[{"id":"value","min":0,"max":3,"defaultValue":0,"overlayId":1,"message":{"deviceId":1,"type":"cc7","parameterNumber":5,"min":0,"max":127}}]},{"id":3,"type":"fader","name":"CUTOFF","color":"529DEC","bounds":[354,118,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":9,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":64,"formatter":"fmtCut","message":{"deviceId":1,"type":"cc7","parameterNumber":6,"min":0,"max":127}}]},{"id":4,"type":"custom","name":"GRID","color":72,"bounds":[521,28,480,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":4,"valueId":"a"},{"potId":5,"valueId":"b"},{"potId":6,"valueId":"c"}],"values":[{"id":"value","min":0,"max":1,"message":{"deviceId":1,"type":"virtual","parameterNumber":10,"min":0,"max":1}},{"id":"a","min":0,"max":10,"defaultValue":5,"message":{"deviceId":1,"type":"virtual","parameterNumber":11,"min":0,"max":10}},{"id":"b","min":0,"max":10,"defaultValue":5,"message":{"responses":true}},{"id":"c","min":0,"max":10,"defaultValue":5,"message":{"dev)ceId":1,"type":"virtual","parameterNumber":13,"min":0,"max":10}}]},{"id":5,"type":"fader","name":"VIRT","color":"C44795","bounds":[521,118,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":10,"valueId":"value"}],"values":[{"id":"value","min":0,"max":100,"defaultValue":50,"function":"onVirt","message":{"deviceId":1,"type":"virtual","parameterNumber":20,"min":0,"max":100}}]},-2147483649,{"id":7,"type":"relative","name":"REL","color":"FFFFFF","bounds":[855,118,146,56],"pageId":1,"controlSetId":1,"inputs":[{"potId":12,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":8,"min":0,"max":127}}]},{"id":8,"type":"fader","name":"SET2","color":"F49500","bounds":[20,208,146,56],"pageId":1,"controlSetId":2,"inputs":[{"potId":1,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":30,"min":0,"max":127}}]},{"id":9,"type":"fader","oame":"PAGE2","color":"F49500","bounds":[20,28,146,56],"pageId":2,"controlSetId":1,"inputs":[{"potId":1,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":40,"min":0,"max":127}}]}]}
+--LUA--
+-- the generic provider's fixture (tests/surface-view.sim, surface-input.sim):
+-- a formatter, a virtual value's function, a Cust*m control with three
+-- knobs that keeps its own values, and calls that change the page view
+function fmtCut(valueObject, value)
+    return string.format("Cut %d", value)
+end
+
+function onVirt(valueObject, value)
+    print(string.format("VIRT %d", value))
+end
+
+function pr
+    },
+    {
+     "value": 96,
+     "label": "Sine"
+    }
+   ]
+  }
+ ],
+ "groups": [
+  {
+   "id": 1,
+   "pageId": 1,
+   "name": "ENVELOPE",
+   "color": "FFFFFF",
+   "bounds": [
+    14,
+    6,
+    325,
+    16
+   ]
+  },
+  {
+   "id": 2,
+  t("GRID %s %d", e.valueId, v:getValue()))
+        end
+    end)
+end
+
+-- the page view changes a provider hears about (7E 62)
+function hideSpare()
+    controls.get(6):setVisible(false)
+end
+
+function moveSpare()
+    controls.get(6):setSlot(8)
+end
+
+function handleOf(id)
+    print()"ACTIVE " .. tostring(controls.get(id):getActiveValueId()))
+end
+
+function setHandle(id, valueId)
+    print("SET " .. tostring(controls.get(id):setActiveValueId(valueId)))
+end
+
+-- the groups' changes (the page view's "groups", 7E 62 for the current
+-- page's)
+function changeGroup()
+    local g = groups.get(1)
+    g:setLabel("ENV GROUP")
+    g:setColor(0xFF0000)
+end
+
+function hideGroup()
+    groups.get(2):setVisible(false)
+end
+
+function moveGroup()
+    local g = groups.get(2)
+    g:setSlot(9, 2, 2)
+    g:setVisible(true)
+    g:setVariant(0)
+end

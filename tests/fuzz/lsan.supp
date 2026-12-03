@@ -1,0 +1,5 @@
+# LeakSanitizer suppressions of the fuzz runs (tests/fuzz/run.sh): the caches
+# Qt keeps for fonts (fuzz_display) are not leaks of the replayer
+leak:libQt6Gui.so
+leak:libfontconfig.so
+leak:libfreetype.so

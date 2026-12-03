@@ -8,7 +8,10 @@
  *   - <string.h> instead of "String.h" (which only resolves on a
  *     case-insensitive file system);
  *   - DMAMEM and FASTRUN are empty;
- *   - typeof() is defined for C++ only (C has it).
+ *   - typeof() is defined for C++ only (C has it);
+ *   - map() of an empty input range is out_min, where the original divides
+ *     by zero (on the ARM integer division by zero gives 0; on the host
+ *     it traps; tests/fuzz).
  */
 #ifndef COMPAT_H
 #define COMPAT_H
@@ -29,10 +32,19 @@ long map(T _x, A _in_min, B _in_max, C _out_min, D _out_max,
 {
     long x = _x, in_min = _in_min, in_max = _in_max, out_min = _out_min,
          out_max = _out_max;
+    /* an empty input range (a preset's min equal to its max): the ARM's
+     * division by zero gives 0, the host's traps (SIGFPE), so out_min as
+     * on the unit */
     if ((in_max - in_min) > (out_max - out_min)) {
+        if (in_max - in_min + 1 == 0) {
+            return out_min;
+        }
         return (x - in_min) * (out_max - out_min + 1) / (in_max - in_min + 1)
                + out_min;
     } else {
+        if (in_max == in_min) {
+            return out_min;
+        }
         return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
     }
 }
@@ -41,6 +53,11 @@ template <class T, class A, class B, class C, class D>
 T map(T x, A in_min, B in_max, C out_min, D out_max,
       typename std::enable_if<std::is_floating_point<T>::value>::type * = 0)
 {
+    /* an empty input range: out_min, not 0/0 (NaN: its conversion to an
+     * integer, 0 on the ARM, is undefined in C++) */
+    if ((T)in_max == (T)in_min) {
+        return (T)out_min;
+    }
     return (x - (T)in_min) * ((T)out_max - (T)out_min) / ((T)in_max - (T)in_min)
            + (T)out_min;
 }

@@ -113,11 +113,23 @@ class DisplayList:
 		return [op for op in self.ops if op.name == "unknown"]
 
 
+def _unpack(layout, payload, at=0):
+	"""struct.unpack_from as the C++ replayer reads (ElectraReplay.cpp
+	Reader): zeros past the payload's end, a float that is not finite as 0"""
+	need = at + struct.calcsize(layout)
+	if len(payload) < need:
+		payload = bytes(payload) + bytes(need - len(payload))
+	return tuple(0.0 if isinstance(v, float) and not math.isfinite(v) else v
+		for v in struct.unpack_from(layout, payload, at))
+
+
 def _text(payload):
 	x, y, width, align, face, size, spacing, baseline, line_height, family, weight, pixel_size, \
-		text_width, n = struct.unpack_from("<3f4B2f2H2fI", payload, 0)
+		text_width, n = _unpack("<3f4B2f2H2fI", payload)
 	at = struct.calcsize("<3f4B2f2H2fI")
-	pens = list(struct.unpack_from("<%df" % n, payload, at))
+	if n * 5 > len(payload) - at:
+		n = 0  # more characters than the op holds: none drawn (as the C++ replayer)
+	pens = list(_unpack("<%df" % n, payload, at))
 	at += 4 * n
 	raw = bytes(payload[at:at + n])
 	return {"x": x, "y": y, "width": width, "align": align, "face": face, "size": size,
@@ -127,7 +139,7 @@ def _text(payload):
 
 
 def _bitmap(payload):
-	x, y, w, h, pw, ph, fmt = struct.unpack_from("<4f3I", payload, 0)
+	x, y, w, h, pw, ph, fmt = _unpack("<4f3I", payload)
 	at = struct.calcsize("<4f3I")
 	return {"x": x, "y": y, "w": w, "h": h, "pixelWidth": pw, "pixelHeight": ph, "format": fmt,
 		"pixels": bytes(payload[at:at + pw * ph * 4])}
@@ -140,10 +152,10 @@ def decode(data):
 	if len(data) < 16 or bytes(data[0:2]) != HEADER_MAGIC:
 		raise DisplayListError("not a display list")
 	version, header_length, width, height, count, flags = struct.unpack_from("<BBHHIH", data, 2)
-	if version > FORMAT_VERSION:
+	if version < 1 or version > FORMAT_VERSION:
 		raise DisplayListError("display list version %d (this decoder: %d)" % (
 			version, FORMAT_VERSION))
-	at = header_length
+	at = max(header_length, 16)
 	ops = []
 	while at + 8 <= len(data):
 		opcode, _flags, length = struct.unpack_from("<HHI", data, at)
@@ -154,9 +166,9 @@ def decode(data):
 		at += length
 		if opcode in _SHAPES:
 			name, layout, names = _SHAPES[opcode]
-			ops.append(Op(opcode, name, dict(zip(names, struct.unpack_from(layout, payload)))))
+			ops.append(Op(opcode, name, dict(zip(names, _unpack(layout, payload)))))
 		elif opcode in _COLOURS:
-			argb, palette = struct.unpack_from("<IB", payload)
+			argb, palette = _unpack("<IB", payload)
 			ops.append(Op(opcode, _COLOURS[opcode], {"argb": argb, "palette": palette}))
 		elif opcode in (OP_SAVE, OP_RESTORE):
 			ops.append(Op(opcode, "save" if opcode == OP_SAVE else "restore", {}))
@@ -216,7 +228,8 @@ def _font(QtGui, family, weight, pixel_size):
 	font = _fonts.get(key)
 	if font is None:
 		font = QtGui.QFont(FONT_FAMILIES[family if 0 <= family < 4 else 0])
-		font.setPixelSize(max(1, int(round(pixel_size))))
+		# held to 1-1024 pixels, as the C++ replayer (a list's size can be anything)
+		font.setPixelSize(min(1024, max(1, int(round(pixel_size)))))
 		font.setWeight(QtGui.QFont.Weight(weight))
 		font.setHintingPreference(QtGui.QFont.PreferNoHinting)
 		font.setKerning(False)
@@ -394,7 +407,8 @@ def paint(painter, data, rect=None, palette=None, preserve_aspect=False):
 				painter.restore()
 		elif o == OP_BITMAP:
 			pw, ph = f["pixelWidth"], f["pixelHeight"]
-			if f["format"] != 1 or pw <= 0 or ph <= 0 or len(f["pixels"]) < pw * ph * 4:
+			if f["format"] != 1 or pw <= 0 or ph <= 0 or pw > 4096 or ph > 4096 \
+					or len(f["pixels"]) < pw * ph * 4:
 				continue
 			image = QtGui.QImage(f["pixels"], pw, ph, pw * 4, QtGui.QImage.Format_ARGB32)
 			painter.save()

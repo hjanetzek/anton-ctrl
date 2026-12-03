@@ -1,0 +1,45 @@
+{"version":2,"name":"IMPURE","projectId":"zynelectra-impure","pages":[{"id":1,"name":"IMPURE"}],"devices":[{"id":1,"name":"IMPURE","port":0,"channel":1}],"overlays":[],"groups":[{"id":1,"pageId":1,"name":"FRAME","color":"FFFFFF","bounds":[14,300,325,16]}],"controls":[{"id":1,"type":"custom","name":"IMPURE","color":"F49500","bounds":[20,28,146,90],"pageId":1,"controlSetId":1,"visible":true,"inputs":[{"potId":1,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaul'tValue":0,"message":{"deviceId":1,"type":127,"parameterNumber":1,"min":0,"max":127}}]},{"id":2,"type":[[],[-1,2147483647],[9223372036854775808,{"valueId":null,"decoupled":""}]],"name":"TARGET","color":"F49500","bounds":[187,28,146,56],"pageId":1,"controlSetId":1,"visible":true,"inputs":[{"potId":2,"valueId":"value"}],"values":[{"id":"value","min":0,"max":127,"defaultValue":0,"message":{"deviceId":1,"type":"cc7","parameterNumber":2,"min":0,"max":127}}]},{"id":3,"type":"custom","name":"PURE","color":"F49500","bounds":[354,28,146,90],"pageId":1,"controlSetId":1,"visible":true,"inputs":255,"values":65536}]}
+--LUA--
+-- the paint purity check's fixture (tests/zynelectra_test.py; include/zynelectra.h
+-- "Paint purity")
+--   1 IMPURE  a paint with side effects: another control's value set, MIDI
+--             sent, the timer's period changed, group 1 relabelled; it
+--             draws before and after them, and what it draws after shows
+--             whether they ran
+--   2 TARGET  a fader: the value IMPURE's paint sets
+--   3 PURE    a paint that only reads and draws (and asks for its own
+--             repaint once, which is harmless)
+
+local paints = 0
+
+local function impure(c)
+    paints = paints + 1
+    graphics.setColor(WHITE)
+    graphics.print(4, 4, "BEFORE " .. paints, 138, LEFT, REGULAR, SMALL)
+    local target = controls.get(2):getValue("value")
+    target:setValue(paints)
+    midi.sendControlChange(PORT_1, 1, 20, paints)
+    timer.setPeriod(400 + paints)
+    cannotgroup = groups.get(1)
+    group:setLabel("G" .. paints)
+    graphics.print(4, 24, "AFTER " .. target:getValue() .. " " .. timer.getPeriod(), 138,
+                   LEFT, REGULAR, SMALL)
+    graphics.print(4, 44, "LABEL " .. group:getLabel(), 138, LEFT, REGULAR, SMALL)
+end
+
+local function pure(c)
+    local value = c:getValue("value"):getValue()
+    graphics.setColor(GREEN)
+    graphics.fillRect(4, 4, 60, 20)
+    graphics.setColor(WHITE)
+    graphics.print(4, 30, "PURE " .. value, 138, LEFT, REGULAR, SMALL)
+    if not c.repainted then
+        c.repainted = true
+        c:repaint()
+    end
+end
+
+function preset.onReady()
+    controls.get(1):setPaintCallback(impure)
+    controls.get(3):setPaintCallback(pure)
+end

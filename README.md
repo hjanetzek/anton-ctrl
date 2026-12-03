@@ -538,7 +538,16 @@ tests/zynelectra_test.py                                   # the harness (data/ 
 tests/zynelectra_test.py --jack                            # also JACK: clients, MIDI, transport
 tests/zynelectra_test.py --lib build-asan/libzynelectra.so # ASan + UBSan (cmake -DSANITIZE=ON)
 tests/zynelectra_test.py --lib build-tsan/libzynelectra.so # TSan (cmake -DSANITIZE_THREAD=ON)
+tests/fuzz_replay.sh                                       # the fuzz regressions (build-asan)
 ```
+
+**Fuzzing** (docs/fuzzing.md): libFuzzer harnesses for the library's untrusted inputs (the
+preset and state staging, the firmware's preset parser and Lua load, a source's MIDI input,
+the SysEx API, the C API, the display-list replayers), built with clang in their own directory
+(`cmake -S . -B build-fuzz -G Ninja -DFUZZ=ON -DCMAKE_C_COMPILER=clang
+-DCMAKE_CXX_COMPILER=clang++`), seeded by `tests/fuzz/seeds.sh`, run by `tests/fuzz/run.sh
+TARGET SECONDS JOBS`; the inputs of the bugs they found are replayed by `tests/fuzz_replay.sh`
+in the normal builds (`build/fuzz_replay`).
 
 The widgets are drawn by the `ElectraWidget` QML module (`build/qml/ElectraWidget`, a
 `QQuickPaintedItem` in C++, public Qt API only, built against Qt 6.12 with `-DWIDGET=ON`, the
@@ -585,6 +594,7 @@ tests/pipes.sh                      # data pipes from a pinned preset (--pin), o
 tests/engine_test.py                # as a zynthian engine: --instance, ready, lanes, state
 tests/jack_test.py                  # the JACK MIDI client and JACK transport (needs a server)
 tests/zynelectra_test.py            # libzynelectra.so through its Python wrapper (above)
+tests/fuzz_replay.sh                # the fuzz harnesses' regression inputs (docs/fuzzing.md)
 tests/presetfiles_test.sh           # the core's preset and state files against the Python
                                     # tools', byte for byte (every preset in data/; build/presetfiles)
 tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
