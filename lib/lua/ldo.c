@@ -930,6 +930,13 @@ static void f_parser (lua_State *L, void *ud) {
   struct SParser *p = cast(struct SParser *, ud);
   int c = zgetc(p->z);  /* read first character */
   if (c == LUA_SIGNATURE[0]) {
+#ifdef ELECTRA_HOST
+    /* Never a binary chunk (load(string.dump(f)), a preset's "\27Lua..."):
+     * Lua does not verify bytecode, and a damaged one reads and writes
+     * where it likes - in the zynelectra library, inside its host's
+     * process (electra-one tests/fuzz). Only text is loaded. */
+    checkmode(L, "t", "binary");
+#endif
     checkmode(L, p->mode, "binary");
     cl = luaU_undump(L, p->z, p->name);
   }
