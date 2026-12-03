@@ -117,7 +117,12 @@ public:
 #endif
 
             // if it is a upload of a file
-            if ((commandByte(sysExData, 0)
+            /* Only a message long enough to hold the command and the
+             * object is looked at: the bytes after a short one are not
+             * its own, and stripping a header longer than the message
+             * wrapped its size round to 65535 below (tests/fuzz). */
+            if ((sysExSize >= headerLength())
+                && (commandByte(sysExData, 0)
                  == (uint8_t)ElectraCommand::Type::FileUpload)
                 && ((commandByte(sysExData, 1)
                      == (uint8_t)ElectraCommand::Object::FilePresetLegacy)
@@ -182,14 +187,15 @@ public:
 
                     // strip the leading bytes
                     uint16_t header = headerLength();
-                    sysExData += header; // remove sysex header
-                    sysExSize -= header;
 
                     if (fileType == ElectraCommand::Object::FileUi) {
-                        sysExData +=
-                            2; // the ui toolkit header has two extra bytes
-                        sysExSize -= 2;
+                        header += 2; // the ui toolkit header has two extra bytes
                     }
+                    if (header > sysExSize) {
+                        header = sysExSize; // a message that is all header
+                    }
+                    sysExData += header; // remove sysex header
+                    sysExSize -= header;
                 } else {
                     System::logger.write(LOG_ERROR,
                                          "handleSysEx: Read file failed: %s",
@@ -220,15 +226,26 @@ public:
 
         if (writeToFile) {
             // Check if it is a last packet with 0xF7. If so, trim it
-            if (sysExData[sysExSize - 1] == 0xF7) {
+            if ((sysExSize > 0) && (sysExData[sysExSize - 1] == 0xF7)) {
                 sysExSize -= 1; // remove sysex stop byte
             }
 
             // if it is a uitoolkitTransfer decode the base64 data
             if (fileType == ElectraCommand::Object::FileUi) {
-                decodedDataSize = base64_decode(
-                    (char *)decodedData, (char *)sysExData, sysExSize);
-                file.write(decodedData, decodedDataSize);
+                /* In pieces no longer than decodedData holds (three bytes
+                 * out for four in): a packet is no longer than that on the
+                 * unit, but nothing here checked it. */
+                for (uint32_t at = 0; at < sysExSize;
+                     at += USB_MIDI_SYSEX_MAX) {
+                    const uint16_t piece =
+                        ((sysExSize - at) < USB_MIDI_SYSEX_MAX)
+                            ? (uint16_t)(sysExSize - at)
+                            : (uint16_t)USB_MIDI_SYSEX_MAX;
+                    decodedDataSize = base64_decode((char *)decodedData,
+                                                    (char *)sysExData + at,
+                                                    piece);
+                    file.write(decodedData, decodedDataSize);
+                }
             } else {
                 file.write(sysExData, sysExSize);
             }

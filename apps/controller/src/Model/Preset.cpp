@@ -2284,18 +2284,35 @@ bool Preset::getPresetProjectId(File &file,
 
 uint8_t Preset::registerFunction(const char *functionName)
 {
-    int8_t index = -1;
+    int index = -1;
 
-    for (uint8_t i = 0; i < luaFunctions.size(); i++) {
+    /* A name that is not a string in the preset ("formatter": 5) comes as
+     * null: no function, as an empty one (tests/fuzz: std::string of null
+     * crashed). */
+    if (!functionName) {
+        return (0);
+    }
+
+    /* size_t: with uint8_t the loop never ended past 255 functions */
+    for (size_t i = 0; i < luaFunctions.size(); i++) {
         if (luaFunctions[i] == functionName) {
-            index = i;
+            index = (int)i;
             break;
         }
     }
 
     if (index == -1) {
+        /* the index is a byte (the controls and the SysEx templates keep
+         * it so): no more than 256, the first being "none" */
+        if (luaFunctions.size() > UINT8_MAX) {
+            System::logger.write(
+                LOG_ERROR,
+                "Preset::registerFunction: more than 255 Lua functions, %s ignored",
+                functionName);
+            return (0);
+        }
         luaFunctions.push_back(functionName);
-        index = luaFunctions.size() - 1;
+        index = (int)luaFunctions.size() - 1;
     }
 
     return (index);

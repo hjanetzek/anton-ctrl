@@ -177,7 +177,9 @@ namespace Colours565
 
     uint32_t fromString(const char *stringNumber)
     {
-        return strtol(stringNumber, 0, 16);
+        /* null: a colour in a preset or a message that is not a string
+         * ("color": 5 reads as null; tests/fuzz) */
+        return (stringNumber ? strtol(stringNumber, 0, 16) : 0);
     }
 
     uint32_t toRGB888(uint32_t rgb565)
@@ -424,7 +426,9 @@ namespace Colours888
 
     uint32_t fromString(const char *stringNumber)
     {
-        return strtol(stringNumber, 0, 16);
+        /* null: a colour in a preset or a message that is not a string
+         * ("color": 5 reads as null; tests/fuzz) */
+        return (stringNumber ? strtol(stringNumber, 0, 16) : 0);
     }
 
     uint16_t toRGB565(uint32_t rgb888)

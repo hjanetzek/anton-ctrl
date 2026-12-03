@@ -423,14 +423,31 @@ bool CommandManager::disableMidiLearn([[maybe_unused]] int16_t parameter)
     return (true);
 }
 
+#ifdef ELECTRA_HOST
+/* the host's say on the power commands (host/bsp/hostcore.cpp): the
+ * zynelectra library forbids them, the runtime lives in its host's process
+ * and a preset must not end it or put it to sleep */
+bool hostPowerCommands(void);
+#endif
+
 bool CommandManager::sleep([[maybe_unused]] int16_t parameter)
 {
+#ifdef ELECTRA_HOST
+    if (!hostPowerCommands()) {
+        return (false);
+    }
+#endif
     delegate.switchOff();
     return (true);
 }
 
 bool CommandManager::reboot([[maybe_unused]] int16_t parameter)
 {
+#ifdef ELECTRA_HOST
+    if (!hostPowerCommands()) {
+        return (false);
+    }
+#endif
     delegate.reboot();
     return (true);
 }
