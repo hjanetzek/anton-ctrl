@@ -32,7 +32,7 @@ import logging
 import json
 import os
 
-ZE_API_VERSION = 6
+ZE_API_VERSION = 7
 
 ZE_OK = 0
 ZE_EINVAL = -1
@@ -131,6 +131,7 @@ class ze_options(ctypes.Structure):
 		("widget_op_cap", ctypes.c_int),
 		("widget_rate", ctypes.c_int),
 		("paint_purity", ctypes.c_int),
+		("lua_watchdog_ms", ctypes.c_int),
 	]
 
 
@@ -299,11 +300,14 @@ class zynelectra:
 
 	def create(self, directory, transport=ZE_TRANSPORT_JACK, lane_rate=200, model="mk2",
 			clock_port=ZE_PORT_DIN1, timeout_ms=30000, tools_dir=None, log_trace=False,
-			widget_op_cap=4096, widget_rate=30, paint_purity=ZE_PAINT_PURITY_WARN):
+			widget_op_cap=4096, widget_rate=30, paint_purity=ZE_PAINT_PURITY_WARN,
+			lua_watchdog_ms=250):
 		"""The runtime (one per process, created once): starts the firmware and
 		waits until it runs. directory: the instance directory (card, EEPROM).
 		paint_purity: ZE_PAINT_PURITY_OFF, _WARN or _REFUSE (zynelectra.h
-		"Paint purity")."""
+		"Paint purity"). lua_watchdog_ms: a main-loop pass's budget for a
+		preset's Lua before the call running over gets a Lua error (250; -1:
+		off)."""
 		options = ze_options()
 		self.libze.ze_options_init(ctypes.byref(options))
 		self._keep = [_bytes(directory), _bytes(model), _bytes(tools_dir)]
@@ -316,6 +320,7 @@ class zynelectra:
 		options.widget_op_cap = widget_op_cap
 		options.widget_rate = widget_rate
 		options.paint_purity = paint_purity
+		options.lua_watchdog_ms = lua_watchdog_ms
 		rt = self.libze.ze_create(ctypes.byref(options))
 		if not rt:
 			raise ZynElectraError("ze_create", ZE_EIO, self.last_error())

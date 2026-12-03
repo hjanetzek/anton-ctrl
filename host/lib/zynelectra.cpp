@@ -1269,6 +1269,7 @@ ZE_EXPORT void ze_options_init(ze_options *options)
     options->widget_op_cap = 4096;
     options->widget_rate = 30;
     options->paint_purity = ZE_PAINT_PURITY_WARN;
+    options->lua_watchdog_ms = 250;
 }
 
 ZE_EXPORT int ze_api_version(void)
@@ -1341,6 +1342,13 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     if (options.widget_rate == 0) {
         options.widget_rate = 30;
     }
+    if (options.lua_watchdog_ms == 0) {
+        options.lua_watchdog_ms = 250;
+    }
+    if (options.lua_watchdog_ms < -1 || options.lua_watchdog_ms > 600000) {
+        fail(ZE_EINVAL, "lua_watchdog_ms: 1-600000, 0 (the default: 250) or -1 (off)");
+        return nullptr;
+    }
     if (options.widget_rate < 1 || options.widget_rate > 240) {
         fail(ZE_EINVAL, "widget_rate: 1-240");
         return nullptr;
@@ -1393,6 +1401,8 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     hostSetPowerCommands(power && strcmp(power, "1") == 0);
     hostSetWidgetRepaintHook(widgetRepaintHook);
     hostSetPaintPurity(options.paint_purity);
+    /* before any Lua state is made: the states get its hook when made */
+    hostSetLuaWatchdog(options.lua_watchdog_ms < 0 ? 0 : (uint32_t)options.lua_watchdog_ms);
     /* the sources are pinned; nothing else is ever shown but the park */
     hostSetMaxSuspended(0);
     midiDropClockIn = options.transport != ZE_TRANSPORT_MIDI;
@@ -2300,6 +2310,7 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
                + ",\"bitmaps\":" + std::to_string(rt->widgetBitmaps)
                + ",\"largestOps\":" + std::to_string(rt->widgetLargestOps)
                + ",\"impure\":" + hostPaintPurityJson() + "}";
+        out += ",\"luaWatchdog\":" + hostLuaWatchdogJson();
         std::vector<Source> sources;
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);

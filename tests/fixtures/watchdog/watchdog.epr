@@ -1,0 +1,58 @@
+{
+ "version": 2,
+ "name": "WATCHDOG",
+ "projectId": "watchdog-fixture",
+ "pages": [
+  {
+   "id": 1,
+   "name": "LOOP"
+  }
+ ],
+ "groups": [],
+ "devices": [
+  {
+   "id": 1,
+   "name": "SYNTH",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "LOOP",
+   "color": "F49500",
+   "bounds": [
+    20,
+    118,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 10,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 10
+     },
+     "function": "onLoop"
+    }
+   ]
+  }
+ ]
+}

@@ -27,9 +27,16 @@
  * cut short, only noticed at the next instruction; debug.sethook can take
  * the hook away.
  *
- * Off by default (0): the fuzz harnesses (tests/fuzz) turn it on, so a
- * script's endless loop is a Lua error and not a hang of the firmware
- * thread. Firmware thread; built with the firmware's flags.
+ * Off by default (0) in the standalone; the library turns it on
+ * (ze_options.lua_watchdog_ms, 250 ms by default, API 7) and so do the fuzz
+ * harnesses (tests/fuzz), so a script's endless loop is a Lua error and not
+ * a hang of the firmware thread (in zynthian: of every source).
+ *
+ * Each cut is logged once as a warning (the source's slot, the function
+ * and the Lua line it was cut at) and counted per slot (hostLuaWatchdogJson,
+ * ze_stats "luaWatchdog"); the re-raises that follow until the firmware's
+ * call is reached are not counted again. Firmware thread; built with the
+ * firmware's flags.
  */
 #include "hostapi.h"
 
@@ -38,7 +45,15 @@ extern "C" {
 #include "lua.h"
 }
 
+#include <map>
+#include <string.h>
+#include <string>
 #include <time.h>
+
+/* src/Midi/MidiOwner.h: the context the running call is for (1-72) */
+extern uint8_t midiOwnerTag;
+/* host/bsp/hosttasks.cpp */
+void host_log(uint8_t level, const char *message);
 
 /* host/core/runtime.h (the main loop's passes) */
 struct LoopStats {
@@ -55,6 +70,73 @@ uint32_t limitMs = 0;
 uint64_t pass = 0;
 uint64_t deadlineMs = 0;
 uint64_t fired = 0;
+uint64_t cutPass = 0;
+
+struct Cut {
+    uint64_t count = 0;
+    std::string where;
+};
+/* per slot (0-71) */
+std::map<int, Cut> cuts;
+
+std::string escaped(const std::string &text)
+{
+    std::string out;
+    for (char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if ((unsigned char)c < 0x20) {
+            out += ' ';
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+/* the function cut short and where: the innermost Lua frame's line, the
+ * outermost named function (the callback the firmware called) */
+std::string whereCut(lua_State *L)
+{
+    lua_Debug frame;
+    std::string line, name;
+    int outermost = -1;
+    for (int level = 0; level < 32 && lua_getstack(L, level, &frame); level++) {
+        if (!lua_getinfo(L, "Sln", &frame)) {
+            continue;
+        }
+        if (line.empty() && frame.currentline > 0) {
+            line = std::string(frame.short_src) + ":" + std::to_string(frame.currentline);
+        }
+        if (frame.name) {
+            name = frame.name;
+        }
+        if (frame.what && strcmp(frame.what, "Lua") == 0) {
+            outermost = level;
+        }
+    }
+    if (name.empty() && outermost >= 0 && lua_getstack(L, outermost, &frame)) {
+        /* called from C (a value function, a callback): no call-site name;
+         * the global the function is stored in */
+        lua_getinfo(L, "f", &frame);
+        lua_pushglobaltable(L);
+        lua_pushnil(L);
+        while (lua_next(L, -2)) {
+            if (lua_type(L, -2) == LUA_TSTRING && lua_rawequal(L, -1, -4)) {
+                name = lua_tostring(L, -2);
+                lua_pop(L, 2);
+                break;
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 2);
+    }
+    if (name.empty()) {
+        return line;
+    }
+    return name + (line.empty() ? "" : " at " + line);
+}
 
 const int hookInstructions = 1000;
 
@@ -75,6 +157,21 @@ void hook(lua_State *L, lua_Debug *)
         return;
     }
     fired++;
+    if (cutPass != pass) {
+        /* the first raise of this pass's cut: reported and counted */
+        cutPass = pass;
+        HostHeapUncounted host;
+        const int slot = (int)midiOwnerTag - 1;
+        Cut &cut = cuts[slot];
+        cut.count++;
+        cut.where = whereCut(L);
+        char text[512];
+        snprintf(text, sizeof text,
+                 "lua watchdog: slot %d: %s ran longer than %d ms in one pass; cut short "
+                 "(a Lua error)",
+                 slot, cut.where.empty() ? "a call" : cut.where.c_str(), (int)limitMs);
+        host_log(1, text);
+    }
     lua_sethook(L, hook, LUA_MASKCOUNT, 1);
     lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
     lua_State *main = lua_tothread(L, -1);
@@ -95,6 +192,21 @@ void hostSetLuaWatchdog(uint32_t ms)
 uint64_t hostLuaWatchdogFired(void)
 {
     return fired;
+}
+
+std::string hostLuaWatchdogJson(void)
+{
+    HostHeapUncounted host;
+    uint64_t total = 0;
+    std::string slots;
+    for (const auto &entry : cuts) {
+        total += entry.second.count;
+        slots += std::string(slots.empty() ? "" : ",") + "{\"slot\":" + std::to_string(entry.first)
+                 + ",\"count\":" + std::to_string(entry.second.count) + ",\"where\":\""
+                 + escaped(entry.second.where) + "\"}";
+    }
+    return "{\"limitMs\":" + std::to_string(limitMs) + ",\"cuts\":" + std::to_string(total)
+           + ",\"bySlot\":[" + slots + "]}";
 }
 
 void hostLuaWatchdogState(lua_State *L)

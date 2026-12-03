@@ -832,6 +832,7 @@ def test_two_sources(ze, work, jack):
 
 
 GROUPS = HERE / "fixtures" / "groups" / "groups.epr"
+WATCHDOG = HERE / "fixtures" / "watchdog" / "watchdog.epr"
 
 
 def view_events_of(ze, slot, kind, seconds):
@@ -844,6 +845,48 @@ def view_events_of(ze, slot, kind, seconds):
         return found
     wait_for(poll, seconds)
     return found
+
+
+def test_lua_watchdog(ze, work):
+    """The Lua watchdog (API 7, on by default at 250 ms): a preset's endless
+    loop is cut short with a Lua error, logged as a warning naming the slot
+    and the function, counted in ze_stats; that source and the others go on.
+    A short busy loop is not cut."""
+    print("-- the Lua watchdog (tests/fixtures/watchdog)")
+    slot, other = 41, 42
+    ze.source_load(slot, WATCHDOG, timeout_ms=60000 * SLOW)
+    if SEND_LFO.exists():
+        ze.source_load(other, SEND_LFO, timeout_ms=60000 * SLOW)
+    check(ze.stats()["luaWatchdog"]["limitMs"] == 250, "on by default: 250 ms")
+    ze.read_log()
+    ze.set_value(slot, 1, 2, "value")
+    time.sleep(0.5)
+    log = ze.read_log()[0]
+    check(any("BUSY" in t for _, _, t in log)
+          and not any("lua watchdog" in t for _, _, t in log),
+          "a short busy loop runs to its end, not cut")
+    ze.read_lanes()
+    t = time.time()
+    ze.set_value(slot, 1, 1, "value")
+    time.sleep(1.5)
+    log = ze.read_log()[0]
+    cut = [(level, text) for level, _, text in log if "lua watchdog" in text]
+    check(cut and all(level == z.ZE_LOG_WARNING for level, _ in cut)
+          and ("slot %d" % slot) in cut[0][1] and "onLoop" in cut[0][1],
+          "the endless loop cut short, a warning naming slot and function: %s" % cut[:2])
+    stats = ze.stats()["luaWatchdog"]
+    mine = [e for e in stats["bySlot"] if e["slot"] == slot]
+    check(stats["cuts"] >= 1 and mine and "onLoop" in mine[0]["where"],
+          "counted in ze_stats: %s" % stats)
+    check(ze.alive() == 1, "the runtime is alive")
+    view = ze.page_view(slot, timeout_ms=10000)
+    check(view and view.get("controls"), "the looping source answers its page view")
+    if SEND_LFO.exists():
+        lanes = [l for l in ze.read_lanes()[0] if l[0] == other]
+        check(lanes, "the other source's lane kept running (%d samples)" % len(lanes))
+    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    if SEND_LFO.exists():
+        ze.source_unload(other, timeout_ms=30000 * SLOW)
 
 
 def test_groups(ze, work):
@@ -1975,6 +2018,8 @@ def main():
     test_errors(ze)
     if GROUPS.exists():
         test_groups(ze, work)
+    if WATCHDOG.exists():
+        test_lua_watchdog(ze, work)
     if SEND_LFO.exists() and EUCLIDEAN.exists():
         test_send_lfo(ze, work, lib, args.jack)
         test_euclidean(ze, work, lib)

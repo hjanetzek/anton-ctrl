@@ -310,8 +310,11 @@ std::string hostPaintPurityJson(void);
  * fuzz harnesses, tests/fuzz). Firmware thread --- */
 struct lua_State;
 void hostSetLuaWatchdog(uint32_t ms);
-/* the errors it has raised so far */
+/* the errors it has raised so far (every re-raise counted) */
 uint64_t hostLuaWatchdogFired(void);
+/* {"limitMs","cuts","bySlot":[{"slot","count","where"}]}: the cuts (one per
+ * pass that ran into the limit) per slot, where the last one was */
+std::string hostLuaWatchdogJson(void);
 /* the firmware's side: a new state, and every call into Lua (lua_pcall) */
 void hostLuaWatchdogState(lua_State *L);
 void hostLuaWatchdogEnter(void);

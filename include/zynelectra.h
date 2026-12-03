@@ -120,7 +120,7 @@
 extern "C" {
 #endif
 
-#define ZE_API_VERSION 6
+#define ZE_API_VERSION 7
 
 /* --- error codes --- */
 #define ZE_OK 0
@@ -196,6 +196,14 @@ typedef struct {
     int paint_purity;      /* ZE_PAINT_PURITY_*: what a call with a side
                               effect made from a paint callback gets ("Paint
                               purity" below), default ZE_PAINT_PURITY_WARN */
+    /* API 7 (an older caller's struct_size leaves the default) */
+    int lua_watchdog_ms;   /* the Lua watchdog: a main-loop pass that spends
+                              longer than this in a preset's Lua gets a Lua
+                              error in the call that ran over (an endless
+                              loop no longer stops every source); logged as
+                              a warning naming the slot and the function,
+                              counted in ze_stats "luaWatchdog". Default
+                              250; -1: off; 0: the default */
 } ze_options;
 
 /* ze_options.paint_purity */

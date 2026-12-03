@@ -482,10 +482,12 @@ DrivenByMoss. The emulator side:
       (`-DFUZZ=ON`, clang) for the staging, the firmware's preset parser and Lua load, a
       source's MIDI input, the SysEx API, the C API and both display-list replayers; 20 bugs
       fixed, each with a regression input (`tests/fuzz_replay.sh`). Left:
-  - [ ] The Lua watchdog in the library (`hostSetLuaWatchdog`, a budget of Lua time per main
-        loop pass, on in the harnesses only): a preset's endless loop stops the firmware
-        thread, every source with it (the calls time out; zynthian lives on). A `ze_options`
-        field (API 7) and its limit to decide.
+  - [x] The Lua watchdog in the library (2026-12-03, API 7): `ze_options.lua_watchdog_ms`,
+        **on by default at 250 ms** of Lua per main-loop pass (-1 off), agreed with
+        electra-engine: the call running over gets a Lua error, a warning names the slot and
+        the function (`lua watchdog: slot 41: onLoop at ctrlv2/p041.lua:9 ...`), `ze_stats`
+        `luaWatchdog` {limitMs, cuts, bySlot}; the source and the others go on
+        (`test_lua_watchdog`, fixture `tests/fixtures/watchdog`). The standalone keeps it off.
   - [ ] Resource limits: a script's memory (`string.rep`, tables) is the process's (RAM model
         `unlimited`); a Lua allocator with a cap per state would bound it. Pattern matching
         and long C calls are not cut short by the watchdog.
