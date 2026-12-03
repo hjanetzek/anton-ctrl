@@ -564,8 +564,15 @@ int control_getValue(lua_State *L)
         (numParameters == 2) ? luaL_checkstring(L, 2) : "value";
 
     if (control) {
-        const ControlValue &value = control->getValueByValueId(valueId);
-        luaLE_pushObject(L, "ControlValue", &value);
+        /* nil for a value the control does not have (a control without
+         * values, a Custom control's fewer): it was a pointer past them
+         * (tests/fuzz) */
+        const ControlValue *value = control->findValueByValueId(valueId);
+        if (!value) {
+            lua_pushnil(L);
+            return (1);
+        }
+        luaLE_pushObject(L, "ControlValue", value);
         return (1);
     }
     return (luaL_error(L, "failed: not a valid control"));

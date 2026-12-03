@@ -163,6 +163,9 @@ public:
     ControlValue &getValue(uint8_t index);
     const ControlValue &getValue(uint8_t index) const;
     const ControlValue &getValueByValueId(const char *valueId) const;
+    /** The value of that id, or null when the control has none there (no
+     *  values at all, a Custom control's fewer). */
+    const ControlValue *findValueByValueId(const char *valueId) const;
     bool hasDetail(void) const;
 
     static Type translateType(const char *typeText);

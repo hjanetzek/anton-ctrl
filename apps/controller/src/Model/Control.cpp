@@ -252,6 +252,13 @@ const ControlValue &Control::getValueByValueId(const char *valueId) const
     return (values[translateValueId(valueId)]);
 }
 
+const ControlValue *Control::findValueByValueId(const char *valueId) const
+{
+    const uint8_t index = translateValueId(valueId);
+
+    return ((index < values.size()) ? &values[index] : nullptr);
+}
+
 bool Control::hasDetail(void) const
 {
     if (getType() == Control::Type::Pad) {

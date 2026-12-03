@@ -187,9 +187,11 @@ int control_setOverride(lua_State *L)
     char shown[maxOverrideLength + 1];
     copyString(shown, text, maxOverrideLength);
 
-    const ControlValue &value = control->getValueByValueId(valueId);
-    ctx(L).delegate->setControlValueLabel(
-        control->getId(), value.getHandle(), shown);
+    const ControlValue *value = control->findValueByValueId(valueId);
+    if (value) {
+        ctx(L).delegate->setControlValueLabel(
+            control->getId(), value->getHandle(), shown);
+    }
     return (0);
 }
 
@@ -208,8 +210,8 @@ int control_getOverride(lua_State *L)
         return (luaL_error(L, "failed: not a valid control"));
     }
 
-    const ControlValue &value = control->getValueByValueId(valueId);
-    lua_pushstring(L, value.isLabelSet() ? value.getLabel() : "");
+    const ControlValue *value = control->findValueByValueId(valueId);
+    lua_pushstring(L, (value && value->isLabelSet()) ? value->getLabel() : "");
     return (1);
 }
 
@@ -229,8 +231,10 @@ int control_cancelOverride(lua_State *L)
         return (luaL_error(L, "failed: not a valid control"));
     }
 
-    const ControlValue &value = control->getValueByValueId(valueId);
-    ctx(L).delegate->setControlValueLabel(control->getId(), value.getHandle(), "");
+    const ControlValue *value = control->findValueByValueId(valueId);
+    if (value) {
+        ctx(L).delegate->setControlValueLabel(control->getId(), value->getHandle(), "");
+    }
     return (0);
 }
 
