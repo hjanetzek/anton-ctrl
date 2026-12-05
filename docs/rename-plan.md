@@ -36,8 +36,8 @@ check of trademark registers (EUIPO, USPTO) and music-gear names for "Tessera" c
 | binary `build/electra` | `build/tessera` | the standalone emulator; its window title "Tessera" |
 | `libzynelectra.so`, target `zynelectra` | `libtessera.so`, target `tessera` | soname `libtessera.so.N` (versioned at publication) |
 | `include/zynelectra.h`, guard `ZYNELECTRA_H` | `include/tessera.h`, `TESSERA_H` | |
-| C API prefix `ze_` / `ZE_` | `ts_` / `TS_` | ~60 calls, ~200 constants; `ze_runtime` → `ts_runtime`; `TS_API_VERSION` continues the count (8), so a stale wrapper fails loudly |
-| `host/lib/zynelectra.cpp`, `zynelectra.map` (version script `ze_*`) | `host/lib/tessera.cpp`, `tessera.map` (`ts_*`) | |
+| C API prefix `ze_` / `ZE_` | `tessera_` / `TESSERA_` | ~60 calls, ~200 constants; `ze_runtime` → `tessera_runtime`; `TESSERA_API_VERSION` continues the count (8), so a stale wrapper fails loudly. Not `ts_`: in zynthian-ui `ts` reads as timestamp (~130 uses) |
+| `host/lib/zynelectra.cpp`, `zynelectra.map` (version script `ze_*`) | `host/lib/tessera.cpp`, `tessera.map` (`tessera_*`) | |
 | `zynlibs/zynelectra/zynelectra.py`, `zynelectra_widget.py`, class `zynelectra`, `ZynElectraError` | `zynlibs/tessera/tessera.py`, `tessera_widget.py`, class `tessera`, `TesseraError` | zynthian copies them unchanged |
 | QML module `ElectraWidget`, classes `ElectraWidget`, `ElectraReplay`, target `electrawidget` | `TesseraWidget`, `TesseraWidget`, `TesseraReplay`, `tesserawidget` | `host/widget/` files renamed |
 | `tools/electra_ctl.py`, `electra_png.py`, `electra_sim.py`, `electra_walk.py` | `tools/tessera_ctl.py`, `tessera_png.py`, `tessera_sim.py`, `tessera_walk.py` | |
@@ -60,17 +60,21 @@ check of trademark registers (EUIPO, USPTO) and music-gear names for "Tessera" c
 
 ### zynthian-ui (electra-engine's side, the user's fork)
 
-| Now | Tessera |
-| --- | --- |
-| `zyngine/zynthian_engine_electra.py`, engine code `EL`, name "Electra" | `zynthian_engine_tessera.py`, code `TS`, name "Tessera" |
-| `zyngui/zynthian_electra_model.py`, `ElectraModel`, layout `electra` / `electra4x2` | `zynthian_tessera_model.py`, `TesseraModel`, layout `tessera` / `tessera4x2` |
-| `zyngine/electra_layout.py` (the shared rules' copy) | `zyngine/tessera_layout.py` |
-| `zynlibs/zynelectra/` | `zynlibs/tessera/` |
-| jacknames `electra-NN` | `tessera-NN` |
-| `ZYNTHIAN_QT_CONTROL_LAYOUT=electra`, `ZYNTHIAN_ELECTRA_*` settings | `tessera`, `ZYNTHIAN_TESSERA_*` |
-| docs `docs/electra-engine.md`, `qt-electra-layout.md` | `tessera-engine.md`, `qt-tessera-layout.md` |
-| the theme being built | **Slate** (already its name) |
-| `zynthian_ctrldev_electra_one` (upstream's driver for the real unit) | unchanged |
+Decided by the owner with electra-engine (2026-12-06) and kept: the engine code **`EL`** (per
+preset entries `EL/<preset>`, the generic entry "Lua Sources", "Lua MIDI scripts (plays
+Electra One presets)": compatibility prose), the layout **Grid** (`grid`/`grid4x2`, no
+fallback), the theme **Slate**. None of them uses the mark as a name. What's left for R4:
+
+| Now | Tessera | Notes |
+| --- | --- | --- |
+| `zynlibs/zynelectra/` (the wrapper copies) | `zynlibs/tessera/` (`tessera.py`, `tessera_widget.py`) | copied unchanged from here |
+| envs `ZYNTHIAN_ELECTRA_LIB`, `_QML`, `_BIN` | `ZYNTHIAN_TESSERA_*` | |
+| `zyngine/electra_layout.py` (the shared rules' copy) | `zyngine/tessera_layout.py` | new hash from R3 |
+| jacknames `electra-NN`, instance dirs `<data>/electra/<jackname>` | `tessera-NN`, `<data>/tessera/<jackname>` | user-visible in routing: migration of snapshots' connections and a move of the instance dirs |
+| preset dirs `presets/electra` (user banks, system data) | `presets/tessera` | a move on first start |
+| internal file and class names (`zynthian_engine_electra.py`, `zynthian_electra_model.py`, `ElectraModel`), docs `electra-engine.md`, `qt-electra-layout.md` | electra-engine's and the owner's call | not product names; renaming them is consistency, not a trademark need |
+| favourites `preset-favorites/EL.json`, snapshots' engine code | unchanged | `EL` stays |
+| `zynthian_ctrldev_electra_one` (upstream's driver for the real unit) | unchanged | |
 
 ### Packaging (nura-builds)
 
@@ -86,9 +90,8 @@ check of trademark registers (EUIPO, USPTO) and music-gear names for "Tessera" c
 
 - Saved data keeps working: the card layout, preset files, `electra-state` JSON
   (`"format": "electra-state"` names the Electra One's state format, used by our state
-  get/set; **kept**, it's a format id) and snapshots zynthian stored with the engine. zynthian's
-  snapshots name the engine (`EL`): the engine rename needs a one-line migration (`EL` → `TS`
-  when loading a snapshot), owned by electra-engine.
+  get/set; **kept**, it's a format id) and snapshots zynthian stored with the engine (its code `EL` stays; the jacknames in
+  their connections need the migration of R4).
 - Commit history isn't rewritten. Old commit messages say "electra"; that's history.
 - `data/` (the owner's presets, untracked) is untouched.
 
@@ -102,7 +105,7 @@ One coordinated pass, after the name check. Nothing is pushed until the end.
 | R1 | This repository: files and identifiers per §2 (a script: `git mv` for files, then a checked list of `sed` replacements on identifiers, not blind "electra" → "tessera", since prose about the real unit and the protocol stays); `ze_` → `ts_`; API version 8; README and docs rewritten where they name our program | electra-one, branch `rename` in a worktree | all suites green (`tests/run.sh`, engine, lv2, jack, widget, presetfiles, fuzz_replay, the library test plain/`--jack`/ASan/TSan); the grep gate (§6) clean |
 | R2 | The firmware fork: `ELECTRA_HOST` → `TESSERA_HOST`, branch `tessera-host` in the hub | firmware-mk1 | builds; R1's suites green on it |
 | R3 | The shared layout rules renamed: the new file's hash sent to electra-engine | here | the hash recorded |
-| R4 | zynthian-ui: engine, model, layout, wrapper copies, jacknames, settings, docs per §2; the snapshot migration `EL` → `TS`; Slate theme unchanged | zynthian-ui (electra-engine) | their suite green; a snapshot saved before the rename loads after it |
+| R4 | zynthian-ui per §2 (wrapper copies, envs, the layout rules' copy, jacknames and instance dirs, preset dirs); a migration for snapshots' jacknames/connections and a move of the preset and instance dirs; `EL`, Grid and Slate unchanged | zynthian-ui (electra-engine) | their suite green; a snapshot saved before the rename loads after it |
 | R5 | Directory and remotes: `~/bastel/github/electra-one` → `~/bastel/github/tessera` (worktrees re-added with `tools/worktree.sh`), memory notes updated | owner's machine | builds from the new path |
 | R6 | Publication: the GitHub repository `tessera`, the firmware fork published as a fork of `electraone/firmware-mk1` (branch `tessera-host`), README with the not-affiliated line, licence and attribution | owner | pushed (only when the owner says so) |
 
@@ -136,9 +139,7 @@ mechanical; unknown hits fail it.
 ## 7. Open points
 
 1. R0: the name check, and whether the GitHub owner name contains anything to avoid.
-2. Whether the C prefix should be `ts_` (short, matches `ze_`) or `tessera_` (unambiguous in
-   zynthian's process, where `ts` could mean timestamp). Proposed: `ts_`; the exported symbols
-   are versioned in the map anyway.
+2. ~~The C prefix~~: `tessera_` (electra-engine: `ts` reads as timestamp in zynthian-ui).
 3. Whether `ELECTRA_HOST` is worth renaming (74 lines of the fork's diff) or stays as an
    internal macro name. Proposed: rename, so the fork's diff reads as Tessera's.
 4. What the firmware shows as a brand at boot and in menus (§5), checked before R6.
