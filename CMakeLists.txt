@@ -252,10 +252,12 @@ if(LIBRARY)
 		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE ANTON_DESCRIBE
 		OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 	target_compile_definitions(libanton PRIVATE "ANTON_BUILD_DESCRIPTION=\"anton-ctrl ${ANTON_DESCRIBE}\"")
-	target_link_options(libanton PRIVATE "LINKER:--gc-sections"
+	target_link_options(libanton PRIVATE "LINKER:--gc-sections" "LINKER:--as-needed"
 		"LINKER:--version-script=${HOST}/lib/anton.map" "LINKER:--no-undefined"
 		"LINKER:--exclude-libs,ALL" ${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
-	target_link_libraries(libanton PRIVATE Threads::Threads ZLIB::ZLIB ${CMAKE_DL_LIBS})
+	# no zlib: its one user, the PNG writer of host/ra8876/hostscreen.cpp (screenshots),
+	# is not reached in the library, and --gc-sections drops it
+	target_link_libraries(libanton PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 	if(JACK AND JACK2_FOUND)
 		target_sources(libanton PRIVATE ${HOST_CORE_JACK_SOURCES})
 		target_compile_definitions(libanton PRIVATE HOST_WITH_JACK=1)
