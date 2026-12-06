@@ -35,13 +35,19 @@ monospaced faces are Menlo, whose cell lands within a pixel of what the
 proportional digits already advance by.
 
     tools/makefont/makefont.py
+    tools/makefont/makefont.py --open
 
-Writes src/Graphics/Fonts/Fonts.h and Fonts.inc.
+Writes src/Graphics/Fonts/Fonts.h and Fonts.inc. With --open it writes
+FontsOpen.h and FontsOpen.inc instead: the same faces cut from open typefaces
+for the host build (Liberation Sans for Helvetica and Arial Bold, DejaVu Sans
+Mono for Menlo), sized and spaced exactly as Fonts.inc is - see OPEN below.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -112,6 +118,28 @@ MONOSPACED = {
 SYSTEM = {
     "Small": (ARIAL_BOLD, 0, None),
     "Medium": (ARIAL_BOLD, 0, None),
+}
+
+# The open variant (--open), for the host build: every face above cut from an
+# open typeface, found through fontconfig unless a flag names the file.
+#
+# Liberation Sans is metric compatible with Arial, and Arial with Helvetica, so
+# a glyph advances as far as the unit's does. DejaVu Sans Mono and Menlo are
+# both Bitstream Vera Sans Mono underneath, with Vera's advance. Open Sans is
+# open already: its faces are carried over from Fonts.inc as they are, so the
+# variant needs no copy of the variable font and those pixels stay the unit's
+# (--open-sans re-cuts them from a file instead).
+#
+# The variant does not fit sizes of its own. It reads Fonts.inc and takes each
+# face's pixel size, baseline, digit ink and every advance from it, so the cells,
+# the baselines and every width a layout measures are the unit's, and only the
+# shapes inside them change. Where the open face would have advanced by another
+# width it says so; that is the comparison the variant is built on.
+OPEN = {
+    (HELVETICA, 0): ("Liberation Sans:style=Regular", "--liberation-regular"),
+    (ARIAL_BOLD, 0): ("Liberation Sans:style=Bold", "--liberation-bold"),
+    (MENLO, 0): ("DejaVu Sans Mono:style=Book", "--dejavu-mono"),
+    (MENLO, 1): ("DejaVu Sans Mono:style=Bold", "--dejavu-mono-bold"),
 }
 
 SPACINGS = ["Proportional", "Monospaced"]
@@ -192,6 +220,14 @@ class Face:
         self.box = []  # (left, top, width, height) of the ink, per glyph
         self.inkTop = 0
         self.inkHeight = 0
+        # The open variant's: the face of Fonts.inc this one stands in for,
+        # and, for a face carried over unchanged, that face itself.
+        self.reference = None
+        self.carried = None
+        self.note = ""
+        self.natural = []  # the advances the open face would have had
+        self.naturalInk = (0, 0)  # and its digits' ink box
+        self.clipped = (0, 0)  # its ink rows past the cell, above and below
 
 
 def open_font(path, index, pixels, axes=None):
@@ -249,7 +285,17 @@ def pick_pixel_size(path, index, cell, axes=None):
 
 def measure(face: Face) -> None:
     """Works out the face's size, its baseline, and every glyph's ink box."""
-    face.pixels = pick_pixel_size(face.path, face.index, face.cell, face.axes)
+    if face.carried:
+        carry(face)
+        return
+
+    reference = face.reference
+
+    if reference:
+        face.pixels = reference["pixels"]
+    else:
+        face.pixels = pick_pixel_size(face.path, face.index, face.cell,
+                                      face.axes)
     font = open_font(face.path, face.index, face.pixels, face.axes)
     ascent, _descent = font.getmetrics()
 
@@ -263,6 +309,13 @@ def measure(face: Face) -> None:
     if face.baseline < face.baselineRow:
         face.baseline += min(face.baselineRow - face.baseline,
                              face.cell - (bottom - top))
+
+    if reference:
+        # The unit's row, whatever this face would have chosen: a glyph that
+        # reaches past the cell from there loses the rows it reaches past.
+        face.baseline = reference["baseline"]
+        face.clipped = (max(0, ascent - top - face.baseline),
+                        max(0, face.baseline - ascent + bottom - face.cell))
 
     face.font = font
 
@@ -290,6 +343,88 @@ def measure(face: Face) -> None:
     digits = [face.box[ord(d) - FIRST_GLYPH] for d in "0123456789"]
     face.inkTop = min(b[1] for b in digits)
     face.inkHeight = max(b[1] + b[3] for b in digits) - face.inkTop
+
+    if reference:
+        # The unit's widths and the unit's digit box, so that everything a
+        # layout measures is what it measures on the unit. What this face
+        # would have said instead is kept for the comparison.
+        face.natural = face.advance
+        face.advance = [g[0] for g in reference["glyphs"]]
+        face.naturalInk = (face.inkTop, face.inkHeight)
+        face.inkTop = reference["inkTop"]
+        face.inkHeight = reference["inkHeight"]
+
+
+def read_reference(path: Path) -> dict:
+    """The faces of a generated Fonts.inc, by name, as the open variant needs
+    them: the metrics it keeps, and the shapes of the faces it carries over."""
+    text = path.read_text()
+    faces = {}
+
+    for match in re.finditer(r"/\* (\w+): (.*?), (\d+) px on row (\d+) of a "
+                             r"(\d+) px cell\.[^*]*\*/", text):
+        name = match[1]
+
+        def body(array):
+            found = re.search(r"const \w+ %s\[\] = \{\n(.*?)\n\};" % array,
+                              text, re.S)
+            return found[1] if found else None
+
+        def numbers(array):
+            found = body(array)
+            if found is None:
+                return None
+            return [int(v) for v in re.findall(r"\d+", found)]
+
+        flat = numbers(f"{name}Glyph")
+        face = {
+            "file": match[2],
+            "pixels": int(match[3]),
+            "baseline": int(match[4]),
+            "cell": int(match[5]),
+            "glyphs": [tuple(flat[i:i + 5]) for i in range(0, len(flat), 5)],
+            "coverage": bytes(numbers(f"{name}Coverage")),
+            "coverageAt": numbers(f"{name}CoverageAt"),
+        }
+        masks = numbers(f"{name}Mask")
+        if masks is not None:
+            face["mask"] = bytes(masks)
+            face["maskAt"] = numbers(f"{name}MaskAt")
+
+        init = re.search(r"\{ (\d+), (\d+), (\d+), (\d+), \d+, \d+, "
+                         r"%sGlyph," % name, text)
+        face["inkTop"] = int(init[3])
+        face["inkHeight"] = int(init[4])
+
+        if len(face["glyphs"]) != NUM_GLYPHS or face["cell"] != int(init[1]) \
+                or face["baseline"] != int(init[2]):
+            sys.exit(f"makefont: {path}: {name} does not read back")
+        faces[name] = face
+
+    return faces
+
+
+def carry(face: Face) -> None:
+    """A face of the reference, taken over as it is: its metrics, its ink
+    boxes and its packed shapes, so that it comes out of the variant exactly
+    as it went into Fonts.inc."""
+    reference = face.carried
+    face.pixels = reference["pixels"]
+    face.baseline = reference["baseline"]
+    face.inkTop = reference["inkTop"]
+    face.inkHeight = reference["inkHeight"]
+    face.advance = [g[0] for g in reference["glyphs"]]
+    face.natural = face.advance
+    face.box = [(g[3], g[4], g[1], g[2]) for g in reference["glyphs"]]
+
+
+def carried_bytes(face: Face, blob: str, index: int) -> bytes:
+    """One glyph's packed bytes out of a carried face's blob."""
+    reference = face.carried
+    offsets = reference[blob + "At"]
+    end = offsets[index + 1] if index + 1 < NUM_GLYPHS else \
+        len(reference[blob])
+    return reference[blob][offsets[index]:end]
 
 
 def render(face: Face, index: int) -> Image.Image:
@@ -324,6 +459,9 @@ def coverage(face: Face, index: int) -> bytes:
 
     if width == 0 or height == 0:
         return b""
+
+    if face.carried:
+        return carried_bytes(face, "coverage", index)
 
     ink = render(face, index).crop((left, top, left + width, top + height))
     pixels = ink.load()
@@ -386,6 +524,9 @@ def mask(face: Face, index: int) -> bytes:
 
     if width == 0 or height == 0:
         return b""
+
+    if face.carried:
+        return carried_bytes(face, "mask", index)
 
     ink = render(face, index).crop((left, top, left + width, top + height))
     pixels = ink.load()
@@ -521,7 +662,7 @@ def emit_face(face: Face, placement: dict, masks: dict) -> list[str]:
     """One face's shapes, metrics and bands."""
     out = [
         f"/* {face.name}: {Path(face.path).name}, {face.pixels} px on row "
-        f"{face.baseline} of a {face.cell} px cell. */",
+        f"{face.baseline} of a {face.cell} px cell.{face.note} */",
     ]
 
     blob = bytearray()
@@ -614,10 +755,10 @@ HEADER_DOC = """/*
 */
 
 /**
- * @file Fonts.h
+ * @file {header}
  *
  * @brief Generated by tools/makefont - do not edit.
- *
+{variant} *
  * What ships is the shape of every glyph and nothing else: four bits a
  * pixel saying how much ink covers it, two pixels to a byte, each row of
  * a glyph starting on a byte of its own. The firmware composites the coloured bands
@@ -636,9 +777,18 @@ HEADER_DOC = """/*
 """
 
 
+# What the open variant's files say about themselves, under the brief.
+OPEN_NOTE = """ *
+ * The open variant (makefont.py --open), for the host build: the faces of
+ * Fonts.h cut from open typefaces, with Fonts.inc's cells, baselines and
+ * advances, so that every layout measures what it measures on the unit.
+"""
+
+
 def write_header(system, user, systemRows, userRows, maskRows,
-                 path: Path) -> None:
-    out = [HEADER_DOC, """
+                 path: Path, variant: str = "") -> None:
+    out = [HEADER_DOC.replace("{header}", path.name)
+           .replace("{variant}", variant), """
 /** One character of one face. */
 struct FontGlyph {
     uint8_t advance;
@@ -713,7 +863,8 @@ struct FontFace {
     path.write_text("\n".join(out) + "\n")
 
 
-def write_data(system, user, placement, masks, path: Path) -> None:
+def write_data(system, user, placement, masks, path: Path,
+               variant: str = "") -> None:
     out = [
         "/*",
         "* Electra One MIDI Controller Firmware",
@@ -721,15 +872,16 @@ def write_data(system, user, placement, masks, path: Path) -> None:
         "*/",
         "",
         "/**",
-        " * @file Fonts.inc",
+        f" * @file {path.name}",
         " *",
         " * @brief Generated by tools/makefont - do not edit.",
+    ] + variant.splitlines() + [
         " *",
         " * Included by exactly one translation unit, so that a quarter of a",
         " * megabyte of coverage is in the image once.",
         " */",
         "",
-        '#include "Fonts/Fonts.h"',
+        f'#include "Fonts/{path.with_suffix(".h").name}"',
         "",
     ]
 
@@ -954,6 +1106,80 @@ def write_preview(system, user, placement, rows, masks, maskRows, path):
     page.save(path)
     atlas.save(str(path).replace(".png", "-atlas.png"))
 
+def fc_match(pattern: str) -> str:
+    """The file fontconfig has for a pattern - and only if it is that family:
+    fc-match falls back to whatever it has rather than saying no."""
+    family = pattern.split(":")[0]
+    try:
+        found = subprocess.run(["fc-match", "-f", "%{family}\n%{file}",
+                                pattern], capture_output=True, text=True,
+                               check=True).stdout.split("\n")
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit(f"makefont: fc-match failed for {pattern}; name the file")
+    if family not in found[0].split(","):
+        sys.exit(f"makefont: no {family} installed (fc-match offers "
+                 f"{found[0]}); install it or name the file")
+    return found[1]
+
+
+def open_variant(faces: list[Face], arguments) -> None:
+    """Points every face at its open typeface, and at the face of Fonts.inc
+    whose metrics it keeps."""
+    reference = read_reference(arguments.reference
+                               or arguments.out / "Fonts.inc")
+    files = {}
+
+    for key, (pattern, flag) in OPEN.items():
+        given = getattr(arguments, flag[2:].replace("-", "_"))
+        files[key] = given or fc_match(pattern)
+
+    for face in faces:
+        if face.name not in reference:
+            sys.exit(f"makefont: {face.name} is not in the reference")
+        known = reference[face.name]
+        if known["cell"] != face.cell:
+            sys.exit(f"makefont: {face.name}: the reference's cell is "
+                     f"{known['cell']}, not {face.cell}")
+
+        if face.path == str(OPEN_SANS):
+            if arguments.open_sans:
+                face.path = arguments.open_sans
+                face.reference = known
+            else:
+                face.carried = known
+                face.note = " Carried over from Fonts.inc."
+            continue
+
+        face.path = files[(face.path, face.index)]
+        face.index = 0
+        face.reference = known
+
+
+def report_widths(faces: list[Face]) -> None:
+    """How far the open faces differ from the unit's where a layout looks:
+    the advances they would have had, the digit box, and ink cut by the cell."""
+    print("  open faces against Fonts.inc (advances kept from Fonts.inc):")
+    for face in faces:
+        if face.carried:
+            print(f"  {face.name:32s} carried over unchanged")
+            continue
+        diff = [(chr(FIRST_GLYPH + i), want, got) for i, (want, got)
+                in enumerate(zip(face.advance, face.natural)) if want != got]
+        line = (f"  {face.name:32s} {Path(face.path).name:28s} "
+                f"advances off {len(diff):2d}/{NUM_GLYPHS}")
+        if diff:
+            line += " (" + ", ".join(f"{c!r} {want}->{got}"
+                                     for c, want, got in diff[:6])
+            line += ", ...)" if len(diff) > 6 else ")"
+        if face.naturalInk != (face.inkTop, face.inkHeight):
+            line += (f"  digits {face.naturalInk[0]}+{face.naturalInk[1]} "
+                     f"for {face.inkTop}+{face.inkHeight}")
+        if any(face.clipped):
+            line += (f"  rows past the cell: {face.clipped[0]} above, "
+                     f"{face.clipped[1]} below")
+        print(line)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path,
@@ -961,12 +1187,30 @@ def main() -> int:
     parser.add_argument("--preview", type=Path,
                         help="write a specimen page, and the atlas it is cut "
                              "from, as PNGs")
+    parser.add_argument("--open", action="store_true",
+                        help="the open variant for the host build: "
+                             "FontsOpen.h and FontsOpen.inc")
+    for (_path, _index), (pattern, flag) in OPEN.items():
+        parser.add_argument(flag, metavar="FILE",
+                            help=f"--open: the file for {pattern} "
+                                 "(default: fc-match)")
+    parser.add_argument("--open-sans", metavar="FILE",
+                        help="--open: re-cut the Open Sans faces from this "
+                             "variable font rather than carrying them over")
+    parser.add_argument("--reference", type=Path,
+                        help="--open: the Fonts.inc whose metrics the variant "
+                             "keeps (default: the one in --out)")
     arguments = parser.parse_args()
 
     system, user = build_faces()
+    header, data, variant = "Fonts.h", "Fonts.inc", ""
+
+    if arguments.open:
+        open_variant(system + user, arguments)
+        header, data, variant = "FontsOpen.h", "FontsOpen.inc", OPEN_NOTE
 
     for face in system + user:
-        if not Path(face.path).exists():
+        if not face.carried and not Path(face.path).exists():
             sys.exit(f"makefont: typeface not found: {face.path}")
         measure(face)
 
@@ -986,9 +1230,12 @@ def main() -> int:
     userRows = sum(face.rows for face in user)
 
     write_header(system, user, systemRows, userRows, maskRows,
-                 arguments.out / "Fonts.h")
+                 arguments.out / header, variant)
     write_data(system, user, placement, masks,
-               arguments.out / "Fonts.inc")
+               arguments.out / data, variant)
+
+    if arguments.open:
+        report_widths(system + user)
 
     if arguments.preview:
         write_preview(system, user, placement, rows, masks, maskRows,

@@ -29,4 +29,8 @@
  * included it.
  */
 
+#ifdef ANTON_OPEN_FONTS
+#include "Fonts/FontsOpen.inc"
+#else
 #include "Fonts/Fonts.inc"
+#endif

@@ -71,7 +71,7 @@
 
 #include "TextRenderer.h"
 #include "VideoRam.h"
-#include "Fonts/Fonts.h"
+#include "Fonts/Faces.h"
 
 class TextAtlas : public TextRenderer, public virtual VideoRam
 {

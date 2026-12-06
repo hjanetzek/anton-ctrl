@@ -11,12 +11,78 @@ python3 tools/makefont/makefont.py --preview /tmp/specimen.png
 ```
 
 Writes `src/Graphics/Fonts/Fonts.h` and `Fonts.inc`. There is no asset file and
-nothing to upload: flashing the firmware is the whole of it.
+nothing to upload: flashing the firmware is the whole of it. They are cut from
+macOS's Helvetica, Arial Bold and Menlo and the mk2's Open Sans, so they are
+made on a Mac with a firmware-mk2 checkout beside this one; on Linux, `--open`
+(below) makes the host build's variant.
 
 `--preview` writes a specimen page and the atlas it is cut from, composited
 and blitted on the host the same way the unit will do it, out of the same
 packed coverage that is about to ship. It is the cheapest way to find a face
 that is packed wrong, and it has found one.
+
+## The open variant
+
+```bash
+python3 tools/makefont/makefont.py --open
+```
+
+Writes `FontsOpen.h` and `FontsOpen.inc` beside them: the same eighteen faces cut
+from open typefaces, for the Linux host build (Anton), which draws them unless
+it is configured with `-DOPEN_FONTS=OFF`. The device build never sees them:
+`Fonts/Faces.h` and `FontData.cpp` pick `FontsOpen.*` only under
+`ANTON_OPEN_FONTS`, and `Fonts.h`/`Fonts.inc` are not touched by `--open`.
+
+| unit | open | found by |
+|---|---|---|
+| Helvetica | Liberation Sans Regular | `fc-match`, or `--liberation-regular FILE` |
+| Arial Bold | Liberation Sans Bold | `fc-match`, or `--liberation-bold FILE` |
+| Menlo, Menlo Bold | DejaVu Sans Mono, DejaVu Sans Mono Bold | `fc-match`, or `--dejavu-mono FILE`, `--dejavu-mono-bold FILE` |
+| Open Sans | Open Sans, carried over from `Fonts.inc` | - (`--open-sans FILE` re-cuts it from a variable Open Sans) |
+
+`fc-match` is asked for the family by name and refused if it offers another one.
+
+The variant fits nothing of its own. It reads `Fonts.inc` (or `--reference`)
+and keeps, per face, the pixel size, the baseline row, the digits' ink box and
+every advance, so the cells, the baselines and every width a layout measures are
+the unit's, and only the shapes in them change. The atlas and mask packing follow
+from the new ink boxes, so `fontAtlasRows` and `fontMaskRows` differ (2296 and 80
+rows rather than 2312 and 81).
+
+Open Sans is open already, and the variable font the faces were cut from is the
+mk2's (`../firmware-mk2/assets/fonts/OpenSans[wdth,wght].ttf`, at wdth 87.5 and
+wght 550/700), which a Linux machine does not usually have (Arch's ttf-opensans
+3.003, for one, is static Open Sans at 75 and 100 width only, and neither is the
+unit's 87.5 at weight 550). So its four faces are carried over from
+`Fonts.inc` byte for byte. (Re-cut from Google Fonts' current
+`OpenSans[wdth,wght].ttf` with `--open-sans`, three advances round the other way:
+Regular Medium `/` and `\` 7 to 6, Regular Large `*` 11 to 10.)
+
+What the run prints is the comparison the variant rests on, the advances each
+open face would have had at the unit's pixel size, against the unit's:
+
+| face | open typeface | advances that differ (of 95) |
+|---|---|---|
+| SystemSmall, Arial Bold 11 px | Liberation Sans Bold | 0 |
+| SystemMedium, Arial Bold 17 px | Liberation Sans Bold | 1 (`z` 9 to 8) |
+| ProportionalRegularSmall, Helvetica 11 px | Liberation Sans | 0 |
+| ProportionalRegularHuge, Helvetica 46 px | Liberation Sans | 0 |
+| ProportionalBoldSmall, Arial Bold 11 px | Liberation Sans Bold | 0 |
+| ProportionalBoldHuge, Arial Bold 47 px | Liberation Sans Bold | 0 |
+| Monospaced, all eight, Menlo 11/16/22/44 px | DejaVu Sans Mono (Bold) | 0 |
+
+The one that differs is kept at the unit's 9. Two other things differ and are
+printed: Liberation Sans Bold at 11 and 17 px reaches one row higher than Arial
+Bold (the top row of `` ` `` at 11 px and of `$` at 17 px are past the cell at the
+unit's baseline and are cut), and Liberation's Huge digits are not quite as tall
+as Helvetica's and Arial's (ink 4+32 and 3+33 rows for 3+34 and 2+34; the unit's
+are kept). Left to fit sizes itself, makefont would pick other pixel sizes for
+the open faces (Liberation Bold 15 px for SystemMedium, 49 and 48 px for the Huge
+faces, DejaVu 45 px for Monospaced Regular Huge), which is why it does not.
+
+A self-check that `--open` cannot have changed the default output: carrying
+every face of `Fonts.inc` through the generator writes `Fonts.h` and `Fonts.inc`
+back byte for byte.
 
 ## What is in it
 
