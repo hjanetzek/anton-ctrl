@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: anton
+Description: Anton: a Linux host for Electra One presets and firmware (the core library, C API)
+URL: https://github.com/hjanetzek/anton-ctrl
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lanton
+Cflags: -I${includedir}

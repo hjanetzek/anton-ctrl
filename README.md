@@ -76,6 +76,15 @@ perf record -g --call-graph fp -o /tmp/perf.data build-prof/anton --headless --n
 perf report -i /tmp/perf.data --children --sort symbol
 ```
 
+
+### Install and packages
+
+`cmake --install build --prefix /usr` installs `lib/libanton.so.1` (with the dev symlink,
+`include/anton.h` and `lib/pkgconfig/anton.pc`), the AntonWidget QML module in
+`ANTON_QML_DIR/AntonWidget` (default `lib/zynthian/qml`, where zynthian looks) and, with
+`HIRES`, `bin/anton`. `packaging/alpine/APKBUILD` is the Alpine packaging spec nura-builds
+builds the `anton-ctrl` and `anton-ctrl-dev` packages from (aarch64, x86_64, armv7).
+
 ## Run
 
 ```sh

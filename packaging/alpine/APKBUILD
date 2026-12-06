@@ -1,0 +1,34 @@
+# packaging/alpine/APKBUILD - Anton for Alpine (nura-builds takes pkgver/pkgrel,
+# depends, makedepends, build() and package() from here at the dispatched
+# commit; source= and the checksums are its own). Every push to main is a new
+# version there: <pkgver without _git>_git<commit time>-r0.
+pkgname=anton-ctrl
+pkgver=0.1.0_git20261206
+pkgrel=0
+pkgdesc="Anton: a Linux host for Electra One presets and firmware (unofficial): libanton and the AntonWidget QML module"
+url="https://github.com/hjanetzek/anton-ctrl"
+arch="aarch64 x86_64 armv7"
+license="GPL-3.0-only"
+depends=""
+makedepends="cmake samurai make g++ zlib-dev alsa-lib-dev pipewire-jack-dev qt6-qtbase-dev qt6-qtdeclarative-dev"
+subpackages="$pkgname-dev"
+options="!check"  # the tests need presets and a JACK server; anton-ctrl's CI runs them
+
+build() {
+	cmake -S . -B build -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DHIRES=OFF \
+		-DWIDGET=ON \
+		-DLIBRARY=ON
+	cmake --build build --target libanton antonwidget
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+}
+
+dev() {
+	default_dev
+}

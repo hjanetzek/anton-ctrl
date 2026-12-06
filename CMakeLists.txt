@@ -5,6 +5,9 @@
 #   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan), -DPROFILE=ON,
 #            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF, -DWIDGET=OFF,
 #            -DOPEN_FONTS=OFF (the unit's own 1x faces)
+#   install: cmake --install build [--prefix /usr]: lib/libanton.so.1 (+ the dev
+#            symlink, include/anton.h, lib/pkgconfig/anton.pc), the AntonWidget
+#            module in ANTON_QML_DIR (default lib/zynthian/qml), bin/anton with HIRES
 #   also build/libanton.so: the core as a library (include/anton.h),
 #   and build/qml/AntonWidget: the QML module that draws its Lua widgets
 #
@@ -14,7 +17,7 @@
 # replaced by host/.
 #
 cmake_minimum_required(VERSION 3.20)
-project(anton C CXX)
+project(anton VERSION 0.1.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE RelWithDebInfo)
@@ -380,4 +383,31 @@ if(WIDGET AND Qt6Quick_FOUND)
 	target_link_libraries(antonwidget PRIVATE Qt6::Quick Qt6::Gui Qt6::Qml)
 elseif(WIDGET)
 	message(WARNING "Qt 6.12 Quick not found: building without the AntonWidget QML module")
+endif()
+
+# --- install (packaging/alpine/APKBUILD; nura-builds packages it): the library
+# and its header and pkg-config file, the AntonWidget module where zynthian
+# looks for it, and the emulator when it has its window (HIRES).
+include(GNUInstallDirs)
+set(ANTON_QML_DIR "${CMAKE_INSTALL_LIBDIR}/zynthian/qml" CACHE STRING
+	"where the AntonWidget QML module is installed (AntonWidget/ under it)")
+if(TARGET libanton)
+	install(TARGETS libanton
+		LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime NAMELINK_COMPONENT dev)
+	install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/anton.h"
+		DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT dev)
+	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/packaging/anton.pc.in"
+		"${CMAKE_BINARY_DIR}/anton.pc" @ONLY)
+	install(FILES "${CMAKE_BINARY_DIR}/anton.pc"
+		DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT dev)
+endif()
+if(TARGET antonwidget)
+	install(TARGETS antonwidget
+		LIBRARY DESTINATION "${ANTON_QML_DIR}/AntonWidget" COMPONENT runtime)
+	install(FILES "${CMAKE_BINARY_DIR}/qml/AntonWidget/qmldir"
+		"${CMAKE_BINARY_DIR}/qml/AntonWidget/antonwidget.qmltypes"
+		DESTINATION "${ANTON_QML_DIR}/AntonWidget" COMPONENT runtime)
+endif()
+if(TARGET anton AND HIRES)
+	install(TARGETS anton RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT emulator)
 endif()
