@@ -1,5 +1,5 @@
--- text beyond ASCII in a widget (tests/widget_test.py, tests/zynelectra_test.py;
--- docs/electra-display-list.md "Text"): the unit's fonts have the glyphs
+-- text beyond ASCII in a widget (tests/widget_test.py, tests/anton_test.py;
+-- docs/display-list.md "Text"): the unit's fonts have the glyphs
 -- 0x20-0x7E; any other byte - each byte of a UTF-8 sequence, a control
 -- character, DEL - is drawn as the space (TextAtlas::glyphIndex): no ink,
 -- a space's advance.

@@ -76,7 +76,7 @@ void hostLogHost(const char *message);
 /* a line of the host's own, printf style, not kept in the firmware log: to
  * stderr, or to the log sink; any thread */
 void hostLogf(const char *format, ...) __attribute__((format(printf, 1, 2)));
-/* where the log lines go instead of stderr (the zynelectra library's log
+/* where the log lines go instead of stderr (libanton's log
  * ring): level 0 error, 1 warning, 2 info, 3 trace, 4 lua (Lua's print,
  * logger.write and own writes), 5 the host's own (hostLogf), 6 debug (the
  * firmware's routine lines it writes at LOG_ERROR: hosttasks.cpp sorts its
@@ -222,8 +222,8 @@ int hostForegroundSlot(void);
 /* the slot (1-72) the screen shows, a preset there or not */
 int hostShownSlot(void);
 
-/* --- the generic provider's operations as calls (hostsurface.cpp; the
- * zynelectra library), of the preset context of a slot (1-72): the one on
+/* --- the generic provider's operations as calls (hostsurface.cpp;
+ * libanton), of the preset context of a slot (1-72): the one on
  * screen through the window, one in the background through its model;
  * firmware thread --- */
 /* 01 52's document of page (1-based; 0: the current one); false when there
@@ -262,7 +262,7 @@ uint32_t hostStructureHash(int slot);
 bool hostViewState(int slot, uint32_t *hash, int *page);
 
 /* --- Lua widgets: Custom controls with a paint callback (hostwidgets.cpp;
- * the zynelectra library's L3, docs/electra-display-list.md), of the preset
+ * libanton's L3, docs/display-list.md), of the preset
  * context of a slot (1-72), on screen or not; firmware thread --- */
 struct HostWidgetFrame {
     std::string list;    /* the display list */
@@ -292,7 +292,7 @@ int hostWidgetPot(int slot, int controlId, int pot, int event, int delta);
 typedef void (*HostWidgetRepaintHook)(int slot, int controlId);
 void hostSetWidgetRepaintHook(HostWidgetRepaintHook hook);
 /* --- the paint purity check (hostpurity.cpp; firmware src/Lua/luaPaint.h,
- * include/zynelectra.h "Paint purity"): calls with side effects made from a
+ * include/anton.h "Paint purity"): calls with side effects made from a
  * paint callback, on the screen or in the recorder; firmware thread --- */
 enum { HostPaintPurityOff = 0, HostPaintPurityWarn = 1, HostPaintPurityRefuse = 2 };
 /* off: nothing counted or logged; warn (the default): counted, a warning

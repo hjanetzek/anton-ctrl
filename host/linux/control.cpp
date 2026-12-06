@@ -85,7 +85,7 @@
  *   jack           -> the JACK client: rate, period, transport, tempo, counts
  *   purity         -> the paint purity check (--paint-purity): its mode and
  *                     counts as JSON, {"mode","total","byApi","byControl"}
- *                     (include/zynelectra.h "Paint purity")
+ *                     (include/anton.h "Paint purity")
  *   quit           -> bye, and the program ends
  */
 #include "control.h"

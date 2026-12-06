@@ -1,6 +1,6 @@
 /*
  * hostsurface.cpp - the generic provider's operations (docs/surface-link.md
- * 6c) as direct calls, for the zynelectra library (host/lib, hostapi.h):
+ * 6c) as direct calls, for libanton (host/lib, hostapi.h):
  * the page view and the page list, a value set or stepped, the active value,
  * a knob turned or touched; what 02 52, 14 53, 14 54, 14 55 and 14 56 do,
  * with the answer handed back instead of sent as SysEx. Firmware thread.
@@ -325,7 +325,7 @@ bool hostSurfaceStepActiveValue(int slot, int controlId, int direction)
 
 namespace
 {
-/* ze_turn_pot's knob steps on a source off screen (ZE_POT_KNOB_STEPS): what
+/* anton_turn_pot's knob steps on a source off screen (ANTON_POT_KNOB_STEPS): what
  * the unit's ChangeAccumulator makes of a turn for the value on the knob,
  * one accumulator per slot, knob and control, as one per component on
  * screen (PotListener::computeRate), forgotten at the knob's touch end
@@ -376,7 +376,7 @@ int32_t scaledTurn(TurnAccumulator &rate, const Control &control, uint8_t valueI
 /* 14 53's arithmetic (SysexApi::turnSurfaceKnob) on screen. In the
  * background, the knob's value: with knobSteps scaled as on screen
  * (scaledTurn; a Custom control's turn to its knob callback, as
- * ZE_POT_TURN), else stepped once a step (a fine step per 8), as 14 55's
+ * ANTON_POT_TURN), else stepped once a step (a fine step per 8), as 14 55's
  * steps */
 bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch,
                         bool knobSteps)
@@ -452,7 +452,7 @@ bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch,
 
 /* a touch is the window's (the knob's listeners, events.onPotTouch); in the
  * background it means nothing but that its end forgets the knob steps
- * banked towards the next value (ZE_POT_KNOB_STEPS), as the unit's touch
+ * banked towards the next value (ANTON_POT_KNOB_STEPS), as the unit's touch
  * end does */
 bool hostSurfaceTouchPot(int slot, int pot, bool on)
 {

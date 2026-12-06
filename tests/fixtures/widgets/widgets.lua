@@ -1,5 +1,5 @@
--- the Lua widgets of the zynelectra library's tests (tests/zynelectra_test.py,
--- tests/widget_test.py; L3, docs/electra-display-list.md)
+-- the Lua widgets of libanton's tests (tests/anton_test.py,
+-- tests/widget_test.py; L3, docs/display-list.md)
 --   1 PIXELS  per-pixel drawing: over the op cap, one bitmap
 --   2 PAD     touch and knob callbacks; its paint shows its values and the
 --             last event each callback heard (the tests read them back from

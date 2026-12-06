@@ -1,19 +1,19 @@
-# The Electra display list (Lua widgets, format 1)
+# The Anton display list (Lua widgets, format 1)
 
-What `ze_widget_frame` hands back (`include/zynelectra.h`, "Lua widgets";
+What `anton_widget_frame` hands back (`include/anton.h`, "Lua widgets";
 `docs/zynthian-inprocess-plan.md` §5, §9.2, §12): one frame of a Lua widget - a
 Custom control whose script gave it a paint callback - as the paint callback drew
 it, recorded instead of rasterised. The library makes it
-(`host/bsp/hostwidgets.cpp`); the `ElectraWidget` QML item
-(`host/widget/ElectraReplay.cpp`) and the Python replayer
-(`zynlibs/zynelectra/zynelectra_widget.py`) draw it; `zynelectra_widget.decode()`
+(`host/bsp/hostwidgets.cpp`); the `AntonWidget` QML item
+(`host/widget/AntonReplay.cpp`) and the Python replayer
+(`zynlibs/anton/anton_widget.py`) draw it; `anton_widget.decode()`
 and `to_json()` read it.
 
 ## Layout
 
 Little-endian throughout. Coordinates and sizes are 32-bit IEEE floats in the
-control's **logical coordinates**: its Electra pixels, (0, 0) at its top left,
-the header's width and height its size (the control's bounds on the Electra's
+control's **logical coordinates**: its Electra One pixels, (0, 0) at its top left,
+the header's width and height its size (the control's bounds on the Electra One's
 1024 x 600 screen). A replayer scales them to its own cell; nothing in the list
 depends on the size it is drawn at.
 
@@ -69,8 +69,8 @@ clipping); every replayer handles them.
 
 A colour is ARGB (`0xAARRGGBB`; the recorder's are opaque, the script's 24-bit
 colours in full - not the panel's RGB565) and a **palette index**: where the
-colour is one of Electra's named colours, its index, so a replayer can map it to
-a theme token instead (`ElectraWidget.theme`, the Python replayer's `palette`):
+colour is one of the Electra One's named colours, its index, so a replayer can map it to
+a theme token instead (`AntonWidget.theme`, the Python replayer's `palette`):
 
 | Index | Name | ARGB |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ land exactly on a named one.
 ### Shapes
 
 Each is the `graphics.*` call of the same name with the script's own arguments,
-in the **Electra's pixel model**: a pixel (x, y) is the square from (x, y) to
+in the **Electra One's pixel model**: a pixel (x, y) is the square from (x, y) to
 (x + 1, y + 1); outlines and lines are one pixel wide through the pixel centres
 (x + 0.5, y + 0.5). Drawn at any scale this is the shape the unit draws at 1x,
 anti-aliased (the emulator's hi-res display draws the same way,
@@ -129,12 +129,12 @@ the unit does and a script's own layout holds.
 | `f32` | x, y | the box's top left (y is the line's top, not the baseline) |
 | `f32` | width | the box's width |
 | `u8` | align | 0 left, 1 centre, 2 right |
-| `u8` | face | Electra's: 0 regular, 1 bold |
-| `u8` | size | Electra's: 0 small, 1 medium, 2 large, 3 huge |
-| `u8` | spacing | Electra's: 0 proportional, 1 monospaced |
+| `u8` | face | the Electra One's: 0 regular, 1 bold |
+| `u8` | size | the Electra One's: 0 small, 1 medium, 2 large, 3 huge |
+| `u8` | spacing | the Electra One's: 0 proportional, 1 monospaced |
 | `f32` | baseline | the baseline's offset below y |
 | `f32` | lineHeight | the face's line box (`graphics.getTextHeight`) |
-| `u16` | family | the vector face standing for the Electra's: 0 sans (Liberation Sans, Arial, Helvetica), 1 Open Sans SemiCondensed (drawn as Open Sans narrowed to 87.5 %), 2 monospace (DejaVu Sans Mono, Menlo), 3 Open Sans |
+| `u16` | family | the vector face standing for the Electra One's: 0 sans (Liberation Sans, Arial, Helvetica), 1 Open Sans SemiCondensed (drawn as Open Sans narrowed to 87.5 %), 2 monospace (DejaVu Sans Mono, Menlo), 3 Open Sans |
 | `u16` | weight | CSS weight (400 regular, 550 the unit's medium, 600, 700 bold) |
 | `f32` | pixelSize | the face's size on the unit, in logical pixels |
 | `f32` | textWidth | the measured width, held to `width` |
@@ -171,7 +171,7 @@ pixelHeight, format`, then the pixels. Format 1: ARGB32, a `u32` per pixel
 neighbour (it is 1x pixel art).
 
 A frame whose paint made more drawing calls than the op cap
-(`ze_options.widget_op_cap`, default 4096; per-pixel drawing) is one `BITMAP`
+(`anton_options.widget_op_cap`, default 4096; per-pixel drawing) is one `BITMAP`
 of the control's area at 1x (the header's `BITMAP` flag): the calls drawn by the
 firmware's own 1x renderer onto an off-screen canvas, the control's background
 under them.

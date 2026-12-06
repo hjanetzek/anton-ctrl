@@ -1,7 +1,7 @@
--- tests/zynelectra_test.py (test_groups): a script that changes its groups,
+-- tests/anton_test.py (test_groups): a script that changes its groups,
 -- one change per value of STEP (control 1, a virtual value), so the test
--- drives it with ze_set_value; the page view's "groups" follow and the
--- slot gets ZE_VIEW_CONTROLS_CHANGED
+-- drives it with anton_set_value; the page view's "groups" follow and the
+-- slot gets ANTON_VIEW_CONTROLS_CHANGED
 function onStep(valueObject, value)
     if value == 1 then
         local g = groups.get(1)

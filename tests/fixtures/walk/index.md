@@ -1,6 +1,6 @@
 # Walk
 
-build/electra, 2026-11-21.
+build/anton, 2026-11-21.
 
 ## compat
 

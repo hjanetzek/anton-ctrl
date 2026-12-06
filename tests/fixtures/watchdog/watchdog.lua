@@ -1,4 +1,4 @@
--- tests/zynelectra_test.py (test_lua_watchdog): LOOP (control 1, a virtual
+-- tests/anton_test.py (test_lua_watchdog): LOOP (control 1, a virtual
 -- value) set to 1 runs an endless loop in its value function; the library's
 -- Lua watchdog cuts it short (a Lua error), the source and the others go on.
 -- 2 runs a short, legitimate busy loop (well under the limit).

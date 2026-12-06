@@ -1,6 +1,6 @@
--- the fixture of the per-source input checks (tests/zynelectra_test.py
+-- the fixture of the per-source input checks (tests/anton_test.py
 -- test_inputs; docs/zynthian-inprocess-plan.md "Leftovers"):
---   1 FADER   a 0-127 fader on knob 1 (ze_turn_pot's knob steps)
+--   1 FADER   a 0-127 fader on knob 1 (anton_turn_pot's knob steps)
 --   2 LIST    a list of five on knob 2
 --   3 SYSEX   the SysEx messages this context heard (midi.onSysex)
 --   4 LENGTH  the last one's length, modulo 128

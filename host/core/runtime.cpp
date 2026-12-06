@@ -89,7 +89,7 @@ void runtimeRunFirmware(const RuntimeHooks &frontEnd)
     /* named, unless it is the process's main thread (the headless
      * standalone: its name is the process's) */
     if (getpid() != (pid_t)syscall(SYS_gettid)) {
-        pthread_setname_np(pthread_self(), "electra-fw");
+        pthread_setname_np(pthread_self(), "anton-fw");
     }
     hostSetFirmwareThread();
     /* the control port, the library's commands and the input are served

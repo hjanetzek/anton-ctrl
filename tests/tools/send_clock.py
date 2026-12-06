@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""send_clock.py - MIDI clock pulses into a cable of a running build/electra
+"""send_clock.py - MIDI clock pulses into a cable of a running build/anton
 (the control port's "vmidi send"), each at its own time on one schedule
 from the start, so a late pulse (a loaded machine) does not delay the ones
 after it and the tempo the firmware measures stays the one asked for.

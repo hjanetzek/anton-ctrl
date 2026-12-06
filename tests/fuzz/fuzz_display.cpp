@@ -1,6 +1,6 @@
 /*
- * fuzz_display.cpp - the C++ display-list replayer (host/widget/ElectraReplay,
- * the ElectraWidget item's; docs/electra-display-list.md) on arbitrary bytes:
+ * fuzz_display.cpp - the C++ display-list replayer (host/widget/AntonReplay,
+ * the AntonWidget item's; docs/display-list.md) on arbitrary bytes:
  * a bad list must be refused or drawn, never crash. Into a QImage, without
  * a QQuickItem (QGuiApplication on the offscreen platform, for the fonts).
  *
@@ -9,7 +9,7 @@
  */
 #include "fuzz.h"
 
-#include "ElectraReplay.h"
+#include "AntonReplay.h"
 
 #include <QGuiApplication>
 #include <QImage>
@@ -46,12 +46,12 @@ FUZZ_TARGET(display)(const uint8_t *data, size_t size)
             palette.insert(i, QColor::fromHsv(i * 20, 200, 200));
         }
     }
-    ElectraReplay::Header header;
-    if (ElectraReplay::readHeader(list, &header)) {
-        ElectraReplay::toLogical(header, target, choice & 4, QPointF(10, 10));
+    AntonReplay::Header header;
+    if (AntonReplay::readHeader(list, &header)) {
+        AntonReplay::toLogical(header, target, choice & 4, QPointF(10, 10));
     }
-    ElectraReplay::Stats stats;
-    ElectraReplay::paint(painter, list, target, palette, choice & 4, &stats);
+    AntonReplay::Stats stats;
+    AntonReplay::paint(painter, list, target, palette, choice & 4, &stats);
     painter.end();
     return 0;
 }

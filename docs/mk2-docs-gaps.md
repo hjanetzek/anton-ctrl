@@ -2,7 +2,7 @@
 
 Status: 2026-11-23, written from the official documentation set in `data/` (not committed):
 the user guide `E1-UserGuide-v4.0.pdf` (169 pages) and the developer guides
-`E1-DevelopmentGuides-v4.0/*.pdf`. Our side: `firmware-mk1/` (branch `electra-host`),
+`E1-DevelopmentGuides-v4.0/*.pdf`. Our side: `firmware-mk1/` (branch `anton-host`),
 `firmware-mk1/SYSEX-API.md`, `LUA-API.md`, `COMMANDS.md`, `docs/mk2-lua-gaps.md`,
 `docs/surface-link.md`, `docs/per-preset-contexts.md`, `TODO.md`. The plan for pinning and the
 performance page is in `docs/pinning-performance-plan.md`.

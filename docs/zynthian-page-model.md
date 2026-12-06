@@ -1,22 +1,22 @@
-# Plan: an Electra-like UI in zynthian, Electra sources and modulation bindings
+# Plan: a Grid UI in zynthian (Electra One-style), Electra One sources and modulation bindings
 
 Status: plan (2026-12-02); M2 done (§11), M3 built (§12); reviewed by the zynthian-ui widgets session the same day, its changes in §9, which supersedes the sections above where they differ. Decided by the owner (relayed through the zynthian-ui
 widgets session "plugin-widgets", 2026-12-02, and confirmed in this session):
-- **Path C of `docs/zynthian-electra-ui-brainstorm.md`:** the Electra-like UI is native in
-  zynthian's Qt UI (Tk is not needed); the Electra emulator runs headless only as the runtime of
-  Electra-native sequencer and modulation sources.
+- **Path C of `docs/zynthian-anton-ui-brainstorm.md`:** the Grid UI is native in
+  zynthian's Qt UI (Tk is not needed); Anton runs headless only as the runtime of
+  native Electra One sequencer and modulation sources.
 - **Not limited to LV2:** everything is built on zynthian's controllers (zctrls), which every
   engine has (jalv, OSC, MIDI CC engines: ZynAddSubFX, FluidSynth, sfizz, setBfree, Pianoteq,
-  Aeolus, LinuxSampler, …). The Electra runtime is a **native zynthian engine**, not an LV2
+  Aeolus, LinuxSampler, …). The Anton runtime is a **native zynthian engine**, not an LV2
   plugin.
 - The owner's earlier decisions stand (`docs/zynthian-integration.md` §2.4): a group is a whole
-  chain plus its Electra sources; sources are pinned (keep running); the chain model lives in
+  chain plus its Electra One sources; sources are pinned (keep running); the chain model lives in
   zynthian.
 - DrivenByMoss (the JAM through the surface link) is left out for now; the input API below is
   shaped so a surface-link provider can wrap it later (step M6).
 
 Who does what: the zynthian-ui side (M1, M2, M4, M5) by the "plugin-widgets" session in the
-user's zynthian-ui fork; the emulator side (M3) and the shared layout rules in this repository.
+user's zynthian-ui fork; the Anton side (M3) and the shared layout rules in this repository.
 
 ## 1. Overview
 
@@ -25,12 +25,12 @@ user's zynthian-ui fork; the emulator side (M3) and the shared layout rules in t
  ├─ chain manager, processors, zctrls (every engine)
  ├─ ElectraModel (new)          groups = chains, slots = processors, 6×6 pages, cells, rows
  │    ▲ polls dirty zctrls        ▼ input: turn / press / touch / select / row / page
- ├─ Qt "Electra" screen (QML, zynwidgets cells)
+ ├─ Qt "Grid" screen (QML, zynwidgets cells)
  ├─ ModulationManager (new)     bindings: source lane → zctrl, base + depth × source
  └─ zynthian_engine_electra (new, one processor per source)
         │ UDP control port, lanes over UDP          │ MIDI (notes, clock) via JACK/ALSA
         ▼                                            ▼
-   electra emulator, headless (one process per source processor; Electra-native presets pinned)
+   anton, headless (one process per source processor; native Electra One presets pinned)
 ```
 
 ## 2. The page model (`ElectraModel`, zynthian-ui)
@@ -43,13 +43,13 @@ palette), MIDI channel. Rebuilt on `S_CHAIN_MAN` signals (chain added, removed, 
 processor added or removed).
 
 **Slots of a group.** The chain's processors in chain order: MIDI processors, the engine, audio
-effects; then the mixer strip (the chain's mixer controllers); then the chain's Electra sources
+effects; then the mixer strip (the chain's mixer controllers); then the chain's Electra One sources
 (processors of `zynthian_engine_electra`, §4).
 
 **Pages of a slot.** Built from the processor's controller screens
 (`processor.get_ctrl_screens()`, `zyngine/zynthian_processor.py:640`; screens of up to 4 zctrls)
 with the layout rules already implemented in this repository for LV2 presets
-(`tools/lv2/electra_layout.py`, `docs/lv2-to-electra.md` §4):
+(`tools/lv2/anton_layout.py`, `docs/lv2-to-anton.md` §4):
 - one zynthian screen = a 2×2 block of the 6×6 grid, in zynthian's knob order;
 - three blocks per knob row (one control set = two rows = 12 knobs), nine blocks per page;
 - consecutive screens sharing a name prefix (" - ", ": ", " | " or the first word) form a
@@ -97,28 +97,28 @@ A screen of its own in the Qt UI (`zynqt/`), not a per-plugin widget:
   encoder pushes as zynthian's own (the control screen's conventions);
 - entry: a main-menu item and/or a mode of the control screen (zynthian-ui decides).
 
-## 4. The Electra source engine (`zynthian_engine_electra`, zynthian-ui)
+## 4. The Electra One source engine (`zynthian_engine_electra`, zynthian-ui)
 
 A native engine like the setBfree or Aeolus wrappers (`zyngine/zynthian_engine_*.py`).
 
-- **Process:** one emulator per source processor (simple, isolated; a shared process with
-  several pinned presets is a later optimisation): `electra --headless --port N --card DIR
+- **Process:** one Anton process per source processor (simple, isolated; a shared process with
+  several pinned presets is a later optimisation): `anton --headless --port N --card DIR
   --load PRESET` with the instance's own card directory under zynthian's data dir and its own
   control port; started and stopped by the engine (`end_process` semantics).
-- **Presets:** Electra-native presets (Euclidean, Cartesian, Send LFO, community presets) as
+- **Presets:** native Electra One presets (Euclidean, Cartesian, Send LFO, community presets) as
   the engine's "presets"; the bank list from a directory of `.eproj`/`.epr` files; loading
   uses the control port's `load FILE SLOT` (`README.md` "Loading presets").
-- **MIDI:** the emulator's notes and clock go down the chain like any MIDI-producing engine's:
+- **MIDI:** Anton's notes and clock go down the chain like any MIDI-producing engine's:
   its port connected by autoconnect to the next processor (needs a JACK MIDI port named
   after the processor, M3). zynseq's clock comes in on the same path; the source's transport
   follows it (the mk2 shims' `transport.onClock`).
 - **Controllers:** the source preset's own parameters as zctrls of the processor, generated
-  from the emulator's page view (`02 52`, `docs/surface-link.md` §6c): one zctrl per control
+  from Anton's page view (`02 52`, `docs/surface-link.md` §6c): one zctrl per control
   value; `set_value` → `14 55` (or `14 53` for relative), feedback from the value events
-  (`7E 63`). So a source's parameters show on zynthian's screens and in the Electra screen
+  (`7E 63`). So a source's parameters show on zynthian's screens and in the Grid screen
   like any processor's, can be learned and automated by zynseq, and are saved in ZS3s as
   values.
-- **Lanes (outputs):** a source's modulation outputs. The emulator already has data pipes
+- **Lanes (outputs):** a source's modulation outputs. Anton already has data pipes
   (`pipe.send` in Lua; Send LFO publishes its LFO on a pipe; the control port has `pipe list`,
   `pipe send`, `host/linux/control.cpp:49-53`). M3 adds a **lane tap**: the engine subscribes
   to named pipes and receives each sample over UDP (`lane <name> <value>`, latest value,
@@ -127,7 +127,7 @@ A native engine like the setBfree or Aeolus wrappers (`zyngine/zynthian_engine_*
 - **State:** the engine's own state hooks (processor `get_state`/`set_state`, the engine's
   extra state, saved in snapshots and ZS3s): the loaded preset (by reference or embedded),
   its Lua persisted data and values (fetched over the control port at save time: M3's `state
-  get`/`state set`), the lanes offered. On load, the engine starts the emulator and restores.
+  get`/`state set`), the lanes offered. On load, the engine starts Anton and restores.
 - **Pinned:** each source runs while its processor exists, whichever group is shown (the
   owner's decision 3).
 
@@ -147,21 +147,21 @@ Learned MIDI CCs set a zctrl absolutely; a modulation source should move it arou
   maximum rate (e.g. 100 Hz) to protect slow control channels (jalv stdin, OSC); MIDI-CC
   engines get CCs at most at that rate.
 - **Storage:** in the chain state (ZS3/snapshot), next to the chain's MIDI learn.
-- **Learn UX:** from the Electra screen's detail view (pick a lane from a list of the chain's
+- **Learn UX:** from the Grid screen's detail view (pick a lane from a list of the chain's
   sources, set depth) and from zynthian's own MIDI-learn flow (a "learn modulation" mode:
   touch the target, then move or select the source).
-- Works for every engine's zctrls, also beyond the Electra (any MIDI source could be a lane:
+- Works for every engine's zctrls, also beyond Electra One presets (any MIDI source could be a lane:
   a useful zynthian core feature).
 
-## 6. What the emulator needs (M3, this repository)
+## 6. What Anton needs (M3, this repository)
 
 | Item | Why |
 | --- | --- |
 | A JACK MIDI backend option (or ALSA client and port names set from the command line, e.g. `--client-name`) | autoconnect connects the source like any engine; one client per processor |
-| Headless instances with an instance directory (card, EEPROM, no user slots touched) and no window | one emulator per source processor |
+| Headless instances with an instance directory (card, EEPROM, no user slots touched) and no window | one Anton process per source processor |
 | The lane tap: subscribe to pipes over the control port, samples pushed over UDP (rate-limited, latest value) | modulation sources without MIDI |
 | `state get` / `state set` over the control port: the loaded preset, its Lua persisted data, its values (`02 41` content), as one JSON | the engine's snapshot state |
-| A "ready" handshake (the control port's `ping` after boot is enough, document it) | the engine waits for the emulator |
+| A "ready" handshake (the control port's `ping` after boot is enough, document it) | the engine waits for Anton |
 | The control port's 64 KB datagram limit checked against `state get` sizes; a file path variant if needed | large presets |
 
 ## 7. Steps
@@ -170,22 +170,22 @@ Learned MIDI CCs set a zctrl absolutely; a modulation source should move it arou
 | --- | --- | --- | --- |
 | M1 | `ElectraModel` + the Qt screen, processors and mixer only; shared layout rules | zynthian-ui (+ the rules from this repo) | every chain shows as a group, every processor's controllers on 6×6 pages, encoders and touch drive them, active chain/processor/screen in sync |
 | M2 | `ModulationManager` with bindings on zctrls, tested with a simple built-in source (an LFO inside zynthian, or a MIDI CC as source) | zynthian-ui | a binding modulates a parameter of an LV2 and of a non-LV2 engine around its base; ZS3 save/load keeps bindings and bases |
-| M3 | The emulator items of §6 | electra-one | an engine-like client can start an instance, load a source, read lanes over UDP, save and restore its state |
+| M3 | The Anton items of §6 | anton-ctrl | an engine-like client can start an instance, load a source, read lanes over UDP, save and restore its state |
 | M4 | `zynthian_engine_electra`: process, presets, MIDI to the chain, zctrls from `02 52`, lanes as modulation sources, state in snapshots | zynthian-ui | Euclidean plays the chain's synth in zynseq's tempo; Send LFO's lane modulates a synth parameter; a snapshot restores both |
-| M5 | Learn UX in the Electra screen (detail view, lane picker, depth) and in zynthian's learn flow; sources as slots of their group | zynthian-ui | a user binds a lane to any chain parameter from the Electra screen in three touches |
-| M6 (later) | A surface-link provider over `ElectraModel` for DrivenByMoss (the JAM), the chain's group-wide macros page, the real/emulated Electra as a surface | zynthian-ui, DBM | with DrivenByMoss |
+| M5 | Learn UX in the Grid screen (detail view, lane picker, depth) and in zynthian's learn flow; sources as slots of their group | zynthian-ui | a user binds a lane to any chain parameter from the Grid screen in three touches |
+| M6 (later) | A surface-link provider over `ElectraModel` for DrivenByMoss (the JAM), the chain's group-wide macros page, the real Electra One or Anton as a surface | zynthian-ui, DBM | with DrivenByMoss |
 
 ## 8. Open points
 
 1. The layout rules: copied into zynthian-ui, or a shared package?
-2. One emulator process per source (planned) or one shared process with several pinned presets
+2. One Anton process per source (planned) or one shared process with several pinned presets
    (the per-preset contexts allow 16): memory on a Pi vs isolation.
 3. The zctrl change for modulation (effective value sent, base kept): where in
    `zynthian_controller` and how each engine type sends it (jalv `set`, OSC, MIDI CC).
 4. Lane rate vs control-channel cost (jalv stdin, OSC, MIDI CC), per engine type.
-5. Where the Electra screen sits in zynthian's Qt navigation.
+5. Where the Grid screen sits in zynthian's Qt navigation.
 6. A source preset's own pages: shown from `02 52` in zynthian's screen (planned), or also the
-   emulator's own screen for editing (the frame socket, `docs/qt-frontend-plan.md` Q6).
+   Anton's own screen for editing (the frame socket, `docs/qt-frontend-plan.md` Q6).
 
 ## 9. Review changes (plugin-widgets, 2026-12-02)
 
@@ -203,7 +203,7 @@ These supersede the sections above where they differ.
 **§3 the screen: a layout of the existing chain control screen, not a new screen**
 - The Qt UI has `ZYNTHIAN_QT_CONTROL_LAYOUT` = list / grid4x6 / grid8x6 (`zynqt/qml/ControlGrid.qml`:
   grid model, page groups, encoder cursor, learn/options overlays, plugin widgets over it). An
-  **"electra" 6×6 layout** reuses navigation, encoder pushes, MIDI learn, the side chain and the
+  **Grid 6×6 layout** (`grid`) reuses navigation, encoder pushes, MIDI learn, the side chain and the
   widget overlay; encoders → the selected 2×2 block works as grid8x6 already drives a block.
 - The group bar and slot tiles are that layout's header. Entry: the usual chain control path
   (plus a main-menu shortcut if wanted). Answers open point 5; M1 shrinks.
@@ -214,11 +214,11 @@ These supersede the sections above where they differ.
   zynthian-ui `0efc35162` also to audio effects with MIDI inputs. No autoconnect special case.
 - **Clock via JACK transport, not MIDI clock:** the chain MIDI path passes notes and pedal CCs,
   not clock (unverified for MIDI-tool slots); zynseq is the JACK timebase master, so the
-  emulator as a JACK client follows transport, tempo and bar position directly.
+  Anton as a JACK client follows transport, tempo and bar position directly.
 - **Controllers per preset:** copy `zyngine/zynthian_engine_sfizz.py`'s pattern (regenerate the
   processor's zctrls and screens on preset load).
 - **State:** `get_extended_config` / `set_extended_config` (base in `zyngine/zynthian_engine.py`,
-  used by setBfree and Aeolus) carry the emulator's `state get` JSON.
+  used by setBfree and Aeolus) carry Anton's `state get` JSON.
 - **A JACK MIDI client named after the processor's jackname** (M3), so autoconnect and the
   chain routing treat it like any engine.
 
@@ -247,7 +247,7 @@ These supersede the sections above where they differ.
 3. As in §5 above.
 4. As in §5 above.
 5. A layout of the chain control screen (§3 above).
-6. A source preset's pages from `02 52` in zynthian's screen; the emulator's own screen for
+6. A source preset's pages from `02 52` in zynthian's screen; Anton's own screen for
    desktop editing.
 
 **Order:** M1 and M2 don't need M3 and can start at once (the zynthian-ui side confirms with the
@@ -263,15 +263,15 @@ owner first). M4 needs M3. **M3, revised:**
 
 Supersedes the 2×2 block rule (§2 "Pages of a slot", §3 "encoders", §9 §3):
 - **Assume an 8×1 encoder row; use 6 of them for now.** The 6 encoders drive the **active row**
-  of the 6×6 grid (row selection as in the emulator's compact panel and `surface-link.md` §6b:
+  of the 6×6 grid (row selection as in Anton's compact panel and `surface-link.md` §6b:
   six rows, three control sets of two rows).
 - **Packing is row-wise:** a page is 6 rows of 6 cells; controls fill rows in zynthian's order
   (its controller screens of 4 are no longer blocks). A section (screens sharing a name prefix)
   starts on a new row; a page holds up to 36 controls. (Rules as built: below.)
-- `tools/lv2/electra_layout.py` has the row-packing mode next to the 2×2 one (the LV2 converter
+- `tools/lv2/anton_layout.py` has the row-packing mode next to the 2×2 one (the LV2 converter
   keeps 2×2 by default), so the zynthian copy and its test fixture come from the same rules.
 
-**The row rules as built** (`electra_layout.pack_rows(screens, columns=6, rows=6,
+**The row rules as built** (`anton_layout.pack_rows(screens, columns=6, rows=6,
 keep_paths=False)` → `[RowPage]`; one implementation, zynthian-ui's `zyngine/electra_layout.py`
 is a copy of the file; the same for LV2 ports and zctrls):
 1. Controls fill rows of `columns` cells in zynthian's order; a page is `rows` rows (mk2 6 × 6,
@@ -298,9 +298,9 @@ is a copy of the file; the same for LV2 ports and zctrls):
    prefix when the page holds that section alone).
 7. Page names: `name_pages()`, the same for both packings: a page of one section its name ("Name
    2" for its second part), several joined by "/" (`page_title`), same names numbered.
-8. **Spans** (2026-12-03, for zynthian's Lua widget cells: Electra Custom controls with a paint
+8. **Spans** (2026-12-03, for zynthian's Lua widget cells: Electra One Custom controls with a paint
    callback). `Control(span=(columns, rows))`, default (1, 1); zynthian derives it from the
-   widget's Electra bounds (the mk2's 6 × 6 cells over 1024 × 600, about 170 × 100 px a cell:
+   widget's Electra One bounds (the mk2's 6 × 6 cells over 1024 × 600, about 170 × 100 px a cell:
    Euclidean's PATTERNS 6 × 4, QUICK MODE and RUN 1 × 1, Cartesian's 16 STEP cells 1 × 1).
    Spans are clamped to the grid (a 6 × 4 on the Mini's 4 × 2 is 4 × 2).
    - One row high, wider than a column: placed like an envelope (rule 4): on the row when the rest
@@ -333,7 +333,7 @@ zynthian-ui's fixture input, ZynAddSubFX, FluidSynth, setBfree, mixer, Helm, Obx
 padthv1; `widgets.json`: made-up screens with spanned widget controls, Euclidean-like and
 Cartesian-like; rows on 6 × 6 and 4 × 2 in `expected-rows.json`); `tests/lv2_test.py
 --update-layout-fixture` writes the expected files.
-- The V5's 4 encoders, later: **emulate the Electra Mini's layout** (its `mini-4x2` grid:
+- The V5's 4 encoders, later: **emulate the Electra One Mini's layout** (its `mini-4x2` grid:
   4 columns × 2 rows per page, 800×480; `.eproj` projects already carry a Mini layout and
   `tools/lv2/eproj_convert.py --layout mini` reads it), so the 4 encoders drive one row of 4,
   as the 6 encoders drive a row of 6 on the mk2 grid. The page model then has two grids
@@ -366,7 +366,7 @@ bindings of its restored processors.
 **Engines that modulate:** jalv, generic OSC/MIDI CC, ZynAddSubFX, FluidSynth, setBfree, sfizz.
 Aeolus, the mixers and a few others don't, and aren't offered.
 
-## 12. M3 status: the emulator's interface as built (2026-12-02)
+## 12. M3 status: Anton's interface as built (2026-12-02)
 
 Branch `m3` (firmware `electra-host-m3`). The reference is README.md "Running as a zynthian
 engine"; this is the summary for the engine's author.
@@ -374,7 +374,7 @@ engine"; this is the summary for the engine's author.
 **Starting an instance** (one per source processor):
 
 ```sh
-electra --instance DIR --midi jack --client-name JACKNAME [--port N] \
+anton --instance DIR --midi jack --client-name JACKNAME [--port N] \
         [--load PRESET [--slot N]] [--pin SLOT]
 ```
 
@@ -387,7 +387,7 @@ electra --instance DIR --midi jack --client-name JACKNAME [--port N] \
   `CTRL in/out`, `MIDI 1 in/out`, `MIDI 2 in/out`. Autoconnect's `get_ports(jackname)[0]`
   therefore picks `midi_out` and `Port 1 in`; a MIDI Tool processor's output reaches the next
   processor with no special case. `--jack-out din1|merge|…` changes what `midi_out` carries.
-  Note: `get_ports` takes a regular expression, so `electra_1` also matches `electra_10`'s
+  Note: `get_ports` takes a regular expression, so `src_1` also matches `src_10`'s
   ports: give jacknames that are not prefixes of each other (or anchor them).
 - `--client-name` names the ALSA client too (`--midi alsa`, the default).
 
@@ -420,7 +420,7 @@ a script does not); `state set FILE` (or `state set {JSON}`) → `ok state resto
 N pinned M` once the presets are up again. For `get_extended_config`/`set_extended_config`:
 write to a file in the instance directory, store the JSON. Values come back before the script
 runs and again after its `onReady` (Euclidean resets its values in `onReady`); Lua data
-(`persist`/`persistJson`, `ctrlv2/pNNN.json`) before it. Not in the state: the Electra's own
+(`persist`/`persistJson`, `ctrlv2/pNNN.json`) before it. Not in the state: the Electra One's own
 snapshots.
 
 **Tests:** `tests/engine_test.py` (instances, ready, lanes with the fixture and Send LFO,
@@ -428,9 +428,9 @@ state round trips with the fixture, a pinned preset, Send LFO and Euclidean: sam
 data, same screen and LFO), `tests/jack_test.py` (ports, name, MIDI in, transport, tempo;
 skipped without a JACK server).
 
-**Layout rules:** `tools/lv2/electra_layout.py` `pack_rows(screens, columns, rows)`,
+**Layout rules:** `tools/lv2/anton_layout.py` `pack_rows(screens, columns, rows)`,
 `pages_of(screens, packing="blocks"|"rows")` and `layout_json(...)` (§10 "The row rules as
-built"); `lv2_to_electra.py --packing rows`; fixtures `tests/fixtures/layout-rows/` and
+built"); `lv2_to_anton.py --packing rows`; fixtures `tests/fixtures/layout-rows/` and
 `tests/fixtures/layout-zynthian/` (`tests/lv2_test.py --update-layout-fixture` writes them
 again).
 
@@ -438,10 +438,10 @@ again).
 
 All on the user's zynthian-ui fork, not pushed; the combined branch `electra-ui` = M2 + M4 + M1
 + M5, its full suite green in the Qt VM.
-- **M1** (`electra-layout`, `2e63b495e`): the "electra" layout of chain control, `ElectraModel`
-  (`zyngui/zynthian_electra_model.py`), grid size a parameter (6×6, `electra4x2` experimental),
-  this repository's `electra_layout.py` copied whole (`ac9d993`, hash `2d7a91df…`).
-- **M4** (`electra-engine`; `docs/electra-engine.md`): engine `EL`, one emulator per processor
+- **M1** (`electra-layout`, `2e63b495e`): the Grid layout of chain control, `ElectraModel`
+  (`zyngui/zynthian_electra_model.py`), grid size a parameter (6×6, `grid4x2` experimental),
+  this repository's `anton_layout.py` copied whole (`ac9d993`, hash `2d7a91df…`).
+- **M4** (`electra-engine`; `docs/electra-engine.md`): engine `EL`, one Anton process per processor
   (jackname `electra-NN`, `--midi jack --port 0 --jack-out din1`), controllers from `02 52`
   (pages via `09 0A`, 0-based), set via `14 55`, `7E 63` back; SysEx through a small JACK bridge
   on the CTRL ports (the control port's `vmidi` cuts at 21000 bytes); state as the processor's
@@ -451,7 +451,7 @@ All on the user's zynthian-ui fork, not pushed; the combined branch `electra-ui`
 - **M5** (`docs/qt-electra-layout.md` "Modulation", `docs/modulation.md` "UX"): bind a lane in
   three touches (long press a cell → pick a source → close; depth +0.50, modulate), modulation
   markers on cells, a learn-modulation mode (auto-picks the single moving lane), a "Lanes" page
-  in an Electra source's slot with "bind to…".
+  in an Electra One source's slot with "bind to…".
 
 **Open requests to this repository (from M4):**
 1. Song Position + Continue to a preset whose `onReady` runs while the transport rolls (instead

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""eproj_extract.py - the Lua script of an Electra editor project (.eproj),
-for a card of build/electra (docs/fidelity-findings.md, real-world presets).
+"""eproj_extract.py - the Lua script of an Electra One editor project (.eproj),
+for a card of build/anton (docs/fidelity-findings.md, real-world presets).
 
 An .eproj (schemaVersion 3) is the web editor's project: the controls as
 "tiles", one placement of them per device ("layouts": mini, mk2, keyboard),

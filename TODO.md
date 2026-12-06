@@ -8,6 +8,19 @@ presets are all mk2 by now.
 - **No Teensy/ARM build:** not needed.
 - **Upstream patches:** nice to have only.
 
+## Rename to Anton (`docs/rename-plan.md`)
+
+- [ ] R0: the name check (trademark registers, the GitHub name), the owner confirms.
+- [x] R1-R3 (2026-12-06, branch `rename`, firmware `electra-host-rename`): files, identifiers,
+      `anton_` C API (API 8), `libanton.so.1`, `AntonWidget`, `ANTON_*` envs, docs; `ANTON_HOST`
+      in the fork; the splash shows "Anton" instead of the E1 mark; `tools/rename_gate.py`
+      passes; the layout rules' new hash in the plan (§4).
+- [ ] At the merge: the branch `anton-host` in the hub, with `electra-host-rename` merged;
+      `tools/worktree.sh` expects it.
+- [ ] R2b: open fonts for the host build (Liberation Sans, DejaVu Sans Mono), to match the
+      zynthian themes; low priority.
+- [ ] R4 (zynthian-ui, electra-engine), R5 (the directory `anton-ctrl`), R6 (publication).
+
 ## mk2 Lua API (`docs/mk2-lua-gaps.md`)
 
 - [x] Lookups as the mk2 reference has them: `controls.get`, `groups.get`, `devices.get`,
@@ -386,7 +399,7 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         platform: `# window` in a sim means it (`# qt` still read); `tests/window.sim` is the
         former SDL test on Qt (screen pixels, wheel, buttons by click and key, knob touch
         ring, arrows, fine wheel, a knob drag, the long touch's detail, F12's
-        `window-N.png` with `ELECTRA_SCREENSHOT_DIR`, two resizes, `wstats`), with
+        `window-N.png` with `ANTON_SCREENSHOT_DIR`, two resizes, `wstats`), with
         `tests/qtwindow-compact.sim`, `-rows`, `-dpr`; plain, ASan and TSan (suppressions)
         pass.
   - [x] **Q3, SDL dropped:** `host/linux/window.cpp/.h` removed (and `hiresFetch`, its
@@ -469,23 +482,23 @@ DrivenByMoss. The emulator side:
 
 ## Zynthian integration (`docs/zynthian-integration.md`)
 
-- [ ] L0: static presets from LV2 metadata (`tools/lv2/lv2_to_electra.py`, being written; see
-      `docs/lv2-to-electra.md`).
+- [ ] L0: static presets from LV2 metadata (`tools/lv2/lv2_to_anton.py`, being written; see
+      `docs/lv2-to-anton.md`).
 - [ ] L1: a zynthian ctrldev driver (`zyngine/ctrldev/zynthian_ctrldev_electra_one.py` in the
       zynthian-ui fork): presets generated from zynthian's controller model for any engine,
       relative CC turns → `zctrl.nudge`, values and zynthian's texts back via `14 55`/`14 0E`,
       page ↔ controller screen sync, active-chain following, CUIA buttons.
-- [x] **Fuzz the libzynelectra entry points** (state JSON, page-view/value input, SysEx) under
+- [x] **Fuzz the libanton entry points** (state JSON, page-view/value input, SysEx) under
       ASan/UBSan before release: the replacement for crash isolation, since zynthian runs the
       library only (no process fallback; `docs/zynthian-inprocess-plan.md` §8 answer 2).
       Done 2026-12-03 (branch `fuzz`, `docs/fuzzing.md`, plan §18): libFuzzer harnesses
       (`-DFUZZ=ON`, clang) for the staging, the firmware's preset parser and Lua load, a
       source's MIDI input, the SysEx API, the C API and both display-list replayers; 20 bugs
       fixed, each with a regression input (`tests/fuzz_replay.sh`). Left:
-  - [x] The Lua watchdog in the library (2026-12-03, API 7): `ze_options.lua_watchdog_ms`,
+  - [x] The Lua watchdog in the library (2026-12-03, API 7): `anton_options.lua_watchdog_ms`,
         **on by default at 250 ms** of Lua per main-loop pass (-1 off), agreed with
         electra-engine: the call running over gets a Lua error, a warning names the slot and
-        the function (`lua watchdog: slot 41: onLoop at ctrlv2/p041.lua:9 ...`), `ze_stats`
+        the function (`lua watchdog: slot 41: onLoop at ctrlv2/p041.lua:9 ...`), `anton_stats`
         `luaWatchdog` {limitMs, cuts, bySlot}; the source and the others go on
         (`test_lua_watchdog`, fixture `tests/fixtures/watchdog`). The standalone keeps it off.
   - [ ] Resource limits: a script's memory (`string.rep`, tables) is the process's (RAM model
@@ -496,21 +509,21 @@ DrivenByMoss. The emulator side:
         not find one.
   - [ ] Not fuzzed: the JACK process callback and its event rings (`jackmidi.cpp` before
         `midiFromOutsideTagged`), JACK transport input, the Qt Quick item's event handling
-        (`ElectraWidget.cpp` beyond the replayer), concurrency (TSan of the harnesses).
+        (`AntonWidget.cpp` beyond the replayer), concurrency (TSan of the harnesses).
   - [ ] Run the harnesses before each release (`tests/fuzz/run.sh`, an hour each; corpora
         kept in `build-fuzz/corpus`); `load` was still finding firmware bugs until its last
         fix, and `sysexapi` timed out twice on a state it could not replay alone (the harness
         prints the firmware thread's stack on the next one).
   - [ ] The drawing code's other float-to-integer conversions (the fuzzer found two in
         `LookAndFeel`; the ARM saturates, x86 wraps and clips).
-- [ ] **The Electra runtime in-process (zynelectra, decided 2026-12-02):** `docs/zynthian-inprocess-plan.md`
+- [ ] **The Electra One runtime in-process (libanton, decided 2026-12-02):** `docs/zynthian-inprocess-plan.md`
       steps L1-L4 (a shared library with a C API, several sources as contexts, the two
       transport requests from M4, Lua widgets painted into zynthian's grid cells; L4 on
       zynthian's side). Replaces hardening the UDP/bridge interface (M4 request 3).
-  - [x] L1 (§10): `build/libzynelectra.so` (no Qt, no malloc wrap, only `ze_*` exported, the
-        log in a ring), the C API for one source (`include/zynelectra.h`), JACK as M3, the
-        standalone on the same core (`host/core/runtime.cpp`), `zynlibs/zynelectra/zynelectra.py`
-        and `tests/zynelectra_test.py` (plain, ASan + UBSan, TSan).
+  - [x] L1 (§10): `build/libanton.so` (no Qt, no malloc wrap, only `anton_*` exported, the
+        log in a ring), the C API for one source (`include/anton.h`), JACK as M3, the
+        standalone on the same core (`host/core/runtime.cpp`), `zynlibs/anton/anton.py`
+        and `tests/anton_test.py` (plain, ASan + UBSan, TSan).
   - [x] electra-engine's review of the L1 API before L2.
   - [x] L2 (§11): up to 16 sources as pinned contexts (the screen parked on an empty slot), a
         JACK client per source with MIDI out by owner tag and MIDI in tagged to its context,
@@ -520,7 +533,7 @@ DrivenByMoss. The emulator side:
         spawned without stray descriptors, their end and stderr in the log.
   - [x] L2 leftovers (§17, API 6): SysEx in per source (assembled across JACK events, handed
         whole to its context's handlers, in order with its other messages); held notes per
-        context (`schedule.whenNotes`); the load block measured (`ze_stats`
+        context (`schedule.whenNotes`); the load block measured (`anton_stats`
         `firmware.longestStallMs`, `lastLoadBlockMs`: 2-10 ms for the presets in `data/` on x86;
         parsing already yields to the MIDI interrupt, `onReady` already runs in a later pass);
         the stalled-tick phase from a master's `JackBBTFrameOffset`.
@@ -530,9 +543,9 @@ DrivenByMoss. The emulator side:
         start still assumes a constant tempo since frame 0 (`bar_start_tick` cannot help: it
         counts ticks to the bar, not its frame, and pipewire passes it on only while stopped).
   - [x] L3 (§12): Lua widgets recorded as display lists in the core
-        (`docs/electra-display-list.md`; `ze_request_paint`, `ze_widget_watch` with dirty
-        tracking and a rate cap, `ze_widget_frame`, FRAME_READY per slot, the op cap's 1x
-        bitmap), `ze_touch_control`/`ze_pot_control` to the callbacks; the `ElectraWidget` QML
+        (`docs/display-list.md`; `anton_request_paint`, `anton_widget_watch` with dirty
+        tracking and a rate cap, `anton_widget_frame`, FRAME_READY per slot, the op cap's 1x
+        bitmap), `anton_touch_control`/`anton_pot_control` to the callbacks; the `AntonWidget` QML
         module (Qt 6.12, public API, `-DWIDGET`) and the Python replayer; `tests/widget_test.py`
         against the emulator's hi-res frames.
   - [ ] L3 leftovers (§12 "Open"): the soname/plugin check on a ZynthianOS image (done here
@@ -541,19 +554,19 @@ DrivenByMoss. The emulator side:
         own touch gestures (the library makes none: CLICK/DOUBLECLICK come from the caller or the
         item). Text beyond ASCII done (§17): the unit draws each such byte as a space (no ink,
         a space's advance), the replayers and the recorder agree, checked against the emulator;
-        UTF-8 not drawn on purpose (docs/electra-display-list.md).
+        UTF-8 not drawn on purpose (docs/display-list.md).
   - [x] L4 feedback (§13, API 4): the join one pulse early and a sixteenth off (the roll's
         first Clock after Start was the next pulse, not the bar's; Euclidean ignores Song
-        Position, so joins wait for the next bar); the Electra's own SysEx on a source's Port
-        1/2 in dropped (reboot and update mode stopped the runtime); `ze_alive` and `ZE_EDEAD`
-        from the drained rings; `ze_destroy` closes a dead runtime's JACK clients; the musl
-        link of `build/electra` (default-visibility malloc wrappers, checked in Alpine 3.22);
+        Position, so joins wait for the next bar); the firmware's own SysEx on a source's Port
+        1/2 in dropped (reboot and update mode stopped the runtime); `anton_alive` and `ANTON_EDEAD`
+        from the drained rings; `anton_destroy` closes a dead runtime's JACK clients; the musl
+        link of `build/anton` (default-visibility malloc wrappers, checked in Alpine 3.22);
         named threads; the firmware's LOG_ERROR chatter sorted into debug/warning/error,
-        Lua's print as `ZE_LOG_LUA` (debug); the page view's `hasPotCallback`/
-        `hasTouchCallback`; the knob step scale documented, `ZE_POT_TURN`(`_FINE`) for knob
+        Lua's print as `ANTON_LOG_LUA` (debug); the page view's `hasPotCallback`/
+        `hasTouchCallback`; the knob step scale documented, `ANTON_POT_TURN`(`_FINE`) for knob
         steps scaled as the unit's knob.
   - [x] Groups in the page view (§14): `"groups"` (id, label, colour, variant, visibility,
-        bounds, cell, span) from the live group objects, in 02 52 and `ze_page_view` alike;
+        bounds, cell, span) from the live group objects, in 02 52 and `anton_page_view` alike;
         group changes in the structure hash (CONTROLS_CHANGED) and 7E 62 for the screen's
         current page; `setSlot`/the spans in the background contexts (were no-ops there).
         zynthian can drop its reading of the preset file's groups.
@@ -563,15 +576,15 @@ DrivenByMoss. The emulator side:
         be lined up from outside); the log sorting is by words in the firmware's text (a new
         firmware message may land at the wrong level); the standalone and the library's tests
         were run on Alpine only as far as the link and `tests/run.sh` (no JACK server there).
-        `ze_turn_pot` off screen: done (§17, `ZE_POT_KNOB_STEPS`, opt-in so the engine's
+        `anton_turn_pot` off screen: done (§17, `ANTON_POT_KNOB_STEPS`, opt-in so the engine's
         one-step-a-detent turns keep working). Found then: on screen a list's knob steps from
         the index its component shows, refreshed by the repaint pass (`ListControl::stepIndex`,
         the unit's too): fast turns can start from a stale index.
   - [x] Paint purity (§15, API 5): calls with side effects from a paint callback (values,
         the model, MIDI, persistence, timers, transport, schedule, pages, pipes, window, other
-        controls' repaints) noticed on the screen and in the recorder alike; `ze_options.
+        controls' repaints) noticed on the screen and in the recorder alike; `anton_options.
         paint_purity` and `--paint-purity off|warn|refuse` (warn: a warning per control and API,
-        then a count every 10 s; refuse: the call skipped, nil); `ze_stats` `widgets.impure`,
+        then a count every 10 s; refuse: the call skipped, nil); `anton_stats` `widgets.impure`,
         the control port's `purity`; `tools/purity_survey.py`. The nine presets with paint
         callbacks in `data/` make none.
   - [ ] Paint purity leftovers: `group:set*` done (§17); a paint that keeps
@@ -583,33 +596,33 @@ DrivenByMoss. The emulator side:
         `host/linux/presetfiles.cpp`, `eproj.cpp`, `pyjson.cpp` (Python's json semantics),
         byte for byte the tools' files for every preset in `data/` and the fixtures, the
         state round trips, JSON's corners and 300 random states (`tests/presetfiles_test.py`,
-        `build/presetfiles`); the library and build/electra use them; `runTool`/`posix_spawn`
-        gone; `ze_options.tools_dir` ignored; Euclidean's `ze_source_load` 76 -> 31 ms.
+        `build/presetfiles`); the library and build/anton use them; `runTool`/`posix_spawn`
+        gone; `anton_options.tools_dir` ignored; Euclidean's `anton_source_load` 76 -> 31 ms.
         Left: `str.upper()` of older projects' names only for Latin, Greek and Cyrillic;
         nesting beyond 256 refused (Python 3.12+ goes deeper).
   - [x] Fuzz the library's SysEx and JSON entry points before the backend becomes the default
         (§2): §18, `docs/fuzzing.md` (2026-12-03, branch `fuzz`).
-- [ ] **Electra-like UI in zynthian (path C, decided 2026-12-02):** `docs/zynthian-page-model.md`
-      steps M1-M6; zynthian-ui side (model, Qt screen, modulation bindings, Electra source
-      engine) by the plugin-widgets session; here M3 (JACK/client naming, headless instances,
+- [ ] **An Electra One-style UI in zynthian (path C, decided 2026-12-02; now the Grid layout and the Slate theme):** `docs/zynthian-page-model.md`
+      steps M1-M6; zynthian-ui side (model, Qt screen, modulation bindings, the engine for
+      Electra One presets) by the plugin-widgets session; here M3 (JACK/client naming, headless instances,
       a lane tap over UDP, `state get`/`set`) and the shared layout rules. Supersedes the
       firmware steps Z1/Z5 below.
   - [x] M3 (2026-12-02, branch `m3`): `--midi jack` with `--client-name` (ports `midi_out`,
         `Port 1 in` first), JACK transport into the transport shims (`--transport
         jack|midi|internal`), `--instance DIR` and `--port 0`, the stdout ready line, `state
         get`/`state set` (file variants), the lane tap (`lanes subscribe`), row packing in
-        `tools/lv2/electra_layout.py` (`--packing rows`); `tests/engine_test.py`,
+        `tools/lv2/anton_layout.py` (`--packing rows`); `tests/engine_test.py`,
         `tests/jack_test.py`; docs/zynthian-page-model.md §12. Open: the first beat or two of
-        a roll come a period early on pipewire (it repeats frame 0); the Electra's snapshots
+        a roll come a period early on pipewire (it repeats frame 0); the firmware's snapshots
         are not in the state; `load FILE` takes no spaces.
 - [ ] **Chains as groups** (`docs/zynthian-integration.md` §2.4, decided 2026-11-24): mk2 mode
       vs DAW mode (zynthian first); a group = the whole chain (MIDI processors, engine, audio
-      FX, mixer strip) plus Electra sequencers and modulation sources (pinned by default),
+      FX, mixer strip) plus Electra One sequencer and modulation presets (pinned by default),
       learnable onto any chain parameter; the chain model lives in zynthian. Steps Z1-Z5 in
       §2.4.4: Z1 firmware DAW mode, Z2 driver (processors), Z3 mixer + sources, Z4 learn and
       zynthian modulation bindings, Z5 group-wide macros.
-- [ ] L2: the sequencer loop: automation playback shown on the Electra, recording the Electra's
-      moves (zynseq's record path to check), zynseq clock to the Electra's sequencer presets.
+- [ ] L2: the sequencer loop: automation playback shown in Anton, recording Anton's
+      moves (zynseq's record path to check), zynseq clock to the Electra One sequencer presets.
 - [ ] L3: the emulator on the zynthian device, optionally shown in zynthian's Qt UI via the frame
       socket.
 - [ ] Decide the shared addressing (NRPN bindings in zynthian vs CC allocation), §4.

@@ -1,5 +1,5 @@
 /*
- * seqtiming.c - MIDI timing of build/electra over the ALSA sequencer, as an
+ * seqtiming.c - MIDI timing of build/anton over the ALSA sequencer, as an
  * outside client sees it (TODO.md R5): every event is stamped with
  * CLOCK_MONOTONIC as it is read. Optionally switches pages all the while
  * (SysEx 09 0A on CTRL), which is what holds the firmware's main loop.

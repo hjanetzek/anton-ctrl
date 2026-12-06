@@ -2,7 +2,7 @@
  * HiResGraphics.h - what a component's paintHiRes() draws with (PLAN.md
  * 3.12, step 2): the hi-res display's own drawing, in the component's
  * local 1x coordinates (floats), scaled by the host. Included by firmware
- * code under ELECTRA_HOST only; implemented in host/ra8876/hostshadow.cpp.
+ * code under ANTON_HOST only; implemented in host/ra8876/hostshadow.cpp.
  *
  * RepaintManager::paintComponent() asks the component for paintHiRes()
  * first. When it answers true, what the component's paint() then draws at

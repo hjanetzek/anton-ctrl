@@ -7,7 +7,7 @@
 # BUILD/dict/TARGET.dict, from:
 #   - the presets in data/ (.epr, .eproj; a link to the presets, when there)
 #     and the test fixtures (.epr with their .lua);
-#   - the states ze_state_get writes for the presets fuzz_api loads, and the
+#   - the states anton_state_get writes for the presets fuzz_api loads, and the
 #     display lists their widgets record (fuzz_api with FUZZ_SEED_DIR);
 #   - MIDI and Electra SysEx made here (notes, controllers, running status,
 #     a SysEx split across events, the fixture's patch response; the SysEx
@@ -107,7 +107,7 @@ put("midi", event(b"\xf0\x43\x00\x7f\x10") + event(b"\x20\x02\xf8\x2c") + event(
 put("midi", event(b"\xf0\x7e\x7f\x06\x01\xf7", tag=1) + event(b"\xf0\x01\x02\x03", tag=1)
     + event(b"\x90\x3c\x40", tag=1))                                     # an unterminated one
 put("midi", event(b"\xf0" + bytes(range(0x7f)) * 2 + b"\xf7", port=1))
-put("midi", event(b"\xf0\x00\x21\x45\x02\x7f\xf7"))                       # the Electra's: dropped
+put("midi", event(b"\xf0\x00\x21\x45\x02\x7f\xf7"))                       # the Electra One's: dropped
 
 # the SysEx API (fuzz_sysexapi's format: a byte, bit 7 Port 2, bits 0-6 the length;
 # then the bytes after F0 00 21 45)

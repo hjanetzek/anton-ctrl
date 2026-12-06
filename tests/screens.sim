@@ -1,5 +1,5 @@
 # Reference screenshots of the compat preset (PLAN.md 6, phase 7): the
-# panel compared with tests/fixtures/screens/ (tools/electra_sim.py,
+# panel compared with tests/fixtures/screens/ (tools/anton_sim.py,
 # "expect screenshot"); SIM_UPDATE=1 tests/run.sh tests/screens.sim
 # writes them again.
 expect log App initialisation completed

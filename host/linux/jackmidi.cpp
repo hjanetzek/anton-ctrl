@@ -17,7 +17,7 @@
  * thread. A semaphore wakes the delivery thread (sem_post is safe in real
  * time).
  *
- * The transport (--transport jack; the library's ZE_TRANSPORT_JACK): one
+ * The transport (--transport jack; the library's ANTON_TRANSPORT_JACK): one
  * follower for the process, whatever the number of clients. It runs in the
  * process callback of the client that owns it (transportOwner: the first
  * client started that follows the transport; when it stops, after its
@@ -628,7 +628,7 @@ int onXrun(void *arg)
 void deliverThread(JackMidiClient::Impl *self)
 {
     /* JACK's own process threads are libjack's (pipewire names them) */
-    pthread_setname_np(pthread_self(), "electra-jackin");
+    pthread_setname_np(pthread_self(), "anton-jackin");
     std::vector<uint8_t> bytes;
     while (!self->stopping) {
         timespec wait;

@@ -1,4 +1,4 @@
--- the paint purity check's fixture (tests/zynelectra_test.py; include/zynelectra.h
+-- the paint purity check's fixture (tests/anton_test.py; include/anton.h
 -- "Paint purity")
 --   1 IMPURE  a paint with side effects: another control's value set, MIDI
 --             sent, the timer's period changed, group 1 relabelled; it

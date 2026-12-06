@@ -26,7 +26,7 @@ ctest --test-dir build/cli          # the cli's own unit tests (no device needed
 - RtMidi needs the ALSA headers at configure time, or it builds without a MIDI backend.
   If ALSA was missing, delete `build/cli` and configure again.
 - Possible later step: a `tools/build-cli.sh`, or an `ExternalProject` in the top-level
-  CMake behind an option (`-DELECTRA_WITH_CLI=ON`), so the tests can rely on the binary.
+  CMake behind an option (`-DANTON_WITH_CLI=ON`), so the tests can rely on the binary.
 
 ## How it talks to the controller (verified)
 
@@ -37,7 +37,7 @@ ctest --test-dir build/cli          # the cli's own unit tests (no device needed
   ALSA (and RtMidi) show `Electra Controller:Electra CTRL …`. `CTRL` matches it, and
   `Controller` does not contain `ctrl`. So the default works with no `--port` option
   (**verified**, phase 5).
-- **Collisions:** with a real Electra plugged in as well, or two host instances, `CTRL`
+- **Collisions:** with a real Electra One plugged in as well, or two host instances, `CTRL`
   matches twice and the cli refuses. Use `--port CLIENT:2` (the ALSA client number from
   `aconnect -l`, port 2 = CTRL), or `--port-index N` (from `electraone list-ports`).
   `tests/alsa.sh` finds its own client by pid. Global options (`--port`, `--pretty`,
@@ -70,7 +70,7 @@ From `firmware-mk1/SYSEX-API.md` and PLAN.md §1:
 
 1. **Smoke test by hand** (phase 5):
    ```bash
-   build/electra --card /tmp/card &              # ALSA on
+   build/anton --card /tmp/card &              # ALSA on
    build/cli/electraone list-ports
    build/cli/electraone --pretty info
    build/cli/electraone --human preset list
@@ -123,7 +123,7 @@ From `firmware-mk1/SYSEX-API.md` and PLAN.md §1:
 uploads a preset to it.
 
 - The page does not match port names. It sends a query to every MIDI output in turn
-  ("Asking port 0 of 1 - Midi Through Port-0") and takes whatever answers like an Electra.
+  ("Asking port 0 of 1 - Midi Through Port-0") and takes whatever answers like an Electra One.
 - The browser saw only `Midi Through`, not the `Electra Controller` client or the other
   ALSA ports on the machine. The reason is not known: the browser's sandbox, the browser's
   Web MIDI backend, or a filter on the page.

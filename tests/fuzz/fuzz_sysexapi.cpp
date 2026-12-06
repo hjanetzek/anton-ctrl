@@ -1,7 +1,7 @@
 /*
  * fuzz_sysexapi.cpp - the firmware's SysEx dispatcher: Electra SysEx (F0 00
  * 21 45 ...) into a source's Port 1/2 input, let through to the firmware's
- * SysEx API as the test switch ZYNELECTRA_TEST_SYSEX_THROUGH does (the
+ * SysEx API as the test switch ANTON_TEST_SYSEX_THROUGH does (the
  * library drops it on these inputs; on the unit it is the editor's
  * channel): the SysEx handlers, the queue, processElectraSysex, the
  * application's SysexApi (uploads, requests, removals, Lua execution, the
@@ -12,10 +12,10 @@
  * bits 0-6: n; 7F: n in the next two bytes, big-endian), then n bytes: the message F0 00 21 45 BYTES F7 (the bytes
  * masked to 7 bits). The reboot and update-mode system calls (7F 78, 7F
  * 7F, also after a transaction id) are left out: the runtime would end
- * (ZE_EDEAD, by design; the library does not let them in).
+ * (ANTON_EDEAD, by design; the library does not let them in).
  */
 #include "fuzz.h"
-#include "zynelectra.h"
+#include "anton.h"
 
 #include "midi.h"
 
@@ -33,12 +33,12 @@ void setup(void)
         return;
     }
     done = true;
-    /* after ze_create, which sets it from the environment */
+    /* after anton_create, which sets it from the environment */
     fuzz::runtime();
     midiTaggedSysexThrough = true;
     fuzz::loadFixture(slot, "tests/fixtures/surface/surface-view.epr");
-    fuzz::check(ze_source_foreground(fuzz::runtime(), slot, fuzz::timeoutMs),
-                "ze_source_foreground");
+    fuzz::check(anton_source_foreground(fuzz::runtime(), slot, fuzz::timeoutMs),
+                "anton_source_foreground");
 }
 
 } // namespace

@@ -1,13 +1,13 @@
 /*
  * fuzz_staging.cpp - the preset and state staging (host/linux/presetfiles.cpp,
- * eproj.cpp, pyjson.cpp): what ze_source_load and ze_state_set run on the
+ * eproj.cpp, pyjson.cpp): what anton_source_load and anton_state_set run on the
  * caller's thread before the firmware sees anything, on arbitrary bytes.
  *
  * The input: a kind byte, then the file; for an .epr, an optional Lua
  * script after the separator line "\n--LUA--\n".
  *   kind % 5: 0 an .epr (with its .lua when there is one), 1 an .eproj, 2
  *   an electra-state restored into slot 1 + kind / 5 % 72 (as
- *   ze_state_set's stateStageSlot does), 3 the same restored whole (every
+ *   anton_state_set's stateStageSlot does), 3 the same restored whole (every
  *   preset at its own slot), 4 an .epr named .json whose content decides
  *   (a project by its keys).
  * Then, on the same bytes, the JSON reader and writer: a document read
@@ -107,7 +107,7 @@ FUZZ_TARGET(staging)(const uint8_t *data, size_t size)
     static std::string dir;
     if (dir.empty()) {
         const char *tmp = getenv("TMPDIR");
-        std::string pattern = std::string(tmp && tmp[0] ? tmp : "/tmp") + "/electra-stage-XXXXXX";
+        std::string pattern = std::string(tmp && tmp[0] ? tmp : "/tmp") + "/anton-stage-XXXXXX";
         if (!mkdtemp(&pattern[0])) {
             perror("mkdtemp");
             abort();

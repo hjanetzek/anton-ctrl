@@ -1,6 +1,6 @@
-# Fuzzing libzynelectra
+# Fuzzing libanton
 
-zynthian runs the Electra core as a library inside its own process (`libzynelectra.so`,
+zynthian runs Anton's core as a library inside its own process (`libanton.so`,
 `docs/zynthian-inprocess-plan.md` §2, §8 answer 2): no process fallback, so a crash in the core
 or the firmware takes the zynthian UI down. Crash isolation is replaced by sanitizer and fuzz
 runs before release. This page is how the fuzz harnesses are built and run, what they cover,
@@ -19,7 +19,7 @@ tests/fuzz/run.sh api 3600 4        # a target for an hour, four processes
 
 `-DFUZZ=ON` builds everything (the firmware, the core, the harnesses) with
 `-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined`, so a UBSan
-report is a crash too, and only the harnesses (no `electra`, no library, no widget module).
+report is a crash too, and only the harnesses (no `anton`, no library, no widget module).
 The other builds get `build/fuzz_replay` instead (`FUZZ_REPLAY`, on with `LIBRARY`): the same
 harnesses with a `main` that runs given inputs once each, any compiler, under the build's
 sanitizers.
@@ -34,25 +34,25 @@ libFuzzer's `-fork`: its parent crashes (clang 23) after a child's crash. LeakSa
 
 ## The targets
 
-All in `tests/fuzz/`. The runtime targets share one `ze_runtime` per process
+All in `tests/fuzz/`. The runtime targets share one `anton_runtime` per process
 (`fuzz_common.cpp`; the library allows one, created once), each with its own presets in its own
-slots, `ZE_TRANSPORT_INTERNAL`, no JACK clients.
+slots, `ANTON_TRANSPORT_INTERNAL`, no JACK clients.
 
 | target | what | input |
 | --- | --- | --- |
-| `staging` | `presetFilesLoad` / `presetFilesRestore` (`host/linux/presetfiles.cpp`, `eproj.cpp`, `pyjson.cpp`): what `ze_source_load` and `ze_state_set` run on the caller's thread, into a temp card; then pyjson's round trip (a document read back from what was written must be written the same) | a kind byte (.epr with optional .lua, .eproj, a state into a slot or whole, an .epr named .json), the file, `\n--LUA--\n` and a script |
-| `load` | a preset loaded the library's way: `ze_source_load` (staging, then `Presets::parseInto`, the script's main chunk and `onReady`) or `ze_state_set` (preset, script, Lua data, performance, values); then pages, page views, `ze_state_get`, on screen (the firmware draws it), its widgets painted; unloaded. Slot 40 | a mode byte, the file, the script |
+| `staging` | `presetFilesLoad` / `presetFilesRestore` (`host/linux/presetfiles.cpp`, `eproj.cpp`, `pyjson.cpp`): what `anton_source_load` and `anton_state_set` run on the caller's thread, into a temp card; then pyjson's round trip (a document read back from what was written must be written the same) | a kind byte (.epr with optional .lua, .eproj, a state into a slot or whole, an .epr named .json), the file, `\n--LUA--\n` and a script |
+| `load` | a preset loaded the library's way: `anton_source_load` (staging, then `Presets::parseInto`, the script's main chunk and `onReady`) or `anton_state_set` (preset, script, Lua data, performance, values); then pages, page views, `anton_state_get`, on screen (the firmware draws it), its widgets painted; unloaded. Slot 40 | a mode byte, the file, the script |
 | `midi` | arbitrary MIDI into two sources' inputs as their JACK clients hand it over (`midiFromOutsideTagged`: events of any size, running status, SysEx assembled across events, partial and malformed messages; the tagged rings, the MIDI interrupt, the router, `processMidi`, the SysEx handlers, the devices' patch responses, every `midi.on*` callback). `tests/fuzz/presets/midi` (slot 50) and `tests/fixtures/inputs` (51) | per event a header byte (port, tag, length class), the bytes |
 | `sysexapi` | the firmware's SysEx dispatcher: Electra SysEx into a source's Port 1/2, let through to the SysEx API (the library drops it there; the standalone's CTRL port and the unit take it): uploads, requests, removals, Lua execution, surface calls, runtime updates. The reboot and update-mode system calls are left out | per message a length byte (and the port), the bytes after `F0 00 21 45` |
-| `api` | the C API as a caller could use it: up to 48 calls chosen by the input (`FuzzedDataProvider`): `ze_page_view`/`ze_pages` with any page, `ze_set_value`/`ze_step_value`/`ze_reset_value` with any control, value id and display value (NaN, infinities, huge), `ze_turn_pot`/`ze_touch_pot`, active values, `ze_touch_control`/`ze_pot_control` with any coordinates, events and pots, `ze_request_paint`/`ze_widget_watch`/`ze_widget_frame`, foreground switches, the rings with odd sizes, `ze_lanes`, `ze_stats`, state round trips, null pointers; any slot, queued (timeout 0) now and then. Sources: Euclidean 1.2, CARTESIAN 1.0, Send LFO (`data/`), the widget fixtures `widgets` and `text`, `groups`, `surface-view` | structured |
-| `display` | the C++ display-list replayer (`host/widget/ElectraReplay`, the ElectraWidget item's) into a QImage, no QQuickItem (QGuiApplication on the offscreen platform) | a byte choosing the target rect, the list |
+| `api` | the C API as a caller could use it: up to 48 calls chosen by the input (`FuzzedDataProvider`): `anton_page_view`/`anton_pages` with any page, `anton_set_value`/`anton_step_value`/`anton_reset_value` with any control, value id and display value (NaN, infinities, huge), `anton_turn_pot`/`anton_touch_pot`, active values, `anton_touch_control`/`anton_pot_control` with any coordinates, events and pots, `anton_request_paint`/`anton_widget_watch`/`anton_widget_frame`, foreground switches, the rings with odd sizes, `anton_lanes`, `anton_stats`, state round trips, null pointers; any slot, queued (timeout 0) now and then. Sources: Euclidean 1.2, CARTESIAN 1.0, Send LFO (`data/`), the widget fixtures `widgets` and `text`, `groups`, `surface-view` | structured |
+| `display` | the C++ display-list replayer (`host/widget/AntonReplay`, the AntonWidget item's) into a QImage, no QQuickItem (QGuiApplication on the offscreen platform) | a byte choosing the target rect, the list |
 
 `tests/fuzz/display_py_random.py` does the same for the Python decoder and replayer
-(`zynlibs/zynelectra/zynelectra_widget.py`): random and mutated lists (seeds: recorded frames,
+(`zynlibs/anton/anton_widget.py`): random and mutated lists (seeds: recorded frames,
 the regression inputs), decoded and painted with PySide6; only `DisplayListError` may come out.
 
 **Hangs.** Every call has a timeout (20 s, loads 60 s); one that times out is a hang outside
-Lua and aborts (as does a runtime that died, `ZE_EDEAD`). A script's endless loop is not a hang:
+Lua and aborts (as does a runtime that died, `ANTON_EDEAD`). A script's endless loop is not a hang:
 the harnesses turn on the **Lua watchdog** (`hostSetLuaWatchdog(250)`,
 `host/bsp/hostluawatch.cpp`): once a main loop pass has spent 250 ms in Lua, the call under
 way gets a Lua error, and so does every further call of that pass, also behind a script's own
@@ -71,7 +71,7 @@ firmware's parser sees it.
 ## Corpora and dictionaries
 
 `tests/fuzz/seeds.sh [BUILD]` fills `BUILD/corpus/TARGET` (kept across runs) from the presets
-in `data/` and the test fixtures (.epr with their .lua, .eproj), the states `ze_state_get`
+in `data/` and the test fixtures (.epr with their .lua, .eproj), the states `anton_state_get`
 writes for the `api` target's sources and the display lists their widgets record (`fuzz_api`
 with `FUZZ_SEED_DIR`), MIDI and Electra SysEx made there (notes, controllers, running status,
 NRPN, a SysEx split across events, the fixture's patch response; the SysEx API's requests, a

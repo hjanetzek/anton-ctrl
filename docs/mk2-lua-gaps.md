@@ -11,7 +11,7 @@ it, not documented anywhere we could read.
 
 ## Status of the shims
 
-Firmware commits are on `electra-host`, as the "mk2 compatibility" group between the upstream
+Firmware commits are on `anton-host`, as the "mk2 compatibility" group between the upstream
 fixes and the host-only commits (`4d0fe21..ad59c87`). They only add names unless noted; the
 branch before this grouping is tagged `electra-host-before-mk2-group`. Errors are the run-time Lua errors after boot with `--model mk2`
 (`tests/realworld.sh`).
@@ -390,7 +390,7 @@ What that gives (and the separate instance did not):
 | `lua SLOT TEXT` | Lua run in the state of SLOT's preset in memory (a pinned one too), as SysEx `08 0D` does in the foreground's |
 
 NAME carries `%XX` for a space, a control character, `%` and bytes above 127. VALUE is
-printed with 9 significant digits, so a float goes over unchanged. `tools/electra_sim.py`
+printed with 9 significant digits, so a float goes over unchanged. `tools/anton_sim.py`
 collects the datagrams: `expect pipe BANK SLOT NAME [MIN MAX]`.
 
 ### Tests

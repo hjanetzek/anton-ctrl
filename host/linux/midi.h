@@ -22,7 +22,7 @@ extern bool midiJack;
  * transport's (jack) or nothing from outside (internal) */
 extern bool midiDropClockIn;
 /* test only: midiFromOutsideTagged lets the Electra SysEx through (the
- * library's ZYNELECTRA_TEST_SYSEX_THROUGH=1, to reach the reset path) */
+ * library's ANTON_TEST_SYSEX_THROUGH=1, to reach the reset path) */
 extern bool midiTaggedSysexThrough;
 
 /* bytes from the outside into a port (any thread); source for the trace */
@@ -32,7 +32,7 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
  * piece of a SysEx): channel and system messages reach only it
  * (hostMidiInTagged), and so does SysEx, assembled per tag and port across
  * calls and handed over whole (hostMidiInTaggedSysex), except SysEx for the
- * Electra itself (F0 00 21 45) on Port 1 or Port 2, which the firmware would
+ * the firmware itself (F0 00 21 45) on Port 1 or Port 2, which the firmware would
  * hand to its SysEx API (acting on the whole runtime: reboot, update mode,
  * uploads...): dropped, a log line a second at most; false when the tagged
  * queue is full (dropped). One thread per tag (the client's delivery

@@ -1,4 +1,4 @@
-# SysEx: the Electra's header and commands (tests/fuzz/dict/sysex.dict; firmware SYSEX-API.md,
+# SysEx: the Electra One's header and commands (tests/fuzz/dict/sysex.dict; firmware SYSEX-API.md,
 # src/Midi/ElectraCommand.h); for fuzz_midi (whole messages) and fuzz_sysexapi (after F0 00 21 45)
 "\xf0\x00\x21\x45"
 "\xf0\x43\x00\x7f"

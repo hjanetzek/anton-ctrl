@@ -1,5 +1,5 @@
 # A made-up plugin for tests/lv2_test.py: one port or parameter for each case
-# of tools/lv2/lv2_to_electra.py's mapping (docs/lv2-to-electra.md). Not a
+# of tools/lv2/lv2_to_anton.py's mapping (docs/lv2-to-anton.md). Not a
 # real plugin; written by hand for the test.
 @prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
 @prefix pg:    <http://lv2plug.in/ns/ext/port-groups#> .
@@ -12,7 +12,7 @@
 @prefix doap:  <http://usefulinc.com/ns/doap#> .
 @prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
-@prefix t:     <urn:electra-one:test:mapping#> .
+@prefix t:     <urn:anton-ctrl:test:mapping#> .
 
 # groups -------------------------------------------------------------------
 t:master  a param:ControlGroup ; lv2:name "Master" ; lv2:symbol "master" ;
@@ -30,7 +30,7 @@ t:spread a lv2:Parameter ; rdfs:label "Spread" ; rdfs:range atom:Float ;
     lv2:default 0.25 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ; pg:group t:master .
 t:sample a lv2:Parameter ; rdfs:label "Sample" ; rdfs:range atom:Path .
 
-<urn:electra-one:test:mapping>
+<urn:anton-ctrl:test:mapping>
     a lv2:Plugin , lv2:InstrumentPlugin ;
     doap:name "Mapping Test" ;
     patch:writable t:spread , t:sample ;
@@ -104,7 +104,7 @@ t:sample a lv2:Parameter ; rdfs:label "Sample" ; rdfs:range atom:Path .
       lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 5 ; pg:group t:fltenv ] ,
     [ a lv2:InputPort , lv2:ControlPort ; lv2:index 20 ; lv2:symbol "fe_r" ; lv2:name "FEnv Release" ;
       lv2:default 2 ; lv2:minimum 0 ; lv2:maximum 5 ; pg:group t:fltenv ] ,
-    # Mod Env: delay and hold have no Electra envelope -> faders
+    # Mod Env: delay and hold have no Electra One envelope -> faders
     [ a lv2:InputPort , lv2:ControlPort ; lv2:index 21 ; lv2:symbol "me_delay" ; lv2:name "Mod Delay" ;
       lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ; lv2:designation param:delay ; pg:group t:modenv ] ,
     [ a lv2:InputPort , lv2:ControlPort ; lv2:index 22 ; lv2:symbol "me_attack" ; lv2:name "Mod Attack" ;
@@ -132,7 +132,7 @@ t:sample a lv2:Parameter ; rdfs:label "Sample" ; rdfs:range atom:Path .
     [ a lv2:InputPort , lv2:ControlPort ; lv2:index 30 ; lv2:symbol "volume" ; lv2:name "Master Volume" ;
       lv2:default -6 ; lv2:minimum -60 ; lv2:maximum 6 ; units:unit units:db ; pg:group t:master ] ,
     # Steps: 20 controls, 5 zynthian pages: a section that does not fit the
-    # first Electra page's remaining blocks and starts the second
+    # first Electra One page's remaining blocks and starts the second
     [ a lv2:InputPort, lv2:ControlPort; lv2:index 31; lv2:symbol "step1"; lv2:name "Step 1"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
     [ a lv2:InputPort, lv2:ControlPort; lv2:index 32; lv2:symbol "step2"; lv2:name "Step 2"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,
     [ a lv2:InputPort, lv2:ControlPort; lv2:index 33; lv2:symbol "step3"; lv2:name "Step 3"; lv2:portProperty lv2:integer; lv2:default 0; lv2:minimum 0; lv2:maximum 127; pg:group t:steps ] ,

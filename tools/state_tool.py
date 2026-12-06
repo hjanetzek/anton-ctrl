@@ -10,9 +10,9 @@ restore: writes each preset of the state into the card - ctrlv2/pNNN.epr, .lua,
 performance), each removed when the state has none - and its values to
 ctrlv2/host/restore-pNNN.map (the parameter map's state format) for the
 firmware to recall at the preset's next load. Prints a line per preset,
-"preset SLOT [foreground] [pinned] [suspended]", for build/electra, which
+"preset SLOT [foreground] [pinned] [suspended]", for build/anton, which
 does the rest (state.cpp). Nothing is written when the state does not check.
-With --slot N (the zynelectra library's per-source state): only one preset,
+With --slot N (libanton's per-source state): only one preset,
 the state's foreground one (else its first), into slot N, as the one on
 screen and not pinned.
 
@@ -36,7 +36,7 @@ def fail(message):
 def check(state):
     """The reason the state cannot be restored, or None."""
     if not isinstance(state, dict) or state.get("format") != "electra-state":
-        return "not an electra state (format \"electra-state\")"
+        return "not a state document (format \"electra-state\")"
     if state.get("version") != 1:
         return "version %r, not 1" % state.get("version")
     presets = state.get("presets")

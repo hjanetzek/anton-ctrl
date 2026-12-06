@@ -2,16 +2,16 @@
 
 Status: built on both sides and tested end to end (2026-11-22, §6b). Context: a Maschine JAM (or any controller with a
 grid and encoders) running DrivenByMoss should be able to switch from its own DAW modes to
-being the control surface for the Electra pages. The Electra (the emulator here, or a real
+being the control surface for the Electra One pages. An Electra One (Anton here, or a real
 unit) can be connected to the same DAW through the DrivenByMoss Electra controller at the
 same time. Of the options discussed (A: a link between two controller instances, B: the
 surface drives the emulator directly, C: shared page definitions without a link), the owner
-chose **A**, made **generic**: nothing in the link knows "Electra" or "JAM".
+chose **A**, made **generic**: nothing in the link knows "Electra One" or "JAM".
 
 ## 1. Roles
 
-- **Provider:** owns a page model and executes input. First instance: the DrivenByMoss
-  Electra controller (its mixer, sends, devices, EQ, transport and session pages). Later
+- **Provider:** owns a page model and executes input. First instance: DrivenByMoss's Electra controller
+  (its mixer, sends, devices, EQ, transport and session pages). Later
   any controller with pages, and possibly the emulator itself (§7).
 - **Surface:** renders the model and sends input back. First instance: a JAM mode; then
   any controller with at least a 6×6 grid and some encoders (Launchpad plus encoders,
@@ -79,18 +79,18 @@ encoders > 6.
   own modes.
 - **Versioning:** a protocol version in the attach handshake. Unknown fields are ignored.
 
-## 6. What the Electra side needs
+## 6. What the Electra One side needs
 
-Values, names and colours already reach the Electra through the DrivenByMoss preset and its
+Values, names and colours already reach the Electra One through the DrivenByMoss preset and its
 SysEx/Lua path. New are the row and the selection:
 
 1. **The active row, settable from outside.** In the emulator's compact panel
    (`--panel compact`, `host/linux/panelmux.cpp`) the odd/even half within a control set is
    host-only state today. When a surface sends `row.select(r)`, the provider has to tell
-   the Electra. Proposal: a small Lua/SysEx extension, e.g. `rows.setActive(r)` / a SysEx
+   the Electra One. Proposal: a small Lua/SysEx extension, e.g. `rows.setActive(r)` / a SysEx
    command, that the provider sends (or the DrivenByMoss preset's Lua calls). The emulator
    applies it to the firmware (the control set) and to the host's half (the encoder mux,
-   the row marker and the lit row button). A real Electra applies the control set and
+   the row marker and the lit row button). A real Electra One applies the control set and
    ignores the half. Alternative: make "active row" a firmware concept (control set plus
    half).
 2. **The selected slot shown.** A per-slot highlight for the slot the main encoder
@@ -101,11 +101,11 @@ SysEx/Lua path. New are the row and the selection:
    already sends page and control-set events (`events subscribe`). The half would need a
    new event or a Lua callback.
 
-## 6a. Variant: a provider over the Electra's standard SysEx API
+## 6a. Variant: a provider over the Electra One's standard SysEx API
 
 Besides the link between two DrivenByMoss instances, a provider (in the DrivenByMoss core,
-or a surface on its own) can talk to the Electra's CTRL port directly with the firmware's
-existing SysEx API (`firmware-mk1/SYSEX-API.md`). That works with a real Electra as well as
+or a surface on its own) can talk to the Electra One's CTRL port directly with the firmware's
+existing SysEx API (`firmware-mk1/SYSEX-API.md`). That works with a real Electra One as well as
 with the emulator, and with any preset, not only DrivenByMoss's.
 
 | Need | Message (exists today) |
@@ -131,14 +131,14 @@ Gaps (the emulator's firmware can close them; the mk2 firmware has some):
   colours, visibility, overrides).
 - ~~**Value changes as events:**~~ closed in the emulator: `7E 63` for every changed
   control value, virtual and Lua-driven ones included, with its origin (`internal`, `midi`,
-  `lua`, `modulation`, `file`). This firmware's own event: a real Electra does not send it.
+  `lua`, `modulation`, `file`). This firmware's own event: a real Electra One does not send it.
 - **Input as if from the hardware:** no "turn knob N" or "touch x,y" over SysEx, only
   value setting. Buttons only as far as the instrument commands go.
 - **Rows and selection:** no row half, no selected slot (§6).
 
 With `02 41`, a value-change event and the row/selection extension, this variant needs
 nothing beyond the standard API. It could also be the provider side of the generic link
-(§5), fed from the Electra instead of from DrivenByMoss's own pages.
+(§5), fed from the Electra One instead of from DrivenByMoss's own pages.
 
 ## 6b. The contract for rows and selection (agreed with the DrivenByMoss side)
 
@@ -154,12 +154,12 @@ panel follows the firmware's row). Implementation notes:
 - `09 50` to a row of another set on a page that holds its control set: NACK.
 - A row change that changes the set sends `7E 07` first, also when it comes from Lua or the
   device (the existing `pages.setActiveControlSet` still sends no `7E 07`, as before).
-The emulator implements it in the firmware (`electra-host`), so the host's compact panel,
+The emulator implements it in the firmware (`anton-host`), so the host's compact panel,
 the row marker and the lit row button follow the firmware's state instead of host-only
 state.
 
 **End-to-end test passed (2026-11-22, reported by the DrivenByMoss side):** the JAM simulator
-→ `dbm_host_alsa.py` (Electra and JAM controllers in one process, drivenbymoss-rust main)
+→ `dbm_host_alsa.py` (the JAM controller and DrivenByMoss's Electra controller in one process, drivenbymoss-rust main)
 → this emulator (84826e5 / firmware 8d29d7f, `--headless --panel compact --model mk2`).
 - The `"surface"` key in the info reply is detected.
 - JAM row selectors → `09 50`: the emulator's row follows (3, then 2).
@@ -198,7 +198,7 @@ new. `09 0B [set]` (switch control set) still works and selects the upper row of
   the SysEx form gated by `"surface"` in the info reply; they ignore origin-1 events to
   avoid echo loops.
 - **Capability:** the info reply (`02 7F` → `01 7F`) gains
-  `"surface": {"rows": true, "selection": true}` on the emulator. A real Electra
+  `"surface": {"rows": true, "selection": true}` on the emulator. A real Electra One
   doesn't have the key; it NACKs `09 50`/`14 51`/`02 50`/`02 51` (unknown object), and its
   Lua has no `surface` module. Providers fall back to `09 0B` and no highlight.
 - The `02 41` parameter map dump and the value-change event (§6a, being implemented) will
@@ -328,7 +328,7 @@ as 36 slots, from the firmware's own objects. That would go through the control 
 planned frame/event socket (`TODO.md`, "Later"), with the input messages mapped to `pot`,
 `potTouch`, `touch` and row selection. Then any preset, not only DrivenByMoss's, would be
 playable from a JAM, through the same interface with a different provider. It works only
-with the emulator: a real Electra has no API for "turn knob 3" from outside.
+with the emulator: a real Electra One has no API for "turn knob 3" from outside.
 
 ## 8. Open questions
 

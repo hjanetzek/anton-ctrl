@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # timing.sh - MIDI timing while the main loop is busy repainting (TODO.md R5):
-# build/electra on stress-max with its ALSA sequencer client, a page switch
+# build/anton on stress-max with its ALSA sequencer client, a page switch
 # every SWITCH ms, measured by build/seqtiming (tests/tools/seqtiming.c),
 # which stamps each event as it arrives:
 #
@@ -11,7 +11,7 @@
 #   LATENCY_MAX us (99th percentile).
 #
 # Skipped (exit 77) without a sequencer. The bounds are for an optimised
-# build; an ASan build is slower, so it gets wider ones (ELECTRA with "asan"
+# build; an ASan build is slower, so it gets wider ones (ANTON with "asan"
 # or "tsan" in its path, or set the bounds). Under TSan it is too slow to
 # keep them at all, like the other timing-sensitive tests: run it there for
 # the race reports only.
@@ -22,12 +22,12 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
-ELECTRA=${ELECTRA:-$REPO/build/electra}
+ANTON=${ANTON:-$REPO/build/anton}
 PORT=${PORT:-5102}
 WORK=${WORK:-"$HERE/build/timing"}
 SECONDS_EACH=${SECONDS_EACH:-6}
 SWITCH=${SWITCH:-40}
-case "$ELECTRA" in
+case "$ANTON" in
 *asan* | *tsan*) slow=1 ;;
 *) slow=0 ;;
 esac
@@ -49,11 +49,11 @@ fi
 
 rm -rf "$WORK"; mkdir -p "$WORK"
 "$REPO/tools/mkcard.sh" "$WORK/card" stress-max > /dev/null
-"$ELECTRA" --headless --port "$PORT" --card "$WORK/card" > "$WORK/electra.log" 2>&1 &
+"$ANTON" --headless --port "$PORT" --card "$WORK/card" > "$WORK/anton.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2> /dev/null' EXIT
 for _ in $(seq 100); do
-	"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+	"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 	sleep 0.1
 done
 client=$(aconnect -l | sed -n "s/^client \([0-9]*\): 'Electra Controller' .*pid=$pid\].*/\1/p")
@@ -101,7 +101,7 @@ else
 	echo "ok   CC latency (p99 $p99 us, at most $LATENCY_MAX)"
 fi
 
-"$REPO/tools/electra_ctl.py" --port "$PORT" tasks > "$WORK/tasks.txt" 2>&1
-"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+"$REPO/tools/anton_remote.py" --port "$PORT" tasks > "$WORK/tasks.txt" 2>&1
+"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
 exit $failed

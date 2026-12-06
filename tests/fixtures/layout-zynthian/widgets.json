@@ -1,7 +1,7 @@
 {
  "_comment": [
-  "Made-up controller screens with Lua widgets (electra_layout.Control's fields and \"span\":",
-  "[columns, rows], a widget's from its Electra bounds on the mk2's 6 x 6 grid; kind \"widget\" as",
+  "Made-up controller screens with Lua widgets (anton_layout.Control's fields and \"span\":",
+  "[columns, rows], a widget's from its Electra One bounds on the mk2's 6 x 6 grid; kind \"widget\" as",
   "zynthian-ui's ElectraModel names them): Euclidean-like (PATTERNS 6 x 4, QUICK MODE and RUN 1 x 1,",
   "and controls) and Cartesian-like (16 STEP widgets 1 x 1, and controls). The same format as",
   "screens.json; the spans are the mk2's, so on 4 x 2 they are clamped (docs/zynthian-page-model.md",

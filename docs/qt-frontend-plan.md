@@ -171,7 +171,7 @@ is the target, so that's allowed).
 ### Q0 result (2026-11-22)
 
 **Done:** `--ui qt` (SDL stays the default) opens a resizable `QQuickWindow` from
-`Main.qml` (module `Electra`, compiled in with `qt_add_qml_module`), showing a C++
+`Main.qml` (module `Anton`, compiled in with `qt_add_qml_module`), showing a C++
 `ScreenItem` (`host/qt/ScreenItem.cpp`): the 1× frame as `QImage::Format_RGB16` with no
 conversion on our side, or with `--hires N` the render thread's published canvas, taken
 without a copy (`hiresFetchImage`, implicitly shared). A texture is made in
@@ -230,8 +230,8 @@ N× its size with `--hires N`):
 - The SDL window composes and presents the whole panel every 16 ms whether or not anything
   changed; that, not the frame copy, is its cost.
 - Not measured: a real GPU. There is no GPU-backed surface without a display here, and I did
-  not open windows on the desktop in use. By hand: `build/electra --card DIR --ui qt
-  --hires 3`, turn knobs and switch pages for a while, then `tools/electra_ctl.py wstats`
+  not open windows on the desktop in use. By hand: `build/anton --card DIR --ui qt
+  --hires 3`, turn knobs and switch pages for a while, then `tools/anton_remote.py wstats`
   (the figures since the last call) and `top` for the CPU.
 - `QSG_RHI_BACKEND=vulkan` with the offscreen platform crashes inside Qt (no Vulkan surface
   there); with a display it is Qt's choice as usual.
@@ -301,7 +301,7 @@ marker) on the Qt window, `QT_QPA_PLATFORM=offscreen`, with the script's `# env:
 `tests/window.sim` is the former SDL test on the Qt window, merged with `qtwindow.sim`: the
 screen by `wpixel`, the wheel, a button by click and by key, knob touch and its ring, the
 arrows, fine wheel steps, a knob drag, the long touch's detail and closing it, F12
-(`window-N.png`, written to `$ELECTRA_SCREENSHOT_DIR` when set and announced in the firmware
+(`window-N.png`, written to `$ANTON_SCREENSHOT_DIR` when set and announced in the firmware
 log), `wscreenshot`, two resizes and `wstats`. With `qtwindow-compact.sim`, `-rows.sim` and
 `-dpr.sim` every window sim passes plain, under ASan, and under TSan with
 `tests/tsan.supp` (no race reports).

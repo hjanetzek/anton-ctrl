@@ -15,7 +15,7 @@ and returns, parameter map changes) read over a J-Link, and the MIDI on the
 wire captured by receivemidi on the three USB cables.
 
 `tools/compat_replay.py` plays the same scenarios against the host's trace
-build (`cmake -DTRACE=ON`, `build-trace/electra --trace FILE`): the trace is
+build (`cmake -DTRACE=ON`, `build-trace/anton --trace FILE`): the trace is
 the same firmware code (`src/System/Trace.cpp`) writing into a file instead of
 an RTT buffer, the stimuli go in through the control port's virtual cables,
 and the MIDI the firmware sends is collected from them. The result is written
@@ -103,7 +103,7 @@ stress-sysex all load. `adj_free` after the load: compat 163,174, stress-mixed
 
 ## 3. Rendering
 
-`tools/electra_walk.py OUTDIR` walks each compat preset on a fresh card: every
+`tools/anton_walk.py OUTDIR` walks each compat preset on a fresh card: every
 page (switched with `09 0A n` until a NACK), control sets 1-3 on each (the
 left buttons), the detail view of the first three controls of page 1, the
 page selection window. It found 1 page in compat, 8 in stress-mixed, 6 in
@@ -111,7 +111,7 @@ stress-max and 12 in stress-sysex (98 screenshots, 1 m 45 s). The contact
 sheets and a curated set of full-size references are in `tests/fixtures/walk/`
 (e.g. `stress-max-contact.png`); `tests/screens.sim` and
 `tests/screens-stress.sim` compare the panel with `tests/fixtures/screens/`
-(`expect screenshot NAME [TOL]` in `tools/electra_sim.py`), leaving out the
+(`expect screenshot NAME [TOL]` in `tools/anton_sim.py`), leaving out the
 status line's MIDI activity labels and the memory gauge, which vary between
 runs.
 
@@ -169,7 +169,7 @@ mk2 layout, slot = 6 + 72 * (page - 1) + 12 * row + column, bounds 20 + 167 * co
 the editor's job and was not needed.
 
 **Results** (`tests/realworld.sh`, with `--model mk1` and `--model mk2`; walked with
-`tools/electra_walk.py --epr ... --lua ...`, also under ASan):
+`tools/anton_walk.py --epr ... --lua ...`, also under ASan):
 
 | Preset | Loads | Lua | Why |
 | --- | --- | --- | --- |

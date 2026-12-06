@@ -1,9 +1,9 @@
 /*
  * hostpurity.cpp - the paint purity check (firmware src/Lua/luaPaint.h;
- * include/zynelectra.h "Paint purity"; hostapi.h).
+ * include/anton.h "Paint purity"; hostapi.h).
  *
  * A binding with a side effect, called while a control's paint callback
- * runs (on the screen or in the zynelectra library's recorder), arrives
+ * runs (on the screen or in libanton's recorder), arrives
  * here: counted (in total, per API, per control and API), and reported as
  * a warning line - the first time for a control and API, with the Lua line
  * that made the call, then at most every 10 s with how many more there

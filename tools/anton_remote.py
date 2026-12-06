@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""electra_ctl.py - sends one command to the control port of build/electra
+"""anton_remote.py - sends one command to the control port of build/anton
 and prints the reply (the pattern of cynthian/port tools/mdtctl.py).
 
-    tools/electra_ctl.py [--port N] [--timeout S] COMMAND [ARG...]
-    e.g. tools/electra_ctl.py uptime; tools/electra_ctl.py quit
+    tools/anton_remote.py [--port N] [--timeout S] COMMAND [ARG...]
+    e.g. tools/anton_remote.py uptime; tools/anton_remote.py quit
 """
 import argparse
 import socket

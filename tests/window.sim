@@ -1,6 +1,6 @@
 # window
 # options: --scale 1
-# env: ELECTRA_SCREENSHOT_DIR=tests/build
+# env: ANTON_SCREENSHOT_DIR=tests/build
 # The window (the Qt Quick front end, docs/qt-frontend-plan.md) on Qt's
 # offscreen platform: input through real Qt events (winput), the composed
 # window checked by pixel, in the panel's logical coordinates (knob 1 at
@@ -29,7 +29,7 @@ expect pixel 200 60 4A1818
 # key 1 held: knob 1 touched, its ring drawn (radius 36-39 around 225,700)
 winput keydown 1
 expect reply wpixel 262 700 = 30A0FF
-# F12: a PNG of the window, window-1.png (in ELECTRA_SCREENSHOT_DIR)
+# F12: a PNG of the window, window-1.png (in ANTON_SCREENSHOT_DIR)
 winput key F12
 expect log window: tests/build/window-1.png
 # arrow up with the knob selected: one step more

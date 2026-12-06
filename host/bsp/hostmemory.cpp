@@ -13,7 +13,7 @@
  * outside our objects, which --wrap does not reach. The pattern is from
  * cynthian/port addon/arduino/zeromalloc.cpp, at 11dc641.
  *
- * HOST_NO_MALLOC_WRAP (the zynelectra library): no wrap, no operator new
+ * HOST_NO_MALLOC_WRAP (libanton): no wrap, no operator new
  * of our own (a library must not replace its host process's allocator),
  * nothing counted; the RAM model is "unlimited" there.
  */

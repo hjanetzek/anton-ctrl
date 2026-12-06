@@ -1,7 +1,7 @@
 /*
  * hostshadow.cpp - the firmware side of the hi-res display (hosthires.h,
  * PLAN.md 3.12): RA8876::hostDrawHook and the text renderer's glyph hook
- * (an ELECTRA_HOST hook in TextAtlas.cpp), forwarded to the renderer as
+ * (an ANTON_HOST hook in TextAtlas.cpp), forwarded to the renderer as
  * plain structs. Built with the firmware's flags; it never draws.
  *
  * The glyphs' own blits (bteCopyChroma out of the coloured atlas,

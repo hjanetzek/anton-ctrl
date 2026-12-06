@@ -2,7 +2,7 @@
  * presetfiles.h - the card's files for a preset or a state, in C++: what
  * tools/load_preset.py and tools/state_tool.py restore write, byte for
  * byte (tests/presetfiles_test.py runs both over every preset in data/ and
- * the fixtures and compares the cards). The library and build/electra use
+ * the fixtures and compares the cards). The library and build/anton use
  * these (load.cpp, state.cpp); the Python tools stay for the command line.
  * No firmware, no host state, no child processes: any thread (the library
  * calls them on the caller's thread, into its staging card). The input is

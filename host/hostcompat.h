@@ -8,8 +8,8 @@
  */
 #pragma once
 
-#ifndef ELECTRA_HOST
-#define ELECTRA_HOST 1
+#ifndef ANTON_HOST
+#define ANTON_HOST 1
 #endif
 
 /* glibc declares exp10(), strcasecmp() etc. only with _GNU_SOURCE, which g++

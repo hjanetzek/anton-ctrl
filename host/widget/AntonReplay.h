@@ -1,11 +1,11 @@
 /*
- * ElectraReplay.h - a Lua widget's display list (docs/electra-display-list.md)
- * drawn with QPainter: the ElectraWidget item's replayer. Public Qt API only;
- * nothing of libzynelectra or the firmware (the list is all it needs).
+ * AntonReplay.h - a Lua widget's display list (docs/display-list.md)
+ * drawn with QPainter: the AntonWidget item's replayer. Public Qt API only;
+ * nothing of libanton or the firmware (the list is all it needs).
  *
- * The same drawing as the Python replayer (zynlibs/zynelectra/
- * zynelectra_widget.py) and as the emulator's hi-res display draws the 1x
- * operations (host/hires/hires.cpp): the Electra's pixel model - a pixel
+ * The same drawing as the Python replayer (zynlibs/anton/
+ * anton_widget.py) and as the emulator's hi-res display draws the 1x
+ * operations (host/hires/hires.cpp): the Electra One's pixel model - a pixel
  * (x, y) is the square from (x, y) to (x + 1, y + 1), outlines and lines one
  * pixel wide through the pixel centres - at whatever scale the painter has,
  * anti-aliased; text in vector faces at the firmware's glyph positions.
@@ -19,13 +19,13 @@
 
 class QPainter;
 
-namespace ElectraReplay
+namespace AntonReplay
 {
 
 /* the header of a display list */
 struct Header {
     int version = 0;
-    int width = 0;  /* logical: the control's Electra pixels */
+    int width = 0;  /* logical: the control's Electra One pixels */
     int height = 0;
     quint32 count = 0; /* ops, as the header says */
     int flags = 0;     /* 1: the frame is one bitmap (over the op cap) */
@@ -53,4 +53,4 @@ bool paint(QPainter &painter, const QByteArray &data, const QRectF &target,
 QPointF toLogical(const Header &header, const QRectF &target, bool preserveAspect,
                   const QPointF &point);
 
-} // namespace ElectraReplay
+} // namespace AntonReplay

@@ -1,4 +1,4 @@
-# Electra One mk1 firmware on Linux: plan
+# Anton: the Electra One mk1 firmware on Linux: plan
 
 Status: 2026-11-20. A plan and hand-over for the agent who implements it. Nothing is built
 yet. The repository holds `firmware-mk1` as a submodule (github.com/electraone/firmware-mk1 at
@@ -106,12 +106,12 @@ model, not a mk2 emulation.
 
 ### 2.2 The code at the boundary (`firmware-mk1/`)
 
-- **`bsp/`:** Electra's copy of the Teensy 3.6 core.
+- **`bsp/`:** Electra One's copy of the Teensy 3.6 core.
   - `main.cpp`: `initialise()` once, then `processEvents()` forever.
   - `Arduino.h`, `core_pins.h`, `mk66fx1m0.*`, `compat.h`.
   - `IntervalTimer.*`, `SPI.*`, `DMAChannel.*`, `Uart.*` (DIN), `eeprom.*`.
   - `Print`, `Stream`, `Random`, `new`.
-  - `usb/` (`usb_midi.c/.h` with 3 cables and Electra's partial-SysEx callback with a cable
+  - `usb/` (`usb_midi.c/.h` with 3 cables and Electra One's partial-SysEx callback with a cable
     argument; `usb_desc.h`: `MIDI_NUM_CABLES 3`, VID/PID 0x1FC9:0x82CF).
 - **`src/Hardware/`:** `Hardware.h` holds the statics `pots`, `potTouch`, `buttons`, `adc`,
   `touch`, `screen`, `sdcard`, `memory`, `ram`. Also `Pot.*`, `Pots.*`, `PotTouch.h`,
@@ -161,7 +161,7 @@ It is layered:
 3. Circle;
 4. on Linux, `host/shim/circle` + `host/core` + `host/linux`.
 
-The Electra brings its own Teensy 3 core and has no Circle layer. Take the **host** pieces and
+The Electra One firmware brings its own Teensy 3 core and has no Circle layer. Take the **host** pieces and
 the method, not layers 2–3.
 
 | File | Use here |
@@ -177,7 +177,7 @@ the method, not layers 2–3.
 | `host/linux/alsamidi.cpp/.h` | the ALSA sequencer client: reader thread, `snd_midi_event` encode/decode, hotplug, connection by name, `--midi-trace` |
 | `host/core/hostmidi.cpp`, `hostmididevice.h` | ALSA clients and virtual devices as `USBHost_t36` `MIDIDevice`s (a client = a USB device, its ports = cables); `vmidi attach/send` over the control port |
 | `addon/arduino/teensycore/usb_midi.c/.h` | the pattern for USB device MIDI: the Teensy parser kept, the transport replaced by packet rings (`usb_midi_rx_packet`, `usb_midi_tx_packet`) |
-| `addon/arduino/include/USBHost_t36.h` (+ `mididevicebase.inc`) | a host `USBHost_t36` with `MIDIDevice`, the same API the Electra's `MidiUsbHost` uses (assumed to match, check) |
+| `addon/arduino/include/USBHost_t36.h` (+ `mididevicebase.inc`) | a host `USBHost_t36` with `MIDIDevice`, the same API the firmware's `MidiUsbHost` uses (assumed to match, check) |
 | `addon/arduino/include/EEPROM.h` | EEPROM to a file |
 | `addon/arduino/zeromalloc.cpp` | zeroed allocations (`--wrap=malloc`, `operator new`) |
 | `host/core/hostboard.cpp` | the virtual-chip pattern: an I²C shim answering as an MCP23017 (for the FT5x16/BU21072, if emulated at the bus) |
@@ -191,7 +191,7 @@ the method, not layers 2–3.
 
 ```
  firmware-mk1/src, apps/controller, lib/{lua,ArduinoJson,base64,CircularBuffer,TaskScheduler,arduino_midi_library}
-        (upstream plus the ELECTRA_HOST commits of §3.9, branch electra-host)
+        (upstream plus the ANTON_HOST commits of §3.9, branch anton-host)
                  │
  host/bsp        Arduino.h, core_pins.h, IntervalTimer, SPI/DMA/Uart, usb_midi transport, EEPROM, Print/Stream
  host/ra8876     RA8876 in software (16 MB display memory, primitives, BTE)        ← lib/RA8876
@@ -408,7 +408,7 @@ One ALSA client **`Electra Controller`**, duplex ports:
 
 | Port | Firmware side | Notes |
 | --- | --- | --- |
-| `Electra Port 1` | USB device cable 0 | `usb_midi` with packet rings, as in the MDT port's `teensycore/usb_midi.c`: keep Electra's own `bsp/usb/usb_midi.c` parser (3 cables, `usb_midi_handleSysExPartial(cable, …)`), replace the USB transport by rings filled and drained by the ALSA thread |
+| `Electra Port 1` | USB device cable 0 | `usb_midi` with packet rings, as in the MDT port's `teensycore/usb_midi.c`: keep Electra One's own `bsp/usb/usb_midi.c` parser (3 cables, `usb_midi_handleSysExPartial(cable, …)`), replace the USB transport by rings filled and drained by the ALSA thread |
 | `Electra Port 2` | USB device cable 1 | |
 | `Electra CTRL` | USB device cable 2 | the SysEx API, the logger. Long uploads arrive fragmented; feed them as USB packets so `SysexHandlerCtrl` sees what the USB stack would deliver |
 | `MIDI 1`, `MIDI 2` | `Serial1`, `Serial2` (DIN) | byte streams through the host `Uart` |
@@ -555,7 +555,7 @@ has. So:
   (`addon/arduino/zeromalloc.cpp`). newlib on the Teensy does not zero `malloc` either, so
   this is a crutch. Run ASan once without it (§5) to find code that relies on zeroed memory.
 
-### 3.9 Firmware changes behind `ELECTRA_HOST`
+### 3.9 Firmware changes behind `ANTON_HOST`
 
 **Policy (the owner, 2026-11-20):** real firmware changes are allowed wherever they help:
 host hooks, UI forks, layout changes. Staying upstream-compatible is nice to have, not a
@@ -565,10 +565,10 @@ can still be offered. A change that is cleaner without a guard needs none.
 
 From the host survey of phase 1 and the boot of phase 2 (**verified** 2026-11-20,
 `tools/survey.sh`, `survey/host.txt`, ASan/UBSan boot). They are small, and each is guarded by
-`#ifdef ELECTRA_HOST` or is a portable fix that upstream can take as it is. One commit each on
-the branch `electra-host` of the submodule (`git log 93ad374..electra-host`):
+`#ifdef ANTON_HOST` or is a portable fix that upstream can take as it is. One commit each on
+the branch `anton-host` of the submodule (`git log 93ad374..anton-host`):
 
-| Where | Problem on the host | Fix (commit on `electra-host`) |
+| Where | Problem on the host | Fix (commit on `anton-host`) |
 | --- | --- | --- |
 | `apps/controller/src/Midi/Midi.h:4` | `#include <String>`: on the case-insensitive file system it is `<string>` | `#include <string>` (portable) |
 | `src/Components/Component.cpp` | `std::find` without `<algorithm>` (came transitively on ARM); one file, not two | `#include <algorithm>` (portable) |
@@ -596,12 +596,12 @@ Not firmware changes after all (**verified**):
   Makefile's wildcard lists both on Linux; CMake drops `luaBridge.cpp`.
 
 **How the changes are kept** (changed 2026-11-20, the owner's decision): on a branch
-`electra-host` inside the submodule, one commit per change, and the outer repository's
+`anton-host` inside the submodule, one commit per change, and the outer repository's
 submodule pointer is on that branch's head. The branch is local (the submodule's remote is
 upstream's GitHub, nothing is pushed). The earlier idea, patch files in
 `patches/firmware-mk1/` applied to a worktree by `tools/apply-patches.sh`, was dropped: the
-branch is simpler to build from and `git format-patch 93ad374..electra-host` gives the same
-patch files for upstream. A pin bump is a rebase of `electra-host` onto the new upstream
+branch is simpler to build from and `git format-patch 93ad374..anton-host` gives the same
+patch files for upstream. A pin bump is a rebase of `anton-host` onto the new upstream
 commit, then `tools/survey.sh`.
 
 ### 3.10 The model flag
@@ -647,9 +647,9 @@ pixel-art filter such as xBR). There are no firmware hooks, and the result is so
 - touch maps back through the same factors, and screenshots come from the canvas.
 
 The MDT layout scales because almost every position derives from a few constants. The
-Electra's components have bounds in screen pixels, so a uniform factor works as well.
+The firmware's components have bounds in screen pixels, so a uniform factor works as well.
 
-**The Electra's drawing layers** (verified, 2026-11-20):
+**The firmware's drawing layers** (verified, 2026-11-20):
 
 1. **The widget layer:** a JUCE-style tree, `Component` (`src/Components/Component.h`:
    `paint(Graphics &)`, `repaint()`, bounds, children). There are 39 `paint()`
@@ -703,14 +703,14 @@ code, not in `LookAndFeel`. Reimplementing 39 `paint()`s would fork the UI.
   so the duplication happens inside it, with no firmware change.
 - **BTE copies between buffers** (`syncLayers`, `showPreparedLayer`, the `Knob` mask copy):
   the same copy with every rectangle multiplied by N.
-- **Text:** an `ELECTRA_HOST` hook in `TextUser::printText` (and `printTextSplit`,
+- **Text:** an `ANTON_HOST` hook in `TextUser::printText` (and `printTextSplit`,
   `printVerticalText`, the `TextRenderer` side) passes the string, position, font size and
   colour to the host. The host draws it with a vector font at N× (as `DrawChar()` does in
   MDT), and the 1× atlas path still runs for the exact buffer. Without the hook, text is
   blocky: the atlas is 1-bit masks at 1×.
 - **The `LookAndFeel` helpers that fake smoothness with pixels** (`fillSmoothRoundRect`,
   `drawSmoothRoundRect`, `drawKnobCurve`, `maskKnobUnused`): if they look poor at N×, hook
-  them (`ELECTRA_HOST`) so the host draws the shape anti-aliased.
+  them (`ANTON_HOST`) so the host draws the shape anti-aliased.
 - **The special cases rendered from 1× data:**
   - `drawPixel`, raw `writeRAM*`;
   - bitmaps (`paintBitmap`, `bitmapPool`);
@@ -731,10 +731,10 @@ addresses that have a shadow (`FRAME_BUFFER_1/2`, `FRAME_MASK`). Any operation o
 address only touches the 1× memory.
 
 **Step 2, optional: a forked hi-res UI, opt-in per component.** The owner accepts a fork of the
-UI on the `electra-host` branch. It builds on the shadow canvases above and does not replace
+UI on the `anton-host` branch. It builds on the shadow canvases above and does not replace
 them, in the way MDT's phase B (native layouts page by page) builds on its phase A.
 
-- **The hook:** under `ELECTRA_HOST`, `Component` gets
+- **The hook:** under `ANTON_HOST`, `Component` gets
   `virtual bool paintHiRes(HiResGraphics &g) { return false; }`.
   - `RepaintManager::paintComponent` always runs the normal `paint(g)` for the exact 1×
     buffer (tests, screenshots, the firmware's own reads).
@@ -817,14 +817,14 @@ For step 2 this means: implement `paintHiRes` per control type to match the edit
 ## 4. Directory layout
 
 ```
-electra-one/
+anton-ctrl/
 ├── PLAN.md                     this file
 ├── README.md                   build and run (phase 1)
 ├── CMakeLists.txt              top level: options, the firmware source lists, targets
 ├── cmake/
 │   ├── MakeVars.cmake          the firmware Makefile's variables (from the MDT port, plus mk_query)
 │   └── printvars.mk            makes make print its evaluated source lists (mk_query)
-├── firmware-mk1/               submodule, on its local branch electra-host (§3.9)
+├── firmware-mk1/               submodule, on its local branch anton-host (§3.9)
 ├── survey/                     the survey results: host.txt, baseline-upstream.txt
 ├── host/
 │   ├── hostcompat.h            force-included
@@ -839,12 +839,12 @@ electra-one/
 │   ├── usbhost/                USBHost_t36.h (MIDIDevice), from the MDT port
 │   └── linux/                  main.cpp (options, main loop), control.cpp (UDP); later alsamidi.cpp, window.cpp (SDL2; replaced by host/qt), screenshot.cpp (PNG, zlib)
 ├── tools/
-│   ├── electra_ctl.py          one control-port command (like mdtctl.py)
-│   ├── electra_walk.py         every page of the loaded preset: screenshots, contact sheet
+│   ├── anton_remote.py          one control-port command (like mdtctl.py)
+│   ├── anton_walk.py         every page of the loaded preset: screenshots, contact sheet
 │   ├── mkcard.sh               a card directory with the compat presets in slots
-│   ├── electra_sim.py          plays a *.sim script against the control port
-│   ├── electra_png.py          PNG read/write/compare and contact sheets (stdlib only)
-│   ├── compat_replay.py        the firmware's compat scenarios against build-trace/electra
+│   ├── anton_sim.py          plays a *.sim script against the control port
+│   ├── anton_png.py          PNG read/write/compare and contact sheets (stdlib only)
+│   ├── compat_replay.py        the firmware's compat scenarios against build-trace/anton
 │   ├── eproj_extract.py        the Lua of an editor project (.eproj), into a card with its .epr
 │   ├── hires_compare.py        the hi-res frame against the web editor's SVG preview (PySide6)
 │   └── survey.sh               the host syntax survey (§6 phase 1), kept for pin bumps
@@ -854,7 +854,7 @@ electra-one/
     └── fixtures/               reference PNGs, expected SysEx replies
 ```
 
-Build output goes to `build/` (ignored). The binary is `build/electra`.
+Build output goes to `build/` (ignored). The binary is `build/anton`.
 
 Dependencies: CMake, Ninja, a C++17 compiler, ALSA (libasound), zlib, and Python 3 for
 the tools (stdlib only); optional Qt 6 Gui, Quick and Qml for the window and the hi-res
@@ -863,7 +863,7 @@ display (SDL2 was the window until Q3), and PySide6 with numpy for
 
 ## 5. Tooling
 
-- **Options of `build/electra`:**
+- **Options of `build/anton`:**
   - `--card DIR`;
   - `--headless` (no window);
   - `--port N` (UDP control port on 127.0.0.1, default 5000, 0 = none);
@@ -890,13 +890,13 @@ display (SDL2 was the window until Q3), and PySide6 with numpy for
   | `log` | the last N firmware log lines (the logger's SysEx text, also on stderr) |
   | `state` | page, control set, open windows, loaded slot; via the firmware's own objects where it is cheap |
 
-- **`tools/electra_ctl.py CMD …`:** sends one command, prints the reply.
-- **`tools/electra_walk.py OUTDIR`:** for the loaded preset, every page (`09 0A` on the CTRL
+- **`tools/anton_remote.py CMD …`:** sends one command, prints the reply.
+- **`tools/anton_walk.py OUTDIR`:** for the loaded preset, every page (`09 0A` on the CTRL
   cable, or the `button` path through the page selection), each control set, and the detail
   window of a few controls. It saves a screenshot each, a contact sheet and an index.
 - **`tests/run.sh`:** for each `tests/*.sim`:
   1. copy a pristine card;
-  2. start `build/electra --headless --no-alsa --port 5100`;
+  2. start `build/anton --headless --no-alsa --port 5100`;
   3. play the script;
   4. PASS/FAIL, with the log kept.
 - **The `.sim` lines:**
@@ -917,7 +917,7 @@ display (SDL2 was the window until Q3), and PySide6 with numpy for
   `baseline/v3.5.4-*.json` wire recordings) can be replayed against the host build: same
   stimuli, compare the MIDI on the wire. This is a strong fidelity test; adapt it in phase 7.
 - **Sanitizers:** `-DSANITIZE=ON` builds with ASan + UBSan. `tests/run.sh` with
-  `ELECTRA=build-asan/electra` runs every script under it.
+  `ANTON=build-asan/anton` runs every script under it.
 
 ## 6. Phases
 
@@ -927,14 +927,14 @@ the whole is about 2–3 weeks of agent work, half of it the RA8876.
 | # | Phase | Acceptance |
 | --- | --- | --- |
 | 1 | **Survey and skeleton.** `tools/survey.sh`: host `g++ -std=gnu++17 -fsyntax-only -fshort-enums` with the Makefile's defines over every `.cpp` of `src/` and `apps/controller/src`, then over the libraries; record the failures. The first host BSP headers (`Arduino.h`, `core_pins.h`, `compat.h`, `String.h`), the patches of §3.9, CMake from the Makefile's lists with `lib/RA8876`, `FT5x16`, `BU21072`, `ADC`, `i2c_t3`, `SdFat`, `USBHost_t36`, `SEGGER_RTT` left out | every firmware `.cpp` compiles (survey: 0 failures); the survey output and the patch list are committed |
-| 2 | **Link and boot with a null display.** Stubs for everything left out: a null RA8876 that draws nothing, the SdFat subset on `--card DIR`, null input, USB MIDI rings with no ALSA, `IntervalTimer` in the cooperative loop, the memory stubs. `main` runs `initialise()` and the loop | `build/electra --headless --card /tmp/card` boots: the log (stderr) shows the boot to the main loop, the card directory gets the firmware's layout, `quit` over the control port ends it, and no task stalls (loop counter in `uptime`) |
+| 2 | **Link and boot with a null display.** Stubs for everything left out: a null RA8876 that draws nothing, the SdFat subset on `--card DIR`, null input, USB MIDI rings with no ALSA, `IntervalTimer` in the cooperative loop, the memory stubs. `main` runs `initialise()` and the loop | `build/anton --headless --card /tmp/card` boots: the log (stderr) shows the boot to the main loop, the card directory gets the firmware's layout, `quit` over the control port ends it, and no task stalls (loop counter in `uptime`) |
 | 3 | **The RA8876 in software and screenshots.** Primitives, display memory, double buffer, BTE copy/ROP/chroma/expansion; `screenshot` | the boot screen and an empty page are legible in a PNG; the compat preset (`tools/compat/presets/compat.epr` placed in a slot by `mkcard.sh`) shows its controls with names and values; `tests/boot.sim` checks a few pixels; ASan clean |
 | 4 | **The SDL window and input.** The window with the panel; mouse touch; knobs (wheel/keys), knob touch, the 6 buttons; the same over the control port | by hand: switch pages and control sets with the buttons, turn a fader with a knob and see its value change, open the detail view by touch. `tests/input.sim`: `pot 1 +10` changes the value shown (pixel or `state`) |
 | 5 | **MIDI.** ALSA client `Electra Controller` with Port 1, Port 2, CTRL, MIDI 1, MIDI 2; virtual cables; `--midi-trace`; the logger | `tests/sysex.sim` (`--no-alsa`): `02 7F` → `01 7F` with `versionText` v5.0.6; `02 04` → the preset list; `09 0A 01` → ACK + `7E 06 01`; an unknown request → NACK; a knob turn → the compat preset's CC on Port 1; an incoming CC moves the control. Over ALSA: `aseqdump` and `sendmidi`/`amidi` see the ports; `electraone-cli` reads the info and uploads a preset and a Lua script into a slot, and the firmware loads them |
 | 6 | **The USB host and DIN ports.** `--usb-host` connects ALSA clients as `midiDevice1/2`; DIN through the `Uart` rings; the router | a message into `MIDI 1` is routed as the configuration says; a client given by `--usb-host` shows in the USB host window (`02 10` lists it) |
-| 7 | **Fidelity tests.** The compat scenarios replayed over ALSA against the host build and compared with `tools/compat/baseline/*.json`; the stress presets (`stress-max`, `stress-mixed`, `stress-sysex` with their Lua) load or are refused as on the unit; `electra_walk.py` over each compat preset; reference PNGs | the scenario MIDI matches the baselines (differences explained in a findings file); the walker's contact sheets are committed as fixtures |
-| 8 | **`--model mk2`, sanitizers, upstream.** The model flag; an ASan/UBSan run of all scripts, once without the zeroing allocator; the `electra-host` commits prepared for upstream | `02 7F` reports `"model":"mk2"` with the flag; clean sanitizer run, or findings fixed as commits; `git format-patch 93ad374..electra-host` ready to send |
-| 9 | **Hi-res display (optional, later).** §3.12: shadow canvases at N× in the host RA8876 for the frame buffers and `FRAME_MASK`; primitives drawn anti-aliased and BTE copies scaled there; the `ELECTRA_HOST` text hook with a vector font; nearest-neighbour fallback for bitmaps and pixel data; `--hires N` in the window and for screenshots. Step 2 (optional): the per-component `paintHiRes` fork, starting with `LookAndFeel` and the knob/fader/list widgets | at 2× and 3× every compat preset page is legible and sharp (contact sheet from `electra_walk.py --hires`); the 1× screenshots and every `tests/*.sim` are unchanged with and without `--hires`; touch hits the controls drawn |
+| 7 | **Fidelity tests.** The compat scenarios replayed over ALSA against the host build and compared with `tools/compat/baseline/*.json`; the stress presets (`stress-max`, `stress-mixed`, `stress-sysex` with their Lua) load or are refused as on the unit; `anton_walk.py` over each compat preset; reference PNGs | the scenario MIDI matches the baselines (differences explained in a findings file); the walker's contact sheets are committed as fixtures |
+| 8 | **`--model mk2`, sanitizers, upstream.** The model flag; an ASan/UBSan run of all scripts, once without the zeroing allocator; the `anton-host` commits prepared for upstream | `02 7F` reports `"model":"mk2"` with the flag; clean sanitizer run, or findings fixed as commits; `git format-patch 93ad374..anton-host` ready to send |
+| 9 | **Hi-res display (optional, later).** §3.12: shadow canvases at N× in the host RA8876 for the frame buffers and `FRAME_MASK`; primitives drawn anti-aliased and BTE copies scaled there; the `ANTON_HOST` text hook with a vector font; nearest-neighbour fallback for bitmaps and pixel data; `--hires N` in the window and for screenshots. Step 2 (optional): the per-component `paintHiRes` fork, starting with `LookAndFeel` and the knob/fader/list widgets | at 2× and 3× every compat preset page is legible and sharp (contact sheet from `anton_walk.py --hires`); the 1× screenshots and every `tests/*.sim` are unchanged with and without `--hires`; touch hits the controls drawn |
 
 **The first thing to do:** phase 1, the survey. The previous survey (below) gives the starting
 list.
@@ -985,7 +985,7 @@ failures are `"String.h"`). What the survey found is in §3.9. Findings on the m
   firmware and `host/` depend on it, so `host/` code that includes firmware headers gets it
   too) and **`-funsigned-char`**, because `char` is unsigned on `arm-none-eabi` and signed on
   x86-64 (not in the plan before; fidelity). `-include host/hostcompat.h` defines
-  `ELECTRA_HOST`.
+  `ANTON_HOST`.
 - **Unmodified sources compiled against host transports:** `bsp/usb/usb_midi.c` and the
   library's `MIDIDevice` parser are kept. `usb_midi.c` is compiled through a host wrapper
   that defines the include guard of `usb_dev.h` first and provides `usb_rx`/`usb_tx`/
@@ -993,7 +993,7 @@ failures are `"String.h"`). What the survey found is in §3.9. Findings on the m
   `MIDIDevice` public interface verbatim and `host/usbhost/midi.cpp` the library's parser with
   the EHCI transfers replaced by rings.
 
-**Phase 2 result** (2026-11-21, **verified**): `build/electra --headless --card DIR` links and
+**Phase 2 result** (2026-11-21, **verified**): `build/anton --headless --card DIR` links and
 boots to the main loop in about 1.1 s (1 s of it the font build with the splash fade-in delays),
 the log on stderr, `quit` over the control port ends it. On a fresh card the firmware creates
 `ctrlv2/` and `ctrlv2/snaps/` on the first boot and `ctrlv2/snaps/snapshot.db` on the second (an
@@ -1043,10 +1043,10 @@ UBSan build, which stays clean. Findings:
 
 - **`Stream::findUntil` took `strlen(NULL)`** for a missing terminator (every `find()`): 0 on
   the Teensy by accident (address 0 is the vector table, whose first byte is 0), a fault on the
-  host at the first preset name scan. Portable fix on `electra-host`.
+  host at the first preset name scan. Portable fix on `anton-host`.
 - **ArduinoJson capacities and 64-bit:** a variant slot holds pointers, 16 bytes on the Teensy,
   32 here. The firmware's fixed `StaticJsonDocument<N>` capacities then hold half the values,
-  and the stress presets failed with `NoMemory`. Guarded fix on `electra-host`: capacities
+  and the stress presets failed with `NoMemory`. Guarded fix on `anton-host`: capacities
   scaled by `sizeof(void *) / 4` on the host. With it, `stress-mixed` loads (`adj_free` 51 KB
   left) and `stress-max` and `stress-sysex` are refused as too large by the RAM model (about
   52 KB of heap before the check). Whether the unit refuses them too is phase 7, and the RAM
@@ -1055,7 +1055,7 @@ UBSan build, which stays clean. Findings:
   working directory, not a datagram to port + 2: a PNG does not fit a datagram) and
   `pixel X Y` (`RRGGBB`). The `.sim` lines so far: commands, `wait MS`,
   `expect pixel X Y RRGGBB [TOL]`, `expect log REGEX`, `expect reply CMD = REGEX`
-  (`tools/electra_sim.py`); expectations are retried for up to 3 s.
+  (`tools/anton_sim.py`); expectations are retried for up to 3 s.
 
 **Phase 4 result** (2026-11-21, **verified**): `tests/run.sh` runs five scripts, all PASS, also
 under ASan + UBSan and with no `DISPLAY`: `input.sim` (`pot 1 10` moves CC7 to 23, display and
@@ -1113,7 +1113,7 @@ it. All PASS also under ASan. The USB host window with an ALSA client:
 - **The stress presets** all load, as on the unit, after a host artefact was found (the host's
   log tail counted as the firmware's heap). The heap factor is 3/4, **assumed**, with the
   reasoning written down; a unit measurement after a fresh boot would settle it.
-- **The walker** (`tools/electra_walk.py`): every page and control set and a few detail views
+- **The walker** (`tools/anton_walk.py`): every page and control set and a few detail views
   of the four compat presets; contact sheets and references in `tests/fixtures/walk/`;
   `expect screenshot` with `tests/screens.sim`, `tests/screens-stress.sim`.
 - **Fixed:** B9 (USB host output) and B4 (the snapshot directory on a fresh card).
@@ -1127,7 +1127,7 @@ it. All PASS also under ASan. The USB host window with an ALSA client:
 - **Sanitizers:** all scripts and `alsa.sh` under ASan + UBSan with and without the zeroing
   allocator (with ASan's fill of new allocations), and with `-ftrivial-auto-var-init=pattern`:
   clean, no new finding (`docs/fidelity-findings.md` §4; memcheck cannot run here).
-- **Upstream:** `electra-host` reordered into 13 portable commits (P1, P3-P5, B1-B9) followed
+- **Upstream:** `anton-host` reordered into 13 portable commits (P1, P3-P5, B1-B9) followed
   by 6 host-only ones; the portable series exported with `git format-patch`, applying onto
   `93ad374` (= upstream `main`); summary in `docs/upstream-candidates.md`. Built and tested on
   the host only (no newlib for the ARM build here).
@@ -1144,9 +1144,9 @@ it. All PASS also under ASan. The USB host window with an ALSA client:
   without anti-aliasing, because it is a keyed source. BTE copies run at N×, with ROP, chroma
   key and opacity per pixel; a sourceless or unshadowed copy, a pixel, a memory write or an
   expansion is scaled from 1× by nearest neighbour.
-- **Text:** a per-glyph hook in `TextAtlas` (electra-host, host only) draws each glyph with the
+- **Text:** a per-glyph hook in `TextAtlas` (anton-host, host only) draws each glyph with the
   face it was cut from, at the firmware's pen and baseline. The glyphs' own blits are skipped.
-- **Step 2:** `Component::paintHiRes(Graphics &, HiResGraphics &)` (electra-host, host only).
+- **Step 2:** `Component::paintHiRes(Graphics &, HiResGraphics &)` (anton-host, host only).
   RepaintManager asks for it first; if it answers true, the hi-res copy of `paint()` is left
   out. `FaderControl` answers for the fader variants and the dial (rounded tracks and bars,
   the dial's ring as arcs). The other widgets keep the step 1 path, which already looks like
@@ -1214,7 +1214,7 @@ it. All PASS also under ASan. The USB host window with an ALSA client:
 
 ## 8. Open questions
 
-1. **Upstream (nice to have, §3.9 policy):** offer the host BSP and the patches to Electra (Martin Pavlas is actively
+1. **Upstream (nice to have, §3.9 policy):** offer the host BSP and the patches to Electra One (Martin Pavlas is actively
    working on firmware-mk1), and when: after phase 3, or after phase 8?
 2. **The panel drawing in the SDL window:** a simple schematic panel (proposed), or a photo of
    the unit as the background?

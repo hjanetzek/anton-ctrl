@@ -1,6 +1,6 @@
 /*
- * load.h - a preset into a card slot, checked first: build/electra --load,
- * the control port's "load" and the library's ze_source_load. The work is
+ * load.h - a preset into a card slot, checked first: build/anton --load,
+ * the control port's "load" and the library's anton_source_load. The work is
  * presetfiles.cpp's (the C++ port of tools/load_preset.py); no child
  * process.
  */

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""zynelectra_test.py - libzynelectra.so through its Python wrapper
-(zynlibs/zynelectra/zynelectra.py), as zynthian's engine will use it
+"""anton_test.py - libanton.so through its Python wrapper
+(zynlibs/anton/anton.py), as zynthian's engine will use it
 (docs/zynthian-inprocess-plan.md, L1 and L2):
 
 - a runtime in a temporary instance directory; the calls' errors (no source,
@@ -37,7 +37,7 @@
   touched and turned make no impure call (EUCLIDEAN_IMPURE_CALLS, the
   survey's finding); the impure fixture (tests/fixtures/widgets/impure.*:
   another control's value set, MIDI sent, the timer's period changed from a
-  paint) warned (one ZE_LOG_WARNING per API with the Lua line, ze_stats
+  paint) warned (one ANTON_LOG_WARNING per API with the Lua line, anton_stats
   widgets.impure counted, the calls done), refused and off in child
   runtimes (refused: skipped, the paint still drawn to its end); its pure
   widget (its own repaint included) nothing;
@@ -45,17 +45,17 @@
   second restored while the transport rolls (a master 200 frames into the
   bar, and one whose tick stalls): every note of the joined source within
   3 ms of the running source's and on the same pattern step; SysEx for the
-  Electra itself (reboot, update mode, Lua, an upload) into a source's Port
+  firmware itself (reboot, update mode, Lua, an upload) into a source's Port
   1 in ignored, a log line a second at most, the runtime alive; a dead
-  runtime in a child (a reboot let through by ZYNELECTRA_TEST_SYSEX_THROUGH):
-  ze_alive 0, the rings drained then ZE_EDEAD, the log readable, ze_destroy
-  closing both JACK clients. Without JACK: ze_alive; the log levels of a
-  Euclidean load (no errors, its probes at debug), print() at ZE_LOG_LUA, a
-  Lua error at ZE_LOG_ERROR;
+  runtime in a child (a reboot let through by ANTON_TEST_SYSEX_THROUGH):
+  anton_alive 0, the rings drained then ANTON_EDEAD, the log readable, anton_destroy
+  closing both JACK clients. Without JACK: anton_alive; the log levels of a
+  Euclidean load (no errors, its probes at debug), print() at ANTON_LOG_LUA, a
+  Lua error at ANTON_LOG_ERROR;
 - groups: Euclidean's frames in its page views (bounds, cells,
   spans); the groups fixture (tests/fixtures/groups), whose script renames,
   recolours, hides, moves and re-varies its groups from a value function:
-  the page view follows and ZE_VIEW_CONTROLS_CHANGED comes for its slot, in
+  the page view follows and ANTON_VIEW_CONTROLS_CHANGED comes for its slot, in
   the background and on screen;
 - no python3 (a child runtime, PATH led by a poisoned python3 that records
   its runs and fails, tools_dir pointing at it): Send LFO, Euclidean and the
@@ -64,19 +64,19 @@
   python3 never run, a broken preset refused with the reason in the log;
 - a preset's power commands (commands.run "sleep", "reboot"; child
   runtimes): refused, the runtime alive; allowed by the test-only
-  ZYNELECTRA_TEST_POWER_COMMANDS=1, the reset in the middle of the load
-  answers it ZE_EDEAD at once (tests/fuzz found both);
+  ANTON_TEST_POWER_COMMANDS=1, the reset in the middle of the load
+  answers it ANTON_EDEAD at once (tests/fuzz found both);
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
-    tests/zynelectra_test.py [--lib build/libzynelectra.so] [--jack]
-    tests/zynelectra_test.py --lib build-asan/libzynelectra.so
-    tests/zynelectra_test.py --lib build-tsan/libzynelectra.so
+    tests/anton_test.py [--lib build/libanton.so] [--jack]
+    tests/anton_test.py --lib build-asan/libanton.so
+    tests/anton_test.py --lib build-tsan/libanton.so
 
 A sanitizer build of the library needs its runtime loaded first: the test
 runs itself again with LD_PRELOAD set (the library's NEEDED libasan or
 libtsan, from gcc -print-file-name). The presets come from data/ (or
-$ELECTRA_DATA); without them those parts are skipped. --jack: also JACK
+$ANTON_DATA); without them those parts are skipped. --jack: also JACK
 clients for the sources (needs a JACK server).
 """
 import argparse
@@ -92,11 +92,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-sys.path.insert(0, str(REPO / "zynlibs" / "zynelectra"))
-import zynelectra as z  # noqa: E402
-import zynelectra_widget as zw  # noqa: E402
+sys.path.insert(0, str(REPO / "zynlibs" / "anton"))
+import anton as z  # noqa: E402
+import anton_widget as zw  # noqa: E402
 
-DATA = Path(os.environ.get("ELECTRA_DATA", REPO / "data"))
+DATA = Path(os.environ.get("ANTON_DATA", REPO / "data"))
 SEND_LFO = DATA / "Send LFO.eproj"
 EUCLIDEAN = DATA / "Euclidean 1.2.eproj"
 
@@ -114,7 +114,7 @@ def check(condition, message):
 def expect_error(code, call, *args, **kwargs):
     try:
         call(*args, **kwargs)
-    except z.ZynElectraError as error:
+    except z.AntonError as error:
         return error.code == code, "%s" % error
     return False, "no error"
 
@@ -143,7 +143,7 @@ def preload_sanitizer(lib):
     # Python itself leaks at exit and is not instrumented
     env.setdefault("ASAN_OPTIONS", "detect_leaks=0:abort_on_error=1")
     env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
-    supp = HERE / "zynelectra-tsan.supp"
+    supp = HERE / "anton-tsan.supp"
     env.setdefault("TSAN_OPTIONS", "halt_on_error=1:second_deadlock_stack=1:suppressions=%s" % supp)
     print("(running again with LD_PRELOAD=%s)" % path, flush=True)
     os.execve(sys.executable, [sys.executable] + sys.argv, env)
@@ -159,11 +159,11 @@ def wait_for(predicate, seconds):
     return predicate()
 
 
-def collect_values(ze, seconds, until=None):
+def collect_values(an, seconds, until=None):
     events = []
     deadline = time.time() + seconds * SLOW
     while time.time() < deadline:
-        got, _ = ze.read_values()
+        got, _ = an.read_values()
         events += got
         if until and any(until(e) for e in events):
             break
@@ -188,7 +188,7 @@ def jack_ports(pattern):
                                     ctypes.c_ulong]
     jack.jack_free.argtypes = [ctypes.c_void_p]
     jack.jack_client_close.argtypes = [ctypes.c_void_p]
-    client = jack.jack_client_open(b"zynelectra-test-lsp", 1, None)  # JackNoStartServer
+    client = jack.jack_client_open(b"anton-test-lsp", 1, None)  # JackNoStartServer
     if not client:
         return None
     result = []
@@ -233,79 +233,79 @@ def child(lib, mode, args, env=None):
 
 def run_child(lib, mode, args):
     """The child's side: prints nothing; its result in a file."""
-    ze = z.zynelectra(str(lib))
+    an = z.anton(str(lib))
     work = Path(args[0])
     result = {}
     if mode == "restore":
         state, again = args[1], args[2]
-        ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_INTERNAL, timeout_ms=120000)
-        ze.state_set(0, state, timeout_ms=120000)
+        an.create(str(work / "instance"), transport=z.ANTON_TRANSPORT_INTERNAL, timeout_ms=120000)
+        an.state_set(0, state, timeout_ms=120000)
         time.sleep(0.5)
-        ze.state_get(0, again, timeout_ms=60000)
-        result["lanes"] = ze.lanes(0, timeout_ms=10000)
-        result["log"] = [line for line in ze.read_log()[0]]
-        ze.destroy()
+        an.state_get(0, again, timeout_ms=60000)
+        result["lanes"] = an.lanes(0, timeout_ms=10000)
+        result["log"] = [line for line in an.read_log()[0]]
+        an.destroy()
     elif mode == "quiet":
         # the library's whole life, for the check that it writes nothing to
         # stdout or stderr
-        ze.create(str(work / "instance-quiet"), transport=z.ZE_TRANSPORT_INTERNAL,
+        an.create(str(work / "instance-quiet"), transport=z.ANTON_TRANSPORT_INTERNAL,
                   timeout_ms=120000)
         # a fresh card: its creation logs no errors (no setup file is routine)
-        result["createErrors"] = [line[2] for line in ze.read_log()[0]
-                                  if line[0] == z.ZE_LOG_ERROR]
-        ze.source_load(0, args[1], timeout_ms=120000)
+        result["createErrors"] = [line[2] for line in an.read_log()[0]
+                                  if line[0] == z.ANTON_LOG_ERROR]
+        an.source_load(0, args[1], timeout_ms=120000)
         time.sleep(1)
-        ze.page_view(0, timeout_ms=10000)
-        ze.set_value(0, 1, 10, "value", timeout_ms=10000)
-        ze.turn_pot(0, 1, 3, timeout_ms=10000)
-        ze.state_get(0, str(work / "quiet.json"), timeout_ms=60000)
-        ze.source_unload(0, timeout_ms=60000)
-        result["log"] = len(ze.read_log()[0])
-        ze.destroy()
+        an.page_view(0, timeout_ms=10000)
+        an.set_value(0, 1, 10, "value", timeout_ms=10000)
+        an.turn_pot(0, 1, 3, timeout_ms=10000)
+        an.state_get(0, str(work / "quiet.json"), timeout_ms=60000)
+        an.source_unload(0, timeout_ms=60000)
+        result["log"] = len(an.read_log()[0])
+        an.destroy()
     elif mode == "dead":
         # a runtime the firmware stops (a reboot SysEx let through to its API
-        # by the test-only ZYNELECTRA_TEST_SYSEX_THROUGH=1): the rings drain,
-        # then ZE_EDEAD; the log still reads; ze_destroy closes the clients
-        ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_JACK, timeout_ms=120000)
-        ze.source_load(0, args[1], jackname="ze-dead", timeout_ms=120000)
-        ze.source_load(1, args[1], jackname="ze-dead2", timeout_ms=120000)
-        result["aliveBefore"] = ze.alive()
-        result["portsBefore"] = jack_ports("^ze-dead")
-        sender = JackTest("ze-dead", "0.3:sysex=F00021457F78F7", seconds=1.5)
+        # by the test-only ANTON_TEST_SYSEX_THROUGH=1): the rings drain,
+        # then ANTON_EDEAD; the log still reads; anton_destroy closes the clients
+        an.create(str(work / "instance"), transport=z.ANTON_TRANSPORT_JACK, timeout_ms=120000)
+        an.source_load(0, args[1], jackname="an-dead", timeout_ms=120000)
+        an.source_load(1, args[1], jackname="an-dead2", timeout_ms=120000)
+        result["aliveBefore"] = an.alive()
+        result["portsBefore"] = jack_ports("^an-dead")
+        sender = JackTest("an-dead", "0.3:sysex=F00021457F78F7", seconds=1.5)
         sender.result()
         deadline = time.time() + 20 * SLOW
-        while ze.alive() and time.time() < deadline:
+        while an.alive() and time.time() < deadline:
             time.sleep(0.02)
-        result["aliveAfter"] = ze.alive()
-        result["aliveCall"] = ze.libze.ze_alive(ze.rt)
-        for name, read in (("values", ze.read_values), ("view", ze.read_view),
-                           ("lanes", ze.read_lanes)):
+        result["aliveAfter"] = an.alive()
+        result["aliveCall"] = an.libanton.anton_alive(an.rt)
+        for name, read in (("values", an.read_values), ("view", an.read_view),
+                           ("lanes", an.read_lanes)):
             drained, code = 0, None
             for _ in range(10000):
                 try:
                     drained += len(read()[0])
-                except z.ZynElectraError as error:
+                except z.AntonError as error:
                     code = error.code
                     break
             result[name] = [drained, code]
         log = []
         for _ in range(20):
-            log += [list(line) for line in ze.read_log()[0]]
+            log += [list(line) for line in an.read_log()[0]]
         result["log"] = log
         try:
-            ze.stats()
+            an.stats()
             result["stats"] = "answered"
-        except z.ZynElectraError as error:
+        except z.AntonError as error:
             result["stats"] = error.code
         try:
-            ze.set_value(0, 3, 50)
+            an.set_value(0, 3, 50)
             result["call"] = "answered"
-        except z.ZynElectraError as error:
+        except z.AntonError as error:
             result["call"] = error.code
         t = time.time()
-        ze.destroy()
+        an.destroy()
         result["destroySeconds"] = time.time() - t
-        result["portsAfter"] = jack_ports("^ze-dead")
+        result["portsAfter"] = jack_ports("^an-dead")
     elif mode == "nopython":
         # no python3 (PATH starts with a poisoned one that records its runs
         # and fails) and an ignored tools_dir: the presets load and their
@@ -315,60 +315,60 @@ def run_child(lib, mode, args):
         jack = args[1] == "1"
         children = []
         signal.signal(signal.SIGCHLD, lambda number, frame: children.append(number))
-        ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_JACK if jack
-                  else z.ZE_TRANSPORT_INTERNAL, tools_dir=str(work / "poison"), timeout_ms=120000)
+        an.create(str(work / "instance"), transport=z.ANTON_TRANSPORT_JACK if jack
+                  else z.ANTON_TRANSPORT_INTERNAL, tools_dir=str(work / "poison"), timeout_ms=120000)
         result["states"] = {}
         result["seconds"] = {}
         for slot, (name, preset) in enumerate(json.loads(args[2])):
             t = time.time()
-            ze.source_load(slot, preset, jackname=("ze-nopy-%d" % slot) if jack else None,
+            an.source_load(slot, preset, jackname=("an-nopy-%d" % slot) if jack else None,
                            timeout_ms=120000)
             loaded = time.time() - t
             time.sleep(0.3)
             first, second = work / ("%s-1.json" % slot), work / ("%s-2.json" % slot)
-            ze.state_get(slot, str(first), timeout_ms=60000)
+            an.state_get(slot, str(first), timeout_ms=60000)
             t = time.time()
-            ze.state_set(slot, str(first), timeout_ms=120000)
+            an.state_set(slot, str(first), timeout_ms=120000)
             restored = time.time() - t
-            ze.state_get(slot, str(second), timeout_ms=60000)
+            an.state_get(slot, str(second), timeout_ms=60000)
             result["states"][name] = [json.loads(first.read_text()), json.loads(second.read_text())]
             result["seconds"][name] = [loaded, restored]
         try:
-            ze.source_load(9, str(work / "not-a-preset.epr"), timeout_ms=60000)
+            an.source_load(9, str(work / "not-a-preset.epr"), timeout_ms=60000)
             result["refused"] = None
-        except z.ZynElectraError as error:
+        except z.AntonError as error:
             result["refused"] = str(error)
         result["children"] = len(children)
-        result["log"] = [line[2] for line in ze.read_log()[0]]
-        ze.destroy()
+        result["log"] = [line[2] for line in an.read_log()[0]]
+        an.destroy()
     elif mode == "purity":
-        # the impure fixture under another ze_options.paint_purity
+        # the impure fixture under another anton_options.paint_purity
         purity = int(args[1])
-        ze.create(str(work / ("instance-purity-%d" % purity)),
-                  transport=z.ZE_TRANSPORT_INTERNAL, timeout_ms=120000, paint_purity=purity)
-        ze.source_load(0, args[2], timeout_ms=120000)
+        an.create(str(work / ("instance-purity-%d" % purity)),
+                  transport=z.ANTON_TRANSPORT_INTERNAL, timeout_ms=120000, paint_purity=purity)
+        an.source_load(0, args[2], timeout_ms=120000)
         time.sleep(0.3)
-        ze.read_log()
-        ze.read_values()
+        an.read_log()
+        an.read_values()
         for _ in range(2):
-            ze.request_paint(0, 1, timeout_ms=10000)
-        ze.request_paint(0, 3, timeout_ms=10000)
+            an.request_paint(0, 1, timeout_ms=10000)
+        an.request_paint(0, 3, timeout_ms=10000)
         time.sleep(0.5)
-        result["texts"] = texts_of(frame_of(ze, 0, 1)[0])
-        result["pureTexts"] = texts_of(frame_of(ze, 0, 3)[0])
-        result["groups"] = [g["name"] for g in ze.page_view(0)["groups"]]
-        result["values"] = [list(e[:6]) for e in ze.read_values()[0]]
-        result["log"] = [list(line) for line in ze.read_log()[0]]
-        result["impure"] = ze.stats()["widgets"]["impure"]
-        ze.destroy()
+        result["texts"] = texts_of(frame_of(an, 0, 1)[0])
+        result["pureTexts"] = texts_of(frame_of(an, 0, 3)[0])
+        result["groups"] = [g["name"] for g in an.page_view(0)["groups"]]
+        result["values"] = [list(e[:6]) for e in an.read_values()[0]]
+        result["log"] = [list(line) for line in an.read_log()[0]]
+        result["impure"] = an.stats()["widgets"]["impure"]
+        an.destroy()
         mode = "purity-%d" % purity
     elif mode == "power":
         # a preset whose main chunk runs commands.run("reboot") (a power
         # command): refused in the library; with the test-only
-        # ZYNELECTRA_TEST_POWER_COMMANDS=1 the reset happens in the middle
-        # of the load, which must answer ZE_EDEAD at once (the command the
+        # ANTON_TEST_POWER_COMMANDS=1 the reset happens in the middle
+        # of the load, which must answer ANTON_EDEAD at once (the command the
         # firmware thread had in hand), not time out
-        ze.create(str(work / "instance-power"), transport=z.ZE_TRANSPORT_INTERNAL,
+        an.create(str(work / "instance-power"), transport=z.ANTON_TRANSPORT_INTERNAL,
                   timeout_ms=120000)
         epr = work / "power.epr"
         epr.write_text('{"version":2,"name":"POWER","pages":[{"id":1,"name":"P"}],'
@@ -377,64 +377,64 @@ def run_child(lib, mode, args):
                                         'print("power: still here")\n')
         started = time.time()
         try:
-            ze.source_load(0, str(epr), timeout_ms=60000)
+            an.source_load(0, str(epr), timeout_ms=60000)
             result["load"] = 0
-        except z.ZynElectraError as error:
+        except z.AntonError as error:
             result["load"] = error.code
         result["seconds"] = time.time() - started
-        result["alive"] = ze.alive()
+        result["alive"] = an.alive()
         log = []
         for _ in range(20):
-            log += [list(line) for line in ze.read_log()[0]]
+            log += [list(line) for line in an.read_log()[0]]
         result["log"] = log
         if result["alive"]:
-            ze.destroy()
+            an.destroy()
         mode = "power-%s" % args[1]
     (work / ("child-%s.json" % mode)).write_text(json.dumps(result))
     return 0
 
 
-def test_errors(ze):
+def test_errors(an):
     print("-- errors")
-    ok, text = expect_error(z.ZE_ENOSOURCE, ze.page_view, 0)
+    ok, text = expect_error(z.ANTON_ENOSOURCE, an.page_view, 0)
     check(ok, "a page view without a source: ENOSOURCE (%s)" % text)
-    ok, text = expect_error(z.ZE_EINVAL, ze.page_view, 99)
+    ok, text = expect_error(z.ANTON_EINVAL, an.page_view, 99)
     check(ok, "slot 99: EINVAL (%s)" % text)
-    for name, call in (("ze_request_paint", lambda: ze.request_paint(0, 1)),
-                       ("ze_widget_watch", lambda: ze.widget_watch(0, 1)),
-                       ("ze_touch_control", lambda: ze.touch_control(0, 1, z.ZE_TOUCH_DOWN, 0, 0)),
-                       ("ze_pot_control", lambda: ze.pot_control(0, 1, 1, z.ZE_POT_CHANGE, 1))):
-        ok, text = expect_error(z.ZE_ENOSOURCE, call)
+    for name, call in (("anton_request_paint", lambda: an.request_paint(0, 1)),
+                       ("anton_widget_watch", lambda: an.widget_watch(0, 1)),
+                       ("anton_touch_control", lambda: an.touch_control(0, 1, z.ANTON_TOUCH_DOWN, 0, 0)),
+                       ("anton_pot_control", lambda: an.pot_control(0, 1, 1, z.ANTON_POT_CHANGE, 1))):
+        ok, text = expect_error(z.ANTON_ENOSOURCE, call)
         check(ok, "%s without a source: ENOSOURCE (%s)" % (name, text))
-    check(ze.widget_frame(0, 1) == (b"", 0), "ze_widget_frame before any frame: nothing, "
+    check(an.widget_frame(0, 1) == (b"", 0), "anton_widget_frame before any frame: nothing, "
           "generation 0")
-    options = z.ze_options()
-    ze.libze.ze_options_init(options)
+    options = z.anton_options()
+    an.libanton.anton_options_init(options)
     options.dir = b"/nonexistent-but-refused-first"
-    check(not ze.libze.ze_create(options) and "one runtime per process" in ze.last_error(),
-          "a second runtime: refused (%s)" % ze.last_error())
-    ok, text = expect_error(z.ZE_EIO, ze.source_load, 0, "/nonexistent.epr")
+    check(not an.libanton.anton_create(options) and "one runtime per process" in an.last_error(),
+          "a second runtime: refused (%s)" % an.last_error())
+    ok, text = expect_error(z.ANTON_EIO, an.source_load, 0, "/nonexistent.epr")
     check(ok, "a missing preset: EIO (%s)" % text)
-    check(ze.alive() and ze.libze.ze_alive(ze.rt) == 1, "ze_alive: 1")
-    check(ze.libze.ze_alive(None) == z.ZE_EINVAL, "ze_alive(NULL): EINVAL")
+    check(an.alive() and an.libanton.anton_alive(an.rt) == 1, "anton_alive: 1")
+    check(an.libanton.anton_alive(None) == z.ANTON_EINVAL, "anton_alive(NULL): EINVAL")
 
 
-def test_send_lfo(ze, work, lib, jack):
+def test_send_lfo(an, work, lib, jack):
     print("-- Send LFO")
-    jackname = "zynelectra-test" if jack else None
+    jackname = "anton-test" if jack else None
     t = time.time()
-    ze.source_load(0, SEND_LFO, jackname=jackname, timeout_ms=60000 * SLOW)
+    an.source_load(0, SEND_LFO, jackname=jackname, timeout_ms=60000 * SLOW)
     check(True, "loaded in %.2f s" % (time.time() - t))
 
     # lanes: the table's latest sample, its sequence number growing
-    lanes = wait_for(lambda: ze.read_lanes()[0], 3)
+    lanes = wait_for(lambda: an.read_lanes()[0], 3)
     check(lanes and lanes[0][0] == 0 and lanes[0][1] == "output",
           "a lane: slot 0, \"output\": %s" % lanes)
     samples = []
     seqs = []
     deadline = time.time() + 3.0
     while time.time() < deadline:
-        got, overflow = ze.read_lanes()
+        got, overflow = an.read_lanes()
         for slot, name, value, seq in got:
             if name == "output":
                 samples.append(value)
@@ -445,12 +445,12 @@ def test_send_lfo(ze, work, lib, jack):
     check(samples and all(-1.0 <= v <= 1.0 for v in samples) and max(samples) - min(samples) > 1.0,
           "the samples are in -1..1 and swing (%.3f .. %.3f)" % (
               min(samples) if samples else 0, max(samples) if samples else 0))
-    listing = ze.lanes(0)
+    listing = an.lanes(0)
     check(len(listing) == 1 and listing[0]["name"] == "output" and listing[0]["range"] == "-1..1"
-          and listing[0]["samples"] > 50, "ze_lanes: output, range -1..1: %s" % listing)
+          and listing[0]["samples"] > 50, "anton_lanes: output, range -1..1: %s" % listing)
 
     # the page view and the pages
-    view = ze.page_view(0)
+    view = an.page_view(0)
     check(view["page"] == {"id": 1, "name": "LFO"}, "page view: page 1 LFO: %s" % view["page"])
     controls = view["controls"]
     check(controls and all(isinstance(c["bounds"], list) and len(c["bounds"]) == 4
@@ -461,59 +461,59 @@ def test_send_lfo(ze, work, lib, jack):
               for c in controls),
           "every control has custom, hasPaint, hasPotCallback and hasTouchCallback")
     check(len(view["knobs"]) == 12, "12 knobs")
-    pages = ze.pages(0)
+    pages = an.pages(0)
     check(pages["current"] == 1 and [p["name"] for p in pages["pages"]] == ["LFO", "Config"],
           "pages: %s" % pages)
-    other = ze.page_view(0, 2)
+    other = an.page_view(0, 2)
     check(other["page"]["id"] == 2 and all(k["controlId"] is None for k in other["knobs"]),
           "page 2's view: %s, no knobs" % other["page"])
-    ok, text = expect_error(z.ZE_EREFUSED, ze.page_view, 0, 9)
+    ok, text = expect_error(z.ANTON_EREFUSED, an.page_view, 0, 9)
     check(ok, "page 9: EREFUSED (%s)" % text)
 
     # input, and the value events
     rate = next(c for c in controls if c["id"] == 1)
     value = rate["values"][0]
     target = (value["min"] + value["max"]) // 2 + 3
-    ze.read_values()
-    ze.set_value(0, 1, target, "value")
-    events = collect_values(ze, 2, lambda e: e[1] == 1 and e[3] == target)
+    an.read_values()
+    an.set_value(0, 1, target, "value")
+    events = collect_values(an, 2, lambda e: e[1] == 1 and e[3] == target)
     match = [e for e in events if e[1] == 1 and e[3] == target]
     check(match and match[-1][0] == 0 and match[-1][2] == "value"
-          and match[-1][5] == z.ZE_ORIGIN_INTERNAL and match[-1][6] != "",
+          and match[-1][5] == z.ANTON_ORIGIN_INTERNAL and match[-1][6] != "",
           "set_value 1 = %d: the value event came back: %s" % (target, match[-1:]))
-    view = ze.page_view(0)
+    view = an.page_view(0)
     now = next(c for c in view["controls"] if c["id"] == 1)["values"][0]["value"]
     check(now == target, "the page view shows it: %s" % now)
-    ze.step_value(0, 1, 2, "value")
-    events = collect_values(ze, 2, lambda e: e[1] == 1 and e[3] == target + 2)
+    an.step_value(0, 1, 2, "value")
+    events = collect_values(an, 2, lambda e: e[1] == 1 and e[3] == target + 2)
     check(any(e[1] == 1 and e[3] == target + 2 for e in events), "step_value +2: %d" % (target + 2))
-    ze.reset_value(0, 1, "value")
-    events = collect_values(ze, 2, lambda e: e[1] == 1 and e[3] == value["default"])
+    an.reset_value(0, 1, "value")
+    events = collect_values(an, 2, lambda e: e[1] == 1 and e[3] == value["default"])
     check(any(e[1] == 1 and e[3] == value["default"] for e in events),
           "reset_value: the default %s" % value["default"])
-    ze.turn_pot(0, 1, 5, z.ZE_POT_WITH_TOUCH)
-    events = collect_values(ze, 2, lambda e: e[1] == 1)
-    check(any(e[1] == 1 and e[5] == z.ZE_ORIGIN_INTERNAL for e in events),
+    an.turn_pot(0, 1, 5, z.ANTON_POT_WITH_TOUCH)
+    events = collect_values(an, 2, lambda e: e[1] == 1)
+    check(any(e[1] == 1 and e[5] == z.ANTON_ORIGIN_INTERNAL for e in events),
           "turn_pot 1 by 5: a value event of control 1: %s" % events[-1:])
-    ze.touch_pot(0, 1, True)
-    ze.touch_pot(0, 1, False)
-    ze.set_active_value(0, 1, "value")
-    ok, text = expect_error(z.ZE_EREFUSED, ze.set_active_value, 0, 1, "nope")
+    an.touch_pot(0, 1, True)
+    an.touch_pot(0, 1, False)
+    an.set_active_value(0, 1, "value")
+    ok, text = expect_error(z.ANTON_EREFUSED, an.set_active_value, 0, 1, "nope")
     check(ok, "set_active_value of a value it has not: EREFUSED (%s)" % text)
-    ok, text = expect_error(z.ZE_EREFUSED, ze.set_value, 0, 999, 1, "value")
+    ok, text = expect_error(z.ANTON_EREFUSED, an.set_value, 0, 999, 1, "value")
     check(ok, "set_value of control 999: EREFUSED (%s)" % text)
-    check(ze.libze.ze_set_value(ze.rt, 0, 1, b"value", float(target), 0) == 0,
+    check(an.libanton.anton_set_value(an.rt, 0, 1, b"value", float(target), 0) == 0,
           "timeout 0: queued, not waited for")
-    collect_values(ze, 0.5)
+    collect_values(an, 0.5)
 
     # view events: the load's "controls changed" came (a source in the
     # background: the screen is on an empty slot)
-    view_events, overflow = ze.read_view()
+    view_events, overflow = an.read_view()
     kinds = {e[1] for e in view_events if e[0] == 0}
-    check(z.ZE_VIEW_CONTROLS_CHANGED in kinds and not overflow,
+    check(z.ANTON_VIEW_CONTROLS_CHANGED in kinds and not overflow,
           "view events: controls changed (%s)" % sorted(kinds))
 
-    stats = ze.stats()
+    stats = an.stats()
     sources = [{k: v for k, v in source.items() if k in ("slot", "jackname", "loaded",
                                                           "foreground")}
                for source in stats["sources"]]
@@ -529,20 +529,20 @@ def test_send_lfo(ze, work, lib, jack):
               "the JACK client %s runs: %s" % (jackname, client))
 
     # on screen: the window's page view and its view events, then back
-    ze.read_view()
-    ze.source_foreground(0, timeout_ms=10000 * SLOW)
-    check(ze.stats()["sources"][0]["foreground"], "ze_source_foreground: on screen")
-    view = ze.page_view(0)
+    an.read_view()
+    an.source_foreground(0, timeout_ms=10000 * SLOW)
+    check(an.stats()["sources"][0]["foreground"], "anton_source_foreground: on screen")
+    view = an.page_view(0)
     check(view["page"]["id"] == 1 and len(view["knobs"]) == 12
           and any(k["controlId"] == 1 for k in view["knobs"]),
           "its page view on screen, the knobs named: %s" % view["knobs"][:2])
-    ze.set_value(0, 1, target, "value")
-    collect_values(ze, 0.3)
-    view_events = wait_for(lambda: [e for e in ze.read_view()[0]
-                                    if e[0] == 0 and e[1] == z.ZE_VIEW_CHANGED], 2)
+    an.set_value(0, 1, target, "value")
+    collect_values(an, 0.3)
+    view_events = wait_for(lambda: [e for e in an.read_view()[0]
+                                    if e[0] == 0 and e[1] == z.ANTON_VIEW_CHANGED], 2)
     check(view_events, "view changed (7E 62) on screen: %s" % view_events[:3])
-    ze.source_foreground(-1, timeout_ms=10000 * SLOW)
-    check(not ze.stats()["sources"][0]["foreground"], "ze_source_foreground(-1): off screen")
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    check(not an.stats()["sources"][0]["foreground"], "anton_source_foreground(-1): off screen")
     if jack:
         ports = jack_ports("^%s:" % jackname)
         check(ports is not None and ports[0][:1] == ["%s:midi_out" % jackname]
@@ -551,24 +551,24 @@ def test_send_lfo(ze, work, lib, jack):
               "its ports, midi_out and Port 1 in first: %s" % (ports,))
 
     # state: a round trip in this runtime, and into a fresh one
-    ze.set_value(0, 1, target, "value")
-    ze.turn_pot(0, 2, -9)
+    an.set_value(0, 1, target, "value")
+    an.turn_pot(0, 2, -9)
     time.sleep(0.3)
     saved_path = work / "sendlfo.json"
-    ze.state_get(0, saved_path)
+    an.state_get(0, saved_path)
     saved = json.loads(saved_path.read_text())
     check(saved["format"] == "electra-state" and [p["slot"] for p in saved["presets"]] == [1]
           and saved["presets"][0]["name"] == "Send LFO", "state_get: Send LFO in slot 1")
-    ze.set_value(0, 1, target - 7, "value")
-    ze.turn_pot(0, 2, 15)
+    an.set_value(0, 1, target - 7, "value")
+    an.turn_pot(0, 2, 15)
     time.sleep(0.3)
     t = time.time()
-    ze.state_set(0, saved_path, timeout_ms=60000 * SLOW)
+    an.state_set(0, saved_path, timeout_ms=60000 * SLOW)
     check(True, "state_set in %.2f s" % (time.time() - t))
-    ze.state_get(0, work / "sendlfo-again.json")
+    an.state_get(0, work / "sendlfo-again.json")
     same_state(saved, json.loads((work / "sendlfo-again.json").read_text()),
                "Send LFO round trip (same runtime)")
-    now = next(c for c in ze.page_view(0)["controls"] if c["id"] == 1)["values"][0]["value"]
+    now = next(c for c in an.page_view(0)["controls"] if c["id"] == 1)["values"][0]["value"]
     check(now == target, "the restored value shows: %s" % now)
     status, out, err = child(lib, "restore", [work, saved_path, work / "sendlfo-child.json"])
     check(status == 0, "the fresh runtime restored it (exit %d) %s" % (status, err[-2000:]))
@@ -579,14 +579,14 @@ def test_send_lfo(ze, work, lib, jack):
         check([l["name"] for l in lanes] == ["output"], "its lane: %s" % lanes)
 
 
-def test_euclidean(ze, work, lib):
+def test_euclidean(an, work, lib):
     print("-- Euclidean 1.2")
     t = time.time()
-    ze.source_load(0, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    an.source_load(0, EUCLIDEAN, timeout_ms=60000 * SLOW)
     check(True, "loaded in place of Send LFO in %.2f s" % (time.time() - t))
-    pages = ze.pages(0)
+    pages = an.pages(0)
     check(len(pages["pages"]) >= 1, "pages: %s" % [p["name"] for p in pages["pages"]])
-    view = ze.page_view(0)
+    view = an.page_view(0)
     painted = [c["id"] for c in view["controls"] if c["hasPaint"]]
     check(painted and all(c["custom"] for c in view["controls"] if c["hasPaint"]),
           "Custom controls with a paint callback (the step grids): %s" % painted)
@@ -595,7 +595,7 @@ def test_euclidean(ze, work, lib):
     # bar in the row it heads); the Patterns page has none
     check(view["page"]["id"] == 1 and view["groups"] == [],
           "page view groups: none on Patterns (%s)" % view["groups"])
-    mod = ze.page_view(0, 6)
+    mod = an.page_view(0, 6)
     groups = {g["id"]: g for g in mod["groups"]}
     dest = groups.get(621, {})
     check(mod["page"]["name"] == "Modulation"
@@ -617,32 +617,32 @@ def test_euclidean(ze, work, lib):
                   for g in mod["groups"]),
           "page view groups: Modulation's five, in id order, on the screen and the grid: %s"
           % [(g["name"], g["cell"], g["span"]) for g in mod["groups"]])
-    config = ze.page_view(0, 2)["groups"]
+    config = an.page_view(0, 2)["groups"]
     check(any(g["name"] == "PATTERN CONTROLS" and g["span"] == {"columns": 2, "rows": 2}
               for g in config),
           "page view groups: Config's PATTERN CONTROLS spans two rows: %s"
           % [(g["name"], g["span"]) for g in config])
     for pot, steps in ((1, 12), (2, -20), (3, 30), (7, 15)):
-        ze.turn_pot(0, pot, steps)
+        an.turn_pot(0, pot, steps)
     time.sleep(0.5)
     # Euclidean writes its pattern state (its Lua data) when it ends: a load
     # in its place ends it (the new one recalls it), so the state has it
     # (a restore no longer does: the state's files replace what the old
     # preset wrote at its end; tests/engine_test.py calls
     # persistPatternState() over the control port for the same reason)
-    ze.source_load(0, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    an.source_load(0, EUCLIDEAN, timeout_ms=60000 * SLOW)
     time.sleep(0.5)
     saved_path = work / "euclidean.json"
-    ze.state_get(0, saved_path, timeout_ms=30000 * SLOW)
+    an.state_get(0, saved_path, timeout_ms=30000 * SLOW)
     saved = json.loads(saved_path.read_text())
     check(saved["presets"][0]["name"] == "Euclidean 1.2" and saved["presets"][0]["lua"]
           and saved["presets"][0]["data"],
           "state_get: Euclidean with its script and data (%d bytes)" % len(saved_path.read_text()))
     for pot, steps in ((1, -5), (3, -10)):
-        ze.turn_pot(0, pot, steps)
+        an.turn_pot(0, pot, steps)
     time.sleep(0.3)
-    ze.state_set(0, saved_path, timeout_ms=60000 * SLOW)
-    ze.state_get(0, work / "euclidean-again.json", timeout_ms=30000 * SLOW)
+    an.state_set(0, saved_path, timeout_ms=60000 * SLOW)
+    an.state_get(0, work / "euclidean-again.json", timeout_ms=30000 * SLOW)
     same_state(saved, json.loads((work / "euclidean-again.json").read_text()),
                "Euclidean round trip (same runtime)")
     status, out, err = child(lib, "restore", [work, saved_path, work / "euclidean-child.json"])
@@ -709,15 +709,15 @@ def notes_on(events):
     return [(t, d[1]) for t, _, d in events if len(d) == 3 and d[0] & 0xF0 == 0x90 and d[2] > 0]
 
 
-def test_two_sources(ze, work, jack):
+def test_two_sources(an, work, jack):
     print("-- two sources: Send LFO in slot 2, Euclidean in slot 5")
     lfo, euclid = 2, 5
-    names = {lfo: "ze-lfo", euclid: "ze-euclid"} if jack else {lfo: None, euclid: None}
-    ze.read_view()
-    ze.read_values()
-    ze.source_load(lfo, SEND_LFO, jackname=names[lfo], timeout_ms=60000 * SLOW)
-    ze.source_load(euclid, EUCLIDEAN, jackname=names[euclid], timeout_ms=60000 * SLOW)
-    stats = ze.stats()
+    names = {lfo: "an-lfo", euclid: "an-euclid"} if jack else {lfo: None, euclid: None}
+    an.read_view()
+    an.read_values()
+    an.source_load(lfo, SEND_LFO, jackname=names[lfo], timeout_ms=60000 * SLOW)
+    an.source_load(euclid, EUCLIDEAN, jackname=names[euclid], timeout_ms=60000 * SLOW)
+    stats = an.stats()
     check([(s["slot"], s["loaded"], s["foreground"]) for s in stats["sources"]]
           == [(lfo, True, False), (euclid, True, False)],
           "both loaded, both pinned in the background: %s" % stats["sources"])
@@ -732,12 +732,12 @@ def test_two_sources(ze, work, jack):
                   and len(ports[1]) == 5, "%s's ports, M3's order" % names[slot])
 
     # page views and pages per slot
-    a, b = ze.page_view(lfo), ze.page_view(euclid)
+    a, b = an.page_view(lfo), an.page_view(euclid)
     check(a["page"]["name"] == "LFO" and b["page"]["name"] == "Patterns",
           "page views per slot: %s / %s" % (a["page"], b["page"]))
-    check([p["name"] for p in ze.pages(lfo)["pages"]] == ["LFO", "Config"]
-          and "Patterns" in [p["name"] for p in ze.pages(euclid)["pages"]],
-          "ze_pages per slot")
+    check([p["name"] for p in an.pages(lfo)["pages"]] == ["LFO", "Config"]
+          and "Patterns" in [p["name"] for p in an.pages(euclid)["pages"]],
+          "anton_pages per slot")
     check(any(k["controlId"] for k in a["knobs"]) and any(k["controlId"] for k in b["knobs"]),
           "the knobs of a source in the background: %s" % a["knobs"][:2])
 
@@ -745,164 +745,164 @@ def test_two_sources(ze, work, jack):
     view_events = []
     deadline = time.time() + 1.0 * SLOW
     while time.time() < deadline:
-        view_events += ze.read_view()[0]
+        view_events += an.read_view()[0]
         time.sleep(0.05)
-    changed = {e[0] for e in view_events if e[1] == z.ZE_VIEW_CONTROLS_CHANGED}
+    changed = {e[0] for e in view_events if e[1] == z.ANTON_VIEW_CONTROLS_CHANGED}
     check({lfo, euclid} <= changed, "controls changed for both slots: %s" % sorted(changed))
 
     # lanes: Send LFO's, slot 2
-    lanes = wait_for(lambda: [l for l in ze.read_lanes()[0] if l[1] == "output"], 3)
+    lanes = wait_for(lambda: [l for l in an.read_lanes()[0] if l[1] == "output"], 3)
     check(lanes and all(l[0] == lfo for l in lanes), "Send LFO's lane is slot %d's: %s"
           % (lfo, lanes[:1]))
-    listing = ze.lanes(lfo)
-    check([l["name"] for l in listing] == ["output"] and ze.lanes(euclid) == [],
-          "ze_lanes per slot: %s" % listing)
+    listing = an.lanes(lfo)
+    check([l["name"] for l in listing] == ["output"] and an.lanes(euclid) == [],
+          "anton_lanes per slot: %s" % listing)
 
     # value events per slot, no crosstalk
     rate = next(c for c in a["controls"] if c["id"] == 1)["values"][0]
     target = (rate["min"] + rate["max"]) // 2 + 5
-    ze.read_values()
-    ze.set_value(lfo, 1, target, "value")
-    events = collect_values(ze, 2, lambda e: e[0] == lfo and e[1] == 1 and e[3] == target)
+    an.read_values()
+    an.set_value(lfo, 1, target, "value")
+    events = collect_values(an, 2, lambda e: e[0] == lfo and e[1] == 1 and e[3] == target)
     check(any(e[0] == lfo and e[1] == 1 and e[3] == target for e in events)
           and not any(e[0] == euclid for e in events),
           "set_value on slot %d: its value event, none of slot %d: %s"
           % (lfo, euclid, events[-3:]))
-    ze.read_values()
-    ze.turn_pot(euclid, 1, 3)
-    events = collect_values(ze, 2, lambda e: e[0] == euclid)
+    an.read_values()
+    an.turn_pot(euclid, 1, 3)
+    events = collect_values(an, 2, lambda e: e[0] == euclid)
     check(events and all(e[0] == euclid for e in events),
           "turn_pot on slot %d: only its events: %s" % (euclid, events[-3:]))
-    check(next(c for c in ze.page_view(lfo)["controls"] if c["id"] == 1)["values"][0]["value"]
+    check(next(c for c in an.page_view(lfo)["controls"] if c["id"] == 1)["values"][0]["value"]
           == target, "slot %d's value stays" % lfo)
 
     # the state of one, the other undisturbed
     saved = work / "two-lfo.json"
-    ze.state_get(lfo, saved)
+    an.state_get(lfo, saved)
     state = json.loads(saved.read_text())
     check([p["slot"] for p in state["presets"]] == [lfo + 1]
           and state["presets"][0]["name"] == "Send LFO" and state["presets"][0]["pinned"],
           "state_get(%d): Send LFO alone, pinned" % lfo)
-    ze.state_get(euclid, work / "two-euclid.json")
+    an.state_get(euclid, work / "two-euclid.json")
     check([p["name"] for p in json.loads((work / "two-euclid.json").read_text())["presets"]]
           == ["Euclidean 1.2"], "state_get(%d): Euclidean alone" % euclid)
-    ze.set_value(lfo, 1, target - 9, "value")
-    euclid_view = ze.page_view(euclid)
+    an.set_value(lfo, 1, target - 9, "value")
+    euclid_view = an.page_view(euclid)
     euclid_control = next(c for c in euclid_view["controls"]
                           if c["values"] and c["values"][0]["max"] > c["values"][0]["min"] + 4
                           and c["visible"])
     ev = euclid_control["values"][0]
     euclid_value = ev["min"] + 2 if ev["value"] != ev["min"] + 2 else ev["min"] + 3
-    ze.set_value(euclid, euclid_control["id"], euclid_value, ev["id"])
+    an.set_value(euclid, euclid_control["id"], euclid_value, ev["id"])
     time.sleep(0.3)
-    ze.read_view()
+    an.read_view()
     t = time.time()
-    ze.state_set(lfo, saved, timeout_ms=60000 * SLOW)
+    an.state_set(lfo, saved, timeout_ms=60000 * SLOW)
     check(True, "state_set(%d) in %.2f s" % (lfo, time.time() - t))
-    now = next(c for c in ze.page_view(lfo)["controls"] if c["id"] == 1)["values"][0]["value"]
+    now = next(c for c in an.page_view(lfo)["controls"] if c["id"] == 1)["values"][0]["value"]
     check(now == target, "slot %d restored: %s" % (lfo, now))
-    other = next(c for c in ze.page_view(euclid)["controls"]
+    other = next(c for c in an.page_view(euclid)["controls"]
                  if c["id"] == euclid_control["id"])["values"][0]["value"]
     check(other == euclid_value, "slot %d undisturbed by the restore: %s (set %s)"
           % (euclid, other, euclid_value))
-    stats = ze.stats()
+    stats = an.stats()
     check([(s["slot"], s["loaded"]) for s in stats["sources"]] == [(lfo, True), (euclid, True)]
           and (not jack or stats["jack"]["clients"] == 2),
           "both still loaded (and on their clients)")
     contexts = json.loads((work / "two-lfo.json").read_text())
-    ze.state_get(lfo, work / "two-lfo-again.json")
+    an.state_get(lfo, work / "two-lfo-again.json")
     same_state(contexts, json.loads((work / "two-lfo-again.json").read_text()),
                "slot %d round trip beside another source" % lfo)
 
     # unloading one leaves the other running
-    ze.source_unload(lfo, timeout_ms=30000 * SLOW)
-    ok, text = expect_error(z.ZE_ENOSOURCE, ze.page_view, lfo)
+    an.source_unload(lfo, timeout_ms=30000 * SLOW)
+    ok, text = expect_error(z.ANTON_ENOSOURCE, an.page_view, lfo)
     check(ok, "slot %d unloaded: ENOSOURCE" % lfo)
-    check(ze.page_view(euclid)["page"]["name"] == "Patterns", "slot %d runs on" % euclid)
-    ze.read_values()
-    ze.turn_pot(euclid, 2, -2)
-    check(collect_values(ze, 2, lambda e: e[0] == euclid), "slot %d still answers" % euclid)
-    check([s["slot"] for s in ze.stats()["sources"]] == [euclid], "one source left")
+    check(an.page_view(euclid)["page"]["name"] == "Patterns", "slot %d runs on" % euclid)
+    an.read_values()
+    an.turn_pot(euclid, 2, -2)
+    check(collect_values(an, 2, lambda e: e[0] == euclid), "slot %d still answers" % euclid)
+    check([s["slot"] for s in an.stats()["sources"]] == [euclid], "one source left")
     if jack:
         check(jack_ports("^%s:" % names[lfo]) == ([], []), "slot %d's client gone" % lfo)
         check(jack_ports("^%s:" % names[euclid])[0][:1] == ["%s:midi_out" % names[euclid]],
               "slot %d's client stays" % euclid)
-    ze.source_unload(euclid, timeout_ms=30000 * SLOW)
-    check(ze.stats()["sources"] == [], "none left")
+    an.source_unload(euclid, timeout_ms=30000 * SLOW)
+    check(an.stats()["sources"] == [], "none left")
 
 
 GROUPS = HERE / "fixtures" / "groups" / "groups.epr"
 WATCHDOG = HERE / "fixtures" / "watchdog" / "watchdog.epr"
 
 
-def view_events_of(ze, slot, kind, seconds):
+def view_events_of(an, slot, kind, seconds):
     """The view events of slot of that kind within seconds (stops at the first)."""
     found = []
 
     def poll():
-        events, _ = ze.read_view()
+        events, _ = an.read_view()
         found.extend(e for e in events if e[0] == slot and e[1] == kind)
         return found
     wait_for(poll, seconds)
     return found
 
 
-def test_lua_watchdog(ze, work):
+def test_lua_watchdog(an, work):
     """The Lua watchdog (API 7, on by default at 250 ms): a preset's endless
     loop is cut short with a Lua error, logged as a warning naming the slot
-    and the function, counted in ze_stats; that source and the others go on.
+    and the function, counted in anton_stats; that source and the others go on.
     A short busy loop is not cut."""
     print("-- the Lua watchdog (tests/fixtures/watchdog)")
     slot, other = 41, 42
-    ze.source_load(slot, WATCHDOG, timeout_ms=60000 * SLOW)
+    an.source_load(slot, WATCHDOG, timeout_ms=60000 * SLOW)
     if SEND_LFO.exists():
-        ze.source_load(other, SEND_LFO, timeout_ms=60000 * SLOW)
-    check(ze.stats()["luaWatchdog"]["limitMs"] == 250, "on by default: 250 ms")
-    ze.read_log()
-    ze.set_value(slot, 1, 2, "value")
+        an.source_load(other, SEND_LFO, timeout_ms=60000 * SLOW)
+    check(an.stats()["luaWatchdog"]["limitMs"] == 250, "on by default: 250 ms")
+    an.read_log()
+    an.set_value(slot, 1, 2, "value")
     time.sleep(0.5)
-    log = ze.read_log()[0]
+    log = an.read_log()[0]
     check(any("BUSY" in t for _, _, t in log)
           and not any("lua watchdog" in t for _, _, t in log),
           "a short busy loop runs to its end, not cut")
-    ze.read_lanes()
+    an.read_lanes()
     t = time.time()
-    ze.set_value(slot, 1, 1, "value")
+    an.set_value(slot, 1, 1, "value")
     time.sleep(1.5)
-    log = ze.read_log()[0]
+    log = an.read_log()[0]
     cut = [(level, text) for level, _, text in log if "lua watchdog" in text]
-    check(cut and all(level == z.ZE_LOG_WARNING for level, _ in cut)
+    check(cut and all(level == z.ANTON_LOG_WARNING for level, _ in cut)
           and ("slot %d" % slot) in cut[0][1] and "onLoop" in cut[0][1],
           "the endless loop cut short, a warning naming slot and function: %s" % cut[:2])
-    stats = ze.stats()["luaWatchdog"]
+    stats = an.stats()["luaWatchdog"]
     mine = [e for e in stats["bySlot"] if e["slot"] == slot]
     check(stats["cuts"] >= 1 and mine and "onLoop" in mine[0]["where"],
-          "counted in ze_stats: %s" % stats)
-    check(ze.alive() == 1, "the runtime is alive")
-    view = ze.page_view(slot, timeout_ms=10000)
+          "counted in anton_stats: %s" % stats)
+    check(an.alive() == 1, "the runtime is alive")
+    view = an.page_view(slot, timeout_ms=10000)
     check(view and view.get("controls"), "the looping source answers its page view")
     if SEND_LFO.exists():
-        lanes = [l for l in ze.read_lanes()[0] if l[0] == other]
+        lanes = [l for l in an.read_lanes()[0] if l[0] == other]
         check(lanes, "the other source's lane kept running (%d samples)" % len(lanes))
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
     if SEND_LFO.exists():
-        ze.source_unload(other, timeout_ms=30000 * SLOW)
+        an.source_unload(other, timeout_ms=30000 * SLOW)
 
 
-def test_groups(ze, work):
-    """The page view's groups, live, and ZE_VIEW_CONTROLS_CHANGED for a
+def test_groups(an, work):
+    """The page view's groups, live, and ANTON_VIEW_CONTROLS_CHANGED for a
     script's group changes (the structure hash covers the groups)."""
     print("-- groups (tests/fixtures/groups)")
     slot = 40
-    ze.read_view()
-    ze.source_load(slot, GROUPS, timeout_ms=60000 * SLOW)
-    check(view_events_of(ze, slot, z.ZE_VIEW_CONTROLS_CHANGED, 2),
+    an.read_view()
+    an.source_load(slot, GROUPS, timeout_ms=60000 * SLOW)
+    check(view_events_of(an, slot, z.ANTON_VIEW_CONTROLS_CHANGED, 2),
           "the load: controls changed for slot %d" % slot)
     time.sleep(0.3)
-    ze.read_view()
+    an.read_view()
 
     def groups(page=0):
-        return {g["id"]: g for g in ze.page_view(slot, page)["groups"]}
+        return {g["id"]: g for g in an.page_view(slot, page)["groups"]}
 
     first = groups()
     check(first == {
@@ -914,13 +914,13 @@ def test_groups(ze, work):
             "span": {"columns": 1, "rows": 1}}},
         "the file's groups of page 1 (not page 2's): %s" % first)
     check(list(groups(2)) == [3], "page 2: its own group")
-    check(not view_events_of(ze, slot, z.ZE_VIEW_CONTROLS_CHANGED, 0.4),
+    check(not view_events_of(an, slot, z.ANTON_VIEW_CONTROLS_CHANGED, 0.4),
           "no change, no controls changed")
 
     def step(n, label, page=0):
-        ze.read_view()
-        ze.set_value(slot, 1, n, "value")
-        events = view_events_of(ze, slot, z.ZE_VIEW_CONTROLS_CHANGED, 2)
+        an.read_view()
+        an.set_value(slot, 1, n, "value")
+        events = view_events_of(an, slot, z.ANTON_VIEW_CONTROLS_CHANGED, 2)
         now = groups(page)
         check(events, "%s (STEP %d): controls changed for slot %d" % (label, n, slot))
         return now
@@ -939,31 +939,31 @@ def test_groups(ze, work):
     now = step(5, "another page's group renamed", page=2)
     check(now[3]["name"] == "STILL FAR", "page 2's view has it: %s" % now[3])
     # on screen: the window's setters (and its 7E 62: CHANGED too)
-    ze.source_foreground(slot, timeout_ms=10000 * SLOW)
+    an.source_foreground(slot, timeout_ms=10000 * SLOW)
     time.sleep(0.3)
-    ze.read_view()
-    ze.set_value(slot, 1, 6, "value")
+    an.read_view()
+    an.set_value(slot, 1, 6, "value")
     events = []
 
     def poll():
-        got, _ = ze.read_view()
+        got, _ = an.read_view()
         events.extend(e[1] for e in got if e[0] == slot)
-        return z.ZE_VIEW_CONTROLS_CHANGED in events and z.ZE_VIEW_CHANGED in events
+        return z.ANTON_VIEW_CONTROLS_CHANGED in events and z.ANTON_VIEW_CHANGED in events
     wait_for(poll, 2)
     now = groups()
-    check(z.ZE_VIEW_CONTROLS_CHANGED in events and z.ZE_VIEW_CHANGED in events
+    check(z.ANTON_VIEW_CONTROLS_CHANGED in events and z.ANTON_VIEW_CHANGED in events
           and now[2]["variant"] == "default",
           "on screen, setVariant(0): controls changed and changed (%s), the view has it: %s"
           % (sorted(set(events)), now[2]))
     now = step(7, "on screen, shown again")
     check(now[1]["visible"] and now[1]["name"] == "OSC 1", "the view has it: %s" % now[1])
-    ze.source_foreground(-1, timeout_ms=10000 * SLOW)
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
-    ze.read_view()
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.read_view()
 
 
-def frame_of(ze, slot, control):
-    data, generation = ze.widget_frame(slot, control)
+def frame_of(an, slot, control):
+    data, generation = an.widget_frame(slot, control)
     return (zw.decode(data) if data else None), generation, data
 
 
@@ -971,21 +971,21 @@ def texts_of(dl):
     return [op.fields["text"] for op in dl.ops if op.name == "text"] if dl else []
 
 
-def next_frame(ze, slot, control, after, seconds=2, until=None):
+def next_frame(an, slot, control, after, seconds=2, until=None):
     """The widget's frame once its generation is past after (and until(dl) holds)."""
     def newer():
-        dl, generation, data = frame_of(ze, slot, control)
+        dl, generation, data = frame_of(an, slot, control)
         if generation > after and (until is None or until(dl)):
             return dl, generation, data
         return None
-    return wait_for(newer, seconds) or frame_of(ze, slot, control)
+    return wait_for(newer, seconds) or frame_of(an, slot, control)
 
 
-def frames_ready(ze, seconds):
+def frames_ready(an, seconds):
     events = []
     deadline = time.time() + seconds * SLOW
     while time.time() < deadline:
-        events += [e for e in ze.read_view()[0] if e[1] == z.ZE_VIEW_FRAME_READY]
+        events += [e for e in an.read_view()[0] if e[1] == z.ANTON_VIEW_FRAME_READY]
         time.sleep(0.02)
     return events
 
@@ -1003,12 +1003,12 @@ def cell_ops(dl, x, y):
     return found
 
 
-def test_widgets(ze, work):
+def test_widgets(an, work):
     print("-- Lua widgets (L3): the widget fixture in slot 20, Euclidean in slot 21")
     wslot, eslot = 20, 21
-    ze.source_load(wslot, WIDGETS, timeout_ms=60000 * SLOW)
-    ze.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
-    view = ze.page_view(wslot)
+    an.source_load(wslot, WIDGETS, timeout_ms=60000 * SLOW)
+    an.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    view = an.page_view(wslot)
     check({c["id"]: (c["custom"], c["hasPaint"]) for c in view["controls"]}
           == {1: (True, True), 2: (True, True), 3: (True, False)},
           "page view: custom and hasPaint")
@@ -1020,27 +1020,27 @@ def test_widgets(ze, work):
 
     # errors
     for what, code, call in (
-            ("no paint callback", z.ZE_EREFUSED, lambda: ze.request_paint(wslot, 3)),
-            ("no such control", z.ZE_EREFUSED, lambda: ze.request_paint(wslot, 99)),
-            ("watch without a paint callback", z.ZE_EREFUSED, lambda: ze.widget_watch(wslot, 3)),
-            ("control 0", z.ZE_EINVAL, lambda: ze.request_paint(wslot, 0)),
-            ("no source", z.ZE_ENOSOURCE, lambda: ze.request_paint(30, 1)),
-            ("no touch callback", z.ZE_EREFUSED,
-             lambda: ze.touch_control(wslot, 1, z.ZE_TOUCH_DOWN, 1, 1)),
-            ("touch event 9", z.ZE_EINVAL, lambda: ze.touch_control(wslot, 2, 9, 1, 1)),
-            ("a knob that is not an input", z.ZE_EREFUSED,
-             lambda: ze.pot_control(wslot, 2, 1, z.ZE_POT_CHANGE, 1)),
-            ("no knob callback", z.ZE_EREFUSED,
-             lambda: ze.pot_control(wslot, 1, 1, z.ZE_POT_CHANGE, 1)),
-            ("pot 13", z.ZE_EINVAL, lambda: ze.pot_control(wslot, 2, 13, z.ZE_POT_CHANGE, 1))):
+            ("no paint callback", z.ANTON_EREFUSED, lambda: an.request_paint(wslot, 3)),
+            ("no such control", z.ANTON_EREFUSED, lambda: an.request_paint(wslot, 99)),
+            ("watch without a paint callback", z.ANTON_EREFUSED, lambda: an.widget_watch(wslot, 3)),
+            ("control 0", z.ANTON_EINVAL, lambda: an.request_paint(wslot, 0)),
+            ("no source", z.ANTON_ENOSOURCE, lambda: an.request_paint(30, 1)),
+            ("no touch callback", z.ANTON_EREFUSED,
+             lambda: an.touch_control(wslot, 1, z.ANTON_TOUCH_DOWN, 1, 1)),
+            ("touch event 9", z.ANTON_EINVAL, lambda: an.touch_control(wslot, 2, 9, 1, 1)),
+            ("a knob that is not an input", z.ANTON_EREFUSED,
+             lambda: an.pot_control(wslot, 2, 1, z.ANTON_POT_CHANGE, 1)),
+            ("no knob callback", z.ANTON_EREFUSED,
+             lambda: an.pot_control(wslot, 1, 1, z.ANTON_POT_CHANGE, 1)),
+            ("pot 13", z.ANTON_EINVAL, lambda: an.pot_control(wslot, 2, 13, z.ANTON_POT_CHANGE, 1))):
         ok, text = expect_error(code, call)
         check(ok, "%s: %s (%s)" % (what, z.ERROR_NAMES[code], text))
-    check(ze.widget_frame(wslot, 2) == (b"", 0), "no frame before the first paint")
+    check(an.widget_frame(wslot, 2) == (b"", 0), "no frame before the first paint")
 
     # a paint recorded
-    ze.read_view()
-    ze.request_paint(wslot, 2)
-    dl, generation, data = frame_of(ze, wslot, 2)
+    an.read_view()
+    an.request_paint(wslot, 2)
+    dl, generation, data = frame_of(an, wslot, 2)
     check(dl and dl.version == 1 and (dl.width, dl.height) == (146, 146) and generation == 1
           and not dl.bitmap and dl.declared == len(dl.ops) and not dl.unknown,
           "PAD recorded: version 1, 146 x 146, generation 1, %d ops, %d bytes"
@@ -1063,15 +1063,15 @@ def test_widgets(ze, work):
           "text laid out by the firmware's metrics: width %d, centred at %d, face %d/%d/%gpx"
           % (centred["textWidth"], centred["pens"][0], centred["family"], centred["weight"],
              centred["pixelSize"]))
-    events = frames_ready(ze, 0.3)
-    check(events == [(wslot, z.ZE_VIEW_FRAME_READY, 1, 2)], "one FRAME_READY: %s" % events)
+    events = frames_ready(an, 0.3)
+    check(events == [(wslot, z.ANTON_VIEW_FRAME_READY, 1, 2)], "one FRAME_READY: %s" % events)
     (work / "widgets").mkdir(exist_ok=True)
     (work / "widgets" / "pad.json").write_text(zw.to_json(data, indent=1))
     check(json.loads(zw.to_json(data))["ops"][0]["op"] == "clear", "the JSON dump")
 
     # the op cap
-    ze.request_paint(wslot, 1)
-    dl, generation, data = frame_of(ze, wslot, 1)
+    an.request_paint(wslot, 1)
+    dl, generation, data = frame_of(an, wslot, 1)
     bitmap = dl.ops[0].fields if dl and dl.ops else {}
     check(dl and dl.bitmap and len(dl.ops) == 1 and dl.ops[0].name == "bitmap"
           and (bitmap["pixelWidth"], bitmap["pixelHeight"]) == (146, 90)
@@ -1086,29 +1086,29 @@ def test_widgets(ze, work):
     check(pixel(5, 5) == (0, 0, 0) and all(abs(a - b) <= 8 for a, b in zip(got, want)),
           "rasterised by the 1x renderer: background %s, pixel (60, 30) %s ~ %s"
           % (pixel(5, 5), got, want))
-    stats = ze.stats()["widgets"]
+    stats = an.stats()["widgets"]
     check(stats["bitmaps"] >= 1 and stats["largestOps"] >= 5000, "stats: %s" % stats)
 
     # the visible set: touches through the callback, read back from the frame
-    ze.widget_watch(wslot, 2)
-    dl, generation, _ = frame_of(ze, wslot, 2)
+    an.widget_watch(wslot, 2)
+    dl, generation, _ = frame_of(an, wslot, 2)
     check(generation == 2, "watched: recorded at once (generation %d)" % generation)
-    ze.touch_control(wslot, 2, z.ZE_TOUCH_DOWN, 30.4, 40.6)
-    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "T 1 0 30 41 30 41" in texts_of(d))
+    an.touch_control(wslot, 2, z.ANTON_TOUCH_DOWN, 30.4, 40.6)
+    dl, g, _ = next_frame(an, wslot, 2, generation, until=lambda d: "T 1 0 30 41 30 41" in texts_of(d))
     check("T 1 0 30 41 30 41" in texts_of(dl) and g > generation,
           "DOWN at (30.4, 40.6): the callback had type 1, (30, 41), touchDown (30, 41); "
           "repaint() made generation %d" % g)
     circles = [op.fields for op in dl.ops if op.name == "fillEllipse"]
     check(circles and (circles[-1]["cx"], circles[-1]["cy"]) == (30, 41), "drawn where touched")
     generation = g
-    ze.touch_control(wslot, 2, z.ZE_TOUCH_MOVE, 50, 60)
-    ze.touch_control(wslot, 2, z.ZE_TOUCH_UP, 50, 60)
-    ze.read_values()
-    ze.touch_control(wslot, 2, z.ZE_TOUCH_CLICK, 50, 60)
-    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[1] == 2 and e[2] == "value")
+    an.touch_control(wslot, 2, z.ANTON_TOUCH_MOVE, 50, 60)
+    an.touch_control(wslot, 2, z.ANTON_TOUCH_UP, 50, 60)
+    an.read_values()
+    an.touch_control(wslot, 2, z.ANTON_TOUCH_CLICK, 50, 60)
+    values = collect_values(an, 2, lambda e: e[0] == wslot and e[1] == 2 and e[2] == "value")
     check(any(e[:4] == (wslot, 2, "value", 1) for e in values),
           "CLICK: the script toggled its value (%s)" % [e[:4] for e in values])
-    dl, g, _ = next_frame(ze, wslot, 2, generation,
+    dl, g, _ = next_frame(an, wslot, 2, generation,
                           until=lambda d: "T 5 0 50 60 30 41" in texts_of(d)
                           and "ON 1 LEVEL 0" in texts_of(d))
     check("T 5 0 50 60 30 41" in texts_of(dl) and "ON 1 LEVEL 0" in texts_of(dl),
@@ -1116,10 +1116,10 @@ def test_widgets(ze, work):
     generation = g
 
     # knobs
-    ze.read_values()
-    ze.pot_control(wslot, 2, 2, z.ZE_POT_CHANGE, 5)
-    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[2] == "level")
-    dl, g, _ = next_frame(ze, wslot, 2, generation,
+    an.read_values()
+    an.pot_control(wslot, 2, 2, z.ANTON_POT_CHANGE, 5)
+    values = collect_values(an, 2, lambda e: e[0] == wslot and e[2] == "level")
+    dl, g, _ = next_frame(an, wslot, 2, generation,
                           until=lambda d: "P 2 1 level 5" in texts_of(d))
     check(any(e[:4] == (wslot, 2, "level", 5) for e in values) and "P 2 1 level 5" in texts_of(dl)
           and "ON 1 LEVEL 5" in texts_of(dl),
@@ -1129,36 +1129,36 @@ def test_widgets(ze, work):
     # 300 degrees, 53.3 steps of 1/64 turn: 10 steps are 23.8 values (23, the rest banked);
     # after a touch's end (nothing banked) 3 fine steps (1/512 turn) are 0.89 of a value,
     # banked, 3 more make one
-    ze.read_values()
-    ze.pot_control(wslot, 2, 2, z.ZE_POT_TURN, 10)
-    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[2] == "level" and e[3] == 28)
-    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "P 2 1 level 23" in texts_of(d))
+    an.read_values()
+    an.pot_control(wslot, 2, 2, z.ANTON_POT_TURN, 10)
+    values = collect_values(an, 2, lambda e: e[0] == wslot and e[2] == "level" and e[3] == 28)
+    dl, g, _ = next_frame(an, wslot, 2, generation, until=lambda d: "P 2 1 level 23" in texts_of(d))
     check(any(e[:4] == (wslot, 2, "level", 28) for e in values) and "P 2 1 level 23" in texts_of(dl),
-          "ZE_POT_TURN by 10 knob steps: the callback's delta 23 (the unit's scale), level 28 "
+          "ANTON_POT_TURN by 10 knob steps: the callback's delta 23 (the unit's scale), level 28 "
           "%s %s" % ([e[:4] for e in values], texts_of(dl)))
     generation = g
-    ze.pot_control(wslot, 2, 2, z.ZE_POT_TOUCH_UP)
-    ze.read_values()
-    ze.pot_control(wslot, 2, 2, z.ZE_POT_TURN_FINE, 3, timeout_ms=2000)
-    early = collect_values(ze, 0.3)
-    ze.pot_control(wslot, 2, 2, z.ZE_POT_TURN_FINE, 3, timeout_ms=2000)
-    values = collect_values(ze, 2, lambda e: e[0] == wslot and e[2] == "level" and e[3] == 29)
+    an.pot_control(wslot, 2, 2, z.ANTON_POT_TOUCH_UP)
+    an.read_values()
+    an.pot_control(wslot, 2, 2, z.ANTON_POT_TURN_FINE, 3, timeout_ms=2000)
+    early = collect_values(an, 0.3)
+    an.pot_control(wslot, 2, 2, z.ANTON_POT_TURN_FINE, 3, timeout_ms=2000)
+    values = collect_values(an, 2, lambda e: e[0] == wslot and e[2] == "level" and e[3] == 29)
     check(not any(e[0] == wslot and e[2] == "level" for e in early)
           and any(e[:4] == (wslot, 2, "level", 29) for e in values),
-          "ZE_POT_TURN_FINE after a touch's end: 3 fine steps banked, 3 more one value (level 29)"
+          "ANTON_POT_TURN_FINE after a touch's end: 3 fine steps banked, 3 more one value (level 29)"
           " %s %s" % ([e[:4] for e in early], [e[:4] for e in values]))
-    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "P 2 1 level 1" in texts_of(d))
+    dl, g, _ = next_frame(an, wslot, 2, generation, until=lambda d: "P 2 1 level 1" in texts_of(d))
     generation = g
-    ok, text = expect_error(z.ZE_EREFUSED, ze.pot_control, wslot, 1, 1, z.ZE_POT_TURN, 1)
-    check(ok, "ZE_POT_TURN without a knob callback: EREFUSED (%s)" % text)
-    ze.pot_control(wslot, 2, 2, z.ZE_POT_TOUCH_DOWN)
-    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "PT 1 1 level" in texts_of(d))
+    ok, text = expect_error(z.ANTON_EREFUSED, an.pot_control, wslot, 1, 1, z.ANTON_POT_TURN, 1)
+    check(ok, "ANTON_POT_TURN without a knob callback: EREFUSED (%s)" % text)
+    an.pot_control(wslot, 2, 2, z.ANTON_POT_TOUCH_DOWN)
+    dl, g, _ = next_frame(an, wslot, 2, generation, until=lambda d: "PT 1 1 level" in texts_of(d))
     check("PT 1 1 level" in texts_of(dl), "a touch of pot 2: the pot touch callback")
     generation = g
 
     # dirty by a value change alone (no repaint() in the script's path)
-    ze.set_value(wslot, 2, 77, "level")
-    dl, g, _ = next_frame(ze, wslot, 2, generation, until=lambda d: "ON 1 LEVEL 77" in texts_of(d))
+    an.set_value(wslot, 2, 77, "level")
+    dl, g, _ = next_frame(an, wslot, 2, generation, until=lambda d: "ON 1 LEVEL 77" in texts_of(d))
     check("ON 1 LEVEL 77" in texts_of(dl), "a value change re-records the watched widget "
           "(generation %d)" % g)
     generation = g
@@ -1166,10 +1166,10 @@ def test_widgets(ze, work):
     # the rate: a burst of touches, at most 30 frames a second
     t = time.time()
     for i in range(60):
-        ze.touch_control(wslot, 2, z.ZE_TOUCH_MOVE, i, i, timeout_ms=0)
-    ze.touch_control(wslot, 2, z.ZE_TOUCH_MOVE, 7, 7)
+        an.touch_control(wslot, 2, z.ANTON_TOUCH_MOVE, i, i, timeout_ms=0)
+    an.touch_control(wslot, 2, z.ANTON_TOUCH_MOVE, 7, 7)
     time.sleep(0.25)
-    dl, g, _ = next_frame(ze, wslot, 2, generation,
+    dl, g, _ = next_frame(an, wslot, 2, generation,
                           until=lambda d: any(x.startswith("T 2 0 7 7") for x in texts_of(d)))
     elapsed = time.time() - t
     check(any(x.startswith("T 2 0 7 7") for x in texts_of(dl))
@@ -1179,12 +1179,12 @@ def test_widgets(ze, work):
     generation = g
 
     # out of the visible set: not recorded on its own any more
-    ze.widget_watch(wslot, 2, False)
-    ze.set_value(wslot, 2, 12, "level")
+    an.widget_watch(wslot, 2, False)
+    an.set_value(wslot, 2, 12, "level")
     time.sleep(0.3)
-    check(frame_of(ze, wslot, 2)[1] == generation, "not watched: no new frame on a change")
-    ze.request_paint(wslot, 2)
-    dl, g, _ = frame_of(ze, wslot, 2)
+    check(frame_of(an, wslot, 2)[1] == generation, "not watched: no new frame on a change")
+    an.request_paint(wslot, 2)
+    dl, g, _ = frame_of(an, wslot, 2)
     check(g == generation + 1 and "ON 1 LEVEL 12" in texts_of(dl),
           "request_paint still records it (generation %d)" % g)
 
@@ -1199,7 +1199,7 @@ def test_widgets(ze, work):
 
     # two sources: FRAME_READY carries each one's slot
     print("-- Lua widgets: Euclidean beside the fixture")
-    view = ze.page_view(eslot)
+    view = an.page_view(eslot)
     patterns = next(c for c in view["controls"] if c["name"] == "PATTERNS")
     quick = next(c for c in view["controls"] if c["name"] == "QUICK MODE")
     check(patterns["hasTouchCallback"] and patterns["hasPotCallback"],
@@ -1207,26 +1207,26 @@ def test_widgets(ze, work):
           % (patterns["hasTouchCallback"], patterns["hasPotCallback"]))
     check(patterns["hasPaint"] and quick["hasPaint"], "Euclidean's PATTERNS and QUICK MODE "
           "are widgets: %s, %s" % (patterns["bounds"], quick["bounds"]))
-    ze.read_view()
-    ze.widget_watch(eslot, patterns["id"])
-    ze.widget_watch(eslot, quick["id"])
-    ze.widget_watch(wslot, 2)
-    ze.touch_control(wslot, 2, z.ZE_TOUCH_DOWN, 3, 3)
-    events = frames_ready(ze, 0.5)
+    an.read_view()
+    an.widget_watch(eslot, patterns["id"])
+    an.widget_watch(eslot, quick["id"])
+    an.widget_watch(wslot, 2)
+    an.touch_control(wslot, 2, z.ANTON_TOUCH_DOWN, 3, 3)
+    events = frames_ready(an, 0.5)
     pairs = {(e[0], e[3]) for e in events}
     check({(eslot, patterns["id"]), (eslot, quick["id"]), (wslot, 2)} <= pairs
           and pairs <= {(eslot, patterns["id"]), (eslot, quick["id"]), (wslot, 2)}
           and all(e[2] == 1 for e in events),
           "FRAME_READY with each source's slot: %s" % sorted(pairs))
-    pdl, pgen, pdata = frame_of(ze, eslot, patterns["id"])
+    pdl, pgen, pdata = frame_of(an, eslot, patterns["id"])
     check(pdl and (pdl.width, pdl.height) == tuple(patterns["bounds"][2:]),
           "PATTERNS: %d x %d, %d ops" % (pdl.width, pdl.height, len(pdl.ops)))
     (work / "widgets" / "euclidean-patterns.edl").write_bytes(pdata)
     # a widget's own background, filled with a literal 0x000000, is tagged
     # BACKGROUND (16) like the CLEAR, so a host's theme can remap it
     # (CH1 MOD's card painter: setColor(opts.bgColor or 0x000000) + fillRect)
-    ze.request_paint(eslot, 136, timeout_ms=10000)
-    mdl, _, _ = frame_of(ze, eslot, 136)
+    an.request_paint(eslot, 136, timeout_ms=10000)
+    mdl, _, _ = frame_of(an, eslot, 136)
     blacks = [op.fields["palette"] for op in (mdl.ops if mdl else [])
               if op.name == "setColor" and op.fields["argb"] & 0xFFFFFF == 0]
     check(blacks and all(p == zw.PALETTE_BACKGROUND for p in blacks),
@@ -1247,39 +1247,39 @@ def test_widgets(ze, work):
     x0, w0 = cells[1]
     sx, sy = x0 + w0 / 2, 20
     before = cell_ops(pdl, sx, sy)
-    _, qgen, _ = frame_of(ze, eslot, quick["id"])
+    _, qgen, _ = frame_of(an, eslot, quick["id"])
     for _ in range(3):
-        ze.touch_control(eslot, quick["id"], z.ZE_TOUCH_DOWN, 20, 20)
-        ze.touch_control(eslot, quick["id"], z.ZE_TOUCH_UP, 20, 20)
-    qdl, q, _ = next_frame(ze, eslot, quick["id"], qgen, until=lambda d: "STEP" in " ".join(texts_of(d)))
+        an.touch_control(eslot, quick["id"], z.ANTON_TOUCH_DOWN, 20, 20)
+        an.touch_control(eslot, quick["id"], z.ANTON_TOUCH_UP, 20, 20)
+    qdl, q, _ = next_frame(an, eslot, quick["id"], qgen, until=lambda d: "STEP" in " ".join(texts_of(d)))
     check("STEP" in " ".join(texts_of(qdl)), "QUICK MODE tapped three times: %s" % texts_of(qdl))
-    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_DOWN, sx, sy)
-    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_UP, sx, sy)
-    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_CLICK, sx, sy)
-    pdl2, pgen2, _ = next_frame(ze, eslot, patterns["id"], pgen,
+    an.touch_control(eslot, patterns["id"], z.ANTON_TOUCH_DOWN, sx, sy)
+    an.touch_control(eslot, patterns["id"], z.ANTON_TOUCH_UP, sx, sy)
+    an.touch_control(eslot, patterns["id"], z.ANTON_TOUCH_CLICK, sx, sy)
+    pdl2, pgen2, _ = next_frame(an, eslot, patterns["id"], pgen,
                                 until=lambda d: cell_ops(d, sx, sy) != before)
     after = cell_ops(pdl2, sx, sy)
     check(pgen2 > pgen and after != before,
           "a tap on step 2 of channel 1 (%.0f, %.0f): its cell changed (generation %d -> %d): "
           "%s -> %s" % (sx, sy, pgen, pgen2, before, after))
     # and a tap on the channel's label toggles the channel (a value)
-    ze.read_values()
-    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_DOWN, 10, 20)
-    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_UP, 10, 20)
-    ze.touch_control(eslot, patterns["id"], z.ZE_TOUCH_CLICK, 10, 20)
-    values = collect_values(ze, 2, lambda e: e[0] == eslot and e[2] == "en1")
+    an.read_values()
+    an.touch_control(eslot, patterns["id"], z.ANTON_TOUCH_DOWN, 10, 20)
+    an.touch_control(eslot, patterns["id"], z.ANTON_TOUCH_UP, 10, 20)
+    an.touch_control(eslot, patterns["id"], z.ANTON_TOUCH_CLICK, 10, 20)
+    values = collect_values(an, 2, lambda e: e[0] == eslot and e[2] == "en1")
     check(any(e[0] == eslot and e[1] == patterns["id"] and e[2] == "en1" for e in values)
           and not any(e[0] == wslot for e in values),
           "a tap on channel 1's label: its en1 value toggled, slot %d's event: %s"
           % (eslot, [e[:4] for e in values if e[2] == "en1"]))
 
     # the frames go with the source
-    ze.source_unload(wslot, timeout_ms=30000 * SLOW)
-    check(ze.widget_frame(wslot, 2) == (b"", 0), "unloaded: its frames are gone")
-    check(frame_of(ze, eslot, patterns["id"])[1] >= pgen2, "the other source's stay")
-    check(ze.stats()["widgets"]["watched"] == 2, "its widgets left the visible set")
-    ze.source_unload(eslot, timeout_ms=30000 * SLOW)
-    check(ze.stats()["widgets"]["watched"] == 0, "none watched")
+    an.source_unload(wslot, timeout_ms=30000 * SLOW)
+    check(an.widget_frame(wslot, 2) == (b"", 0), "unloaded: its frames are gone")
+    check(frame_of(an, eslot, patterns["id"])[1] >= pgen2, "the other source's stay")
+    check(an.stats()["widgets"]["watched"] == 2, "its widgets left the visible set")
+    an.source_unload(eslot, timeout_ms=30000 * SLOW)
+    check(an.stats()["widgets"]["watched"] == 0, "none watched")
 
 
 def purity_lines(log, slot):
@@ -1293,9 +1293,9 @@ def fixture_line(text):
     return next(i + 1 for i, line in enumerate(lines) if text in line)
 
 
-def test_purity(ze, work, lib):
+def test_purity(an, work, lib):
     print("-- paint purity (API 5): warn (the default) here, refuse and off in children")
-    impure = ze.stats()["widgets"]["impure"]
+    impure = an.stats()["widgets"]["impure"]
     painted = {(e["slot"], e["control"]): e["paints"] for e in impure["painted"]}
     check(impure["mode"] == "warn" and impure["total"] == 0 and impure["byControl"] == []
           and impure["paints"] > 0,
@@ -1309,85 +1309,85 @@ def test_purity(ze, work, lib):
     # Euclidean: every widget of every page painted, its touch widgets
     # touched and its knob widgets turned
     eslot = 23
-    ze.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    an.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
     widgets = []
-    for page in ze.pages(eslot)["pages"]:
-        for c in ze.page_view(eslot, page["id"])["controls"]:
+    for page in an.pages(eslot)["pages"]:
+        for c in an.page_view(eslot, page["id"])["controls"]:
             if c["hasPaint"]:
                 widgets.append(c)
     for c in widgets:
-        ze.request_paint(eslot, c["id"], timeout_ms=10000 * SLOW)
+        an.request_paint(eslot, c["id"], timeout_ms=10000 * SLOW)
         w, h = c["bounds"][2:]
         if c["hasTouchCallback"]:
-            for event in (z.ZE_TOUCH_DOWN, z.ZE_TOUCH_UP, z.ZE_TOUCH_CLICK):
-                ze.touch_control(eslot, c["id"], event, w / 3, h / 3, timeout_ms=10000 * SLOW)
+            for event in (z.ANTON_TOUCH_DOWN, z.ANTON_TOUCH_UP, z.ANTON_TOUCH_CLICK):
+                an.touch_control(eslot, c["id"], event, w / 3, h / 3, timeout_ms=10000 * SLOW)
         if c["hasPotCallback"] and c["inputs"]:
-            ze.pot_control(eslot, c["id"], c["inputs"][0]["potId"], z.ZE_POT_TURN, 3,
+            an.pot_control(eslot, c["id"], c["inputs"][0]["potId"], z.ANTON_POT_TURN, 3,
                            timeout_ms=10000 * SLOW)
-        ze.request_paint(eslot, c["id"], timeout_ms=10000 * SLOW)
-    impure = ze.stats()["widgets"]["impure"]
+        an.request_paint(eslot, c["id"], timeout_ms=10000 * SLOW)
+    impure = an.stats()["widgets"]["impure"]
     mine = [e for e in impure["byControl"] if e["slot"] == eslot]
     paints = sum(e["paints"] for e in impure["painted"] if e["slot"] == eslot)
     check(len(widgets) >= 20 and paints >= 2 * len(widgets),
           "Euclidean: %d widgets on %d pages, %d paints" % (len(widgets),
-                                                            len(ze.pages(eslot)["pages"]), paints))
+                                                            len(an.pages(eslot)["pages"]), paints))
     check(sum(e["count"] for e in mine) == EUCLIDEAN_IMPURE_CALLS,
           "Euclidean's paints: %d impure calls, as the survey found: %s"
           % (EUCLIDEAN_IMPURE_CALLS, mine))
-    ze.source_unload(eslot, timeout_ms=30000 * SLOW)
+    an.source_unload(eslot, timeout_ms=30000 * SLOW)
 
     # the impure fixture, warned: logged once per API, counted, the calls
     # go ahead
     slot = 22
-    ze.source_load(slot, IMPURE, timeout_ms=60000 * SLOW)
+    an.source_load(slot, IMPURE, timeout_ms=60000 * SLOW)
     time.sleep(0.3)
-    ze.read_log()
-    ze.read_values()
+    an.read_log()
+    an.read_values()
     for _ in range(3):
-        ze.request_paint(slot, 1, timeout_ms=10000 * SLOW)
-    texts = texts_of(frame_of(ze, slot, 1)[0])
+        an.request_paint(slot, 1, timeout_ms=10000 * SLOW)
+    texts = texts_of(frame_of(an, slot, 1)[0])
     check(texts == ["BEFORE 3", "AFTER 3 403", "LABEL G3"],
           "warn: the calls went ahead (TARGET set to 3, the timer's period 403, group 1 "
           "relabelled G3), the paint drew to its end: %s" % texts)
-    check([g["name"] for g in ze.page_view(slot)["groups"]] == ["G3"],
-          "warn: the group's label in the page view: %s" % ze.page_view(slot)["groups"])
-    values = [e for e in collect_values(ze, 0.5) if e[0] == slot and e[1] == 2]
-    check(values and values[-1][3] == 3 and all(e[5] == z.ZE_ORIGIN_LUA for e in values),
+    check([g["name"] for g in an.page_view(slot)["groups"]] == ["G3"],
+          "warn: the group's label in the page view: %s" % an.page_view(slot)["groups"])
+    values = [e for e in collect_values(an, 0.5) if e[0] == slot and e[1] == 2]
+    check(values and values[-1][3] == 3 and all(e[5] == z.ANTON_ORIGIN_LUA for e in values),
           "TARGET's value events (coalesced), Lua's, the last 3: %s" % [e[:6] for e in values])
     log = []
     for _ in range(5):
-        log += ze.read_log()[0]
+        log += an.read_log()[0]
     lines = purity_lines(log, slot)
     expected = {"value:setValue": fixture_line("target:setValue"),
                 "midi.sendControlChange": fixture_line("midi.sendControlChange"),
                 "timer.setPeriod": fixture_line("timer.setPeriod"),
                 "group:setLabel": fixture_line("group:setLabel")}
-    check(len(lines) == 4 and all(level == z.ZE_LOG_WARNING for level, _ in lines)
+    check(len(lines) == 4 and all(level == z.ANTON_LOG_WARNING for level, _ in lines)
           and all(any(("control 1 paint calls %s at " % api) in text
                       and text.endswith(":%d (let through)" % line) for _, text in lines)
                   for api, line in expected.items()),
-          "warn: one ZE_LOG_WARNING per API for three paints, with the Lua line: %s"
+          "warn: one ANTON_LOG_WARNING per API for three paints, with the Lua line: %s"
           % [text for _, text in lines])
-    impure = ze.stats()["widgets"]["impure"]
+    impure = an.stats()["widgets"]["impure"]
     mine = {e["api"]: e for e in impure["byControl"] if e["slot"] == slot}
     check(impure["total"] == 12 and impure["byApi"] == {api: 3 for api in expected}
           and set(mine) == set(expected) and all(e["control"] == 1 and e["count"] == 3
                                                  for e in mine.values()),
-          "ze_stats widgets.impure: total 12, byApi %s, byControl %s"
+          "anton_stats widgets.impure: total 12, byApi %s, byControl %s"
           % (impure["byApi"], [(e["control"], e["api"], e["count"], e["where"])
                                for e in mine.values()]))
     # a pure paint (it reads, draws, and repaints itself once): nothing
-    ze.request_paint(slot, 3, timeout_ms=10000 * SLOW)
-    ze.request_paint(slot, 3, timeout_ms=10000 * SLOW)
+    an.request_paint(slot, 3, timeout_ms=10000 * SLOW)
+    an.request_paint(slot, 3, timeout_ms=10000 * SLOW)
     time.sleep(0.2)
-    log = ze.read_log()[0]
-    check(ze.stats()["widgets"]["impure"]["total"] == 12 and not purity_lines(log, slot)
-          and texts_of(frame_of(ze, slot, 3)[0]) == ["PURE 0"],
+    log = an.read_log()[0]
+    check(an.stats()["widgets"]["impure"]["total"] == 12 and not purity_lines(log, slot)
+          and texts_of(frame_of(an, slot, 3)[0]) == ["PURE 0"],
           "PURE's paint, its own repaint included: no warning, nothing counted")
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
 
     # refuse and off: fresh runtimes
-    for purity, name in ((z.ZE_PAINT_PURITY_REFUSE, "refuse"), (z.ZE_PAINT_PURITY_OFF, "off")):
+    for purity, name in ((z.ANTON_PAINT_PURITY_REFUSE, "refuse"), (z.ANTON_PAINT_PURITY_OFF, "off")):
         status, out, err = child(lib, "purity", [work, purity, IMPURE])
         path = work / ("child-purity-%d.json" % purity)
         if not check(status == 0 and path.exists(),
@@ -1396,7 +1396,7 @@ def test_purity(ze, work, lib):
         r = json.loads(path.read_text())
         lines = purity_lines(r["log"], 0)
         target = [e for e in r["values"] if e[1] == 2]
-        if purity == z.ZE_PAINT_PURITY_REFUSE:
+        if purity == z.ANTON_PAINT_PURITY_REFUSE:
             period = r["texts"][1].split()[-1] if len(r["texts"]) == 3 else "?"
             check(r["texts"][:1] == ["BEFORE 2"] and r["texts"][1:2] == ["AFTER 0 " + period]
                   and r["texts"][2:] == ["LABEL FRAME"] and r["groups"] == ["FRAME"]
@@ -1404,7 +1404,7 @@ def test_purity(ze, work, lib):
                   "refuse: the calls skipped (TARGET stays 0, no value event, the period "
                   "unchanged: %s, the group's label kept: %s), the paint still drew to its "
                   "end: %s" % (period, r["groups"], r["texts"]))
-            check(len(lines) == 4 and all(level == z.ZE_LOG_WARNING
+            check(len(lines) == 4 and all(level == z.ANTON_LOG_WARNING
                                           and text.endswith("(refused)") for level, text in lines),
                   "refuse: one warning per API, refused: %s" % [t for _, t in lines])
             check(r["impure"]["mode"] == "refuse" and r["impure"]["total"] == 8,
@@ -1419,35 +1419,35 @@ def test_purity(ze, work, lib):
         check(r["pureTexts"] == ["PURE 0"], "%s: PURE paints as ever" % name)
 
 
-def test_midi_per_source(ze, work):
-    print("-- MIDI per source: the engine fixture in slots 10 and 11 (ze-a, ze-b)")
+def test_midi_per_source(an, work):
+    print("-- MIDI per source: the engine fixture in slots 10 and 11 (an-a, an-b)")
     if not build_jacktest():
         check(False, "build/jacktest could not be built")
         return
     a, b = 10, 11
-    ze.source_load(a, FIXTURE, jackname="ze-a", timeout_ms=60000 * SLOW)
-    ze.source_load(b, FIXTURE, jackname="ze-b", timeout_ms=60000 * SLOW)
-    ze.read_values()
-    reader_a = JackTest("ze-a", "%.1f:cc=1,99" % (1.5 * SLOW), seconds=4)
-    reader_b = JackTest("ze-b", seconds=4)
+    an.source_load(a, FIXTURE, jackname="an-a", timeout_ms=60000 * SLOW)
+    an.source_load(b, FIXTURE, jackname="an-b", timeout_ms=60000 * SLOW)
+    an.read_values()
+    reader_a = JackTest("an-a", "%.1f:cc=1,99" % (1.5 * SLOW), seconds=4)
+    reader_b = JackTest("an-b", seconds=4)
     time.sleep(0.8 * SLOW)
-    ze.set_value(a, 3, 61)
-    ze.set_value(b, 3, 71)
-    events = collect_values(ze, 3, lambda e: e[0] == a and e[1] == 1 and e[3] == 99)
+    an.set_value(a, 3, 61)
+    an.set_value(b, 3, 71)
+    events = collect_values(an, 3, lambda e: e[0] == a and e[1] == 1 and e[3] == 99)
     _, ev_a, _, err_a = reader_a.result()
     _, ev_b, _, err_b = reader_b.result()
     cc_a = [d for _, _, d in ev_a if len(d) == 3 and d[0] == 0xB0 and d[1] == 3]
     cc_b = [d for _, _, d in ev_b if len(d) == 3 and d[0] == 0xB0 and d[1] == 3]
     check(cc_a == [bytes([0xB0, 3, 61])] and cc_b == [bytes([0xB0, 3, 71])],
-          "each source's output on its own client only: ze-a %s, ze-b %s %s%s"
+          "each source's output on its own client only: an-a %s, an-b %s %s%s"
           % (cc_a, cc_b, err_a[-200:], err_b[-200:]))
     into_a = [e for e in events if e[1] == 1 and e[3] == 99]
-    check(into_a and all(e[0] == a and e[5] == z.ZE_ORIGIN_MIDI for e in into_a),
-          "CC 1 into ze-a's Port 1 in: slot %d's RATE 99 (origin midi): %s" % (a, into_a))
-    rate_b = next(c for c in ze.page_view(b)["controls"] if c["id"] == 1)["values"][0]["value"]
+    check(into_a and all(e[0] == a and e[5] == z.ANTON_ORIGIN_MIDI for e in into_a),
+          "CC 1 into an-a's Port 1 in: slot %d's RATE 99 (origin midi): %s" % (a, into_a))
+    rate_b = next(c for c in an.page_view(b)["controls"] if c["id"] == 1)["values"][0]["value"]
     check(not any(e[0] == b and e[1] == 1 for e in events) and rate_b != 99,
           "and not slot %d's (its RATE %s)" % (b, rate_b))
-    stats = ze.stats()
+    stats = an.stats()
     check(stats["midiIn"]["tagged"] > 0 and stats["midiIn"]["dropped"] == 0,
           "tagged input: %s" % stats["midiIn"])
 
@@ -1457,19 +1457,19 @@ def quarter_spacing(notes):
     return [b - a for a, b in zip(times, times[1:])]
 
 
-def test_transport(ze, work):
+def test_transport(an, work):
     print("-- the shared JACK transport: two sources follow it; a third joins it rolling")
     a, b, c = 10, 11, 12
     bpm = 120.0
     beat = 60.0 / bpm
-    stats0 = ze.stats()["jack"]
-    master = JackTest("ze-a", "--master", bpm, "0.2:locate=0", "0.5:start", seconds=7)
-    follower = JackTest("ze-b", seconds=7)
-    joiner = JackTest("ze-c", seconds=7)
+    stats0 = an.stats()["jack"]
+    master = JackTest("an-a", "--master", bpm, "0.2:locate=0", "0.5:start", seconds=7)
+    follower = JackTest("an-b", seconds=7)
+    joiner = JackTest("an-c", seconds=7)
     time.sleep(3.0 * SLOW)
     t = time.time()
-    ze.source_load(c, FIXTURE, jackname="ze-c", timeout_ms=60000 * SLOW)
-    ze.set_value(c, 3, 81)
+    an.source_load(c, FIXTURE, jackname="an-c", timeout_ms=60000 * SLOW)
+    an.set_value(c, 3, 81)
     check(True, "slot %d loaded while rolling in %.2f s" % (c, time.time() - t))
     _, ev_a, acts, err = master.result()
     _, ev_b, _, _ = follower.result()
@@ -1516,13 +1516,13 @@ def test_transport(ze, work):
     bars_a = [t for t, n in quarters_a if n == 73]
     check(all(min(abs(t - u) for u in bars_a) < 0.01 * SLOW for t in bars),
           "its bars on the others' bars")
-    stats = ze.stats()["jack"]
+    stats = an.stats()["jack"]
     check(stats["joins"] - stats0["joins"] == 1 and stats["relocations"] == stats0["relocations"]
           and stats["following"], "one join, no relocation: %s" % stats)
 
     print("-- a timebase master whose tick stalls within the beat (stock zynseq)")
-    stats0 = ze.stats()["jack"]
-    master = JackTest("ze-a", "--master", bpm, "--stall", "0.2:locate=12345", "0.5:start",
+    stats0 = an.stats()["jack"]
+    master = JackTest("an-a", "--master", bpm, "--stall", "0.2:locate=12345", "0.5:start",
                       seconds=5)
     time.sleep(0.2)
     _, ev_a, acts, err = master.result()
@@ -1532,19 +1532,19 @@ def test_transport(ze, work):
     check(len(quarters_a) >= 7 and all(abs(d - beat) < 0.02 * SLOW for d in spacing),
           "the clock keeps running: %d quarter notes %.3f s apart (%.4f .. %.4f) %s"
           % (len(quarters_a), beat, min(spacing or [0]), max(spacing or [0]), err[-200:]))
-    stats = ze.stats()["jack"]
+    stats = an.stats()["jack"]
     check(stats["stalls"] > stats0["stalls"] and stats["interpolatedCycles"]
           > stats0["interpolatedCycles"] and stats["relocations"] == stats0["relocations"],
           "interpolated from the frames, locked again at each beat, no relocation: stalls "
           "%d, cycles %d" % (stats["stalls"] - stats0["stalls"],
                              stats["interpolatedCycles"] - stats0["interpolatedCycles"]))
     for slot in (a, b, c):
-        ze.source_unload(slot, timeout_ms=30000 * SLOW)
-    check(ze.stats()["jack"]["clients"] == 0 and not ze.stats()["jack"]["following"],
+        an.source_unload(slot, timeout_ms=30000 * SLOW)
+    check(an.stats()["jack"]["clients"] == 0 and not an.stats()["jack"]["following"],
           "all three unloaded: no client, no follower")
 
 
-def test_join_euclidean(ze, work):
+def test_join_euclidean(an, work):
     """L4 feedback: a source restored while the transport rolls joins it on
     the running source's grid and pattern step (Euclidean ignores Song
     Position, so the join is at a bar), also when the roll began a fraction
@@ -1552,25 +1552,25 @@ def test_join_euclidean(ze, work):
     a, b = 13, 14
     bpm = 100.0
     sixteenth = 60.0 / bpm / 4
-    ze.source_load(a, EUCLIDEAN, jackname="ze-ea", jack_out=z.ZE_JACK_OUT_MERGE,
+    an.source_load(a, EUCLIDEAN, jackname="an-ea", jack_out=z.ANTON_JACK_OUT_MERGE,
                    timeout_ms=60000 * SLOW)
-    ze.set_value(a, 2, 1)   # CLK SRC: MIDI Clock (MIDI IO port 1, the clock port)
-    ze.set_value(a, 15, 5)  # channel 1: 5 pulses in 16 steps, x..x..x..x..x... (irregular)
+    an.set_value(a, 2, 1)   # CLK SRC: MIDI Clock (MIDI IO port 1, the clock port)
+    an.set_value(a, 15, 5)  # channel 1: 5 pulses in 16 steps, x..x..x..x..x... (irregular)
     state = work / "euclid-join.json"
-    ze.state_get(a, str(state), timeout_ms=10000 * SLOW)
+    an.state_get(a, str(state), timeout_ms=10000 * SLOW)
     for label, extra in (("a master 200 frames into the bar", []),
                          ("a master whose tick stalls (stock zynseq)", ["--stall"])):
         print("-- the join, Euclidean in slots %d and %d at %g BPM: %s" % (a, b, bpm, label))
-        stats0 = ze.stats()["jack"]
-        master = JackTest("ze-ea", "--master", bpm, *extra, "0.2:locate=200", "0.5:start",
+        stats0 = an.stats()["jack"]
+        master = JackTest("an-ea", "--master", bpm, *extra, "0.2:locate=200", "0.5:start",
                           seconds=11)
-        joiner = JackTest("ze-eb", seconds=11)
+        joiner = JackTest("an-eb", seconds=11)
         time.sleep(3.3 * SLOW)
         # as the engine adds a processor with a saved state: a load (its JACK
         # client), then the state (CLK SRC external from the start)
-        ze.source_load(b, EUCLIDEAN, jackname="ze-eb", jack_out=z.ZE_JACK_OUT_MERGE,
+        an.source_load(b, EUCLIDEAN, jackname="an-eb", jack_out=z.ANTON_JACK_OUT_MERGE,
                        timeout_ms=60000 * SLOW)
-        ze.state_set(b, str(state), timeout_ms=60000 * SLOW)
+        an.state_set(b, str(state), timeout_ms=60000 * SLOW)
         _, ev_a, acts, err_a = master.result()
         _, ev_b, _, err_b = joiner.result()
         hits_a = [t for t, n in notes_on(ev_a) if n == 36]
@@ -1604,35 +1604,35 @@ def test_join_euclidean(ze, work):
         check(not missing and len(span) == len(hits_b),
               "the same pattern step: the running source's %d hits meanwhile all on the joined "
               "source's %d (steps missing %s)" % (len(span), len(hits_b), missing))
-        stats = ze.stats()["jack"]
+        stats = an.stats()["jack"]
         check(stats["joins"] > stats0["joins"] and stats["relocations"] == stats0["relocations"]
               and stats["starts"] == stats0["starts"] + 1,
               "Start once, joined, no relocation: %s" % stats)
-        ze.source_unload(b, timeout_ms=30000 * SLOW)
-    ze.source_unload(a, timeout_ms=30000 * SLOW)
+        an.source_unload(b, timeout_ms=30000 * SLOW)
+    an.source_unload(a, timeout_ms=30000 * SLOW)
 
 
-def test_sysex_ignored(ze, work):
-    print("-- SysEx for the Electra itself into a source's Port 1 in: ignored")
+def test_sysex_ignored(an, work):
+    print("-- SysEx for the firmware itself into a source's Port 1 in: ignored")
     slot = 15
-    ze.source_load(slot, FIXTURE, jackname="ze-sx", timeout_ms=60000 * SLOW)
-    ze.read_values()
-    ze.read_log()
-    before = ze.stats()["midiIn"]["sysexIgnored"]
+    an.source_load(slot, FIXTURE, jackname="an-sx", timeout_ms=60000 * SLOW)
+    an.read_values()
+    an.read_log()
+    before = an.stats()["midiIn"]["sysexIgnored"]
     # reboot, update mode, Lua to run (08 0D "print('x')"), an upload's start
     # (01 01), then one more after the log's second; a CC to see it alive
     lua = "".join("%02X" % b for b in b"print('sysex ran')")
-    sender = JackTest("ze-sx", "0.3:sysex=F00021457F78F7", "0.4:sysex=F00021457F7FF7",
+    sender = JackTest("an-sx", "0.3:sysex=F00021457F78F7", "0.4:sysex=F00021457F7FF7",
                       "0.5:sysex=F0002145080D%sF7" % lua, "0.6:sysex=F00021450101F7",
                       "1.8:sysex=F00021457F78F7", "2.2:cc=1,77", seconds=3)
-    events = collect_values(ze, 6, lambda e: e[0] == slot and e[1] == 1 and e[3] == 77)
+    events = collect_values(an, 6, lambda e: e[0] == slot and e[1] == 1 and e[3] == 77)
     _, _, _, err = sender.result()
     log = []
     for _ in range(10):
-        log += ze.read_log()[0]
-    check(ze.alive(), "the runtime runs on after reboot and update-mode SysEx %s" % err[-200:])
-    ignored = ze.stats()["midiIn"]["sysexIgnored"] - before
-    check(ignored == 5, "all five ignored (ze_stats midiIn.sysexIgnored %d)" % ignored)
+        log += an.read_log()[0]
+    check(an.alive(), "the runtime runs on after reboot and update-mode SysEx %s" % err[-200:])
+    ignored = an.stats()["midiIn"]["sysexIgnored"] - before
+    check(ignored == 5, "all five ignored (anton_stats midiIn.sysexIgnored %d)" % ignored)
     lines = [text for _, _, text in log if "Electra SysEx" in text]
     check(len(lines) == 2 and "reboot" in lines[0] and "slot %d" % slot in lines[0]
           and "Port 1 in ignored" in lines[0] and "3 more since the last line" in lines[1],
@@ -1640,24 +1640,24 @@ def test_sysex_ignored(ze, work):
     check(not any("sysex ran" in text for _, _, text in log), "the Lua in one did not run")
     check(any(e[0] == slot and e[1] == 1 and e[3] == 77 for e in events),
           "a CC after them still reaches the source")
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
 INPUTS = HERE / "fixtures" / "inputs" / "inputs.epr"
 
 
-def value_of(ze, slot, control):
-    c = next(c for c in ze.page_view(slot)["controls"] if c["id"] == control)
+def value_of(an, slot, control):
+    c = next(c for c in an.page_view(slot)["controls"] if c["id"] == control)
     return c["values"][0]["value"]
 
 
-def test_knob_steps(ze, work):
-    """API 6: ze_turn_pot with ZE_POT_KNOB_STEPS on a source off screen
+def test_knob_steps(an, work):
+    """API 6: anton_turn_pot with ANTON_POT_KNOB_STEPS on a source off screen
     scales a turn as the unit's knob does on screen (a proportional fader,
     a discrete list), the steps banked until the knob's touch end."""
-    print("-- knob steps off screen (ZE_POT_KNOB_STEPS) as on screen: a fader and a list")
+    print("-- knob steps off screen (ANTON_POT_KNOB_STEPS) as on screen: a fader and a list")
     slot = 30
-    ze.source_load(slot, INPUTS, timeout_ms=60000 * SLOW)
+    an.source_load(slot, INPUTS, timeout_ms=60000 * SLOW)
     turns = [("turn", 10), ("turn", 1), ("up",), ("turn", 1), ("fine", -9), ("turn", -2),
              ("up",), ("turn", 60), ("up",), ("turn", -40)]
     lturns = [("turn", 7), ("turn", 1), ("turn", 16), ("turn", 4), ("up",), ("turn", 4),
@@ -1667,25 +1667,25 @@ def test_knob_steps(ze, work):
         # a pause after each change: on screen a list's knob steps from the
         # index its component shows, which the repaint pass brings up to
         # date (ListControl::stepIndex; the unit's too)
-        ze.set_value(slot, control, 0, "value")
-        ze.touch_pot(slot, pot, 0)
+        an.set_value(slot, control, 0, "value")
+        an.touch_pot(slot, pot, 0)
         time.sleep(0.1)
         seen = []
         for step in sequence:
             if step[0] == "up":
-                ze.touch_pot(slot, pot, 0)
+                an.touch_pot(slot, pot, 0)
                 continue
-            f = flags | (z.ZE_POT_FINE if step[0] == "fine" else 0)
-            ze.turn_pot(slot, pot, step[1], f)
+            f = flags | (z.ANTON_POT_FINE if step[0] == "fine" else 0)
+            an.turn_pot(slot, pot, step[1], f)
             time.sleep(0.1)
-            seen.append(value_of(ze, slot, control))
+            seen.append(value_of(an, slot, control))
         return seen
 
     plain = run(1, 1, [("turn", 3), ("fine", 9)], 0)
     check(plain == [3, 4], "without the flag, off screen: a value step per delta (fine: per 8) "
           "as before: %s" % plain)
-    off_fader = run(1, 1, turns, z.ZE_POT_KNOB_STEPS)
-    off_list = run(2, 2, lturns, z.ZE_POT_KNOB_STEPS)
+    off_fader = run(1, 1, turns, z.ANTON_POT_KNOB_STEPS)
+    off_list = run(2, 2, lturns, z.ANTON_POT_KNOB_STEPS)
     check(off_fader[:3] == [23, 26, 28],
           "the fader (0-127) off screen: 10 knob steps 23 values (2.38 a step: 23.8, the rest "
           "banked), 1 more 3 (0.8 + 2.4), after a touch end 2 (the rest forgotten): %s"
@@ -1694,28 +1694,28 @@ def test_knob_steps(ze, work):
           "the list (5 items) off screen: an item per 8 knob steps (45 degrees): 7 nothing, "
           "1 more an item, 16 two, 4 nothing, after a touch end 4 more nothing, then 63 fine "
           "an item: %s" % off_list)
-    ze.source_foreground(slot)
+    an.source_foreground(slot)
     on_fader = run(1, 1, turns, 0)
     on_list = run(2, 2, lturns, 0)
-    on_fader_flag = run(1, 1, turns, z.ZE_POT_KNOB_STEPS)
-    ze.source_foreground(-1)
+    on_fader_flag = run(1, 1, turns, z.ANTON_POT_KNOB_STEPS)
+    an.source_foreground(-1)
     check(off_fader == on_fader and off_list == on_list,
-          "off screen with ZE_POT_KNOB_STEPS exactly as on screen (the unit's knob): fader %s, "
+          "off screen with ANTON_POT_KNOB_STEPS exactly as on screen (the unit's knob): fader %s, "
           "list %s" % (on_fader, on_list))
     check(on_fader_flag == on_fader, "on screen the flag changes nothing")
-    ok, _ = expect_error(z.ZE_EINVAL, ze.turn_pot, slot, 1, 1, 8)
+    ok, _ = expect_error(z.ANTON_EINVAL, an.turn_pot, slot, 1, 1, 8)
     check(ok, "an unknown flag: EINVAL")
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
-def test_load_block(ze, work):
-    """The firmware thread's stalls while a preset loads (ze_stats firmware
+def test_load_block(an, work):
+    """The firmware thread's stalls while a preset loads (anton_stats firmware
     longestStallMs, lastLoadBlockMs)."""
     print("-- the firmware thread's longest stall during a load")
-    before = ze.stats()["firmware"]
+    before = an.stats()["firmware"]
     slot = 33
-    ze.source_load(slot, EUCLIDEAN, timeout_ms=60000 * SLOW)
-    after = ze.stats()["firmware"]
+    an.source_load(slot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    after = an.stats()["firmware"]
     check(after["loadsMeasured"] == before["loadsMeasured"] + 1
           and 0 < after["lastLoadBlockMs"] <= after["longestStallMs"]
           and after["longestLoadBlockMs"] >= after["lastLoadBlockMs"],
@@ -1723,27 +1723,27 @@ def test_load_block(ze, work):
           "longest of %d loads, unloads and restores %.1f ms)"
           % (after["lastLoadBlockMs"], after["longestStallMs"], after["loadsMeasured"],
              after["longestLoadBlockMs"]))
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
-    check(ze.stats()["firmware"]["loadsMeasured"] == before["loadsMeasured"] + 2,
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+    check(an.stats()["firmware"]["loadsMeasured"] == before["loadsMeasured"] + 2,
           "the unload measured too")
 
 
-def test_inputs_per_source(ze, work):
+def test_inputs_per_source(an, work):
     """SysEx and held notes per source: what comes in on a source's client
     reaches its context alone (midi.onSysex, schedule.whenNotes), a long
     SysEx split over several JACK events too."""
-    print("-- SysEx and held notes per source: the inputs fixture in slots 31 (ze-in-a) and "
-          "32 (ze-in-b)")
+    print("-- SysEx and held notes per source: the inputs fixture in slots 31 (an-in-a) and "
+          "32 (an-in-b)")
     a, b = 31, 32
-    ze.source_load(a, INPUTS, jackname="ze-in-a", timeout_ms=60000 * SLOW)
-    ze.source_load(b, INPUTS, jackname="ze-in-b", timeout_ms=60000 * SLOW)
-    ze.read_values()
-    before = ze.stats()["midiIn"]
-    into_a = JackTest("ze-in-a", "0.4:sysex=F07D0102030405F7", "0.7:longsysex=1000,100",
+    an.source_load(a, INPUTS, jackname="an-in-a", timeout_ms=60000 * SLOW)
+    an.source_load(b, INPUTS, jackname="an-in-b", timeout_ms=60000 * SLOW)
+    an.read_values()
+    before = an.stats()["midiIn"]
+    into_a = JackTest("an-in-a", "0.4:sysex=F07D0102030405F7", "0.7:longsysex=1000,100",
                       "1.2:on=60", "1.3:on=64", "2.2:on=67", "2.6:off=64", "2.7:off=60",
                       "2.8:off=67", seconds=3.2)
-    into_b = JackTest("ze-in-b", "0.5:sysex=F07D11F7", "1.7:on=67", "1.9:off=67", seconds=3.2)
-    events = collect_values(ze, 4.5 * SLOW)
+    into_b = JackTest("an-in-b", "0.5:sysex=F07D11F7", "1.7:on=67", "1.9:off=67", seconds=3.2)
+    events = collect_values(an, 4.5 * SLOW)
     _, _, _, err_a = into_a.result()
     _, _, _, err_b = into_b.result()
 
@@ -1759,9 +1759,9 @@ def test_inputs_per_source(ze, work):
     check(series(b, 3) == [1] and series(b, 4) == [4] and series(b, 5) == [(0x7D + 0x11) % 128],
           "slot %d heard only its own (F0 7D 11 F7): SYSEX %s LENGTH %s SUM %s %s"
           % (b, series(b, 3), series(b, 4), series(b, 5), err_b[-200:]))
-    after = ze.stats()["midiIn"]
+    after = an.stats()["midiIn"]
     check(after["sysex"] - before["sysex"] == 3 and after["sysexDropped"] == before["sysexDropped"],
-          "ze_stats midiIn: 3 SysEx taken, none dropped: %s" % after)
+          "anton_stats midiIn: 3 SysEx taken, none dropped: %s" % after)
     chord_a, chord_b = series(a, 6), series(b, 6)
     check(chord_b == [],
           "slot %d's whenNotes(C E G): G held on its input while C and E were held on slot "
@@ -1769,25 +1769,25 @@ def test_inputs_per_source(ze, work):
     check(chord_a == [1, 0],
           "slot %d's fires once G joins C and E on its own input, and releases: %s"
           % (a, chord_a))
-    ze.source_unload(a, timeout_ms=30000 * SLOW)
-    ze.source_unload(b, timeout_ms=30000 * SLOW)
+    an.source_unload(a, timeout_ms=30000 * SLOW)
+    an.source_unload(b, timeout_ms=30000 * SLOW)
 
 
 TEXT = HERE / "fixtures" / "widgets" / "text.epr"
 
 
-def test_text_beyond_ascii(ze, work):
+def test_text_beyond_ascii(an, work):
     """A widget's text beyond ASCII: each such byte laid out as the unit
     lays it out (the space's glyph: no ink, a space's advance), so its print
     op has the pens of the same text with a space for each of them
     (tests/widget_test.py replays both and compares the pictures)."""
     print("-- text beyond ASCII in a widget: laid out as the unit does (a space per byte)")
     slot = 35
-    ze.source_load(slot, TEXT, timeout_ms=60000 * SLOW)
-    ze.request_paint(slot, 1, timeout_ms=10000 * SLOW)
-    ze.request_paint(slot, 2, timeout_ms=10000 * SLOW)
-    utf8 = [op.fields for op in frame_of(ze, slot, 1)[0].ops if op.name == "text"]
-    ascii = [op.fields for op in frame_of(ze, slot, 2)[0].ops if op.name == "text"]
+    an.source_load(slot, TEXT, timeout_ms=60000 * SLOW)
+    an.request_paint(slot, 1, timeout_ms=10000 * SLOW)
+    an.request_paint(slot, 2, timeout_ms=10000 * SLOW)
+    utf8 = [op.fields for op in frame_of(an, slot, 1)[0].ops if op.name == "text"]
+    ascii = [op.fields for op in frame_of(an, slot, 2)[0].ops if op.name == "text"]
     check([f["text"] for f in utf8] == ["A\u00e9\u20acB", "x\x7fy\x01z", "\u00dcBER"]
           and [f["text"] for f in ascii] == ["A     B", "x y z", "  BER"],
           "the scripts' strings, as given: %s / %s" % ([f["text"] for f in utf8],
@@ -1796,7 +1796,7 @@ def test_text_beyond_ascii(ze, work):
                for u, a in zip(utf8, ascii)) and len(utf8) == len(ascii) == 3
     check(same, "every byte beyond 0x20-0x7E advanced the pen by a space, left, centred and "
           "right aligned alike: pens %s" % [f["pens"] for f in utf8][:1])
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
 def tempo_map_beats(frame, rate, bpm, change_frame, change_bpm):
@@ -1805,26 +1805,26 @@ def tempo_map_beats(frame, rate, bpm, change_frame, change_bpm):
     return change_frame / rate * bpm / 60.0 + (frame - change_frame) / rate * change_bpm / 60.0
 
 
-def test_tempo_change_phase(ze, work):
+def test_tempo_change_phase(an, work):
     """The phase at a roll's start under a stalled tick after a tempo change:
     from the master's JackBBTFrameOffset when it gives one."""
     print("-- a roll mid-beat after a tempo change, the tick stalled: the phase from "
           "JackBBTFrameOffset")
     slot = 34
-    ze.source_load(slot, FIXTURE, jackname="ze-tempo", timeout_ms=60000 * SLOW)
-    ze.set_value(slot, 3, 61)
+    an.source_load(slot, FIXTURE, jackname="an-tempo", timeout_ms=60000 * SLOW)
+    an.set_value(slot, 3, 61)
     change, bpm, later = 48000, 100.0, 150.0
     results = {}
     for offset in (True, False):
-        stats0 = ze.stats()["jack"]
+        stats0 = an.stats()["jack"]
         args = ["--master", bpm, "--stall", "--tempo-change", "%d:%g" % (change, later)]
         if offset:
             args.append("--bbt-offset")
         # 300000 frames: well after the change, part way into a beat
-        master = JackTest("ze-tempo", *(args + ["0.2:locate=300000", "0.6:start"]), seconds=5)
+        master = JackTest("an-tempo", *(args + ["0.2:locate=300000", "0.6:start"]), seconds=5)
         master.result()
         rate = master.rate
-        stats = ze.stats()["jack"]
+        stats = an.stats()["jack"]
         quarters = [(tf, d[1]) for tf, d in master.transport_events
                     if len(d) == 3 and d[0] == 0x90 and d[1] in (61, 73) and d[2] > 0]
         beats = [(tempo_map_beats(tf, rate, bpm, change, later), n) for tf, n in quarters]
@@ -1844,10 +1844,10 @@ def test_tempo_change_phase(ze, work):
     check(True, "without it (a constant tempo since frame 0 assumed, wrong after the change): "
           "within %.4f s, bars %s, %d relocation(s) (for comparison)"
           % (spread, "aligned" if bars_ok else "off", relocations))
-    ze.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
-def test_log_levels(ze, work):
+def test_log_levels(an, work):
     print("-- log levels: a Euclidean load's routine lines are debug; Lua's print is Lua's; "
           "a Lua error is an error")
     import threading
@@ -1855,13 +1855,13 @@ def test_log_levels(ze, work):
 
     def drain():
         while not stop:
-            lines.extend(ze.read_log()[0])
+            lines.extend(an.read_log()[0])
             time.sleep(0.002)
-        lines.extend(ze.read_log()[0])
-    ze.read_log()
+        lines.extend(an.read_log()[0])
+    an.read_log()
     reader = threading.Thread(target=drain)
     reader.start()
-    ze.source_load(16, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    an.source_load(16, EUCLIDEAN, timeout_ms=60000 * SLOW)
     time.sleep(1)
     stop.append(True)
     reader.join()
@@ -1869,65 +1869,65 @@ def test_log_levels(ze, work):
     for level, _, _ in lines:
         levels[level] = levels.get(level, 0) + 1
     probes = [level for level, _, text in lines if "getControl: control does not exist" in text]
-    check(levels.get(z.ZE_LOG_ERROR, 0) == 0 and probes
-          and all(level == z.ZE_LOG_DEBUG for level in probes)
-          and levels.get(z.ZE_LOG_DEBUG, 0) >= 100,
+    check(levels.get(z.ANTON_LOG_ERROR, 0) == 0 and probes
+          and all(level == z.ANTON_LOG_DEBUG for level in probes)
+          and levels.get(z.ANTON_LOG_DEBUG, 0) >= 100,
           "Euclidean's load: no error lines, %d debug (its %d control probes): %s"
-          % (levels.get(z.ZE_LOG_DEBUG, 0), len(probes), levels))
+          % (levels.get(z.ANTON_LOG_DEBUG, 0), len(probes), levels))
     routine = [(level, text) for level, _, text in lines
-               if level in (z.ZE_LOG_INFO, z.ZE_LOG_HOST)]
+               if level in (z.ANTON_LOG_INFO, z.ANTON_LOG_HOST)]
     check(not routine, "Euclidean's load: no info/host lines (routine output is debug): %s"
           % routine[:5])
-    ze.source_unload(16, timeout_ms=30000 * SLOW)
+    an.source_unload(16, timeout_ms=30000 * SLOW)
     bad = work / "bad.lua"
     bad.write_text("print('fixture print')\n"
                    "function preset.onReady()\n  error('fixture error')\nend\n")
-    ze.read_log()
-    ze.source_load(17, FIXTURE, lua=str(bad), timeout_ms=60000 * SLOW)
+    an.read_log()
+    an.source_load(17, FIXTURE, lua=str(bad), timeout_ms=60000 * SLOW)
     time.sleep(0.5)
     log = []
     for _ in range(10):
-        log += ze.read_log()[0]
+        log += an.read_log()[0]
     printed = [level for level, _, text in log if "fixture print" in text]
     failed = [level for level, _, text in log if "fixture error" in text]
-    check(printed and all(level == z.ZE_LOG_LUA for level in printed)
-          and z.LOG_SEVERITY[z.ZE_LOG_LUA] == z.logging.DEBUG,
-          "print(): ZE_LOG_LUA (debug) %s" % printed)
-    check(failed and all(level == z.ZE_LOG_ERROR for level in failed),
-          "the Lua error: ZE_LOG_ERROR %s" % [t for _, _, t in log if "fixture error" in t])
-    ze.source_unload(17, timeout_ms=30000 * SLOW)
+    check(printed and all(level == z.ANTON_LOG_LUA for level in printed)
+          and z.LOG_SEVERITY[z.ANTON_LOG_LUA] == z.logging.DEBUG,
+          "print(): ANTON_LOG_LUA (debug) %s" % printed)
+    check(failed and all(level == z.ANTON_LOG_ERROR for level in failed),
+          "the Lua error: ANTON_LOG_ERROR %s" % [t for _, _, t in log if "fixture error" in t])
+    an.source_unload(17, timeout_ms=30000 * SLOW)
 
 
 def test_dead(lib, work):
     print("-- a dead runtime (a reboot SysEx let through, test only): the rings, the log, "
-          "ze_destroy closing the JACK clients")
+          "anton_destroy closing the JACK clients")
     status, out, err = child(lib, "dead", [work, FIXTURE],
-                             env={"ZYNELECTRA_TEST_SYSEX_THROUGH": "1"})
+                             env={"ANTON_TEST_SYSEX_THROUGH": "1"})
     path = work / "child-dead.json"
     if not check(status == 0 and path.exists(), "the child ran (exit %d) %s" % (status, err[-1500:])):
         return
     r = json.loads(path.read_text())
     check(r["aliveBefore"] and not r["aliveAfter"] and r["aliveCall"] == 0,
-          "ze_alive: 1, then 0 after the reboot SysEx")
+          "anton_alive: 1, then 0 after the reboot SysEx")
     for name in ("values", "view", "lanes"):
-        check(r[name][1] == z.ZE_EDEAD, "ze_read_%s: %d left, then EDEAD (%s)"
+        check(r[name][1] == z.ANTON_EDEAD, "anton_read_%s: %d left, then EDEAD (%s)"
               % (name, r[name][0], r[name][1]))
-    check(any("reset" in text and "ZE_EDEAD" in text for _, _, text in r["log"]),
-          "ze_read_log still reads, the cause in it")
-    check(r["stats"] == z.ZE_EDEAD and r["call"] == z.ZE_EDEAD, "the calls: EDEAD")
+    check(any("reset" in text and "ANTON_EDEAD" in text for _, _, text in r["log"]),
+          "anton_read_log still reads, the cause in it")
+    check(r["stats"] == z.ANTON_EDEAD and r["call"] == z.ANTON_EDEAD, "the calls: EDEAD")
     before = r["portsBefore"]
     check(before and len(before[0]) == 12 and len(before[1]) == 10,
           "two clients' ports before: %s" % (before,))
-    check(r["portsAfter"] == [[], []], "ze_destroy of the dead runtime closed both clients "
+    check(r["portsAfter"] == [[], []], "anton_destroy of the dead runtime closed both clients "
           "(in %.2f s): %s" % (r["destroySeconds"], r["portsAfter"]))
 
 
 def test_power_commands(lib, work):
     print("-- a preset's power commands (commands.run reboot, sleep): refused; a reset in "
-          "the middle of a load answers ZE_EDEAD at once")
+          "the middle of a load answers ANTON_EDEAD at once")
     for allowed in ("0", "1"):
         status, out, err = child(lib, "power", [work, allowed],
-                                 env={"ZYNELECTRA_TEST_POWER_COMMANDS": allowed})
+                                 env={"ANTON_TEST_POWER_COMMANDS": allowed})
         path = work / ("child-power-%s.json" % allowed)
         if not check(status == 0 and path.exists(), "the child ran (exit %d) %s"
                      % (status, err[-1500:])):
@@ -1941,7 +1941,7 @@ def test_power_commands(lib, work):
                   "refused: the preset loads, its script goes on, the runtime lives (%s, %s)"
                   % (r["load"], [t for t in texts if "refused" in t]))
         else:
-            check(r["load"] == z.ZE_EDEAD and r["alive"] == 0 and r["seconds"] < 10,
+            check(r["load"] == z.ANTON_EDEAD and r["alive"] == 0 and r["seconds"] < 10,
                   "allowed (test only): the load answers EDEAD in %.1f s (%s)"
                   % (r["seconds"], r["load"]))
 
@@ -1960,7 +1960,7 @@ def test_no_python(lib, work, jack):
     presets = [(name, str(path)) for name, path in (("Send LFO", SEND_LFO),
                                                      ("Euclidean", EUCLIDEAN),
                                                      ("engine fixture", FIXTURE)) if path.exists()]
-    env = {"PATH": "%s:%s" % (poison, os.environ.get("PATH", "")), "ELECTRA_TOOLS": str(poison)}
+    env = {"PATH": "%s:%s" % (poison, os.environ.get("PATH", ""))}
     status, out, err = child(lib, "nopython", [child_work, "1" if jack else "0",
                                                json.dumps(presets)], env=env)
     check(status == 0 and out == "" and err == "", "the child ran (exit %d) %s" % (status, err[-1500:]))
@@ -1993,8 +1993,8 @@ def test_no_python(lib, work, jack):
 def main():
     global SLOW
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--lib", default=os.environ.get("ZYNELECTRA_LIB",
-                                                        str(REPO / "build" / "libzynelectra.so")))
+    parser.add_argument("--lib", default=os.environ.get("ANTON_LIB",
+                                                        str(REPO / "build" / "libanton.so")))
     parser.add_argument("--jack", action="store_true", help="a JACK client for the source")
     parser.add_argument("--keep", action="store_true", help="keep the work directory")
     parser.add_argument("--child", nargs="+", help=argparse.SUPPRESS)
@@ -2005,51 +2005,51 @@ def main():
     if args.child:
         return run_child(lib, args.child[0], args.child[1:])
 
-    work = Path(tempfile.mkdtemp(prefix="zynelectra-test-"))
+    work = Path(tempfile.mkdtemp(prefix="anton-test-"))
     print("library %s, work %s" % (lib, work), flush=True)
-    ze = z.zynelectra(str(lib))
-    print("version %s" % ze.version())
-    check(ze.libze.ze_api_version() == z.ZE_API_VERSION, "api version %d" % z.ZE_API_VERSION)
+    an = z.anton(str(lib))
+    print("version %s" % an.version())
+    check(an.libanton.anton_api_version() == z.ANTON_API_VERSION, "api version %d" % z.ANTON_API_VERSION)
     t = time.time()
-    ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_JACK if args.jack
-              else z.ZE_TRANSPORT_INTERNAL, timeout_ms=120000)
+    an.create(str(work / "instance"), transport=z.ANTON_TRANSPORT_JACK if args.jack
+              else z.ANTON_TRANSPORT_INTERNAL, timeout_ms=120000)
     check((work / "instance" / "card").is_dir(), "created in %.2f s: the card in the instance "
           "directory" % (time.time() - t))
-    test_errors(ze)
+    test_errors(an)
     if GROUPS.exists():
-        test_groups(ze, work)
+        test_groups(an, work)
     if WATCHDOG.exists():
-        test_lua_watchdog(ze, work)
+        test_lua_watchdog(an, work)
     if SEND_LFO.exists() and EUCLIDEAN.exists():
-        test_send_lfo(ze, work, lib, args.jack)
-        test_euclidean(ze, work, lib)
+        test_send_lfo(an, work, lib, args.jack)
+        test_euclidean(an, work, lib)
         print("-- unload")
-        ze.source_unload(0, timeout_ms=30000 * SLOW)
-        ok, text = expect_error(z.ZE_ENOSOURCE, ze.page_view, 0)
+        an.source_unload(0, timeout_ms=30000 * SLOW)
+        ok, text = expect_error(z.ANTON_ENOSOURCE, an.page_view, 0)
         check(ok, "unloaded: ENOSOURCE (%s)" % text)
         check(not (work / "instance" / "card" / "ctrlv2" / "p000.epr").exists(),
               "its files left the card")
         if args.jack:
-            ports = jack_ports("^zynelectra-test:")
+            ports = jack_ports("^anton-test:")
             check(ports == ([], []), "its JACK client is gone: %s" % (ports,))
-        test_two_sources(ze, work, args.jack)
+        test_two_sources(an, work, args.jack)
         if args.jack and FIXTURE.exists():
-            test_midi_per_source(ze, work)
-            test_transport(ze, work)
-            test_join_euclidean(ze, work)
-            test_sysex_ignored(ze, work)
+            test_midi_per_source(an, work)
+            test_transport(an, work)
+            test_join_euclidean(an, work)
+            test_sysex_ignored(an, work)
             if INPUTS.exists():
-                test_inputs_per_source(ze, work)
-            test_tempo_change_phase(ze, work)
+                test_inputs_per_source(an, work)
+            test_tempo_change_phase(an, work)
         if INPUTS.exists():
-            test_knob_steps(ze, work)
-        test_load_block(ze, work)
+            test_knob_steps(an, work)
+        test_load_block(an, work)
         if WIDGETS.exists():
-            test_widgets(ze, work)
-            test_text_beyond_ascii(ze, work)
-            test_purity(ze, work, lib)
+            test_widgets(an, work)
+            test_text_beyond_ascii(an, work)
+            test_purity(an, work, lib)
         if FIXTURE.exists():
-            test_log_levels(ze, work)
+            test_log_levels(an, work)
         test_no_python(lib, work, args.jack)
         test_power_commands(lib, work)
         if args.jack and FIXTURE.exists():
@@ -2061,16 +2061,16 @@ def main():
               "(exit %d, stdout %r, stderr %r)" % (status, out[-500:], err[-2000:]))
         quiet = json.loads((work / "child-quiet.json").read_text())
         check(quiet["createErrors"] == [],
-              "a fresh card's ze_create logs no errors: %s" % quiet["createErrors"])
+              "a fresh card's anton_create logs no errors: %s" % quiet["createErrors"])
     else:
-        print("SKIP the presets: no %s (set ELECTRA_DATA)" % DATA)
-    lines, overflow = ze.read_log()
-    check((lines or overflow) and all(0 <= line[0] <= z.ZE_LOG_DEBUG for line in lines),
+        print("SKIP the presets: no %s (set ANTON_DATA)" % DATA)
+    lines, overflow = an.read_log()
+    check((lines or overflow) and all(0 <= line[0] <= z.ANTON_LOG_DEBUG for line in lines),
           "the log ring: %d lines, each with a known level%s" % (
               len(lines), ", overflowed" if overflow else ""))
-    check(ze.read_log()[0] == [], "drained")
+    check(an.read_log()[0] == [], "drained")
     t = time.time()
-    ze.destroy()
+    an.destroy()
     check(time.time() - t < 5 * SLOW, "destroyed in %.2f s" % (time.time() - t))
     if not args.keep and not failures:
         shutil.rmtree(work, ignore_errors=True)

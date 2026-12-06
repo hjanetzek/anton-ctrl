@@ -1,0 +1,7 @@
+/* libanton.so exports the C API (include/anton.h) and nothing else */
+{
+	global:
+		anton_*;
+	local:
+		*;
+};

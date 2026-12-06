@@ -7,9 +7,9 @@
   "version": "5.0.6",
   "application": "Controller"
  },
- "host": "Linux host build (build-trace/electra, vmidi)",
+ "host": "Linux host build (build-trace/anton, vmidi)",
  "repository_revision": "ae1ca37",
- "elf": "/home/jeff/bastel/github/electra-one/build-trace/electra",
+ "elf": "/home/jeff/bastel/github/electra-one/build-trace/anton",
  "trace": [
   "0 999 LOG lvl=3 ParameterMap::addWindow:_window=,_address=75fcb0b0",
   "1 999 LOG lvl=3 ParameterMap::listWindows:_index=0,_name=,_address=75fcb0b0",

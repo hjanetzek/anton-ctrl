@@ -17,7 +17,7 @@
  *
  * Midi Through, connected both ways to a port (--through, or the user's
  * own aconnect, so that a browser that sees only Midi Through can talk to
- * the Electra): Midi Through sends everything back to all who read from
+ * the firmware): Midi Through sends everything back to all who read from
  * it, so what the firmware sends on that port comes straight back into
  * it, in the middle of what the browser is sending - a reply to an
  * earlier request lands inside a preset upload and corrupts it. Those
@@ -33,7 +33,7 @@
  * and each message is sent to its port directly). The model of
  * cynthian/port host/linux/alsamidi.cpp and host/core/hostmidi.cpp, at
  * 11dc641, from the other side: here the clients are the devices plugged
- * into the Electra.
+ * into the Electra One.
  */
 #include "alsamidi.h"
 #include "hostapi.h"
@@ -365,7 +365,7 @@ static long inputPoolFailures(void)
 
 static void deliverThread(void)
 {
-    pthread_setname_np(pthread_self(), "electra-alsaout");
+    pthread_setname_np(pthread_self(), "anton-alsaout");
     std::deque<Chunk> batch;
     for (;;) {
         {
@@ -387,7 +387,7 @@ static void deliverThread(void)
 
 static void inputThread(void)
 {
-    pthread_setname_np(pthread_self(), "electra-alsain");
+    pthread_setname_np(pthread_self(), "anton-alsain");
     /* first in line for the CPU when it can be had (RLIMIT_RTPRIO); the
      * default otherwise */
     sched_param priority = {};

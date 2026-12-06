@@ -1,12 +1,12 @@
 {
  "_comment": [
-  "Real engines' controller screens as neutral controls (electra_layout.Control's fields), the input",
+  "Real engines' controller screens as neutral controls (anton_layout.Control's fields), the input",
   "of zynthian-ui's layout fixture: copied from zynthian-ui tests/unit/data/electra_layout_fixture.json",
   "(commit 1fed48c27, 2026-12-02; its \"cases\" without \"expected\"), made there by",
   "tools/electra_layout_fixture.py from ZynAddSubFX, FluidSynth, setBfree and the mixer strip (engines,",
   "zctrls: groups from the screen titles) and Helm, Obxd, amsynth, Nekobi, padthv1 (LV2, lv2model).",
   "A case: name, screens [{page, key (group key), group (group name), controls}].",
-  "expected-rows.json is what electra_layout.layout_json(screens, \"rows\") gives on 6 x 6 and 4 x 2;",
+  "expected-rows.json is what anton_layout.layout_json(screens, \"rows\") gives on 6 x 6 and 4 x 2;",
   "regenerate it with python3 tests/lv2_test.py --update-layout-fixture."
  ],
  "cases": [

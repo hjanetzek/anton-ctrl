@@ -65,15 +65,15 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
     hostMidiIn(port, bytes, length);
 }
 
-/* --- SysEx for the Electra itself on a source's input (the library) ---
+/* --- SysEx for the firmware itself on a source's input (the library) ---
  *
  * On the USB device ports (Port 1, Port 2) the firmware hands every message
- * with Electra's manufacturer id (F0 00 21 45) to its SysEx API
+ * with Electra One's manufacturer id (F0 00 21 45) to its SysEx API
  * (SysexCallbacks.cpp: "accepting Electra SysEx messages on non-CTRL
  * port"), whatever follows; no preset ever sees one there. Every command of
  * that API acts on the whole runtime, not on the source whose input it came
  * in: reboot (7F 78) and update mode (7F 7F) stop the firmware for good
- * (ZE_EDEAD), the logger and its port (7F 7D, 14 7D), window repaints
+ * (ANTON_EDEAD), the logger and its port (7F 7D, 14 7D), window repaints
  * (7F 7A), uploads, removals, swaps and staged commits into the card (01,
  * 04, 05, 06, 07), Lua run in the screen's context (08), preset, page and
  * set switches (09), MIDI learn (03), live control of the screen's preset
@@ -101,7 +101,7 @@ uint64_t nowMs(void)
     return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-const char *electraCommandName(const uint8_t *bytes, size_t length)
+const char *sysexCommandName(const uint8_t *bytes, size_t length)
 {
     if (length < 6) {
         return "a command";
@@ -175,7 +175,7 @@ void logIgnoredSysex(int tag, int port, const uint8_t *bytes, size_t length)
     hostLogf("host: slot %d: Electra SysEx on %s in ignored, it acts on the whole runtime "
              "(%s%s: %s%s)",
              tag - 1, port >= 0 && port < 5 ? portNames[port] : "?", head,
-             length > 8 ? " ..." : "", electraCommandName(bytes, length), more);
+             length > 8 ? " ..." : "", sysexCommandName(bytes, length), more);
 }
 } // namespace
 
@@ -231,7 +231,7 @@ bool deliverTagged(int port, const uint8_t *bytes, size_t length, int tag)
 }
 
 /* a whole SysEx message of a source: for its context alone, unless it is
- * for the Electra itself on Port 1 or 2 (above) */
+ * for the firmware itself on Port 1 or 2 (above) */
 bool deliverSysex(SysexAssembly &a, int port, int tag)
 {
     const std::vector<uint8_t> &m = a.bytes;

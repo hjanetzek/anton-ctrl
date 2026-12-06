@@ -1,11 +1,11 @@
 /*
- * zynelectra.cpp - the C API of libzynelectra.so (include/zynelectra.h) on
+ * anton.cpp - the C API of libanton.so (include/anton.h) on
  * the core (host/core/runtime.h), L2: several sources in one runtime.
  *
  * Sources: each a preset in a slot of the runtime's card, loaded as a
  * pinned preset context in the background (the firmware keeps up to 16
  * presets live, docs/per-preset-contexts.md). The firmware's screen stays
- * on an empty slot (the "park") unless ze_source_foreground brings a
+ * on an empty slot (the "park") unless anton_source_foreground brings a
  * source forward; a load into the slot on screen first moves the screen to
  * the park. Every call's slot selects that source's context
  * (host/bsp/hostsurface.cpp): the one on screen through the window, the
@@ -43,12 +43,12 @@
  * Lua widgets (L3): recorded on the firmware thread (host/bsp/hostwidgets.cpp)
  * into a frame per widget, a shared_ptr the firmware thread replaces and
  * never changes (widgetsLock held only to swap it); the caller's
- * ze_widget_frame takes the newest and keeps it until its next call. The
+ * anton_widget_frame takes the newest and keeps it until its next call. The
  * watched widgets' dirty marks come from the value events of their controls
  * (the tap) and from control:repaint() (the firmware's hook); they are
  * re-recorded between passes at most widget_rate times a second.
  */
-#include "zynelectra.h"
+#include "anton.h"
 
 #include "hostapi.h"
 #include "load.h"
@@ -83,11 +83,11 @@
 #include <unistd.h>
 #include <vector>
 
-#ifndef ZE_BUILD_DESCRIPTION
-#define ZE_BUILD_DESCRIPTION "unknown"
+#ifndef ANTON_BUILD_DESCRIPTION
+#define ANTON_BUILD_DESCRIPTION "unknown"
 #endif
 
-#define ZE_EXPORT extern "C" __attribute__((visibility("default")))
+#define ANTON_EXPORT extern "C" __attribute__((visibility("default")))
 
 #ifndef HOST_WITH_JACK
 /* without JACK: nothing to send to, no transport */
@@ -188,7 +188,7 @@ void copyText(char *to, size_t size, const char *from)
 const int pending = 1;
 
 struct Command {
-    /* firmware thread: ZE_OK, an error, or pending (then poll runs at every
+    /* firmware thread: ANTON_OK, an error, or pending (then poll runs at every
      * pass until it answers otherwise) */
     std::function<int(Command &)> start;
     std::function<int(Command &)> poll;
@@ -198,7 +198,7 @@ struct Command {
     std::mutex lock;
     std::condition_variable answered;
     bool finished = false;
-    int result = ZE_OK;
+    int result = ANTON_OK;
     std::string error;
     std::string output;
 
@@ -267,7 +267,7 @@ struct Source {
 };
 
 /* a widget's frames, as the callers see them (widgetsLock): the newest
- * published and the one the caller holds (until its next ze_widget_frame) */
+ * published and the one the caller holds (until its next anton_widget_frame) */
 struct WidgetFrame {
     std::shared_ptr<const std::string> published;
     std::shared_ptr<const std::string> handed;
@@ -300,11 +300,11 @@ struct SlotState {
 
 } // namespace
 
-struct ze_runtime {
+struct anton_runtime {
     std::string dir, card, eeprom, stage;
-    int transport = ZE_TRANSPORT_JACK;
+    int transport = ANTON_TRANSPORT_JACK;
     int laneRate = 200;
-    int clockPort = ZE_PORT_DIN1;
+    int clockPort = ANTON_PORT_DIN1;
     bool logTrace = false;
     uint64_t createdMs = 0;
 
@@ -335,9 +335,9 @@ struct ze_runtime {
     std::mutex sourceLock;
     Source sources[maxSources];
 
-    EventRing<ze_value_event, 1024> values;
-    EventRing<ze_view_event, 256> view;
-    EventRing<ze_log_line, 256> log;
+    EventRing<anton_value_event, 1024> values;
+    EventRing<anton_view_event, 256> view;
+    EventRing<anton_log_line, 256> log;
 
     std::mutex lanesLock;
     LaneEntry lanes[maxLanes];
@@ -367,12 +367,12 @@ struct ze_runtime {
 namespace
 {
 
-std::atomic<ze_runtime *> current{ nullptr };
+std::atomic<anton_runtime *> current{ nullptr };
 std::atomic<bool> everCreated{ false };
 
 /* --- the source table (sourceLock held) --- */
 
-Source *findSource(ze_runtime *rt, int slot)
+Source *findSource(anton_runtime *rt, int slot)
 {
     for (Source &source : rt->sources) {
         if (source.used && source.slot == slot) {
@@ -383,7 +383,7 @@ Source *findSource(ze_runtime *rt, int slot)
 }
 
 /* the screen's park: the highest slot that is no source's and not avoid */
-int parkSlot(ze_runtime *rt, int avoid)
+int parkSlot(anton_runtime *rt, int avoid)
 {
     std::lock_guard<std::mutex> guard(rt->sourceLock);
     for (int slot = 71; slot >= 0; slot--) {
@@ -398,18 +398,18 @@ int parkSlot(ze_runtime *rt, int avoid)
 
 void logSink(int level, const char *text)
 {
-    ze_runtime *rt = current;
-    if (!rt || (level == ZE_LOG_TRACE && !rt->logTrace)) {
+    anton_runtime *rt = current;
+    if (!rt || (level == ANTON_LOG_TRACE && !rt->logTrace)) {
         return;
     }
-    ze_log_line line;
+    anton_log_line line;
     line.level = level;
     line.time_ms = (uint32_t)(monotonicMillis() - rt->createdMs);
     copyText(line.text, sizeof line.text, text);
     rt->log.push(line);
 }
 
-/* after ze_destroy: nowhere (never stderr) */
+/* after anton_destroy: nowhere (never stderr) */
 void dropLog(int, const char *)
 {
 }
@@ -418,7 +418,7 @@ void dropLog(int, const char *)
 
 void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint32_t)
 {
-    ze_runtime *rt = current;
+    anton_runtime *rt = current;
     if (!rt) {
         return;
     }
@@ -456,7 +456,7 @@ void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint
 }
 
 /* the fresh samples published, at most laneRate times a second */
-void flushLanes(ze_runtime *rt)
+void flushLanes(anton_runtime *rt)
 {
     const uint64_t now = monotonicMicros();
     if (now < rt->nextLaneFlushUs) {
@@ -476,7 +476,7 @@ void flushLanes(ze_runtime *rt)
 }
 
 /* a source gone: its lanes leave the table */
-void dropLanes(ze_runtime *rt, int slot)
+void dropLanes(anton_runtime *rt, int slot)
 {
     std::lock_guard<std::mutex> guard(rt->lanesLock);
     for (LaneEntry &lane : rt->lanes) {
@@ -541,23 +541,23 @@ std::string jsonUnquote(const std::string &raw)
 int originOf(const std::string &name)
 {
     if (name == "midi") {
-        return ZE_ORIGIN_MIDI;
+        return ANTON_ORIGIN_MIDI;
     }
     if (name == "lua") {
-        return ZE_ORIGIN_LUA;
+        return ANTON_ORIGIN_LUA;
     }
     if (name == "modulation") {
-        return ZE_ORIGIN_MODULATION;
+        return ANTON_ORIGIN_MODULATION;
     }
     if (name == "file") {
-        return ZE_ORIGIN_FILE;
+        return ANTON_ORIGIN_FILE;
     }
-    return ZE_ORIGIN_INTERNAL;
+    return ANTON_ORIGIN_INTERNAL;
 }
 
-void pushView(ze_runtime *rt, int slot, int kind, int page, int arg)
+void pushView(anton_runtime *rt, int slot, int kind, int page, int arg)
 {
-    ze_view_event event;
+    anton_view_event event;
     event.slot = slot;
     event.kind = kind;
     event.page = page;
@@ -568,7 +568,7 @@ void pushView(ze_runtime *rt, int slot, int kind, int page, int arg)
 /* --- the Lua widgets (firmware thread) --- */
 
 /* a watched widget has something new to show */
-void markWidgetDirty(ze_runtime *rt, int slot, int control)
+void markWidgetDirty(anton_runtime *rt, int slot, int control)
 {
     auto found = rt->widgets.find(WidgetKey(slot, control));
     if (found != rt->widgets.end()) {
@@ -579,14 +579,14 @@ void markWidgetDirty(ze_runtime *rt, int slot, int control)
 /* the firmware's control:repaint() (any context) */
 void widgetRepaintHook(int slot, int controlId)
 {
-    ze_runtime *rt = current;
+    anton_runtime *rt = current;
     if (rt && slot >= 1 && slot <= 72) {
         markWidgetDirty(rt, slot - 1, controlId);
     }
 }
 
 /* the widget's paint recorded and published, a FRAME_READY queued */
-int recordWidget(ze_runtime *rt, int slot, int control, std::string *error)
+int recordWidget(anton_runtime *rt, int slot, int control, std::string *error)
 {
     HostWidgetFrame frame;
     WidgetState &state = rt->widgets[WidgetKey(slot, control)];
@@ -600,7 +600,7 @@ int recordWidget(ze_runtime *rt, int slot, int control, std::string *error)
         *error = "control " + std::to_string(control)
                  + (result == -1 ? ": no such control in slot " + std::to_string(slot)
                                  : std::string(": it has no paint callback"));
-        return ZE_EREFUSED;
+        return ANTON_EREFUSED;
     }
     state.lastMs = monotonicMillis();
     state.loads = hostPresetLoads(slot + 1);
@@ -614,16 +614,16 @@ int recordWidget(ze_runtime *rt, int slot, int control, std::string *error)
         entry.published = std::move(list);
         entry.generation++;
     }
-    pushView(rt, slot, ZE_VIEW_FRAME_READY, frame.page, control);
+    pushView(rt, slot, ANTON_VIEW_FRAME_READY, frame.page, control);
     if (!state.watched) {
         rt->widgets.erase(WidgetKey(slot, control));
     }
-    return ZE_OK;
+    return ANTON_OK;
 }
 
 /* every pass: the watched widgets that are dirty (or whose slot was loaded
  * again), at most at the rate */
-void pollWidgets(ze_runtime *rt)
+void pollWidgets(anton_runtime *rt)
 {
     if (rt->widgets.empty()) {
         return;
@@ -644,7 +644,7 @@ void pollWidgets(ze_runtime *rt)
     }
     for (const WidgetKey &key : due) {
         std::string error;
-        if (recordWidget(rt, key.first, key.second, &error) != ZE_OK) {
+        if (recordWidget(rt, key.first, key.second, &error) != ANTON_OK) {
             /* gone with a reload: kept watched, tried again when dirty */
             WidgetState &state = rt->widgets[key];
             state.lastMs = now;
@@ -654,7 +654,7 @@ void pollWidgets(ze_runtime *rt)
 }
 
 /* a source's widgets gone (its unload); the frames the caller holds stay */
-void dropWidgets(ze_runtime *rt, int slot)
+void dropWidgets(anton_runtime *rt, int slot)
 {
     for (auto it = rt->widgets.begin(); it != rt->widgets.end();) {
         it = it->first.first == slot ? rt->widgets.erase(it) : std::next(it);
@@ -669,7 +669,7 @@ void dropWidgets(ze_runtime *rt, int slot)
 
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
 {
-    ze_runtime *rt = current;
+    anton_runtime *rt = current;
     if (!rt || port < 0) {
         return;
     }
@@ -699,7 +699,7 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
             return;
         }
         std::string json((const char *)message + 6, length - 7);
-        ze_value_event event = {};
+        anton_value_event event = {};
         event.slot = from - 1;
         event.control = atoi(jsonRaw(json, "controlId").c_str());
         event.value = atof(jsonRaw(json, "value").c_str());
@@ -721,16 +721,16 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
         const int page = message[6];
         if (page != rt->lastViewPage) {
             if (rt->lastViewPage >= 0) {
-                pushView(rt, shown - 1, ZE_VIEW_PAGE_SWITCHED, page, 0);
+                pushView(rt, shown - 1, ANTON_VIEW_PAGE_SWITCHED, page, 0);
             }
             rt->lastViewPage = page;
         }
-        pushView(rt, shown - 1, ZE_VIEW_CHANGED, page, 0);
+        pushView(rt, shown - 1, ANTON_VIEW_CHANGED, page, 0);
     } else if (kind == 0x60) {
-        pushView(rt, shown - 1, ZE_VIEW_ROW_CHANGED, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
+        pushView(rt, shown - 1, ANTON_VIEW_ROW_CHANGED, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
                  message[6]);
     } else if (kind == 0x61 && length >= 9) {
-        pushView(rt, shown - 1, ZE_VIEW_SELECTION, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
+        pushView(rt, shown - 1, ANTON_VIEW_SELECTION, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
                  message[6] | (message[7] << 7));
     }
     (void)cable;
@@ -739,7 +739,7 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
 /* ten times a second: each source's controls ("controls changed"), and for
  * the ones in the background what their page views show (the window tells
  * the screen's, 7E 62) */
-void pollViews(ze_runtime *rt)
+void pollViews(anton_runtime *rt)
 {
     const int shown = rt->foregroundSlot;
     for (int slot = 0; slot < 72; slot++) {
@@ -751,7 +751,7 @@ void pollViews(ze_runtime *rt)
         if (structure != state.structureHash) {
             state.structureHash = structure;
             if (structure) {
-                pushView(rt, slot, ZE_VIEW_CONTROLS_CHANGED, 0, 0);
+                pushView(rt, slot, ANTON_VIEW_CONTROLS_CHANGED, 0, 0);
             }
         }
         const bool isShown = shown == slot + 1;
@@ -774,10 +774,10 @@ void pollViews(ze_runtime *rt)
         if (hash != state.viewHash) {
             const bool first = state.viewPage < 0;
             if (!first && page != state.viewPage) {
-                pushView(rt, slot, ZE_VIEW_PAGE_SWITCHED, page, 0);
+                pushView(rt, slot, ANTON_VIEW_PAGE_SWITCHED, page, 0);
             }
             if (!first) {
-                pushView(rt, slot, ZE_VIEW_CHANGED, page, 0);
+                pushView(rt, slot, ANTON_VIEW_CHANGED, page, 0);
             }
             state.viewHash = hash;
             state.viewPage = page;
@@ -787,7 +787,7 @@ void pollViews(ze_runtime *rt)
 
 /* every pass: a source that has (again) run its onReady joins a rolling
  * transport (Song Position and Continue for it alone) */
-void pollJoins(ze_runtime *rt)
+void pollJoins(anton_runtime *rt)
 {
     for (int slot = 0; slot < 72; slot++) {
         SlotState &state = rt->slots[slot];
@@ -798,7 +798,7 @@ void pollJoins(ze_runtime *rt)
         if (loads != state.readyLoads && hostSlotRunning(slot + 1)) {
             state.readyLoads = loads;
 #ifdef HOST_WITH_JACK
-            if (rt->transport == ZE_TRANSPORT_JACK) {
+            if (rt->transport == ANTON_TRANSPORT_JACK) {
                 jackTransportJoin(slot + 1);
             }
 #endif
@@ -808,7 +808,7 @@ void pollJoins(ze_runtime *rt)
 
 /* --- the firmware thread's hooks --- */
 
-void failAll(ze_runtime *rt, int code, const char *message)
+void failAll(anton_runtime *rt, int code, const char *message)
 {
     std::deque<CommandPtr> queued;
     std::vector<CommandPtr> polled;
@@ -841,7 +841,7 @@ void failAll(ze_runtime *rt, int code, const char *message)
 
 void betweenPasses(void)
 {
-    ze_runtime *rt = current;
+    anton_runtime *rt = current;
     if (!rt) {
         return;
     }
@@ -867,7 +867,7 @@ void betweenPasses(void)
     }
     std::vector<CommandPtr> still;
     for (CommandPtr &command : polled) {
-        int result = command->poll ? command->poll(*command) : ZE_OK;
+        int result = command->poll ? command->poll(*command) : ANTON_OK;
         if (result == pending) {
             still.push_back(command);
         } else {
@@ -914,7 +914,7 @@ void betweenPasses(void)
 
 void onReady(void)
 {
-    ze_runtime *rt = current;
+    anton_runtime *rt = current;
     if (!rt) {
         return;
     }
@@ -929,11 +929,11 @@ void onReady(void)
  * exec its host process; the firmware thread parks until the process ends */
 void onRestart(void)
 {
-    ze_runtime *rt = current;
-    hostLogf("host: the firmware asked for a reset: the runtime stops (ZE_EDEAD)");
+    anton_runtime *rt = current;
+    hostLogf("host: the firmware asked for a reset: the runtime stops (ANTON_EDEAD)");
     if (rt) {
         rt->dead = true;
-        failAll(rt, ZE_EDEAD, "the firmware asked for a reset: the runtime has stopped");
+        failAll(rt, ANTON_EDEAD, "the firmware asked for a reset: the runtime has stopped");
         rt->bootChanged.notify_all();
     }
     for (;;) {
@@ -941,7 +941,7 @@ void onRestart(void)
     }
 }
 
-void firmwareThread(ze_runtime *rt)
+void firmwareThread(anton_runtime *rt)
 {
     RuntimeHooks hooks;
     hooks.betweenPasses = betweenPasses;
@@ -953,20 +953,20 @@ void firmwareThread(ze_runtime *rt)
 
 /* --- calls --- */
 
-int submit(ze_runtime *rt, const CommandPtr &command, int timeoutMs)
+int submit(anton_runtime *rt, const CommandPtr &command, int timeoutMs)
 {
     if (rt->dead || quitRequested) {
         if (command->done) {
-            command->done(ZE_EDEAD);
+            command->done(ANTON_EDEAD);
         }
-        return fail(ZE_EDEAD, "the runtime has stopped");
+        return fail(ANTON_EDEAD, "the runtime has stopped");
     }
     {
         std::lock_guard<std::mutex> guard(rt->queueLock);
         rt->queue.push_back(command);
     }
     if (timeoutMs == 0) {
-        return ZE_OK;
+        return ANTON_OK;
     }
     std::unique_lock<std::mutex> guard(command->lock);
     auto answered = [&] { return command->finished; };
@@ -974,7 +974,7 @@ int submit(ze_runtime *rt, const CommandPtr &command, int timeoutMs)
         command->answered.wait(guard, answered);
     } else if (!command->answered.wait_for(guard, std::chrono::milliseconds(timeoutMs),
                                            answered)) {
-        return fail(ZE_ETIMEDOUT, "no answer within " + std::to_string(timeoutMs) + " ms");
+        return fail(ANTON_ETIMEDOUT, "no answer within " + std::to_string(timeoutMs) + " ms");
     }
     if (command->result < 0) {
         lastError = command->error.empty() ? "failed" : command->error;
@@ -989,32 +989,32 @@ CommandPtr command(std::function<int(Command &)> start)
     return c;
 }
 
-int checkRuntime(ze_runtime *rt)
+int checkRuntime(anton_runtime *rt)
 {
     if (!rt || rt != current.load()) {
-        return fail(ZE_EINVAL, "no runtime");
+        return fail(ANTON_EINVAL, "no runtime");
     }
     if (rt->dead) {
-        return fail(ZE_EDEAD, "the runtime has stopped");
+        return fail(ANTON_EDEAD, "the runtime has stopped");
     }
-    return ZE_OK;
+    return ANTON_OK;
 }
 
-int checkSource(ze_runtime *rt, int slot)
+int checkSource(anton_runtime *rt, int slot)
 {
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
     }
     if (slot < 0 || slot > 71) {
-        return fail(ZE_EINVAL, "slots are 0-71");
+        return fail(ANTON_EINVAL, "slots are 0-71");
     }
     std::lock_guard<std::mutex> guard(rt->sourceLock);
     Source *source = findSource(rt, slot);
     if (!source || !source->loaded) {
-        return fail(ZE_ENOSOURCE, "no source in slot " + std::to_string(slot));
+        return fail(ANTON_ENOSOURCE, "no source in slot " + std::to_string(slot));
     }
-    return ZE_OK;
+    return ANTON_OK;
 }
 
 char *duplicate(const std::string &text)
@@ -1028,22 +1028,22 @@ char *duplicate(const std::string &text)
 
 /* a call that hands back data: waits (timeout 0 is refused), the output in
  * *json */
-int withOutput(ze_runtime *rt, const CommandPtr &c, char **json, int timeoutMs)
+int withOutput(anton_runtime *rt, const CommandPtr &c, char **json, int timeoutMs)
 {
     if (!json) {
-        return fail(ZE_EINVAL, "no place for the result");
+        return fail(ANTON_EINVAL, "no place for the result");
     }
     *json = nullptr;
     if (timeoutMs == 0) {
-        return fail(ZE_EINVAL, "a call that hands back data waits: timeout_ms 0 is refused");
+        return fail(ANTON_EINVAL, "a call that hands back data waits: timeout_ms 0 is refused");
     }
     int result = submit(rt, c, timeoutMs);
-    if (result != ZE_OK) {
+    if (result != ANTON_OK) {
         return result;
     }
     std::lock_guard<std::mutex> guard(c->lock);
     *json = duplicate(c->output);
-    return *json ? ZE_OK : fail(ZE_ENOMEM, "out of memory");
+    return *json ? ANTON_OK : fail(ANTON_ENOMEM, "out of memory");
 }
 
 std::string slotFileStem(int slot)
@@ -1055,9 +1055,9 @@ std::string slotFileStem(int slot)
 
 const char *const presetExtensions[] = { ".epr", ".lua", ".json", ".prf" };
 
-/* the staging card (ze_source_load's and ze_state_set's files, written
+/* the staging card (anton_source_load's and anton_state_set's files, written
  * on the caller's thread before the slot's old context ends): emptied */
-void clearStage(ze_runtime *rt)
+void clearStage(anton_runtime *rt)
 {
     const std::string dir = rt->stage + "/ctrlv2";
     for (const std::string &sub : { dir + "/host", dir }) {
@@ -1078,7 +1078,7 @@ void clearStage(ze_runtime *rt)
  * has ended). everything: a state's (a file it has not is removed from the
  * card, its values file kept for the load: *mapFile); else a load's (the
  * preset and its script; the slot's data and performance stay) */
-void installStaged(ze_runtime *rt, int slot, bool everything, std::string *mapFile)
+void installStaged(anton_runtime *rt, int slot, bool everything, std::string *mapFile)
 {
     const std::string stem = slotFileStem(slot);
     for (const char *extension : presetExtensions) {
@@ -1110,7 +1110,7 @@ void installStaged(ze_runtime *rt, int slot, bool everything, std::string *mapFi
 /* firmware thread: the JACK client of slot as asked (none for an empty
  * name); "" when done, or what went wrong. The routing (slots[].jack) is
  * changed before a client stops and after one has started. */
-std::string setJackClient(ze_runtime *rt, int slot, const std::string &jackname, int jackOut)
+std::string setJackClient(anton_runtime *rt, int slot, const std::string &jackname, int jackOut)
 {
     SlotState &state = rt->slots[slot];
     if (state.jack && state.jack->running() && state.jack->name() == jackname
@@ -1127,7 +1127,7 @@ std::string setJackClient(ze_runtime *rt, int slot, const std::string &jackname,
     }
     JackMidiOptions options;
     options.clientName = jackname;
-    options.transport = rt->transport == ZE_TRANSPORT_JACK;
+    options.transport = rt->transport == ANTON_TRANSPORT_JACK;
     options.clockPort = rt->clockPort;
     options.mainOut = jackOut;
     options.tagged = true;
@@ -1145,7 +1145,7 @@ std::string setJackClient(ze_runtime *rt, int slot, const std::string &jackname,
 #endif
 
 /* firmware thread: a source's record and routing gone */
-void forgetSource(ze_runtime *rt, int slot)
+void forgetSource(anton_runtime *rt, int slot)
 {
 #ifdef HOST_WITH_JACK
     setJackClient(rt, slot, "", 0);
@@ -1163,7 +1163,7 @@ void forgetSource(ze_runtime *rt, int slot)
 
 /* firmware thread: a load or restore that failed leaves no source in the
  * slot: its preset ends, its files leave the card */
-void abandonSlot(ze_runtime *rt, int slot)
+void abandonSlot(anton_runtime *rt, int slot)
 {
     hostRequestMapRestore(slot + 1, "");
     if (hostShownSlot() != slot + 1) {
@@ -1205,8 +1205,8 @@ bool pinSlot(Command &self)
     self.loadsBefore = hostPresetLoads(self.slot + 1);
     /* the shared transport's clock waits for its join (or the next Start
      * or Continue that reaches every context) */
-    ze_runtime *rt = current;
-    if (rt && rt->transport == ZE_TRANSPORT_JACK) {
+    anton_runtime *rt = current;
+    if (rt && rt->transport == ANTON_TRANSPORT_JACK) {
         hostMidiInWaitForTransport(self.slot + 1);
     }
     self.phase = phaseLoading;
@@ -1214,17 +1214,17 @@ bool pinSlot(Command &self)
     return hostPin(self.slot + 1);
 }
 
-/* firmware thread: the pinned load has run its onReady (ZE_OK), is still
+/* firmware thread: the pinned load has run its onReady (ANTON_OK), is still
  * coming (pending), or failed */
-int loaded(Command &self, ze_runtime *rt)
+int loaded(Command &self, anton_runtime *rt)
 {
     const unsigned loads = hostPresetLoads(self.slot + 1);
     const uint64_t elapsed = monotonicMillis() - self.phaseMs;
     if (loads != self.loadsBefore && hostSlotRunning(self.slot + 1)) {
-        return ZE_OK;
+        return ANTON_OK;
     }
     if ((loads == self.loadsBefore && elapsed > 5000) || elapsed > 60000) {
-        return self.failWith(ZE_EIO, "the preset did not load (see the log)");
+        return self.failWith(ANTON_EIO, "the preset did not load (see the log)");
     }
     return pending;
 }
@@ -1254,35 +1254,35 @@ void clearCardPresets(const std::string &card)
 
 /* ------------------------------------------------------------------------ */
 
-ZE_EXPORT void ze_options_init(ze_options *options)
+ANTON_EXPORT void anton_options_init(anton_options *options)
 {
     if (!options) {
         return;
     }
     memset(options, 0, sizeof *options);
     options->struct_size = sizeof *options;
-    options->transport = ZE_TRANSPORT_JACK;
+    options->transport = ANTON_TRANSPORT_JACK;
     options->lane_rate = 200;
     options->model = "mk2";
-    options->clock_port = ZE_PORT_DIN1;
+    options->clock_port = ANTON_PORT_DIN1;
     options->timeout_ms = 30000;
     options->widget_op_cap = 4096;
     options->widget_rate = 30;
-    options->paint_purity = ZE_PAINT_PURITY_WARN;
+    options->paint_purity = ANTON_PAINT_PURITY_WARN;
     options->lua_watchdog_ms = 250;
 }
 
-ZE_EXPORT int ze_api_version(void)
+ANTON_EXPORT int anton_api_version(void)
 {
-    return ZE_API_VERSION;
+    return ANTON_API_VERSION;
 }
 
-ZE_EXPORT const char *ze_version(void)
+ANTON_EXPORT const char *anton_version(void)
 {
-    return "0.3.0 (" ZE_BUILD_DESCRIPTION ")";
+    return "0.3.0 (" ANTON_BUILD_DESCRIPTION ")";
 }
 
-ZE_EXPORT int ze_last_error(ze_runtime *, char *buf, int len)
+ANTON_EXPORT int anton_last_error(anton_runtime *, char *buf, int len)
 {
     if (buf && len > 0) {
         snprintf(buf, (size_t)len, "%s", lastError.c_str());
@@ -1290,43 +1290,43 @@ ZE_EXPORT int ze_last_error(ze_runtime *, char *buf, int len)
     return (int)lastError.size();
 }
 
-ZE_EXPORT void ze_free(void *p)
+ANTON_EXPORT void anton_free(void *p)
 {
     free(p);
 }
 
-ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
+ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
 {
-    ze_options options;
-    ze_options_init(&options);
-    if (!given || given->struct_size < (int)(offsetof(ze_options, dir) + sizeof(char *))
+    anton_options options;
+    anton_options_init(&options);
+    if (!given || given->struct_size < (int)(offsetof(anton_options, dir) + sizeof(char *))
         || !given->dir || !given->dir[0]) {
-        fail(ZE_EINVAL, "ze_create needs options with struct_size and dir");
+        fail(ANTON_EINVAL, "anton_create needs options with struct_size and dir");
         return nullptr;
     }
     memcpy(&options, given,
            (size_t)given->struct_size < sizeof options ? (size_t)given->struct_size
                                                        : sizeof options);
-    if (options.transport < ZE_TRANSPORT_INTERNAL || options.transport > ZE_TRANSPORT_MIDI) {
-        fail(ZE_EINVAL, "transport: ZE_TRANSPORT_INTERNAL, _JACK or _MIDI");
+    if (options.transport < ANTON_TRANSPORT_INTERNAL || options.transport > ANTON_TRANSPORT_MIDI) {
+        fail(ANTON_EINVAL, "transport: ANTON_TRANSPORT_INTERNAL, _JACK or _MIDI");
         return nullptr;
     }
     if (options.lane_rate == 0) {
         options.lane_rate = 200;
     }
     if (options.lane_rate < 1 || options.lane_rate > 2000) {
-        fail(ZE_EINVAL, "lane_rate: 1-2000");
+        fail(ANTON_EINVAL, "lane_rate: 1-2000");
         return nullptr;
     }
     if (options.clock_port < 0 || options.clock_port > 4) {
-        fail(ZE_EINVAL, "clock_port: ZE_PORT_PORT1 .. ZE_PORT_DIN2");
+        fail(ANTON_EINVAL, "clock_port: ANTON_PORT_PORT1 .. ANTON_PORT_DIN2");
         return nullptr;
     }
     int model = 2;
     if (options.model && strcmp(options.model, "mk1") == 0) {
         model = 1;
     } else if (options.model && options.model[0] && strcmp(options.model, "mk2") != 0) {
-        fail(ZE_EINVAL, "model: mk1 or mk2");
+        fail(ANTON_EINVAL, "model: mk1 or mk2");
         return nullptr;
     }
     if (options.timeout_ms == 0) {
@@ -1336,7 +1336,7 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
         options.widget_op_cap = 4096;
     }
     if (options.widget_op_cap < -1) {
-        fail(ZE_EINVAL, "widget_op_cap: > 0, 0 (the default) or -1 (none)");
+        fail(ANTON_EINVAL, "widget_op_cap: > 0, 0 (the default) or -1 (none)");
         return nullptr;
     }
     if (options.widget_rate == 0) {
@@ -1346,31 +1346,31 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
         options.lua_watchdog_ms = 250;
     }
     if (options.lua_watchdog_ms < -1 || options.lua_watchdog_ms > 600000) {
-        fail(ZE_EINVAL, "lua_watchdog_ms: 1-600000, 0 (the default: 250) or -1 (off)");
+        fail(ANTON_EINVAL, "lua_watchdog_ms: 1-600000, 0 (the default: 250) or -1 (off)");
         return nullptr;
     }
     if (options.widget_rate < 1 || options.widget_rate > 240) {
-        fail(ZE_EINVAL, "widget_rate: 1-240");
+        fail(ANTON_EINVAL, "widget_rate: 1-240");
         return nullptr;
     }
-    if (options.paint_purity < ZE_PAINT_PURITY_OFF
-        || options.paint_purity > ZE_PAINT_PURITY_REFUSE) {
-        fail(ZE_EINVAL, "paint_purity: ZE_PAINT_PURITY_OFF, _WARN or _REFUSE");
+    if (options.paint_purity < ANTON_PAINT_PURITY_OFF
+        || options.paint_purity > ANTON_PAINT_PURITY_REFUSE) {
+        fail(ANTON_EINVAL, "paint_purity: ANTON_PAINT_PURITY_OFF, _WARN or _REFUSE");
         return nullptr;
     }
     bool never = false;
     if (!everCreated.compare_exchange_strong(never, true)) {
-        fail(ZE_EBUSY, "one runtime per process, created once (the firmware is global state)");
+        fail(ANTON_EBUSY, "one runtime per process, created once (the firmware is global state)");
         return nullptr;
     }
 
-    ze_runtime *rt = new ze_runtime;
+    anton_runtime *rt = new anton_runtime;
     rt->dir = options.dir;
     while (rt->dir.size() > 1 && rt->dir.back() == '/') {
         rt->dir.pop_back();
     }
     if (mkdir(rt->dir.c_str(), 0755) != 0 && errno != EEXIST) {
-        fail(ZE_EIO, rt->dir + ": " + strerror(errno));
+        fail(ANTON_EIO, rt->dir + ": " + strerror(errno));
         delete rt;
         return nullptr;
     }
@@ -1395,9 +1395,9 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     hostSetRestartHandler(onRestart);
     /* a preset's commands.run("reboot") or "sleep" refused: they would end
      * or stall every source in the caller's process */
-    /* test only (tests/zynelectra_test.py test_power_commands): allowed,
+    /* test only (tests/anton_test.py test_power_commands): allowed,
      * for a reset in the middle of a load */
-    const char *power = getenv("ZYNELECTRA_TEST_POWER_COMMANDS");
+    const char *power = getenv("ANTON_TEST_POWER_COMMANDS");
     hostSetPowerCommands(power && strcmp(power, "1") == 0);
     hostSetWidgetRepaintHook(widgetRepaintHook);
     hostSetPaintPurity(options.paint_purity);
@@ -1405,15 +1405,15 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     hostSetLuaWatchdog(options.lua_watchdog_ms < 0 ? 0 : (uint32_t)options.lua_watchdog_ms);
     /* the sources are pinned; nothing else is ever shown but the park */
     hostSetMaxSuspended(0);
-    midiDropClockIn = options.transport != ZE_TRANSPORT_MIDI;
-    /* test only (tests/zynelectra_test.py, the reset path): the Electra
+    midiDropClockIn = options.transport != ANTON_TRANSPORT_MIDI;
+    /* test only (tests/anton_test.py, the reset path): Electra
      * SysEx on a source's Port 1/2 in reaches the firmware's SysEx API */
-    const char *through = getenv("ZYNELECTRA_TEST_SYSEX_THROUGH");
+    const char *through = getenv("ANTON_TEST_SYSEX_THROUGH");
     midiTaggedSysexThrough = through && strcmp(through, "1") == 0;
     hostMidiStart();
     midiAddOutputTap(outputTap);
     runtimeAddPipeTap(pipeTap);
-    hostLogf("host: zynelectra %s: card %s, eeprom %s", ze_version(), rt->card.c_str(),
+    hostLogf("host: anton %s: card %s, eeprom %s", anton_version(), rt->card.c_str(),
              rt->eeprom.c_str());
 
     rt->firmware = std::thread(firmwareThread, rt);
@@ -1425,7 +1425,7 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
                                        [&] { return rt->booted || rt->dead || rt->threadEnded; });
     guard.unlock();
     if (!up || !rt->booted) {
-        fail(rt->dead ? ZE_EDEAD : ZE_ETIMEDOUT,
+        fail(rt->dead ? ANTON_EDEAD : ANTON_ETIMEDOUT,
              rt->dead ? "the firmware asked for a reset during the boot"
                       : "the firmware did not boot within " + std::to_string(options.timeout_ms)
                             + " ms");
@@ -1443,7 +1443,7 @@ ZE_EXPORT ze_runtime *ze_create(const ze_options *given)
     return rt;
 }
 
-ZE_EXPORT void ze_destroy(ze_runtime *rt)
+ANTON_EXPORT void anton_destroy(anton_runtime *rt)
 {
     if (!rt || rt != current.load()) {
         return;
@@ -1456,7 +1456,7 @@ ZE_EXPORT void ze_destroy(ze_runtime *rt)
             for (int slot = 0; slot < 72; slot++) {
                 setJackClient(rt, slot, "", 0);
             }
-            return ZE_OK;
+            return ANTON_OK;
         });
         submit(rt, c, 5000);
     }
@@ -1482,7 +1482,7 @@ ZE_EXPORT void ze_destroy(ze_runtime *rt)
         }
     }
 #endif
-    failAll(rt, ZE_EDEAD, "the runtime has been destroyed");
+    failAll(rt, ANTON_EDEAD, "the runtime has been destroyed");
     hostSetLogSink(dropLog);
     current = nullptr;
     /* a parked firmware thread (a reset) may still read it: kept */
@@ -1493,7 +1493,7 @@ ZE_EXPORT void ze_destroy(ze_runtime *rt)
 
 /* --- sources --- */
 
-ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
+ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_path,
                              const char *lua_path, const char *jackname, int jack_out,
                              int timeout_ms)
 {
@@ -1502,20 +1502,20 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
         return problem;
     }
     if (slot < 0 || slot > 71 || !epr_path || !epr_path[0]) {
-        return fail(ZE_EINVAL, "ze_source_load: slot 0-71 and a preset");
+        return fail(ANTON_EINVAL, "anton_source_load: slot 0-71 and a preset");
     }
-    if (jack_out < ZE_JACK_OUT_MERGE || jack_out > ZE_PORT_DIN2) {
-        return fail(ZE_EINVAL, "jack_out: ZE_PORT_* or ZE_JACK_OUT_MERGE");
+    if (jack_out < ANTON_JACK_OUT_MERGE || jack_out > ANTON_PORT_DIN2) {
+        return fail(ANTON_EINVAL, "jack_out: ANTON_PORT_* or ANTON_JACK_OUT_MERGE");
     }
     const std::string name = jackname ? jackname : "";
 #ifndef HOST_WITH_JACK
     if (!name.empty()) {
-        return fail(ZE_EJACK, "built without JACK");
+        return fail(ANTON_EJACK, "built without JACK");
     }
 #endif
     bool idle = false;
     if (!rt->busy.compare_exchange_strong(idle, true)) {
-        return fail(ZE_EBUSY, "a load, an unload or a state restore is under way");
+        return fail(ANTON_EBUSY, "a load, an unload or a state restore is under way");
     }
     {
         std::lock_guard<std::mutex> guard(rt->sourceLock);
@@ -1524,13 +1524,13 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
             used += source.used ? 1 : 0;
             if (source.used && source.slot != slot && !name.empty() && source.jackname == name) {
                 rt->busy = false;
-                return fail(ZE_EJACK, "the JACK name \"" + name + "\" is slot "
+                return fail(ANTON_EJACK, "the JACK name \"" + name + "\" is slot "
                                           + std::to_string(source.slot) + "'s");
             }
         }
         if (!findSource(rt, slot) && used >= maxSources) {
             rt->busy = false;
-            return fail(ZE_EBUSY, "16 sources run already (the firmware's limit)");
+            return fail(ANTON_EBUSY, "16 sources run already (the firmware's limit)");
         }
     }
     /* the files, checked (presetfiles.cpp, as tools/load_preset.py does),
@@ -1542,7 +1542,7 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
         loadPreset(epr_path, slot + 1, lua_path ? lua_path : "", rt->stage, "");
     if (!problemText.empty()) {
         rt->busy = false;
-        return fail(ZE_EIO, problemText);
+        return fail(ANTON_EIO, problemText);
     }
     const int park = parkSlot(rt, slot);
     CommandPtr c = command([rt, slot, name, jack_out, park](Command &self) {
@@ -1562,7 +1562,7 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
                 }
             }
             if (!source) {
-                return self.failWith(ZE_EBUSY, "16 sources run already");
+                return self.failWith(ANTON_EBUSY, "16 sources run already");
             }
             source->used = true;
             source->loaded = false;
@@ -1574,7 +1574,7 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
 #ifdef HOST_WITH_JACK
         std::string jack = setJackClient(rt, slot, name, jack_out);
         if (!jack.empty()) {
-            return self.failWith(ZE_EJACK, jack);
+            return self.failWith(ANTON_EJACK, jack);
         }
 #endif
         return self.poll(self);
@@ -1583,7 +1583,7 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
         if (self.phase <= phaseParking) {
             if (!screenOffSlot(self)) {
                 if (monotonicMillis() - self.phaseMs > 10000) {
-                    return self.failWith(ZE_EIO, "the screen did not leave the slot");
+                    return self.failWith(ANTON_EIO, "the screen did not leave the slot");
                 }
                 return pending;
             }
@@ -1594,12 +1594,12 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
             hostRequestMapRestore(self.slot + 1, "");
             rt->slots[self.slot].readyLoads = hostPresetLoads(self.slot + 1);
             if (!pinSlot(self)) {
-                return self.failWith(ZE_EIO, "the preset could not be loaded (see the log)");
+                return self.failWith(ANTON_EIO, "the preset could not be loaded (see the log)");
             }
             return pending;
         }
         int result = loaded(self, rt);
-        if (result == ZE_OK) {
+        if (result == ANTON_OK) {
             std::lock_guard<std::mutex> guard(rt->sourceLock);
             if (Source *source = findSource(rt, self.slot)) {
                 source->loaded = true;
@@ -1610,7 +1610,7 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
     c->done = [rt, slot](int result) {
         /* no source in the slot after a failed load (a dead runtime's
          * thread is not the firmware's: nothing touched) */
-        if (result != ZE_OK && result != ZE_EDEAD) {
+        if (result != ANTON_OK && result != ANTON_EDEAD) {
             abandonSlot(rt, slot);
         }
         rt->busy = false;
@@ -1618,7 +1618,7 @@ ZE_EXPORT int ze_source_load(ze_runtime *rt, int slot, const char *epr_path,
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_source_unload(ze_runtime *rt, int slot, int timeout_ms)
+ANTON_EXPORT int anton_source_unload(anton_runtime *rt, int slot, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
@@ -1626,7 +1626,7 @@ ZE_EXPORT int ze_source_unload(ze_runtime *rt, int slot, int timeout_ms)
     }
     bool idle = false;
     if (!rt->busy.compare_exchange_strong(idle, true)) {
-        return fail(ZE_EBUSY, "a load, an unload or a state restore is under way");
+        return fail(ANTON_EBUSY, "a load, an unload or a state restore is under way");
     }
     const int park = parkSlot(rt, slot);
     CommandPtr c = command([rt, slot, park](Command &self) {
@@ -1645,7 +1645,7 @@ ZE_EXPORT int ze_source_unload(ze_runtime *rt, int slot, int timeout_ms)
         if (self.phase <= phaseParking) {
             if (!screenOffSlot(self)) {
                 if (monotonicMillis() - self.phaseMs > 10000) {
-                    return self.failWith(ZE_EIO, "the screen did not leave the slot");
+                    return self.failWith(ANTON_EIO, "the screen did not leave the slot");
                 }
                 return pending;
             }
@@ -1667,13 +1667,13 @@ ZE_EXPORT int ze_source_unload(ze_runtime *rt, int slot, int timeout_ms)
             return pending;
         }
         forgetSource(rt, self.slot);
-        return ZE_OK;
+        return ANTON_OK;
     };
     c->done = [rt](int) { rt->busy = false; };
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms)
+ANTON_EXPORT int anton_source_foreground(anton_runtime *rt, int slot, int timeout_ms)
 {
     int problem = slot == -1 ? checkRuntime(rt) : checkSource(rt, slot);
     if (problem) {
@@ -1683,17 +1683,17 @@ ZE_EXPORT int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms)
     CommandPtr c = command([target](Command &self) {
         self.startedMs = monotonicMillis();
         if (hostShownSlot() != target && !hostSwitchPreset(target)) {
-            return self.failWith(ZE_EREFUSED, "the firmware cannot switch presets yet");
+            return self.failWith(ANTON_EREFUSED, "the firmware cannot switch presets yet");
         }
         return self.poll(self);
     });
     const bool park = slot == -1;
     c->poll = [target, park](Command &self) {
         if (hostShownSlot() == target && (park || hostSlotRunning(target))) {
-            return ZE_OK;
+            return ANTON_OK;
         }
         if (monotonicMillis() - self.startedMs > 10000) {
-            return self.failWith(ZE_EIO, "the screen did not change");
+            return self.failWith(ANTON_EIO, "the screen did not change");
         }
         return pending;
     };
@@ -1702,29 +1702,29 @@ ZE_EXPORT int ze_source_foreground(ze_runtime *rt, int slot, int timeout_ms)
 
 /* --- page views and input --- */
 
-ZE_EXPORT int ze_page_view(ze_runtime *rt, int slot, int page, char **json, int timeout_ms)
+ANTON_EXPORT int anton_page_view(anton_runtime *rt, int slot, int page, char **json, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
     }
     if (page < 0 || page > 255) {
-        return fail(ZE_EINVAL, "page: 0 (the current one) or 1-255");
+        return fail(ANTON_EINVAL, "page: 0 (the current one) or 1-255");
     }
     CommandPtr c = command([slot, page](Command &self) {
         std::string view;
         if (!hostPageView(slot + 1, page, &view)) {
-            return self.failWith(ZE_EREFUSED, page ? "no page " + std::to_string(page)
+            return self.failWith(ANTON_EREFUSED, page ? "no page " + std::to_string(page)
                                                    : std::string("no preset in the slot"));
         }
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = view;
-        return ZE_OK;
+        return ANTON_OK;
     });
     return withOutput(rt, c, json, timeout_ms);
 }
 
-ZE_EXPORT int ze_pages(ze_runtime *rt, int slot, char **json, int timeout_ms)
+ANTON_EXPORT int anton_pages(anton_runtime *rt, int slot, char **json, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
@@ -1733,16 +1733,16 @@ ZE_EXPORT int ze_pages(ze_runtime *rt, int slot, char **json, int timeout_ms)
     CommandPtr c = command([slot](Command &self) {
         std::string pages;
         if (!hostPages(slot + 1, &pages)) {
-            return self.failWith(ZE_EREFUSED, "no preset in the slot");
+            return self.failWith(ANTON_EREFUSED, "no preset in the slot");
         }
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = pages;
-        return ZE_OK;
+        return ANTON_OK;
     });
     return withOutput(rt, c, json, timeout_ms);
 }
 
-static int valueChange(ze_runtime *rt, int slot, int control, const char *value_id, int kind,
+static int valueChange(anton_runtime *rt, int slot, int control, const char *value_id, int kind,
                        int amount, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
@@ -1750,7 +1750,7 @@ static int valueChange(ze_runtime *rt, int slot, int control, const char *value_
         return problem;
     }
     if (control <= 0 || control >= 0x4000) {
-        return fail(ZE_EINVAL, "control ids are 1-16383");
+        return fail(ANTON_EINVAL, "control ids are 1-16383");
     }
     const std::string valueId = value_id ? value_id : "";
     CommandPtr c = command([slot, control, valueId, kind, amount](Command &self) {
@@ -1758,38 +1758,38 @@ static int valueChange(ze_runtime *rt, int slot, int control, const char *value_
                                  kind, amount)) {
             const std::string what = "control " + std::to_string(control)
                                      + (valueId.empty() ? "" : " value " + valueId);
-            hostLogf("host: zynelectra: slot %d %s refused", slot, what.c_str());
-            return self.failWith(ZE_EREFUSED,
+            hostLogf("host: anton: slot %d %s refused", slot, what.c_str());
+            return self.failWith(ANTON_EREFUSED,
                                  what + ": no such control or value, or the change means "
                                         "nothing to it");
         }
-        return ZE_OK;
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_set_value(ze_runtime *rt, int slot, int control, const char *value_id,
+ANTON_EXPORT int anton_set_value(anton_runtime *rt, int slot, int control, const char *value_id,
                            double display_value, int timeout_ms)
 {
     if (!isfinite(display_value) || fabs(display_value) > 2e9) {
-        return fail(ZE_EINVAL, "display_value out of range");
+        return fail(ANTON_EINVAL, "display_value out of range");
     }
     return valueChange(rt, slot, control, value_id, 0, (int)lround(display_value), timeout_ms);
 }
 
-ZE_EXPORT int ze_step_value(ze_runtime *rt, int slot, int control, const char *value_id,
+ANTON_EXPORT int anton_step_value(anton_runtime *rt, int slot, int control, const char *value_id,
                             int steps, int timeout_ms)
 {
     return valueChange(rt, slot, control, value_id, 1, steps, timeout_ms);
 }
 
-ZE_EXPORT int ze_reset_value(ze_runtime *rt, int slot, int control, const char *value_id,
+ANTON_EXPORT int anton_reset_value(anton_runtime *rt, int slot, int control, const char *value_id,
                              int timeout_ms)
 {
     return valueChange(rt, slot, control, value_id, 2, 0, timeout_ms);
 }
 
-ZE_EXPORT int ze_turn_pot(ze_runtime *rt, int slot, int pot, int delta, int flags,
+ANTON_EXPORT int anton_turn_pot(anton_runtime *rt, int slot, int pot, int delta, int flags,
                           int timeout_ms)
 {
     int problem = checkSource(rt, slot);
@@ -1797,38 +1797,38 @@ ZE_EXPORT int ze_turn_pot(ze_runtime *rt, int slot, int pot, int delta, int flag
         return problem;
     }
     if (pot < 1 || pot > 12 || delta < -8192 || delta > 8191
-        || (flags & ~(ZE_POT_FINE | ZE_POT_WITH_TOUCH | ZE_POT_KNOB_STEPS))) {
-        return fail(ZE_EINVAL, "pot 1-12, delta -8192..8191, flags ZE_POT_*");
+        || (flags & ~(ANTON_POT_FINE | ANTON_POT_WITH_TOUCH | ANTON_POT_KNOB_STEPS))) {
+        return fail(ANTON_EINVAL, "pot 1-12, delta -8192..8191, flags ANTON_POT_*");
     }
     CommandPtr c = command([slot, pot, delta, flags](Command &self) {
-        if (!hostSurfaceTurnPot(slot + 1, pot - 1, delta, flags & ZE_POT_FINE,
-                                flags & ZE_POT_WITH_TOUCH, flags & ZE_POT_KNOB_STEPS)) {
-            return self.failWith(ZE_EREFUSED, "the turn was refused");
+        if (!hostSurfaceTurnPot(slot + 1, pot - 1, delta, flags & ANTON_POT_FINE,
+                                flags & ANTON_POT_WITH_TOUCH, flags & ANTON_POT_KNOB_STEPS)) {
+            return self.failWith(ANTON_EREFUSED, "the turn was refused");
         }
-        return ZE_OK;
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_touch_pot(ze_runtime *rt, int slot, int pot, int on, int timeout_ms)
+ANTON_EXPORT int anton_touch_pot(anton_runtime *rt, int slot, int pot, int on, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
     }
     if (pot < 1 || pot > 12) {
-        return fail(ZE_EINVAL, "pot 1-12");
+        return fail(ANTON_EINVAL, "pot 1-12");
     }
     CommandPtr c = command([slot, pot, on](Command &self) {
         if (!hostSurfaceTouchPot(slot + 1, pot - 1, on != 0)) {
-            return self.failWith(ZE_EREFUSED, "the touch was refused");
+            return self.failWith(ANTON_EREFUSED, "the touch was refused");
         }
-        return ZE_OK;
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_set_active_value(ze_runtime *rt, int slot, int control, const char *value_id,
+ANTON_EXPORT int anton_set_active_value(anton_runtime *rt, int slot, int control, const char *value_id,
                                   int timeout_ms)
 {
     int problem = checkSource(rt, slot);
@@ -1836,21 +1836,21 @@ ZE_EXPORT int ze_set_active_value(ze_runtime *rt, int slot, int control, const c
         return problem;
     }
     if (control <= 0 || control >= 0x4000 || !value_id || !value_id[0]) {
-        return fail(ZE_EINVAL, "control 1-16383 and a value id");
+        return fail(ANTON_EINVAL, "control 1-16383 and a value id");
     }
     const std::string valueId = value_id;
     CommandPtr c = command([slot, control, valueId](Command &self) {
         if (!hostSurfaceSetActiveValue(slot + 1, control, valueId.c_str())) {
-            return self.failWith(ZE_EREFUSED, "control " + std::to_string(control) + " value "
+            return self.failWith(ANTON_EREFUSED, "control " + std::to_string(control) + " value "
                                                   + valueId
                                                   + ": not one of the current page's handles");
         }
-        return ZE_OK;
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_step_active_value(ze_runtime *rt, int slot, int control, int direction,
+ANTON_EXPORT int anton_step_active_value(anton_runtime *rt, int slot, int control, int direction,
                                    int timeout_ms)
 {
     int problem = checkSource(rt, slot);
@@ -1858,66 +1858,66 @@ ZE_EXPORT int ze_step_active_value(ze_runtime *rt, int slot, int control, int di
         return problem;
     }
     if (control <= 0 || control >= 0x4000 || direction == 0) {
-        return fail(ZE_EINVAL, "control 1-16383 and a direction");
+        return fail(ANTON_EINVAL, "control 1-16383 and a direction");
     }
     CommandPtr c = command([slot, control, direction](Command &self) {
         if (!hostSurfaceStepActiveValue(slot + 1, control, direction)) {
-            return self.failWith(ZE_EREFUSED, "control " + std::to_string(control)
+            return self.failWith(ANTON_EREFUSED, "control " + std::to_string(control)
                                                   + ": not a multi-value control of the "
                                                     "current page");
         }
-        return ZE_OK;
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }
 
 /* --- rings --- */
 
-/* a ring read of a dead runtime: what is left, then ZE_EDEAD */
-static int deadWhenDrained(ze_runtime *rt, int read)
+/* a ring read of a dead runtime: what is left, then ANTON_EDEAD */
+static int deadWhenDrained(anton_runtime *rt, int read)
 {
     if (read == 0 && rt->dead.load(std::memory_order_acquire)) {
-        return fail(ZE_EDEAD, "the runtime has stopped (ze_read_log tells why)");
+        return fail(ANTON_EDEAD, "the runtime has stopped (anton_read_log tells why)");
     }
     return read;
 }
 
-ZE_EXPORT int ze_alive(ze_runtime *rt)
+ANTON_EXPORT int anton_alive(anton_runtime *rt)
 {
     if (!rt || rt != current.load(std::memory_order_acquire)) {
-        return fail(ZE_EINVAL, "no runtime");
+        return fail(ANTON_EINVAL, "no runtime");
     }
     return rt->dead.load(std::memory_order_acquire) ? 0 : 1;
 }
 
-ZE_EXPORT int ze_read_values(ze_runtime *rt, ze_value_event *events, int max, int *overflow)
+ANTON_EXPORT int anton_read_values(anton_runtime *rt, anton_value_event *events, int max, int *overflow)
 {
     if (!rt || rt != current.load() || (!events && max > 0) || max < 0) {
-        return fail(ZE_EINVAL, "ze_read_values: a runtime and room");
+        return fail(ANTON_EINVAL, "anton_read_values: a runtime and room");
     }
     return deadWhenDrained(rt, rt->values.read(events, max, overflow));
 }
 
-ZE_EXPORT int ze_read_view(ze_runtime *rt, ze_view_event *events, int max, int *overflow)
+ANTON_EXPORT int anton_read_view(anton_runtime *rt, anton_view_event *events, int max, int *overflow)
 {
     if (!rt || rt != current.load() || (!events && max > 0) || max < 0) {
-        return fail(ZE_EINVAL, "ze_read_view: a runtime and room");
+        return fail(ANTON_EINVAL, "anton_read_view: a runtime and room");
     }
     return deadWhenDrained(rt, rt->view.read(events, max, overflow));
 }
 
-ZE_EXPORT int ze_read_log(ze_runtime *rt, ze_log_line *lines, int max, int *overflow)
+ANTON_EXPORT int anton_read_log(anton_runtime *rt, anton_log_line *lines, int max, int *overflow)
 {
     if (!rt || rt != current.load() || (!lines && max > 0) || max < 0) {
-        return fail(ZE_EINVAL, "ze_read_log: a runtime and room");
+        return fail(ANTON_EINVAL, "anton_read_log: a runtime and room");
     }
     return rt->log.read(lines, max, overflow);
 }
 
-ZE_EXPORT int ze_read_lanes(ze_runtime *rt, ze_lane_sample *lanes, int max, int *overflow)
+ANTON_EXPORT int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *overflow)
 {
     if (!rt || rt != current.load() || (!lanes && max > 0) || max < 0) {
-        return fail(ZE_EINVAL, "ze_read_lanes: a runtime and room");
+        return fail(ANTON_EINVAL, "anton_read_lanes: a runtime and room");
     }
     std::lock_guard<std::mutex> guard(rt->lanesLock);
     int n = 0;
@@ -1929,7 +1929,7 @@ ZE_EXPORT int ze_read_lanes(ze_runtime *rt, ze_lane_sample *lanes, int max, int 
             continue;
         }
         lane.readSeq = lane.seq;
-        ze_lane_sample &out = lanes[n++];
+        anton_lane_sample &out = lanes[n++];
         out.seq = lane.seq;
         out.slot = (lane.bank - 1) * 12 + (lane.bankSlot - 1);
         out.value = lane.published;
@@ -1987,14 +1987,14 @@ std::string unescapeName(const std::string &in)
 
 } // namespace
 
-ZE_EXPORT int ze_lanes(ze_runtime *rt, int slot, char **json, int timeout_ms)
+ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms)
 {
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
     }
     if (slot < -1 || slot > 71) {
-        return fail(ZE_EINVAL, "slot: -1 (all) or 0-71");
+        return fail(ANTON_EINVAL, "slot: -1 (all) or 0-71");
     }
     CommandPtr c = command([rt, slot](Command &self) {
         /* every pipe acquired ("lane BANK SLOT NAME sent N"), with what the
@@ -2062,24 +2062,24 @@ ZE_EXPORT int ze_lanes(ze_runtime *rt, int slot, char **json, int timeout_ms)
         out += "]";
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = out;
-        return ZE_OK;
+        return ANTON_OK;
     });
     return withOutput(rt, c, json, timeout_ms);
 }
 
 /* --- state --- */
 
-ZE_EXPORT int ze_state_get(ze_runtime *rt, int slot, const char *path, int timeout_ms)
+ANTON_EXPORT int anton_state_get(anton_runtime *rt, int slot, const char *path, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
     }
     if (!path || !path[0]) {
-        return fail(ZE_EINVAL, "ze_state_get: a file");
+        return fail(ANTON_EINVAL, "anton_state_get: a file");
     }
     if (timeout_ms == 0) {
-        return fail(ZE_EINVAL, "ze_state_get writes the file on the caller's thread: "
+        return fail(ANTON_EINVAL, "anton_state_get writes the file on the caller's thread: "
                                "timeout_ms 0 is refused");
     }
     /* the document made on the firmware thread, written here */
@@ -2087,14 +2087,14 @@ ZE_EXPORT int ze_state_get(ze_runtime *rt, int slot, const char *path, int timeo
         std::string json;
         std::string problemText = stateCollect(&json, slot + 1);
         if (!problemText.empty()) {
-            return self.failWith(ZE_EIO, problemText);
+            return self.failWith(ANTON_EIO, problemText);
         }
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = json;
-        return ZE_OK;
+        return ANTON_OK;
     });
     int result = submit(rt, c, timeout_ms);
-    if (result != ZE_OK) {
+    if (result != ANTON_OK) {
         return result;
     }
     std::string json;
@@ -2108,23 +2108,23 @@ ZE_EXPORT int ze_state_get(ze_runtime *rt, int slot, const char *path, int timeo
         written = false;
     }
     if (!written) {
-        return fail(ZE_EIO, std::string("cannot write ") + path);
+        return fail(ANTON_EIO, std::string("cannot write ") + path);
     }
-    return ZE_OK;
+    return ANTON_OK;
 }
 
-ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeout_ms)
+ANTON_EXPORT int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_ms)
 {
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
     }
     if (slot < 0 || slot > 71 || !path || !path[0]) {
-        return fail(ZE_EINVAL, "ze_state_set: slot 0-71 and a file");
+        return fail(ANTON_EINVAL, "anton_state_set: slot 0-71 and a file");
     }
     bool idle = false;
     if (!rt->busy.compare_exchange_strong(idle, true)) {
-        return fail(ZE_EBUSY, "a load, an unload or a state restore is under way");
+        return fail(ANTON_EBUSY, "a load, an unload or a state restore is under way");
     }
     {
         std::lock_guard<std::mutex> guard(rt->sourceLock);
@@ -2134,7 +2134,7 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
         }
         if (!findSource(rt, slot) && used >= maxSources) {
             rt->busy = false;
-            return fail(ZE_EBUSY, "16 sources run already (the firmware's limit)");
+            return fail(ANTON_EBUSY, "16 sources run already (the firmware's limit)");
         }
     }
     /* the state's files for the slot, on the caller's thread into the
@@ -2143,7 +2143,7 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
     std::string problemText = stateStageSlot(path, slot + 1, rt->stage);
     if (!problemText.empty()) {
         rt->busy = false;
-        return fail(ZE_EIO, problemText);
+        return fail(ANTON_EIO, problemText);
     }
     const int park = parkSlot(rt, slot);
     CommandPtr c = command([rt, slot, park](Command &self) {
@@ -2153,7 +2153,7 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
         std::lock_guard<std::mutex> guard(rt->sourceLock);
         Source *source = findSource(rt, slot);
         if (!source) {
-            /* a source of its own, without a JACK client (ze_source_load
+            /* a source of its own, without a JACK client (anton_source_load
              * gives it one) */
             for (Source &free : rt->sources) {
                 if (!free.used) {
@@ -2167,7 +2167,7 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
             }
         }
         if (!source) {
-            return self.failWith(ZE_EBUSY, "16 sources run already");
+            return self.failWith(ANTON_EBUSY, "16 sources run already");
         }
         source->loaded = false;
         rt->slots[slot].source = true;
@@ -2177,7 +2177,7 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
         if (self.phase <= phaseParking) {
             if (!screenOffSlot(self)) {
                 if (monotonicMillis() - self.phaseMs > 10000) {
-                    return self.failWith(ZE_EIO, "the screen did not leave the slot");
+                    return self.failWith(ANTON_EIO, "the screen did not leave the slot");
                 }
                 return pending;
             }
@@ -2189,14 +2189,14 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
             rt->slots[self.slot].readyLoads = hostPresetLoads(self.slot + 1);
             if (!pinSlot(self)) {
                 hostRequestMapRestore(self.slot + 1, "");
-                return self.failWith(ZE_EIO, "the state's preset could not be loaded (see the "
+                return self.failWith(ANTON_EIO, "the state's preset could not be loaded (see the "
                                              "log)");
             }
             return pending;
         }
         if (self.phase == phaseLoading) {
             int result = loaded(self, rt);
-            if (result != ZE_OK) {
+            if (result != ANTON_OK) {
                 return result;
             }
             /* the values again, now that it has run its onReady (a script
@@ -2214,10 +2214,10 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
         if (Source *source = findSource(rt, self.slot)) {
             source->loaded = true;
         }
-        return ZE_OK;
+        return ANTON_OK;
     };
     c->done = [rt, slot](int result) {
-        if (result != ZE_OK && result != ZE_EDEAD) {
+        if (result != ANTON_OK && result != ANTON_EDEAD) {
             abandonSlot(rt, slot);
         }
         rt->busy = false;
@@ -2227,15 +2227,15 @@ ZE_EXPORT int ze_state_set(ze_runtime *rt, int slot, const char *path, int timeo
 
 /* --- statistics --- */
 
-ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
+ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
 {
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
     }
     CommandPtr c = command([rt](Command &self) {
-        std::string out = "{\"api\":" + std::to_string(ZE_API_VERSION)
-                          + ",\"version\":" + jsonText(ze_version());
+        std::string out = "{\"api\":" + std::to_string(ANTON_API_VERSION)
+                          + ",\"version\":" + jsonText(anton_version());
         char text[512];
         snprintf(text, sizeof text,
                  ",\"firmware\":{\"running\":true,\"passes\":%llu,\"longestPassUs\":%u,"
@@ -2353,38 +2353,38 @@ ZE_EXPORT int ze_stats(ze_runtime *rt, char **json)
         out += "]}";
         std::lock_guard<std::mutex> guard(self.lock);
         self.output = out;
-        return ZE_OK;
+        return ANTON_OK;
     });
     return withOutput(rt, c, json, 5000);
 }
 
 /* --- Lua widgets (L3) --- */
 
-ZE_EXPORT int ze_request_paint(ze_runtime *rt, int slot, int control, int timeout_ms)
+ANTON_EXPORT int anton_request_paint(anton_runtime *rt, int slot, int control, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
     }
     if (control <= 0 || control >= 0x4000) {
-        return fail(ZE_EINVAL, "control ids are 1-16383");
+        return fail(ANTON_EINVAL, "control ids are 1-16383");
     }
     CommandPtr c = command([rt, slot, control](Command &self) {
         std::string error;
         int result = recordWidget(rt, slot, control, &error);
-        return result == ZE_OK ? ZE_OK : self.failWith(result, error);
+        return result == ANTON_OK ? ANTON_OK : self.failWith(result, error);
     });
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_widget_watch(ze_runtime *rt, int slot, int control, int on, int timeout_ms)
+ANTON_EXPORT int anton_widget_watch(anton_runtime *rt, int slot, int control, int on, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
     }
     if (control < 0 || control >= 0x4000 || (control == 0 && on)) {
-        return fail(ZE_EINVAL, "control ids are 1-16383 (0: every widget of the slot, with on 0)");
+        return fail(ANTON_EINVAL, "control ids are 1-16383 (0: every widget of the slot, with on 0)");
     }
     CommandPtr c = command([rt, slot, control, on](Command &self) {
         if (!on) {
@@ -2396,21 +2396,21 @@ ZE_EXPORT int ze_widget_watch(ze_runtime *rt, int slot, int control, int on, int
             for (auto it = rt->widgets.begin(); it != rt->widgets.end();) {
                 it = it->second.watched ? std::next(it) : rt->widgets.erase(it);
             }
-            return ZE_OK;
+            return ANTON_OK;
         }
         std::string error;
         rt->widgets[WidgetKey(slot, control)].watched = true;
         int result = recordWidget(rt, slot, control, &error);
-        if (result != ZE_OK) {
+        if (result != ANTON_OK) {
             rt->widgets.erase(WidgetKey(slot, control));
             return self.failWith(result, error);
         }
-        return ZE_OK;
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_widget_frame(ze_runtime *rt, int slot, int control, const void **ops, int *len,
+ANTON_EXPORT int anton_widget_frame(anton_runtime *rt, int slot, int control, const void **ops, int *len,
                               uint32_t *generation)
 {
     if (ops) {
@@ -2427,12 +2427,12 @@ ZE_EXPORT int ze_widget_frame(ze_runtime *rt, int slot, int control, const void 
         return problem;
     }
     if (!ops || !len || slot < 0 || slot > 71 || control <= 0 || control >= 0x4000) {
-        return fail(ZE_EINVAL, "slot 0-71, control 1-16383, ops and len");
+        return fail(ANTON_EINVAL, "slot 0-71, control 1-16383, ops and len");
     }
     std::lock_guard<std::mutex> guard(rt->widgetsLock);
     auto found = rt->frames.find(WidgetKey(slot, control));
     if (found == rt->frames.end()) {
-        return ZE_OK;
+        return ANTON_OK;
     }
     WidgetFrame &entry = found->second;
     entry.handed = entry.published;
@@ -2444,19 +2444,19 @@ ZE_EXPORT int ze_widget_frame(ze_runtime *rt, int slot, int control, const void 
     if (generation) {
         *generation = entry.handedGeneration;
     }
-    return ZE_OK;
+    return ANTON_OK;
 }
 
-ZE_EXPORT int ze_touch_control(ze_runtime *rt, int slot, int control, int event, float x, float y,
+ANTON_EXPORT int anton_touch_control(anton_runtime *rt, int slot, int control, int event, float x, float y,
                                int id, int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
     }
-    if (control <= 0 || control >= 0x4000 || event < ZE_TOUCH_DOWN || event > ZE_TOUCH_DOUBLECLICK
+    if (control <= 0 || control >= 0x4000 || event < ANTON_TOUCH_DOWN || event > ANTON_TOUCH_DOUBLECLICK
         || !isfinite(x) || !isfinite(y) || id < 0 || id > 9) {
-        return fail(ZE_EINVAL, "control 1-16383, event ZE_TOUCH_*, finite x and y, id 0-9");
+        return fail(ANTON_EINVAL, "control 1-16383, event ANTON_TOUCH_*, finite x and y, id 0-9");
     }
     auto coordinate = [](float v) {
         return (int)std::min(65535.0f, std::max(0.0f, roundf(v)));
@@ -2465,44 +2465,44 @@ ZE_EXPORT int ze_touch_control(ze_runtime *rt, int slot, int control, int event,
     CommandPtr c = command([slot, control, event, ix, iy, id](Command &self) {
         const int result = hostWidgetTouch(slot + 1, control, event, ix, iy, id);
         if (result == -1) {
-            return self.failWith(ZE_EREFUSED, "no control " + std::to_string(control)
+            return self.failWith(ANTON_EREFUSED, "no control " + std::to_string(control)
                                                   + " in slot " + std::to_string(slot));
         }
         if (result != 0) {
-            return self.failWith(ZE_EREFUSED,
+            return self.failWith(ANTON_EREFUSED,
                                  "control " + std::to_string(control) + " has no touch callback");
         }
-        return ZE_OK;
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }
 
-ZE_EXPORT int ze_pot_control(ze_runtime *rt, int slot, int control, int pot, int event, int delta,
+ANTON_EXPORT int anton_pot_control(anton_runtime *rt, int slot, int control, int pot, int event, int delta,
                              int timeout_ms)
 {
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
     }
-    if (control <= 0 || control >= 0x4000 || pot < 1 || pot > 12 || event < ZE_POT_TOUCH_DOWN
-        || event > ZE_POT_TURN_FINE || delta < -32768 || delta > 32767) {
-        return fail(ZE_EINVAL, "control 1-16383, pot 1-12, event ZE_POT_TOUCH_DOWN.."
-                               "ZE_POT_TURN_FINE, delta -32768..32767");
+    if (control <= 0 || control >= 0x4000 || pot < 1 || pot > 12 || event < ANTON_POT_TOUCH_DOWN
+        || event > ANTON_POT_TURN_FINE || delta < -32768 || delta > 32767) {
+        return fail(ANTON_EINVAL, "control 1-16383, pot 1-12, event ANTON_POT_TOUCH_DOWN.."
+                               "ANTON_POT_TURN_FINE, delta -32768..32767");
     }
     CommandPtr c = command([slot, control, pot, event, delta](Command &self) {
         const int result = hostWidgetPot(slot + 1, control, pot - 1, event, delta);
         switch (result) {
             case 0:
-                return ZE_OK;
+                return ANTON_OK;
             case -1:
-                return self.failWith(ZE_EREFUSED, "no control " + std::to_string(control)
+                return self.failWith(ANTON_EREFUSED, "no control " + std::to_string(control)
                                                       + " in slot " + std::to_string(slot));
             case -3:
-                return self.failWith(ZE_EREFUSED, "pot " + std::to_string(pot)
+                return self.failWith(ANTON_EREFUSED, "pot " + std::to_string(pot)
                                                       + " is not one of control "
                                                       + std::to_string(control) + "'s inputs");
             default:
-                return self.failWith(ZE_EREFUSED, "control " + std::to_string(control)
+                return self.failWith(ANTON_EREFUSED, "control " + std::to_string(control)
                                                       + " has no callback for that event");
         }
     });

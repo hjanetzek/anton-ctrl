@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""electra_sim.py - plays a *.sim script against the control port of a
-running build/electra (PLAN.md 5). Exit status 0 when every expectation
+"""anton_sim.py - plays a *.sim script against the control port of a
+running build/anton (PLAN.md 5). Exit status 0 when every expectation
 holds.
 
 Lines ("#" starts a comment):
@@ -36,7 +36,7 @@ as "vmidi CABLE HEX" datagrams, collected between the replies.
 Expectations are retried for up to --timeout seconds (default 3), as the
 firmware paints and logs in its own time.
 
-    tools/electra_sim.py [--port N] [--timeout S] SCRIPT.sim
+    tools/anton_sim.py [--port N] [--timeout S] SCRIPT.sim
 """
 import argparse
 import os
@@ -52,7 +52,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
-import electra_png  # noqa: E402
+import anton_png  # noqa: E402
 
 # what varies between two runs on the same screen: the status line's MIDI
 # activity labels (lit for a moment by any traffic) and the memory gauge at
@@ -170,7 +170,7 @@ def check(control, words, line):
             return None
         if not fixture.exists():
             return "no fixture %s (SIM_UPDATE=1 writes it)" % fixture
-        count, box = electra_png.compare(electra_png.read(shot), electra_png.read(fixture),
+        count, box = anton_png.compare(anton_png.read(shot), anton_png.read(fixture),
                                          tolerance, SCREENSHOT_IGNORE)
         return None if count == 0 else "%d pixels differ in %s" % (count, box)
     if kind == "log":

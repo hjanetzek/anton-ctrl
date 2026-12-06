@@ -1,5 +1,5 @@
 /*
- * jacktest.c - the other end of build/electra's JACK MIDI client, for
+ * jacktest.c - the other end of build/anton's JACK MIDI client, for
  * tests/jack_test.py: a JACK client that
  *   - reads TARGET:midi_out and prints every event with its frame (absolute
  *     and on the transport) and whether the transport was rolling;

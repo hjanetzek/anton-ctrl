@@ -11,11 +11,11 @@
 # port's "lua 2 ..." runs in the pinned preset's state).
 #
 #   PORT=5502 tests/pipes.sh
-#   ELECTRA=build-asan/electra tests/pipes.sh
+#   ANTON=build-asan/anton tests/pipes.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
-ELECTRA=${ELECTRA:-$REPO/build/electra}
+ANTON=${ANTON:-$REPO/build/anton}
 PORT=${PORT:-5106}
 WORK=${WORK:-"$HERE/build/pipes-pinned"}
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:abort_on_error=1}
@@ -26,12 +26,12 @@ card="$WORK/card"
 python3 -I "$REPO/tools/load_preset.py" tests/fixtures/pipes/sender.epr --card "$card" --slot 2 \
 	> /dev/null 2>&1 || { echo "FAIL pipes.sh: cannot load the sender"; exit 1; }
 
-"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --pin 2 \
+"$ANTON" --headless --no-alsa --port "$PORT" --card "$card" --pin 2 \
 	> "$WORK/main.log" 2>&1 &
 pid=$!
 up() {
 	for _ in $(seq 100); do
-		"$REPO/tools/electra_ctl.py" --port "$1" --timeout 0.2 ping > /dev/null 2>&1 && return 0
+		"$REPO/tools/anton_remote.py" --port "$1" --timeout 0.2 ping > /dev/null 2>&1 && return 0
 		sleep 0.1
 	done
 	return 1
@@ -44,7 +44,7 @@ sim() {
 	local name=$1 port=$2
 	shift 2
 	printf '%s\n' "$@" > "$WORK/$name.sim"
-	"$REPO/tools/electra_sim.py" --port "$port" "$WORK/$name.sim" > "$WORK/$name.out" 2>&1 \
+	"$REPO/tools/anton_sim.py" --port "$port" "$WORK/$name.sim" > "$WORK/$name.out" 2>&1 \
 		|| fail "$name ($WORK/$name.out): $(grep FAIL "$WORK/$name.out" | head -1)"
 }
 lua() { echo "send ctrl F0 00 21 45 08 0D '$1' F7"; }
@@ -71,7 +71,7 @@ if [ $failed -eq 0 ]; then
 		"expect log lua: back=3,1.0,2.0,3.0"
 fi
 
-"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid || fail "exit $?"
 errors=$(grep -c ' lua .*error\| lua .*attempt to' "$WORK/main.log")
 [ "$errors" -eq 0 ] || fail "$errors Lua errors logged"

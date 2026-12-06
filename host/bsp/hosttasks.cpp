@@ -75,7 +75,7 @@ std::string hostTaskReport(void)
     return report;
 }
 
-/* --- the firmware's log (src/System/Logger.cpp, ELECTRA_HOST) --- */
+/* --- the firmware's log (src/System/Logger.cpp, ANTON_HOST) --- */
 
 #include <atomic>
 #include <deque>
