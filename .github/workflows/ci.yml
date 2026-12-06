@@ -1,7 +1,7 @@
 # CI: build and test on every push and pull request (README "CI").
 #
 #   arch    Arch Linux (current GCC, Qt 6.12, PySide6): the full build, the
-#           regression scripts, the engine, JACK (jackd -d dummy), the library,
+#           regression scripts, the data pipes, the engine, JACK (jackd -d dummy), the library,
 #           the widget module, the preset files, the fuzz regressions, the LV2
 #           converter, the rename gate
 #   asan    Arch Linux, -DSANITIZE=ON: the library test and the fuzz regressions
@@ -40,8 +40,8 @@ jobs:
     steps:
       - name: Packages
         run: |
-          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache zlib alsa-lib \
-            jack2 qt6-base qt6-declarative pyside6 python \
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache bc zlib \
+            alsa-lib jack2 qt6-base qt6-declarative pyside6 python \
             ttf-liberation ttf-dejavu ttf-opensans
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
@@ -63,6 +63,8 @@ jobs:
           cat jackd.log
       - name: tests/run.sh (the regression scripts)
         run: tests/run.sh
+      - name: tests/pipes.sh
+        run: tests/pipes.sh
       - name: tests/engine_test.py
         run: tests/engine_test.py
       - name: tests/jack_test.py
@@ -96,8 +98,8 @@ jobs:
     steps:
       - name: Packages
         run: |
-          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache zlib alsa-lib \
-            jack2 qt6-base python
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache bc zlib \
+            alsa-lib jack2 qt6-base python
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
@@ -107,7 +109,7 @@ jobs:
           restore-keys: ccache-asan-
       - name: Build (ASan + UBSan)
         run: |
-          cmake -S . -B build-asan -G Ninja -DSANITIZE=ON -DZERO_MALLOC=OFF -DWIDGET=OFF \
+          cmake -S . -B build-asan -G Ninja -DSANITIZE=ON -DZERO_MALLOC=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build-asan --target libanton fuzz_replay
           ccache -s
@@ -125,7 +127,7 @@ jobs:
     steps:
       - name: Packages
         run: |
-          apk add --no-cache build-base linux-headers git bash cmake samurai make ccache \
+          apk add --no-cache build-base linux-headers git bash cmake samurai make ccache bc \
             zlib-dev alsa-lib-dev jack-dev python3
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
@@ -146,6 +148,8 @@ jobs:
         run: tests/presetfiles_test.sh
       - name: tests/fuzz_replay.sh
         run: tests/fuzz_replay.sh
+      - name: tests/pipes.sh
+        run: tests/pipes.sh
       - name: tests/run.sh (headless; the window's and --hires scripts SKIP)
         run: |
           status=0

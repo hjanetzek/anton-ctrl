@@ -436,6 +436,24 @@ callbacks run from the 1 ms task and wait for the end of a paint.
 - [ ] The zeroing allocator now looks unnecessary (sanitizers are clean without it). Turn it
       off by default?
 
+## CI (`.github/workflows/ci.yml`, README "CI")
+
+- [x] GitHub Actions on every push and pull request (2026-12-06): arch (the full build and
+      every test that runs without data/, JACK on `jackd -d dummy`, the widget module under
+      PySide6), asan (the library test and the fuzz regressions), alpine (musl, headless).
+      `anton_test.py` and `widget_test.py` run their fixture parts without data/ (one SKIP
+      line for the rest).
+- [x] nura-builds after the tests: `testing` -> anton-ctrl-testing, `main` -> the release and
+      the branch `packaged` (`tools/nura-dispatch.sh`). Fires once nura-builds' workflows
+      `anton-ctrl-testing.yml` / `anton-ctrl-release.yml` and the secret
+      `ZYNTHIAN_NURA_DISPATCH_TOKEN` are there (without the secret the jobs pass with a notice).
+- [ ] Our own fixtures for what CI skips: a preset with a Lua widget grid like Euclidean's
+      PATTERNS (widget_test's unknown op, theme and click; anton_test's purity, load block,
+      log levels and the join), one with lanes and pages like Send LFO (anton_test's and
+      engine_test's state round trips, two sources). Written by us, not copies of data/.
+- [ ] Not in CI: `alsa.sh`, `timing.sh`, `engine_test.py`'s ALSA part (no sequencer in a
+      container: snd-seq-dummy on a VM runner?), TSan, the libFuzzer build (`-DFUZZ=ON`, clang).
+
 ## Surface link (`docs/surface-link.md`)
 
 A generic 6×6 page surface between controllers (in DrivenByMoss): a provider (the
