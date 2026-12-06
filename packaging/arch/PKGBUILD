@@ -1,0 +1,30 @@
+# packaging/arch/PKGBUILD - Anton for Arch Linux / ALARM (arch-builds takes
+# pkgver/pkgrel, depends, makedepends, build() and package() from here at the
+# dispatched commit; source= and the checksums are its own, the sources
+# unpacked into "$srcdir/anton-ctrl"). Like packaging/alpine/APKBUILD.
+pkgname=anton-ctrl
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Anton: a Linux host for Electra One presets and firmware (unofficial): libanton and the AntonWidget QML module"
+arch=(x86_64 aarch64)
+url="https://github.com/hjanetzek/anton-ctrl"
+license=(GPL-3.0-only)
+depends=(gcc-libs glibc zlib jack qt6-base qt6-declarative)
+makedepends=(cmake ninja make)
+source=("anton-ctrl::git+https://github.com/hjanetzek/anton-ctrl.git")
+sha256sums=(SKIP)
+
+build() {
+	cmake -S anton-ctrl -B build -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DHIRES=OFF \
+		-DWIDGET=ON \
+		-DLIBRARY=ON
+	cmake --build build --target libanton antonwidget
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+}
