@@ -22,7 +22,7 @@
 #include "hostapi.h"
 #include "Hardware.h"
 #include "FrameBuffer.h"
-#include "Fonts/Fonts.h"
+#include "Fonts/Faces.h"
 #include "HiResGraphics.h"
 #include "LookAndFeel.h"
 #include "Colours.h"

@@ -17,8 +17,10 @@ presets are all mk2 by now.
       passes; the layout rules' new hash in the plan (§4).
 - [ ] At the merge: the branch `anton-host` in the hub, with `electra-host-rename` merged;
       `tools/worktree.sh` expects it.
-- [ ] R2b: open fonts for the host build (Liberation Sans, DejaVu Sans Mono), to match the
-      zynthian themes; low priority.
+- [x] R2b: open fonts for the host build: the 1× faces from Liberation Sans, DejaVu Sans Mono
+      and Open Sans (`makefont.py --open` -> `FontsOpen.inc`, `-DOPEN_FONTS`, default ON), with
+      the unit's cells, baselines and advances; the 1× references regenerated (glyph pixels
+      only; the hi-res render, which places glyphs by the 1× layout, is identical).
 - [ ] R4 (zynthian-ui, electra-engine), R5 (the directory `anton-ctrl`), R6 (publication).
 
 ## mk2 Lua API (`docs/mk2-lua-gaps.md`)
