@@ -50,8 +50,9 @@ ALLOW = [
     ("third-party", r"zynthian_ctrldev_electra_one(?:\.py)?"),
     ("third-party", r"DrivenByMoss(?:'s)? Electra(?: One)? (?:controller|support|extension)"),
     ("third-party", r"Electra(?: One)? (?:controller|extension) (?:of|in|for) DrivenByMoss"),
-    # zynthian-ui's own names (electra-engine's side, R4, or kept by the
-    # owner's decision): not ours to rename here
+    # zynthian-ui's names before its rename (done 2026-12-06: zynthian_engine_anton,
+    # GridModel, zyngine/anton_layout.py), quoted in dated plans and origin
+    # notes, and the electra-engine session's name: history, not ours to rename
     ("zynthian", r"zyngine/electra_layout(?:\.py)?|electra_layout_fixture(?:\.py|\.json)?"
                  r"|zynthian_engine_electra(?:\.py)?|zynthian_electra_model(?:\.py)?|ElectraModel"
                  r"|electra-engine(?:'s)?(?:\.md)?|\belectra-(?:ui|layout)\b|qt-electra-layout(?:\.md)?|ZYNTHIAN_ELECTRA_\w+"

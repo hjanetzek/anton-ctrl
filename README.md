@@ -307,7 +307,7 @@ host1[:CABLE] HEX`, `vmidi detach host1`.
 
 ## Running as a zynthian engine
 
-What zynthian's engine for Electra One presets (`zynthian_engine_electra`, docs/zynthian-page-model.md
+What zynthian's engine for Electra One presets (`zynthian_engine_anton`, docs/zynthian-page-model.md
 §4 and "M3 status") needs: one headless instance per source processor, in a directory of its
 own, as a JACK MIDI client named after the processor, following JACK transport, with its data
 pipes ("lanes") pushed over UDP and its state saved and restored over the control port.

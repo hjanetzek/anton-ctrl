@@ -27,7 +27,7 @@ section that does not fit the rest of a page starts a new one, one larger than a
 pages ("Steps", "Steps 2"); an A/D/S/R or A/D/R screen is one envelope cell spanning a column
 per stage, in one row, each stage on its own encoder. `anton_layout.pack_rows(screens,
 columns, rows)` is the one implementation (any grid: mk2 6 x 6, Mini 4 x 2; zynthian-ui's
-`zyngine/electra_layout.py` is a copy of this file); `pages_of(screens, packing)` and
+`zyngine/anton_layout.py` is a copy of this file); `pages_of(screens, packing)` and
 `layout_json()` serve both packings, `name_pages()` names the pages of both. Fixtures:
 `tests/fixtures/layout-rows/` (made-up controls, both packings) and
 `tests/fixtures/layout-zynthian/` (real engines' screens from zynthian-ui's fixture, rows on

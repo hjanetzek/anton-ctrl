@@ -23,7 +23,8 @@ presets are all mk2 by now.
       and Open Sans (`makefont.py --open` -> `FontsOpen.inc`, `-DOPEN_FONTS`, default ON), with
       the unit's cells, baselines and advances; the 1× references regenerated (glyph pixels
       only; the hi-res render, which places glyphs by the 1× layout, is identical).
-- [ ] R4 (zynthian-ui, electra-engine), R5 (the directory `anton-ctrl`), R6 (publication).
+- [x] R4 (zynthian-ui, 2026-12-06: libanton and AntonWidget from the anton-ctrl package, engine `zynthian_engine_anton` (code AT), `GridModel`, `zyngine/anton_layout.py`; the Qt internals follow on the theme session's branch).
+- [ ] R5 (the directory `anton-ctrl`) later; R6 (publication) done: github.com/hjanetzek/anton-ctrl.
 
 ## mk2 Lua API (`docs/mk2-lua-gaps.md`)
 

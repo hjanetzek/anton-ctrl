@@ -2,7 +2,7 @@
  "_comment": [
   "A neutral list of controls in zynthian's controller screens (up to 4 a screen) for the layout",
   "rules of tools/lv2/anton_layout.py (layout_json); expected-blocks.json and expected-rows.json",
-  "are what they give with packing \"blocks\" and \"rows\". The zynthian copy (zyngine/electra_layout.py",
+  "are what they give with packing \"blocks\" and \"rows\". The zynthian copy (zyngine/anton_layout.py",
   "in zynthian-ui) must produce the same output from this input. Regenerate the expected files with",
   "python3 tests/lv2_test.py --update-layout-fixture. A screen: name (the page), group (the zynthian",
   "group; key = name), controls: anton_layout.Control's arguments by name."
