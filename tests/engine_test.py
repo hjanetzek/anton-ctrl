@@ -422,7 +422,7 @@ def main():
             else:
                 test_euclidean()
         else:
-            print("skip: Send LFO and Euclidean (no data/)")
+            print("SKIP Send LFO and Euclidean: no data/")
     finally:
         for instance in processes:
             instance.quit()

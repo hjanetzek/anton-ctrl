@@ -630,6 +630,35 @@ A `.sim` script holds control-port commands, `wait MS` and expectations
 On a build without Qt 6 a script that needs `--hires` (`tests/hires.sim`) is reported as
 SKIP; when every script was skipped, `tests/run.sh` exits with 77.
 
+### CI
+
+[![CI](https://github.com/hjanetzek/anton-ctrl/actions/workflows/ci.yml/badge.svg)](https://github.com/hjanetzek/anton-ctrl/actions/workflows/ci.yml)
+
+`.github/workflows/ci.yml` runs on every push and pull request, in containers:
+
+- **arch** (Arch Linux: current GCC, Qt 6.12, PySide6, jack2): the full build; `tests/run.sh`
+  (the window's scripts on Qt's offscreen platform), `pipes.sh`, `engine_test.py`,
+  `jack_test.py` and `anton_test.py --jack` against `jackd -d dummy`, `widget_test.py`,
+  `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `tools/rename_gate.py`.
+- **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
+  `fuzz_replay.sh` under ASan + UBSan.
+- **alpine** (musl, `-DHIRES=OFF`): the headless build and the library; `anton_test.py`,
+  `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
+  `--hires` scripts SKIP).
+
+data/ is not in the repository, so CI runs without the community presets: what needs them
+prints a SKIP line (`engine_test.py`'s Send LFO and Euclidean, `anton_test.py`'s and
+`widget_test.py`'s parts with Send LFO or Euclidean; `presetfiles_test.py` checks the fixtures
+only); everything on the repository's fixtures runs. Not in CI: `alsa.sh`, `timing.sh` and
+`engine_test.py`'s ALSA part (no sequencer in a container), `realworld.sh` (data/ only), TSan.
+
+**Packages (nura-builds):** a push to `testing` or `main` whose tests pass dispatches
+hjanetzek/nura-builds (`tools/nura-dispatch.sh`, the repository secret
+`ZYNTHIAN_NURA_DISPATCH_TOKEN`) and waits for its run: `testing` builds the
+anton-ctrl-testing package (a newer push cancels the older build); `main` the release, which
+nura-builds publishes only when `packaging/alpine/APKBUILD`'s pkgver/pkgrel is newer than
+the published one; on success the branch `packaged` is moved to the commit.
+
 ```sh
 tools/anton_walk.py /tmp/walk     # every page, control set and a few detail views of the
                                     # compat presets: screenshots, contact sheets, index.md

@@ -30,7 +30,9 @@ libanton.so, as zynthian will run them:
   coordinates.
 
 The images go to tests/build/widgets/ (NAME-item.png, NAME-python.png,
-NAME-hires.png). The presets come from data/ (or $ANTON_DATA).
+NAME-hires.png). Euclidean comes from data/ (or $ANTON_DATA); without it the
+frames of the repository's fixtures are checked and Euclidean's parts (its
+frames, the unknown op, the theme, the click) are reported as SKIP.
 
     tests/widget_test.py [--lib build/libanton.so] [--qml build/qml]
                          [--anton build/anton] [--python VENV/bin/python]
@@ -262,7 +264,7 @@ def main():
     args = parser.parse_args()
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ["QT_SCALE_FACTOR"] = str(DPR)
-    from PySide6 import QtCore, QtGui, QtTest
+    from PySide6 import QtGui
     app = QtGui.QGuiApplication(sys.argv[:1])
 
     print("-- the module")
@@ -276,22 +278,21 @@ def main():
     for python in args.python:
         print("-- the module under %s" % python)
         venv_check(python, args.qml)
-    if not EUCLIDEAN.exists():
-        print("SKIP the frames: no %s (set ANTON_DATA)" % EUCLIDEAN)
-        return 1 if failures else 0
+    euclidean = EUCLIDEAN.exists()
+    if not euclidean:
+        print("SKIP Euclidean's frames: no %s (set ANTON_DATA)" % EUCLIDEAN)
+    presets = ([(1, EUCLIDEAN)] if euclidean else []) + [(2, GALLERY), (3, WIDGETS), (4, TEXT)]
 
     OUT.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="widget-test-"))
     print("-- the frames (libanton %s)" % args.lib)
     an = z.anton(args.lib)
     an.create(str(work / "instance"), transport=z.ANTON_TRANSPORT_INTERNAL, timeout_ms=60000)
-    an.source_load(1, EUCLIDEAN)
-    an.source_load(2, GALLERY)
-    an.source_load(3, WIDGETS)
-    an.source_load(4, TEXT)
+    for slot, preset in presets:
+        an.source_load(slot, preset)
     cases = []  # (name, slot, control, bounds, size)
-    for slot, names in ((1, ("PATTERNS", "QUICK MODE")), (2, None), (3, ("PIXELS", "PAD")),
-                        (4, None)):
+    names_of = {1: ("PATTERNS", "QUICK MODE"), 3: ("PIXELS", "PAD")}
+    for slot, names in ((slot, names_of.get(slot)) for slot, _ in presets):
         for c in an.page_view(slot)["controls"]:
             if c["hasPaint"] and (names is None or c["name"] in names):
                 size = (300, 120) if c["name"] == "PATTERNS" else tuple(c["bounds"][2:])
@@ -302,13 +303,12 @@ def main():
         an.request_paint(slot, control)
         frames[name] = an.widget_frame(slot, control)[0]
         (OUT / ("%s.json" % name)).write_text(zw.to_json(frames[name], indent=1))
-    check(len(frames) == 14 and zw.decode(frames["3-pixels"]).bitmap,
+    check(len(frames) == (14 if euclidean else 12) and zw.decode(frames["3-pixels"]).bitmap,
           "%d frames recorded (PIXELS as a bitmap)" % len(frames))
     an.destroy()
 
     print("-- the emulator's hi-res frames")
-    hires = hires_frames(args.anton, [(1, EUCLIDEAN), (2, GALLERY), (3, WIDGETS), (4, TEXT)],
-                         work)
+    hires = hires_frames(args.anton, presets, work)
 
     print("-- replayed: the item and the Python replayer at DPR %d" % DPR)
     renderer = ItemRenderer(args.qml)
@@ -353,6 +353,21 @@ def main():
               "\"\u00dcBER\") drawn exactly as ASCII (the same with a space per byte): mean %.3f, "
               "off %.2f%%" % (label, difference[0], 100 * difference[1]))
 
+    if euclidean:
+        euclidean_checks(app, renderer, frames)
+    else:
+        print("SKIP an unknown op, a theme, touches (Euclidean's PATTERNS)")
+    clip_checks(renderer)
+
+    shutil.rmtree(work, ignore_errors=True)
+    print("images in %s" % OUT)
+    print("%d failures" % len(failures) if failures else "all ok")
+    return 1 if failures else 0
+
+
+def euclidean_checks(app, renderer, frames):
+    """The unknown op, a theme and touches on Euclidean's PATTERNS."""
+    from PySide6 import QtCore, QtTest
     print("-- an unknown op")
     data = frames["1-patterns"]
     unknown = (0x7E).to_bytes(2, "little") + b"\0\0" + (8).to_bytes(4, "little") + bytes(8)
@@ -362,22 +377,6 @@ def main():
     check(renderer.item.property("unknownOps") == 1 and compare(plain, skipped) == (0.0, 0.0)
           and len(zw.decode(patched).unknown) == 1,
           "op 0x7E skipped by the item (unknownOps 1, the same picture) and the decoder")
-
-    print("-- clip, save and restore")
-    clipped = build_list(20, 20, [
-        (0x04, struct.pack("<IB3x", 0xFFFF0000, 255)),       # red
-        (0x01, b""),                                          # save
-        (0x03, struct.pack("<4f", 0, 0, 10, 10)),             # clip
-        (0x04, struct.pack("<IB3x", 0xFF00FF00, 255)),       # green
-        (0x13, struct.pack("<4f", 0, 0, 20, 20)),             # fill (clipped)
-        (0x02, b""),                                          # restore: red, no clip
-        (0x13, struct.pack("<4f", 10, 10, 10, 10))])
-    for label, image in (("item", renderer.render(clipped, 20, 20)),
-                         ("python", zw.render(clipped, 20, 20, DPR, background="black"))):
-        got = [image.pixelColor(x * DPR, y * DPR).name() for x, y in ((5, 5), (15, 5), (15, 15))]
-        check(got == ["#00ff00", "#000000", "#ff0000"],
-              "%s: the clip held the green to its rectangle, restore brought back red and no "
-              "clip: %s" % (label, got))
 
     print("-- a theme")
     theme = {zw.PALETTE_BACKGROUND: "#203040", 3: "#00ff00"}
@@ -409,10 +408,24 @@ def main():
     check(abs(point.x() - 490.5) < 1 and abs(point.y() - 208) < 1,
           "preserveAspect: the centre maps to the centre (%.1f, %.1f)" % (point.x(), point.y()))
 
-    shutil.rmtree(work, ignore_errors=True)
-    print("images in %s" % OUT)
-    print("%d failures" % len(failures) if failures else "all ok")
-    return 1 if failures else 0
+
+def clip_checks(renderer):
+    """Clip, save and restore on a list made by hand."""
+    print("-- clip, save and restore")
+    clipped = build_list(20, 20, [
+        (0x04, struct.pack("<IB3x", 0xFFFF0000, 255)),       # red
+        (0x01, b""),                                          # save
+        (0x03, struct.pack("<4f", 0, 0, 10, 10)),             # clip
+        (0x04, struct.pack("<IB3x", 0xFF00FF00, 255)),       # green
+        (0x13, struct.pack("<4f", 0, 0, 20, 20)),             # fill (clipped)
+        (0x02, b""),                                          # restore: red, no clip
+        (0x13, struct.pack("<4f", 10, 10, 10, 10))])
+    for label, image in (("item", renderer.render(clipped, 20, 20)),
+                         ("python", zw.render(clipped, 20, 20, DPR, background="black"))):
+        got = [image.pixelColor(x * DPR, y * DPR).name() for x, y in ((5, 5), (15, 5), (15, 15))]
+        check(got == ["#00ff00", "#000000", "#ff0000"],
+              "%s: the clip held the green to its rectangle, restore brought back red and no "
+              "clip: %s" % (label, got))
 
 
 def build_list(width, height, ops):

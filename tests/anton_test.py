@@ -76,7 +76,8 @@
 A sanitizer build of the library needs its runtime loaded first: the test
 runs itself again with LD_PRELOAD set (the library's NEEDED libasan or
 libtsan, from gcc -print-file-name). The presets come from data/ (or
-$ANTON_DATA); without them those parts are skipped. --jack: also JACK
+$ANTON_DATA); without them those parts are skipped (one SKIP line) and the
+parts on the repository's fixtures still run. --jack: also JACK
 clients for the sources (needs a JACK server).
 """
 import argparse
@@ -2020,7 +2021,8 @@ def main():
         test_groups(an, work)
     if WATCHDOG.exists():
         test_lua_watchdog(an, work)
-    if SEND_LFO.exists() and EUCLIDEAN.exists():
+    have_data = SEND_LFO.exists() and EUCLIDEAN.exists()
+    if have_data:
         test_send_lfo(an, work, lib, args.jack)
         test_euclidean(an, work, lib)
         print("-- unload")
@@ -2033,27 +2035,39 @@ def main():
             ports = jack_ports("^anton-test:")
             check(ports == ([], []), "its JACK client is gone: %s" % (ports,))
         test_two_sources(an, work, args.jack)
-        if args.jack and FIXTURE.exists():
-            test_midi_per_source(an, work)
-            test_transport(an, work)
+    else:
+        # the repository's fixtures still run below; what needs Send LFO or
+        # Euclidean (not in the repository) is skipped
+        print("SKIP Send LFO, Euclidean, two sources, the join, Lua widgets with Euclidean, "
+              "purity, the load block, log levels, no python3, the quiet child: no %s "
+              "(set ANTON_DATA)" % DATA)
+    if args.jack and FIXTURE.exists():
+        test_midi_per_source(an, work)
+        test_transport(an, work)
+        if have_data:
             test_join_euclidean(an, work)
-            test_sysex_ignored(an, work)
-            if INPUTS.exists():
-                test_inputs_per_source(an, work)
-            test_tempo_change_phase(an, work)
+        test_sysex_ignored(an, work)
         if INPUTS.exists():
-            test_knob_steps(an, work)
+            test_inputs_per_source(an, work)
+        test_tempo_change_phase(an, work)
+    if INPUTS.exists():
+        test_knob_steps(an, work)
+    if have_data:
         test_load_block(an, work)
-        if WIDGETS.exists():
+    if WIDGETS.exists():
+        if have_data:
             test_widgets(an, work)
-            test_text_beyond_ascii(an, work)
+        test_text_beyond_ascii(an, work)
+        if have_data:
             test_purity(an, work, lib)
-        if FIXTURE.exists():
-            test_log_levels(an, work)
+    if have_data and FIXTURE.exists():
+        test_log_levels(an, work)
+    if have_data:
         test_no_python(lib, work, args.jack)
-        test_power_commands(lib, work)
-        if args.jack and FIXTURE.exists():
-            test_dead(lib, work)
+    test_power_commands(lib, work)
+    if args.jack and FIXTURE.exists():
+        test_dead(lib, work)
+    if have_data:
         print("-- the log, quiet")
         status, out, err = child(lib, "quiet", [work, SEND_LFO])
         check(status == 0 and out == "" and err == "",
@@ -2062,8 +2076,6 @@ def main():
         quiet = json.loads((work / "child-quiet.json").read_text())
         check(quiet["createErrors"] == [],
               "a fresh card's anton_create logs no errors: %s" % quiet["createErrors"])
-    else:
-        print("SKIP the presets: no %s (set ANTON_DATA)" % DATA)
     lines, overflow = an.read_log()
     check((lines or overflow) and all(0 <= line[0] <= z.ANTON_LOG_DEBUG for line in lines),
           "the log ring: %d lines, each with a known level%s" % (

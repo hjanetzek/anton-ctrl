@@ -1,0 +1,189 @@
+# CI: build and test on every push and pull request (README "CI").
+#
+#   arch    Arch Linux (current GCC, Qt 6.12, PySide6): the full build, the
+#           regression scripts, the data pipes, the engine, JACK (jackd -d dummy), the library,
+#           the widget module, the preset files, the fuzz regressions, the LV2
+#           converter, the rename gate
+#   asan    Arch Linux, -DSANITIZE=ON: the library test and the fuzz regressions
+#           under ASan + UBSan
+#   alpine  Alpine (musl, zynthian's targets' libc), -DHIRES=OFF: headless and
+#           the library
+#
+# Without data/ (the community presets, never published) the tests that need
+# them print SKIP lines; everything on the repository's fixtures runs.
+# On a push to testing or main, after the tests, nura-builds packages the commit
+# (tools/nura-dispatch.sh).
+name: CI
+
+on:
+  push:
+    branches-ignore: [packaged]
+  pull_request:
+  workflow_dispatch:
+
+# a pull request's newer push cancels its older run; pushes to branches each
+# run (a run id is its own group: main's runs queue for nura-builds-release)
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+
+jobs:
+  arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: archlinux:latest
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache bc zlib \
+            alsa-lib jack2 qt6-base qt6-declarative pyside6 python \
+            ttf-liberation ttf-dejavu ttf-opensans
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-arch-${{ github.run_id }}
+          restore-keys: ccache-arch-
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build
+          ccache -s
+      - name: JACK server (dummy driver)
+        run: |
+          jackd --no-realtime -d dummy -r 48000 -p 1024 > jackd.log 2>&1 &
+          sleep 2
+          cat jackd.log
+      - name: tests/run.sh (the regression scripts)
+        run: tests/run.sh
+      - name: tests/pipes.sh
+        run: tests/pipes.sh
+      - name: tests/engine_test.py
+        run: tests/engine_test.py
+      - name: tests/jack_test.py
+        run: tests/jack_test.py
+      - name: tests/anton_test.py --jack
+        run: tests/anton_test.py --jack
+      - name: tests/widget_test.py
+        run: tests/widget_test.py
+      - name: tests/presetfiles_test.sh
+        run: tests/presetfiles_test.sh
+      - name: tests/fuzz_replay.sh
+        run: tests/fuzz_replay.sh
+      - name: tests/lv2_test.py
+        run: tests/lv2_test.py
+      - name: tools/rename_gate.py
+        run: tools/rename_gate.py
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-logs
+          path: |
+            tests/build/
+            jackd.log
+          retention-days: 7
+
+  asan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: archlinux:latest
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache bc zlib \
+            alsa-lib jack2 qt6-base python
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-asan-${{ github.run_id }}
+          restore-keys: ccache-asan-
+      - name: Build (ASan + UBSan)
+        run: |
+          cmake -S . -B build-asan -G Ninja -DSANITIZE=ON -DZERO_MALLOC=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-asan --target libanton fuzz_replay
+          ccache -s
+      - name: tests/anton_test.py (ASan + UBSan)
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: tests/anton_test.py --lib build-asan/libanton.so
+      - name: tests/fuzz_replay.sh (ASan + UBSan)
+        run: tests/fuzz_replay.sh
+
+  alpine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: alpine:latest
+    steps:
+      - name: Packages
+        run: |
+          apk add --no-cache build-base linux-headers git bash tar zstd cmake samurai make ccache bc \
+            zlib-dev alsa-lib-dev jack-dev python3
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-alpine-${{ github.run_id }}
+          restore-keys: ccache-alpine-
+      - name: Build (headless, no Qt)
+        run: |
+          cmake -S . -B build -G Ninja -DHIRES=OFF -DWIDGET=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build
+          ccache -s
+      - name: tests/anton_test.py
+        run: tests/anton_test.py
+      - name: tests/presetfiles_test.sh
+        run: tests/presetfiles_test.sh
+      - name: tests/fuzz_replay.sh
+        run: tests/fuzz_replay.sh
+      - name: tests/pipes.sh
+        run: tests/pipes.sh
+      - name: tests/run.sh (headless; the window's and --hires scripts SKIP)
+        run: |
+          status=0
+          tests/run.sh || status=$?
+          [ $status -eq 0 ] || [ $status -eq 77 ]
+
+  # nura-builds (hjanetzek/nura-builds) packages a commit once its tests pass:
+  # a push to testing builds the anton-ctrl-testing package (a newer push cancels
+  # the older run); a push to main the release (nura-builds publishes it only
+  # when packaging/alpine/APKBUILD's pkgver/pkgrel is newer than theirs, else its
+  # run is a quick no-op), queued and never cancelled, and moves the packaged
+  # branch to the commit on success.
+  nura-builds-testing:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/testing' && github.repository == 'hjanetzek/anton-ctrl'
+    needs: [arch, asan, alpine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    concurrency: { group: nura-builds-testing, cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v5
+      - env:
+          TOKEN: ${{ secrets.ZYNTHIAN_NURA_DISPATCH_TOKEN }}
+          NURA_CANCELLED_OK: "1"
+        run: tools/nura-dispatch.sh anton-ctrl-testing anton-ctrl-testing.yml all
+
+  nura-builds-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hjanetzek/anton-ctrl'
+    needs: [arch, asan, alpine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions: { contents: write }
+    concurrency: { group: nura-builds-release, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v5
+      - env: { TOKEN: "${{ secrets.ZYNTHIAN_NURA_DISPATCH_TOKEN }}" }
+        run: tools/nura-dispatch.sh anton-ctrl-release anton-ctrl-release.yml
+      - run: git push --force origin "$GITHUB_SHA:refs/heads/packaged"
