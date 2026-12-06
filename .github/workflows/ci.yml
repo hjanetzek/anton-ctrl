@@ -127,7 +127,7 @@ jobs:
     steps:
       - name: Packages
         run: |
-          apk add --no-cache build-base linux-headers git bash cmake samurai make ccache bc \
+          apk add --no-cache build-base linux-headers git bash tar zstd cmake samurai make ccache bc \
             zlib-dev alsa-lib-dev jack-dev python3
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
