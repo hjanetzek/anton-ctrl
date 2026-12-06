@@ -1,4 +1,4 @@
-# Plan: the Electra runtime as a library inside zynthian (zynelectra)
+# Plan: the Anton runtime as a library inside zynthian (libanton)
 
 Status: L1 built (2026-12-02, §10: branch `l1`, firmware `electra-host-l1`); L2 built
 (2026-12-02, §11: branch `l2`, firmware `electra-host-l2`; the interface for L4 there); L3 built
@@ -12,11 +12,11 @@ process-and-UDP interface; keep Qt (zynthian and the library use the same Qt); L
 
 ## 1. Why
 
-Today (M3/M4) each Electra source is an emulator process: one per source processor, driven over
+Today (M3/M4) each Electra One source is an Anton process: one per source processor, driven over
 the UDP control port, with lanes as UDP datagrams and SysEx through a separate JACK bridge
 (the control port's `vmidi` cuts messages at 21000 bytes). zynthian already runs its own native
 parts as ctypes libraries inside its process, each with its own JACK client (`lib_zyncore`,
-zynseq, zynmixer: zynthian-ui `docs/architecture.md` §1.2). An Electra library in that style:
+zynseq, zynmixer: zynthian-ui `docs/architecture.md` §1.2). An Anton library in that style:
 - removes the control port, the SysEx bridge and the datagram limits (page view, values, state,
   load and lanes become direct calls);
 - reads lanes from a lock-free ring at the modulation manager's 100 Hz tick (no Python callbacks
@@ -33,10 +33,10 @@ zynseq, zynmixer: zynthian-ui `docs/architecture.md` §1.2). An Electra library 
 | --- | --- |
 | No crash isolation: a firmware bug or a memory error takes the zynthian UI process down | **library only** in zynthian (owner, 2026-12-02: no automatic fallback, see §8 answer 2); ASan/UBSan/TSan runs of the library's test harness; Lua errors are already caught (pcall) and logged; the SysEx/JSON entry points fuzzed before release (§18, `docs/fuzzing.md`) |
 | The host build wraps `malloc`/`free` (`CMakeLists.txt:153`, RAM model and zeroing) | the library is built without the wrap (`ZERO_MALLOC=OFF`, RAM model `unlimited`) |
-| Symbol clashes (Arduino names `millis`, `micros`, the firmware's own Lua 5.4) | `-fvisibility=hidden`, a version script exporting only `ze_*`; Lua linked statically into the library with hidden symbols |
+| Symbol clashes (Arduino names `millis`, `micros`, the firmware's own Lua 5.4) | `-fvisibility=hidden`, a version script exporting only `anton_*`; Lua linked statically into the library with hidden symbols |
 | One `QGuiApplication` per process | the library never creates one and never sets `QT_QPA_PLATFORM`; it uses zynthian's (`QCoreApplication::instance()`); without one (standalone tests) it creates an offscreen one as the emulator does now |
-| Exit: the host ends with `_exit` | `ze_destroy` stops the firmware thread and JACK clients; full teardown of the firmware's static state is not attempted (one runtime per process, created once, kept until zynthian exits); sources come and go as contexts |
-| Debugging inside zynthian is harder | the standalone emulator stays, as a thin front end over the same core |
+| Exit: the host ends with `_exit` | `anton_destroy` stops the firmware thread and JACK clients; full teardown of the firmware's static state is not attempted (one runtime per process, created once, kept until zynthian exits); sources come and go as contexts |
+| Debugging inside zynthian is harder | the standalone `anton` stays, as a thin front end over the same core |
 
 ## 3. Architecture
 
@@ -45,20 +45,20 @@ zynthian UI process
  ├─ zyngine/zynthian_engine_electra.py (M4)   backend "library" (default later) | "process" (today)
  │     │ ctypes
  │     ▼
- ├─ libzynelectra.so  (C API ze_*, hidden symbols)
+ ├─ libanton.so  (C API anton_*, hidden symbols)
  │     ├─ firmware thread: the firmware's loop, all contexts (one per source), timers, Lua
  │     ├─ command queue → firmware thread; replies by condition variable (sync calls)
  │     ├─ JACK: one client per source ("electra-NN", MIDI out = that context's output),
  │     │        transport from zynseq (timebase master) into the transport shims
  │     ├─ rings: lanes, value events, page-view changes (read by zynthian's ticks)
  │     └─ Lua widgets: paint callbacks recorded as display lists (§5)
- └─ Qt UI: the Electra layout; Lua widget cells show the painted buffers
+ └─ Qt UI: the Grid layout; Lua widget cells show the painted buffers
 ```
 
 - The **core** is the host build minus `host/linux/main.cpp`, the window front end and the
   control port: `host/bsp`, `host/ra8876` (display memory still needed by the firmware; 1×, no
   hi-res canvases), `host/storage`, `host/input` (unused inputs stay null), the firmware.
-- **Card and state:** one instance directory for the runtime (`ze_create`'s `dir`), contexts in
+- **Card and state:** one instance directory for the runtime (`anton_create`'s `dir`), contexts in
   slots of its card; the engine maps source processors to slots.
 - **MIDI per source:** a JACK client per context, so zynthian's chain routing connects each
   source like any engine (one jackname per processor, as M4 does now). The firmware's output is
@@ -73,59 +73,59 @@ zynthian UI process
 ## 4. The C API (draft)
 
 All calls are thread-safe (they queue to the firmware thread); "sync" ones wait for the reply.
-Strings are UTF-8; JSON results are returned in caller-freed buffers (`ze_free`).
+Strings are UTF-8; JSON results are returned in caller-freed buffers (`anton_free`).
 
 ```c
-typedef struct ze_runtime ze_runtime;
+typedef struct anton_runtime anton_runtime;
 
 typedef struct {
     const char *dir;          /* instance directory (card, EEPROM) */
-    int transport;            /* ZE_TRANSPORT_JACK | _INTERNAL | _MIDI */
+    int transport;            /* ANTON_TRANSPORT_JACK | _INTERNAL | _MIDI */
     int lane_rate;            /* Hz, default 200 */
     const char *model;        /* "mk2" */
-} ze_options;
+} anton_options;
 
-ze_runtime *ze_create(const ze_options *);          /* starts the firmware thread; sync until booted */
-void        ze_destroy(ze_runtime *);
-const char *ze_version(void);
+anton_runtime *anton_create(const anton_options *);          /* starts the firmware thread; sync until booted */
+void        anton_destroy(anton_runtime *);
+const char *anton_version(void);
 
 /* sources = contexts */
-int  ze_source_load(ze_runtime *, int slot, const char *epr_path, const char *lua_path,
+int  anton_source_load(anton_runtime *, int slot, const char *epr_path, const char *lua_path,
                     const char *jackname, int jack_out);   /* pinned; creates its JACK client */
-int  ze_source_unload(ze_runtime *, int slot);
-int  ze_source_foreground(ze_runtime *, int slot);   /* which context page views/events speak of */
+int  anton_source_unload(anton_runtime *, int slot);
+int  anton_source_foreground(anton_runtime *, int slot);   /* which context page views/events speak of */
 
 /* the page view and input (02 52 / 14 53 / 14 55 / 14 56 semantics, docs/surface-link.md §6c) */
-char *ze_page_view(ze_runtime *, int slot, int page);           /* JSON, ze_free */
-int   ze_set_value(ze_runtime *, int slot, int control, const char *value_id, double display_value);
-int   ze_step_value(ze_runtime *, int slot, int control, const char *value_id, int steps);
-int   ze_turn_pot(ze_runtime *, int slot, int pot, int delta, int fine);
-int   ze_touch_pot(ze_runtime *, int slot, int pot, int on);
-int   ze_set_active_value(ze_runtime *, int slot, int control, const char *value_id);
+char *anton_page_view(anton_runtime *, int slot, int page);           /* JSON, anton_free */
+int   anton_set_value(anton_runtime *, int slot, int control, const char *value_id, double display_value);
+int   anton_step_value(anton_runtime *, int slot, int control, const char *value_id, int steps);
+int   anton_turn_pot(anton_runtime *, int slot, int pot, int delta, int fine);
+int   anton_touch_pot(anton_runtime *, int slot, int pot, int on);
+int   anton_set_active_value(anton_runtime *, int slot, int control, const char *value_id);
 
 /* events and lanes (rings; non-blocking; return the number read) */
 typedef struct { int slot, control; char value_id[24]; double value; int midi_value;
-                 int origin; char text[24]; } ze_value_event;
-typedef struct { int slot; char name[32]; float value; } ze_lane_sample;
-typedef struct { int slot, page, kind; } ze_view_event;      /* page view changed, page switched */
-int ze_read_values(ze_runtime *, ze_value_event *, int max);
-int ze_read_lanes(ze_runtime *, ze_lane_sample *, int max); /* latest per lane since last read */
-int ze_read_view(ze_runtime *, ze_view_event *, int max);
-char *ze_lanes(ze_runtime *, int slot);                     /* JSON: names, observed ranges */
+                 int origin; char text[24]; } anton_value_event;
+typedef struct { int slot; char name[32]; float value; } anton_lane_sample;
+typedef struct { int slot, page, kind; } anton_view_event;      /* page view changed, page switched */
+int anton_read_values(anton_runtime *, anton_value_event *, int max);
+int anton_read_lanes(anton_runtime *, anton_lane_sample *, int max); /* latest per lane since last read */
+int anton_read_view(anton_runtime *, anton_view_event *, int max);
+char *anton_lanes(anton_runtime *, int slot);                     /* JSON: names, observed ranges */
 
 /* state */
-int ze_state_get(ze_runtime *, int slot, const char *path);  /* the electra-state JSON (M3) */
-int ze_state_set(ze_runtime *, int slot, const char *path);
+int anton_state_get(anton_runtime *, int slot, const char *path);  /* the electra-state JSON (M3) */
+int anton_state_set(anton_runtime *, int slot, const char *path);
 
 /* Lua widgets (§5) */
-int ze_request_paint(ze_runtime *, int slot, int control);     /* async; "frame ready" view event */
-int ze_widget_frame(ze_runtime *, int slot, int control,         /* the latest display list (§5) */
+int anton_request_paint(anton_runtime *, int slot, int control);     /* async; "frame ready" view event */
+int anton_widget_frame(anton_runtime *, int slot, int control,         /* the latest display list (§5) */
                     const void **ops, int *len, uint32_t *generation);
-int ze_touch_control(ze_runtime *, int slot, int control, int event, float x, float y, int id);
-int ze_pot_control(ze_runtime *, int slot, int control, int event, int delta);
+int anton_touch_control(anton_runtime *, int slot, int control, int event, float x, float y, int id);
+int anton_pot_control(anton_runtime *, int slot, int control, int event, int delta);
 ```
 
-A thin Python wrapper (`zynlibs/zynelectra/zynelectra.py`, like `zynseq.py`) loads it with
+A thin Python wrapper (`zynlibs/anton/anton.py`, like `zynseq.py`) loads it with
 ctypes. The engine reads the rings on its existing ticks (value events → zctrls, lanes →
 `ModulationSource.push`, view events → regenerate controllers).
 
@@ -136,21 +136,21 @@ Custom controls draw through a Lua paint callback (`control:setPaintCallback`,
 `Components/CustomControl.cpp:138-159`) using `graphics.*` (`src/Lua/luaGraphics.cpp`): rects,
 round rects, lines, arcs, circles, triangles, text with fonts and alignments.
 
-- **The core records, it doesn't rasterise (no Qt in the core).** `ze_request_paint` runs the
+- **The core records, it doesn't rasterise (no Qt in the core).** `anton_request_paint` runs the
   control's paint callback on the firmware thread against a *recording* `graphics` backend:
   each call (`drawPixel`, `drawLine`, `draw/fillRect`, `draw/fillRoundRect`,
   `draw/fillTriangle`, `draw/fillCircle`, `draw/fillEllipse`, `fillCurve`, `drawArc`, `print`;
   colours resolved from `setColor`/`setBackgroundColor`/`rgb`/`blend`/`dim`) becomes an op in a
-  per-widget **display list**, in the control's logical coordinates (its Electra bounds). When
+  per-widget **display list**, in the control's logical coordinates (its Electra One bounds). When
   the callback returns, the list is swapped into a double buffer with a generation number and a
   "frame ready" view event is queued. `getTextWidth`/`getTextHeight` are answered from the
-  Electra's own font metrics, so a script's layout matches the device.
+  the Electra One's own font metrics, so a script's layout matches the device.
 - **Format:** a compact binary op list (opcode, ARGB colour, float coordinates, a string table
   for `print` with face/size/alignment), versioned, documented in `docs/` and read with
-  `ze_widget_frame` (the pointer stays valid until the next call for that widget). A JSON dump
+  `anton_widget_frame` (the pointer stays valid until the next call for that widget). A JSON dump
   for tests. A cap per frame (e.g. 4096 ops): a script that exceeds it (per-pixel drawing) gets a
   single 1× bitmap op for that frame instead.
-- **Replay in a native QML item (`ElectraWidget`, C++)**, a `QQuickPaintedItem` registered as a
+- **Replay in a native QML item (`AntonWidget`, C++)**, a `QQuickPaintedItem` registered as a
   QML type and loaded into zynthian's PySide app. It replays the list with QPainter at the
   cell's size and device pixel ratio (sharp at any size; re-scaling needs no Lua run), without
   per-op Python cost. It is built against **PySide's Qt**: the dynamic linker matches by soname,
@@ -158,30 +158,30 @@ round rects, lines, arcs, circles, triangles, text with fonts and alignments.
   ZynthianOS, the system's on Nura); building against distribution Qt 6 headers works as long
   as that Qt is not newer than PySide's (Qt 6 keeps its public ABI upward compatible). To be
   verified on a ZynthianOS image in L3.
-- **Fallbacks:** if the item can't be loaded, a small Python replayer (`zynelectra.py`) draws
+- **Fallbacks:** if the item can't be loaded, a small Python replayer (`anton.py`) draws
   the same list with PySide's QPainter into the cell's image; a Tk replayer is possible later.
   Lua never runs on zynthian's UI thread in any of them.
 - **Repaint:** the core marks a widget dirty when its values change or its callback calls
   `repaint()`; only dirty widgets with a visible cell are re-recorded, at most at the display
   rate.
-- **Input:** touches on the cell → `ze_touch_control` → the control's `setTouchCallback`
+- **Input:** touches on the cell → `anton_touch_control` → the control's `setTouchCallback`
   (DOWN/MOVE/UP, CLICK, DOUBLECLICK, with cell coordinates mapped back to the control's);
-  encoder turns on the cell → `ze_pot_control` → `setPotCallback`/`setPotTouchCallback`.
+  encoder turns on the cell → `anton_pot_control` → `setPotCallback`/`setPotTouchCallback`.
   Euclidean's and Cartesian's step grids then work as zynthian cells.
-- **On zynthian's side:** a cell kind "lua widget" in the Electra layout (`ElectraModel` gets
+- **On zynthian's side:** a cell kind "lua widget" in the Grid layout (`ElectraModel` gets
   it from the page view: a Custom control with a paint callback, its bounds giving the span),
-  showing an `ElectraWidget`, forwarding touches and the encoder row.
-- The same display lists can later paint Custom controls sharply in the standalone emulator's
+  showing an `AntonWidget`, forwarding touches and the encoder row.
+- The same display lists can later paint Custom controls sharply in the standalone `anton`'s
   hi-res mode instead of upscaling the 1× drawing.
 
 ## 6. Steps
 
 | Step | What | Where | Done when |
 | --- | --- | --- | --- |
-| L1 | `libzynelectra.so`: the core as a library, the C API of §4 except widgets, one source; build hygiene of §2; a Python ctypes wrapper and test harness (load Send LFO, read lanes, page view, set value, state round trip); the standalone emulator rebuilt on the same core | electra-one | the harness passes plain, ASan, TSan; the existing test suites pass on the standalone build |
-| L2 | several sources in one runtime: contexts per slot, a JACK client per source, MIDI output per context, transport shared; the two transport requests (rolling `onReady`, stalled tick) | electra-one | Euclidean and Send LFO as two sources in one runtime, each on its own JACK client, both following zynseq's transport |
-| L3 | Lua widgets: the recording `graphics` backend and display-list format, `ze_request_paint`/`ze_widget_frame`, touch and pot input, dirty tracking; the `ElectraWidget` QML item (C++) and the Python fallback replayer; the soname check on a ZynthianOS image | electra-one | Euclidean's grid replayed into a 300×120 item at DPR 2 matches the hi-res render; a touch toggles a step; the item loads in PySide from the wheel and from system Qt |
-| L4 | the zynthian engine on the library (library only; the process backend only as a manual comparison setting until L4 passes, then removed), Lua widget cells in the Electra layout | zynthian-ui (electra-engine) | M4's three checks pass on the library backend; Euclidean's grid is a touchable cell |
+| L1 | `libanton.so`: the core as a library, the C API of §4 except widgets, one source; build hygiene of §2; a Python ctypes wrapper and test harness (load Send LFO, read lanes, page view, set value, state round trip); the standalone emulator rebuilt on the same core | anton-ctrl | the harness passes plain, ASan, TSan; the existing test suites pass on the standalone build |
+| L2 | several sources in one runtime: contexts per slot, a JACK client per source, MIDI output per context, transport shared; the two transport requests (rolling `onReady`, stalled tick) | anton-ctrl | Euclidean and Send LFO as two sources in one runtime, each on its own JACK client, both following zynseq's transport |
+| L3 | Lua widgets: the recording `graphics` backend and display-list format, `anton_request_paint`/`anton_widget_frame`, touch and pot input, dirty tracking; the `AntonWidget` QML item (C++) and the Python fallback replayer; the soname check on a ZynthianOS image | anton-ctrl | Euclidean's grid replayed into a 300×120 item at DPR 2 matches the hi-res render; a touch toggles a step; the item loads in PySide from the wheel and from system Qt |
+| L4 | the zynthian engine on the library (library only; the process backend only as a manual comparison setting until L4 passes, then removed), Lua widget cells in the Grid layout | zynthian-ui (electra-engine) | M4's three checks pass on the library backend; Euclidean's grid is a touchable cell |
 
 L1-L3 here, L4 on zynthian's side; L1's API is reviewed by electra-engine before L2.
 
@@ -192,7 +192,7 @@ L1-L3 here, L4 on zynthian's side; L1's API is reviewed by electra-engine before
    allow a port-name selector?).
 2. The engine's switch: a config option, per processor, or automatic fallback to the process
    backend when the library fails to load.
-3. Where the library lives on the device (`zynlibs/zynelectra/` built from electra-one, or a
+3. Where the library lives on the device (`zynlibs/anton/` built from anton-ctrl, or a
    package), and how it's built for the image (Alpine: `cmake samurai g++ zlib-dev alsa-lib-dev
    pipewire-jack-dev qt6-qtbase-dev`).
 4. The Lua widget cell's size and the encoder row: one widget may span several cells (a step
@@ -206,18 +206,18 @@ API shape; L1 can start. Their L4 can start on the library backend after L2 and 
 the widget cells.
 
 **A. No Qt in the core.** Two libraries:
-- `libzynelectra.so` **without Qt**: runtime, MIDI, transport, lanes, values, state; the 1×
+- `libanton.so` **without Qt**: runtime, MIDI, transport, lanes, values, state; the 1×
   display memory the firmware needs (`host/ra8876`) works without Qt, as the headless build shows;
-- ~~`libzynelectra-paint.so`~~ (superseded, see §5): the core records Lua drawing as display
-  lists; a native QML item `ElectraWidget` (C++, built against PySide's Qt, matched by soname)
+- ~~`libanton-paint.so`~~ (superseded, see §5): the core records Lua drawing as display
+  lists; a native QML item `AntonWidget` (C++, built against PySide's Qt, matched by soname)
   replays them, with a Python replayer as fallback. Upstream's Tk UI has no Qt. Two Qt copies in
   one process must never happen.
 
 **B. No waiting on the UI thread.**
-- Every sync call takes `timeout_ms` and returns `ZE_EBUSY`/`ZE_ETIMEDOUT`; the engine calls
+- Every sync call takes `timeout_ms` and returns `ANTON_EBUSY`/`ANTON_ETIMEDOUT`; the engine calls
   them from worker threads where possible.
-- Painting is asynchronous: `ze_request_paint(rt, slot, control)`, a library-owned double
-  buffer of display lists per widget read with `ze_widget_frame(rt, slot, control, &ops, &len,
+- Painting is asynchronous: `anton_request_paint(rt, slot, control)`, a library-owned double
+  buffer of display lists per widget read with `anton_widget_frame(rt, slot, control, &ops, &len,
   &generation)`, and a view event "frame ready" (§5: the size is the replayer's business).
 - No callbacks into Python: rings only (ctypes releases the GIL during calls).
 
@@ -225,53 +225,53 @@ the widget cells.
 context**, not all contexts.
 
 **D. API details.**
-- `ze_api_version()` (int) for the wrapper's check.
-- Negative error codes; `ze_last_error(rt, buf, len)`.
-- `ze_stats(rt)` (JSON): ring overflows, firmware thread load, JACK xruns.
+- `anton_api_version()` (int) for the wrapper's check.
+- Negative error codes; `anton_last_error(rt, buf, len)`.
+- `anton_stats(rt)` (JSON): ring overflows, firmware thread load, JACK xruns.
 - An **overflow flag per ring**: on overflow the engine re-reads page views instead of trusting
   events.
-- `ze_pages(rt, slot)`: page ids, names, visibility in one call.
+- `anton_pages(rt, slot)`: page ids, names, visibility in one call.
 - A view event **"controls changed"** (Lua changed names, visibility or ranges after the load),
   so the engine regenerates its zctrls (M4's open point).
-- Lane samples carry a sequence number; `ze_read_lanes` stays latest-per-lane.
-- **Log lines** into a ring (`ze_read_log`) or a file in the instance directory; nothing on
+- Lane samples carry a sequence number; `anton_read_lanes` stays latest-per-lane.
+- **Log lines** into a ring (`anton_read_log`) or a file in the instance directory; nothing on
   stderr.
-- `ze_create` may take a while: the engine creates the runtime once, lazily, on a worker thread
-  when the first Electra processor is added.
+- `anton_create` may take a while: the engine creates the runtime once, lazily, on a worker thread
+  when the first EL processor is added.
 
 **§7 answers.**
 1. One JACK client per source (autoconnect and chain routing address processors by client
    name; `get_ports(jackname)` is a regex, `[0]`); zero-padded jacknames `electra-NN`.
 2. ~~One process-wide setting with automatic fallback to `process`~~. **Superseded by the owner
    (2026-12-02): library only.** The automatic fallback would have meant two engine code paths
-   for every feature (widget cells included), live migration of running sources on `ZE_EDEAD`
+   for every feature (widget cells included), live migration of running sources on `ANTON_EDEAD`
    and snapshots compatible across backends, while not catching the failure that matters (a
    crash inside the library takes zynthian down before any fallback runs). Instead:
-   - the engine uses the library only; a load failure, an API mismatch or `ze_create` failing
-     shows "Electra engine unavailable" with the reason (log line and UI notice); `ZE_EDEAD`
-     shows "Electra runtime stopped, restart the UI" (one runtime per process: only a restart brings it back). No migration;
+   - the engine uses the library only; a load failure, an API mismatch or `anton_create` failing
+     shows "Anton engine unavailable" with the reason (log line and UI notice); `ANTON_EDEAD`
+     shows "Anton runtime stopped, restart the UI" (one runtime per process: only a restart brings it back). No migration;
    - the process backend stays only as a manual comparison setting while L4 is proven, then is
-     removed from the engine (the standalone `electra` keeps the process route for debugging and
+     removed from the engine (the standalone `anton` keeps the process route for debugging and
      the existing tests);
    - crash isolation is replaced by sanitizer and fuzz runs before release.
-3. A nura-builds package `electra-one` built from this repository: `/usr/lib/libzynelectra.so`
-   (the `ElectraWidget` QML module beside it), the standalone `/usr/bin/electra` and its `tools/`, bundled presets in the
+3. A nura-builds package `anton-ctrl` built from this repository: `/usr/lib/libanton.so.1`
+   (the `AntonWidget` QML module beside it), the standalone `/usr/bin/anton` and its `tools/`, bundled presets in the
    system bank `<zynthian-data>/presets/electra`; zynthian-ui carries only
-   `zynlibs/zynelectra/zynelectra.py`. Alpine: `cmake samurai g++ zlib-dev alsa-lib-dev
-   pipewire-jack-dev`, `qt6-qtbase-dev qt6-qtdeclarative-dev` only for `ElectraWidget`.
-4. Spanning widgets: ElectraModel adds row spans to its column spans; a Custom control's Electra
+   `zynlibs/anton/anton.py`. Alpine: `cmake samurai g++ zlib-dev alsa-lib-dev
+   pipewire-jack-dev`, `qt6-qtbase-dev qt6-qtdeclarative-dev` only for `AntonWidget`.
+4. Spanning widgets: ElectraModel adds row spans to its column spans; a Custom control's Electra One
    bounds map to (columns, rows) of the grid (mk2: about width/170, height/100, rounded, at
    least 1×1); the packer treats a widget as its own section starting a row; the widget gets the
-   encoders of the columns it spans in the active row (`ze_pot_control` with that index);
+   encoders of the columns it spans in the active row (`anton_pot_control` with that index);
    touches in the control's logical coordinates. **The page view JSON gains each control's
-   bounds (x, y, w, h in Electra pixels) and a `custom`/`hasPaint` flag.**
+   bounds (x, y, w, h in Electra One pixels) and a `custom`/`hasPaint` flag.**
 5. Sizes: `value_id[32]`, `text[48]`, lane `name[64]` (unescaped); value-event ring 1024 entries
    per runtime, view-event ring 256, log ring 256 lines × 160 bytes; lanes as a latest-value
    table, up to 64 per runtime; overflow sets the flag.
 
 ## 9. Notes for L3 (electra-engine, 2026-12-02)
 
-1. **Loading `ElectraWidget`:** a qmldir module with a plugin, loaded by QPluginLoader. Besides
+1. **Loading `AntonWidget`:** a qmldir module with a plugin, loaded by QPluginLoader. Besides
    the soname match, Qt rejects plugins built with a **newer** Qt minor version than the running
    one (older is fine). **Qt 6.12 is the baseline on every target** (owner, via electra-engine):
    Nura has system Qt 6.12, ZynthianOS runs PySide6 6.12 from the PyPI wheels; no 6.8 support.
@@ -279,21 +279,21 @@ context**, not all contexts.
    check confirms the wheel's libraries resolve. The engine detects once that the plugin doesn't load, logs it and uses the Python
    replayer.
 2. **Display list format:** a version byte; per-op lengths so replayers skip unknown ops; clip
-   and save/restore ops; font sizes in Electra units; the control's logical width/height in the
+   and save/restore ops; font sizes in Electra One units; the control's logical width/height in the
    header, so a replayer scales without asking the library.
-3. **Colours (optional):** where the Lua code uses Electra's named colours, keep them as palette
+3. **Colours (optional):** where the Lua code uses the Electra One's named colours, keep them as palette
    indexes rather than baked RGB, so zynthian's replayer can map them to theme tokens later.
 
 ## 10. L1 status (2026-12-02)
 
-Branch `l1` (firmware `electra-host-l1`). The reference is `include/zynelectra.h` (the API
+Branch `l1` (firmware `electra-host-l1`). The reference is `include/anton.h` (the API
 in its comments) and README.md "The library"; this is the summary for electra-engine's review
 before L2.
 
 **Built:**
-- `build/libzynelectra.so` beside `build/electra`, from the same objects: the firmware and
+- `build/libanton.so` beside `build/anton`, from the same objects: the firmware and
   `host/bsp`, `host/ra8876`, `host/storage`, `host/input`, `host/usbhost` built once,
-  position independent, `-fvisibility=hidden`; a version script exports only `ze_*` (31
+  position independent, `-fvisibility=hidden`; a version script exports only `anton_*` (31
   functions; `nm -D` shows nothing else); Lua inside, hidden; no Qt (`ldd`: libz, libjack,
   libstdc++, libc). Without the wrapped allocator (`host/bsp/hostmemory.cpp` built per target:
   `HOST_NO_MALLOC_WRAP`, no zeroing, the RAM model "unlimited"). No QGuiApplication, no
@@ -301,33 +301,33 @@ before L2.
   firmware's log, the host's lines (`hostLogf`, which replaced the host's `fprintf(stderr)`s)
   and Lua's own writes (`lua_writestring` and friends, `host/hostcompat.h`); in the standalone
   they still go to stderr. A reset the firmware asks for (`CPU_RESTART`) parks the firmware
-  thread and answers `ZE_EDEAD` instead of exec'ing the host process.
+  thread and answers `ANTON_EDEAD` instead of exec'ing the host process.
 - `host/core/runtime.cpp`: the firmware thread both front ends share (`initialise()`, the main
   loop, the idle work, the ready hook, the thread's load); data pipe samples and MIDI output go
   to registered taps (the control port's lane tap and vmidi log; the library's lane table and
   event parser). `host/linux/main.cpp` is the standalone's command line, window and control
   port over it.
-- The C API (§4 with §8): `ze_api_version`, `ze_version`, `ze_options_init`, `ze_create`,
-  `ze_destroy`, `ze_last_error`, `ze_free`; `ze_source_load`, `ze_source_unload`,
-  `ze_source_foreground`; `ze_page_view`, `ze_pages`; `ze_set_value`, `ze_step_value`,
-  `ze_reset_value`, `ze_turn_pot`, `ze_touch_pot`, `ze_set_active_value`,
-  `ze_step_active_value`; `ze_read_values`, `ze_read_lanes`, `ze_read_view`, `ze_read_log`,
-  `ze_lanes`; `ze_state_get`, `ze_state_set`; `ze_stats`; and the L3 calls
-  `ze_request_paint`, `ze_widget_frame`, `ze_touch_control`, `ze_pot_control` answering
-  `ZE_ENOTIMPL`. Negative error codes; every waiting call takes `timeout_ms`. Ring sizes as
+- The C API (§4 with §8): `anton_api_version`, `anton_version`, `anton_options_init`, `anton_create`,
+  `anton_destroy`, `anton_last_error`, `anton_free`; `anton_source_load`, `anton_source_unload`,
+  `anton_source_foreground`; `anton_page_view`, `anton_pages`; `anton_set_value`, `anton_step_value`,
+  `anton_reset_value`, `anton_turn_pot`, `anton_touch_pot`, `anton_set_active_value`,
+  `anton_step_active_value`; `anton_read_values`, `anton_read_lanes`, `anton_read_view`, `anton_read_log`,
+  `anton_lanes`; `anton_state_get`, `anton_state_set`; `anton_stats`; and the L3 calls
+  `anton_request_paint`, `anton_widget_frame`, `anton_touch_control`, `anton_pot_control` answering
+  `ANTON_ENOTIMPL`. Negative error codes; every waiting call takes `timeout_ms`. Ring sizes as
   §8.5 (values 1024, view 256, log 256 × 160 bytes, lanes 64 with sequence numbers;
   `value_id[32]`, `text[48]`, lane `name[64]` unescaped), each with an overflow flag.
-- JACK as M3: one client for the one source, named by `ze_source_load`'s `jackname`, the M3
-  ports in the M3 order, JACK transport (`ze_options.transport`, `clock_port`), `jack_out`.
+- JACK as M3: one client for the one source, named by `anton_source_load`'s `jackname`, the M3
+  ports in the M3 order, JACK transport (`anton_options.transport`, `clock_port`), `jack_out`.
   The client can now be stopped and started again (`jackMidiStop` joins its delivery thread
   and frees its rings) and counts xruns.
 - The page view (01 52) gained `"custom"` and `"hasPaint"` per control (`bounds` [x, y, w, h]
-  in Electra pixels was there) and a page argument (`sendPageView(port, pageId)`; for another
+  in Electra One pixels was there) and a page argument (`sendPageView(port, pageId)`; for another
   page than the current one `knobs` names no controls). Firmware diff: those two and the
-  reply capture in `ReplyWriter` (ELECTRA_HOST), 38 lines.
-- `zynlibs/zynelectra/zynelectra.py` (ctypes, standard library only, zynseq style: a class
-  `zynelectra` with the calls as methods, `ZynElectraError` with the code and message, the
-  rings read into preallocated arrays) and `tests/zynelectra_test.py`.
+  reply capture in `ReplyWriter` (ANTON_HOST), 38 lines.
+- `zynlibs/anton/anton.py` (ctypes, standard library only, zynseq style: a class
+  `anton` with the calls as methods, `AntonError` with the code and message, the
+  rings read into preallocated arrays) and `tests/anton_test.py`.
 
 **How the calls work:** a call queues a command (a shared_ptr: a timed-out caller leaves it to
 finish) that runs on the firmware thread between two main loop passes, never from inside
@@ -346,18 +346,18 @@ Lua's changes on any page, give one).
 - JSON calls return an error code and hand the JSON back through `char **json` (not a
   `char *` return), so every failure has a code.
 - `timeout_ms` 0 means "queue, do not wait" (for the UI thread); the calls that hand back data
-  refuse it. `ze_create` waits `options.timeout_ms`.
-- `ze_turn_pot` takes 14 53's flags (`ZE_POT_FINE`, `ZE_POT_WITH_TOUCH`) instead of `fine`.
-  Added: `ze_reset_value` (14 55's `default`), `ze_step_active_value` (14 56's next/prev),
-  `ze_options_init` and `struct_size`, `ze_options.tools_dir` and `log_trace`. View events
+  refuse it. `anton_create` waits `options.timeout_ms`.
+- `anton_turn_pot` takes 14 53's flags (`ANTON_POT_FINE`, `ANTON_POT_WITH_TOUCH`) instead of `fine`.
+  Added: `anton_reset_value` (14 55's `default`), `anton_step_active_value` (14 56's next/prev),
+  `anton_options_init` and `struct_size`, `anton_options.tools_dir` and `log_trace`. View events
   are `{slot, kind, page, arg}` with kinds CHANGED, PAGE_SWITCHED, CONTROLS_CHANGED,
   ROW_CHANGED, SELECTION and FRAME_READY (L3).
 - Rings are mutex-protected (short critical sections, never taken by the JACK process thread)
   rather than lock-free: the readers are zynthian's ticks, not real-time code.
 - `lane_rate` throttles how often a lane's latest sample is published into the table (as the
   control port's lane tap does), default 200/s.
-- The state is per source: `ze_state_get(slot)` writes only that slot's preset;
-  `ze_state_set(slot)` restores the state's foreground preset (else its first) into `slot`
+- The state is per source: `anton_state_get(slot)` writes only that slot's preset;
+  `anton_state_set(slot)` restores the state's foreground preset (else its first) into `slot`
   (`tools/state_tool.py restore --slot`, new), so a state saved from one slot comes back in
   another.
 - Loads and state restores still run `tools/load_preset.py` / `tools/state_tool.py` with
@@ -368,7 +368,7 @@ Lua's changes on any page, give one).
   `__builtin_setjmp`/`__builtin_longjmp` (`HOST_TSAN_LUA`), which fixes `mk2api.sim` and
   `pipes.sim` under TSan too.
 
-**Tests:** `tests/zynelectra_test.py` (56 checks, 58 with `--jack`: errors, Send LFO's lane and range, the page
+**Tests:** `tests/anton_test.py` (56 checks, 58 with `--jack`: errors, Send LFO's lane and range, the page
 view and pages, the value events of set/step/reset/turn, the active value, view events,
 stats, the JACK client's ports with `--jack`, state round trips with Send LFO and Euclidean in
 the same runtime and into a fresh runtime in a child process, unload, a child's whole life
@@ -378,7 +378,7 @@ standalone). The standalone on the shared core: `tests/run.sh` 40/40, `tests/eng
 `tests/lv2_test.py`, `tests/jack_test.py` pass.
 
 **What L2 needs:**
-- Contexts per slot: `ze_source_load` for a second slot pins it (`hostPin`) instead of
+- Contexts per slot: `anton_source_load` for a second slot pins it (`hostPin`) instead of
   switching; the source record becomes a table; every call's slot selects the context (the
   surface operations and the page view address `presetContexts().find(...)`'s delegate and
   preset instead of the foreground's; `hostsurface.cpp` is written around one function that
@@ -399,18 +399,18 @@ standalone). The standalone on the shared core: `tests/run.sh` 40/40, `tests/eng
 
 ## 11. L2 status (2026-12-02)
 
-Branch `l2` (firmware `electra-host-l2`). The reference stays `include/zynelectra.h` (its
+Branch `l2` (firmware `electra-host-l2`). The reference stays `include/anton.h` (its
 comments) and README.md "The library"; this is the summary, with the interface electra-engine
 needs for L4.
 
 **Built:**
 - **Several sources in one runtime.** The source record is a table of 16 (the firmware's
   `Presets::MaxContexts`; an empty context on screen no longer counts against it). Each
-  `ze_source_load(slot, …)` loads the slot as a **pinned context in the background**
+  `anton_source_load(slot, …)` loads the slot as a **pinned context in the background**
   (`hostPin`); the firmware's screen stays on an empty slot (the "park": the highest slot no
-  source has) unless `ze_source_foreground(slot)` puts a source on it (-1: back to the park).
+  source has) unless `anton_source_foreground(slot)` puts a source on it (-1: back to the park).
   The library keeps no suspended presets (`maxSuspended` 0) and empties the card's presets at
-  `ze_create`. Every call's slot selects that source's context: `host/bsp/hostsurface.cpp` no
+  `anton_create`. Every call's slot selects that source's context: `host/bsp/hostsurface.cpp` no
   longer has `foregroundWithPreset`; each operation finds the slot's context and goes through
   the window (`MainWindow`) when it is on screen, through its model otherwise. The page view
   and the value change are one implementation for both (`Windows/SurfaceView.h`:
@@ -426,7 +426,7 @@ needs for L4.
   `CONTROLS_CHANGED` from its structure hash, both polled ten times a second per slot.
 - **MIDI per source.** The firmware tags what it sends with the context it is sent for
   (`src/Midi/MidiOwner.h`, `midiOwnerTag`): `lua_pcall` sets it from the state's context
-  (`lapi.c` under `ELECTRA_HOST`, so every script send, callback and coroutine counts), and so
+  (`lapi.c` under `ANTON_HOST`, so every script send, callback and coroutine counts), and so
   do a map's change (its MIDI out), a context's clock tick, its held `midi.at` messages, its
   teardown's note-offs, its value events; the output queue keeps the tag per message
   (`MidiMessageTransport::tag`). The host stores the tag beside each byte as it is written
@@ -462,8 +462,8 @@ needs for L4.
     the beat the transport is: the phase comes from the frames at the tempo when they fall
     inside the beat the BBT names (a constant tempo since frame 0), else the beat's start (one
     relocation at the next beat then).
-- **Per-source state:** `ze_state_get(slot)` writes that context's preset only (the document is
-  made on the firmware thread and written on the caller's). `ze_state_set(slot)` writes the
+- **Per-source state:** `anton_state_get(slot)` writes that context's preset only (the document is
+  made on the firmware thread and written on the caller's). `anton_state_set(slot)` writes the
   state's files into a staging card on the caller's thread (`tools/state_tool.py restore
   --slot`), then on the firmware thread ends the slot's old context, moves the files in, asks
   for the values at the load and pins the slot; after its onReady the values are set once more.
@@ -475,32 +475,32 @@ needs for L4.
   closes them before the tool (musl); the signal mask is cleared. Each child's pid, exit status
   or signal, time and up to 40 lines of stderr go to the log ring.
 - **Short critical sections:** the rings and the lane table are locked only to copy an entry
-  in or out; `ze_lanes` copies the table and lets go before it builds its JSON; the tagged
+  in or out; `anton_lanes` copies the table and lets go before it builds its JSON; the tagged
   input ring is copied out in one batch.
 
-**API changes:** `ZE_API_VERSION` 2. No call added or removed. `ze_source_foreground` takes -1
-(the park). `ze_state_get` refuses `timeout_ms` 0 (it writes the file on the caller's
-thread). Value events and view events carry every source's slot. `ze_stats` gained
+**API changes:** `ANTON_API_VERSION` 2. No call added or removed. `anton_source_foreground` takes -1
+(the park). `anton_state_get` refuses `timeout_ms` 0 (it writes the file on the caller's
+thread). Value events and view events carry every source's slot. `anton_stats` gained
 `firmware.shownSlot`, `midiIn`, the runtime's `jack` (clients, the follower and its counts:
 pulses, starts, stops, continues, relocations, joins, interpolatedCycles, stalls) and per
 source `jackOut`, `loaded`, `foreground` and its client's `jack`.
 
 **Deviations from the plan:**
 - The firmware's screen is parked on an empty slot rather than showing a source: every source
-  is a background context, the same for each; `ze_source_foreground` still exists for the
+  is a background context, the same for each; `anton_source_foreground` still exists for the
   window's own events and the screen's Lua (L3 may want it).
 - Value events of every context come from the firmware (per-context `ValueEvents`, tagged), view
   events of the background contexts from polled hashes (no 7E 62 from `BackgroundDelegate`).
 - MIDI in is delivered to the firmware as tagged messages into its incoming queue, not as bytes
   into the board's ports; SysEx stays untagged (above).
-- A background source's knob turn steps its value as `ze_step_value` does (no pot acceleration,
+- A background source's knob turn steps its value as `anton_step_value` does (no pot acceleration,
   no touch callbacks: those are the window's).
 - The restore order changed: the slot's old preset ends before the state's files are moved in,
   so its `onExit` persist cannot overwrite the restored data (L1 restored over it; L1's test
   relied on that to get Euclidean's pattern data into the state, the test now reloads it).
 - The python3 children stay (load and state); porting them is still open (done since, §16).
 
-**Tests:** `tests/zynelectra_test.py` (89 checks; 114 with `--jack`): L1's, plus Euclidean and
+**Tests:** `tests/anton_test.py` (89 checks; 114 with `--jack`): L1's, plus Euclidean and
 Send LFO as two sources in one runtime (each on its own JACK client with M3's ports), per-slot
 page views, pages, knobs, lanes, value events and view events without crosstalk, per-slot state
 with the other source undisturbed (its value kept, still loaded, still on its client), unloading
@@ -517,31 +517,31 @@ failing one's stderr in the log). Plain, ASan + UBSan and TSan, with and without
 `tests/engine_test.py`, `tests/lv2_test.py`, `tests/jack_test.py` pass.
 
 **The interface for electra-engine (L4):**
-- *Call sequence:* `ze_create` once (worker thread; `transport` JACK, `clock_port` as M4),
-  then per Electra processor `ze_source_load(slot, preset, NULL, jackname, jack_out, timeout)`
+- *Call sequence:* `anton_create` once (worker thread; `transport` JACK, `clock_port` as M4),
+  then per EL processor `anton_source_load(slot, preset, NULL, jackname, jack_out, timeout)`
   (worker thread: it runs python3 and waits for `onReady`); after a zynthian state load,
-  `ze_state_set(slot, file)` into the same slot (it keeps the slot's client); to save,
-  `ze_state_get(slot, file)`; removing the processor, `ze_source_unload(slot)`. Page views,
-  pages, input, lanes per slot from any thread; the rings from the ticks. `ze_destroy` at exit.
-  Loads, unloads and restores do not overlap (`ZE_EBUSY`, any slot): serialize them on one
+  `anton_state_set(slot, file)` into the same slot (it keeps the slot's client); to save,
+  `anton_state_get(slot, file)`; removing the processor, `anton_source_unload(slot)`. Page views,
+  pages, input, lanes per slot from any thread; the rings from the ticks. `anton_destroy` at exit.
+  Loads, unloads and restores do not overlap (`ANTON_EBUSY`, any slot): serialize them on one
   worker.
 - *Slots and jacknames:* a slot is the engine's choice, 0-71, one source each; up to 16
   sources. The jackname is the client's exact name (`electra-NN`), unique among the sources
-  (`ZE_EJACK` otherwise, or when JACK has it); `NULL` gives a source without MIDI. Loading into
+  (`ANTON_EJACK` otherwise, or when JACK has it); `NULL` gives a source without MIDI. Loading into
   a source's slot replaces it (same name and `jack_out`: the client stays, connections too).
   Slots and lanes are 0-based; the electra-state JSON's `slot` is 1-based (as M3).
-- *Events:* `ze_read_values`: every source's value changes, `slot` = the source's (no event of
-  a slot without a source). `ze_read_view`: per slot `CONTROLS_CHANGED` (regenerate the zctrls;
+- *Events:* `anton_read_values`: every source's value changes, `slot` = the source's (no event of
+  a slot without a source). `anton_read_view`: per slot `CONTROLS_CHANGED` (regenerate the zctrls;
   one after every load), `CHANGED`/`PAGE_SWITCHED` (re-read the page view; for sources off
   screen within 100 ms of the change), `ROW_CHANGED`/`SELECTION` only for the source on screen
-  (none while the screen is parked). Overflow of a ring: re-read page views. `ze_read_lanes`:
+  (none while the screen is parked). Overflow of a ring: re-read page views. `anton_read_lanes`:
   `slot` = the sender's; a source's lanes leave the table when it is unloaded.
 - *MIDI:* chain routing connects each client like an engine (first output `midi_out`, first
   input `Port 1 in`); what a source's input gets is that source's alone; its outputs carry
   only its own messages. The JACK transport is followed once for all sources; a source loaded
   or restored while zynseq plays joins at the next sixteenth.
 - *Threading:* every call is thread-safe; waiting calls take `timeout_ms` (0: queue, except
-  the calls that hand back data and `ze_state_get`); `ze_source_load`/`ze_state_set` write
+  the calls that hand back data and `anton_state_get`); `anton_source_load`/`anton_state_set` write
   their files on the calling thread even with 0 (python3 children then, a few milliseconds
   in-process since §16) and then wait for `onReady`, so never call them on the UI thread.
   Nothing calls back; the rings are non-blocking; ctypes releases the GIL during calls.
@@ -553,20 +553,20 @@ stalled-tick phase at a roll's start needs a constant tempo since frame 0; the t
 
 **What L3 needs from L2:** paint callbacks per context (`ContextState::callbacks` has them
 for background contexts; the recording `graphics` backend must not need the window), the
-widget's bounds from the page view (there), `ze_touch_control`/`ze_pot_control` routed to the
+widget's bounds from the page view (there), `anton_touch_control`/`anton_pot_control` routed to the
 slot's context like the surface calls (`hostsurface.cpp`'s pattern), and a `FRAME_READY` view
 event with the slot (the view ring takes it).
 
 ## 12. L3 status (2026-12-02)
 
-Branch `l3` (firmware `electra-host-l3`). The references: `include/zynelectra.h` ("Lua
-widgets"), `docs/electra-display-list.md` (the format), README.md "The library"; this is the
+Branch `l3` (firmware `electra-host-l3`). The references: `include/anton.h` ("Lua
+widgets"), `docs/display-list.md` (the format), README.md "The library"; this is the
 summary, with what electra-engine needs for L4's widget cells.
 
 **Built:**
 - **The recording `graphics` backend, in the core (no Qt).** The firmware's `graphics.*`
   calls check a recorder hook after their argument checks (`src/Lua/luaGraphics.h`:
-  `LuaGraphicsRecorder`, `luaGraphicsRecorder`, under `ELECTRA_HOST`); with one installed they
+  `LuaGraphicsRecorder`, `luaGraphicsRecorder`, under `ANTON_HOST`); with one installed they
   go to it with the script's own arguments and are allowed outside a `LuaGraphicsScope`.
   `host/bsp/hostwidgets.cpp` runs a control's paint callback (`runPaintCallback`, in its own
   context's Lua state: any slot, on screen or in the background, through
@@ -576,44 +576,44 @@ summary, with what electra-engine needs for L4's widget cells.
   draw/fillTriangle, draw/fillCircle, draw/fillEllipse, fillCurve, drawArc, print);
   `getTextWidth`/`getTextHeight` are the firmware's own (its font tables), and each print op
   carries the firmware's layout of the text (every glyph's pen, the baseline, the vector face
-  standing for the Electra's), so a replayer puts every glyph where the unit does. The
+  standing for the Electra One's), so a replayer puts every glyph where the unit does. The
   recording is published into the widget's double buffer (a `shared_ptr` the firmware thread
-  replaces, never changes) with the next generation and a `ZE_VIEW_FRAME_READY` (slot, the
-  control's page, arg the control). `ze_widget_frame` hands out the newest without a copy,
+  replaces, never changes) with the next generation and a `ANTON_VIEW_FRAME_READY` (slot, the
+  control's page, arg the control). `anton_widget_frame` hands out the newest without a copy,
   valid until the caller's next call for that widget.
-- **Dirty tracking and the visible set.** `ze_widget_watch(slot, control, on)`: a watched
-  widget is recorded at once and then whenever it is dirty, at most `ze_options.widget_rate`
+- **Dirty tracking and the visible set.** `anton_widget_watch(slot, control, on)`: a watched
+  widget is recorded at once and then whenever it is dirty, at most `anton_options.widget_rate`
   (30) times a second; dirty: a value event of the control (7E 63, so MIDI, Lua, the calls) or
   `control:repaint()` from its script (a firmware hook in `luaControl.cpp`, for a control of
   any context, with or without a component). Unwatched widgets are recorded only by
-  `ze_request_paint`. A reload of the slot keeps the watch (and records again); an unload
+  `anton_request_paint`. A reload of the slot keeps the watch (and records again); an unload
   drops the slot's widgets and frames.
-- **The op cap.** A paint with more drawing calls than `ze_options.widget_op_cap` (4096) is
+- **The op cap.** A paint with more drawing calls than `anton_options.widget_op_cap` (4096) is
   rasterised by the firmware's own 1x renderer instead: the recorded calls replayed through
   `Hardware::screen` onto an off-screen canvas of the display memory (`SDRAM_PAGE_8`, which
   only the display benchmark uses), the window's canvas, active window and colours put back
   afterwards, nothing forwarded to a hi-res display; the frame is one `BITMAP` op (ARGB32) of
   the control's area. The arc's drawing is `luaGraphicsDrawArc` now, shared by the Lua call
   and the rasteriser.
-- **The format** (`docs/electra-display-list.md`): a 16-byte header (magic, version 1, the
+- **The format** (`docs/display-list.md`): a 16-byte header (magic, version 1, the
   control's logical width and height, the op count, flags BITMAP/TRUNCATED), ops with an 8-byte
   head (opcode, flags, payload length; replayers skip unknown opcodes by their length),
   little-endian, floats for coordinates; SAVE/RESTORE/CLIP_RECT; colours as ARGB plus a
-  palette index (Electra's six named colours, the control's background); text with Electra's
+  palette index (the Electra One's six named colours, the control's background); text with the Electra One's
   face, size, spacing and alignment, inline UTF-8 and the pens. JSON dump:
-  `zynelectra_widget.to_json`.
-- **Input.** `ze_touch_control(slot, control, event, x, y, id)` to the control's touch callback
+  `anton_widget.to_json`.
+- **Input.** `anton_touch_control(slot, control, event, x, y, id)` to the control's touch callback
   (DOWN 1, MOVE 2, UP 3, LONG_HOLD 4, CLICK 5, DOUBLECLICK 6, as the mk2 API's constants; x, y
   the control's coordinates rounded to integers; touchDownX/Y from that touch's DOWN), and
-  `ze_pot_control(slot, control, pot, event, delta)` to its pot callback (a turn) or its pot
+  `anton_pot_control(slot, control, pot, event, delta)` to its pot callback (a turn) or its pot
   touch callback (CustomControl's rule: a touch callback takes the touches when there is one);
   both in the slot's context, as commands like the surface calls (`luaHooks` gained variants
   that take the event's fields instead of the window's events).
-- **`ElectraWidget`**, a qmldir module with a plugin (`build/qml/ElectraWidget`,
+- **`AntonWidget`**, a qmldir module with a plugin (`build/qml/AntonWidget`,
   `-DWIDGET=ON`, the default when Qt 6.12 Quick is found; `find_package(Qt6 6.12)`):
-  a `QQuickPaintedItem` (`host/widget/ElectraWidget.cpp`, the replayer in
-  `ElectraReplay.cpp`), public Qt API only, linked `--as-needed` (NEEDED: libQt6Quick,
-  libQt6Gui, libQt6Qml, libQt6Core .so.6 and the C++ runtime; no libzynelectra, no Lua; the
+  a `QQuickPaintedItem` (`host/widget/AntonWidget.cpp`, the replayer in
+  `AntonReplay.cpp`), public Qt API only, linked `--as-needed` (NEEDED: libQt6Quick,
+  libQt6Gui, libQt6Qml, libQt6Core .so.6 and the C++ runtime; no libanton, no Lua; the
   only versioned symbol beyond `Qt_6` is `qt_version_tag@Qt_6.12`). Properties `frame`
   (QByteArray), `generation`, `theme` (palette index -> colour), `preserveAspect`; read-only
   `logicalWidth`/`logicalHeight`, `valid`, `opCount`, `unknownOps`; `toLogical(x, y)`; the
@@ -621,22 +621,22 @@ summary, with what electra-engine needs for L4's widget cells.
   tap - released within 500 ms, moved under 12 pixels - or DoubleClick for a double tap's
   second). It draws at the item's size and device pixel ratio, the logical size stretched to
   the item (or uniformly, `preserveAspect`).
-- **The Python replayer and decoder** (`zynlibs/zynelectra/zynelectra_widget.py`): `decode`
+- **The Python replayer and decoder** (`zynlibs/anton/anton_widget.py`): `decode`
   (standard library; unknown ops kept as "unknown"), `to_json`, `paint(painter, data, rect,
   palette)` and `render(data, w, h, dpr)` with PySide6's QPainter, the same drawing call for
   call. The wrapper gained `request_paint`, `widget_watch`, `widget_frame` (bytes and
   generation), `touch_control`, `pot_control` and the options `widget_op_cap`, `widget_rate`.
 
-**API changes:** `ZE_API_VERSION` 3. `ze_options` gained `widget_op_cap` and `widget_rate`
-(at the end; an older `struct_size` keeps the defaults). New: `ze_widget_watch`;
-`ZE_TOUCH_*`, `ZE_POT_TOUCH_DOWN`/`_CHANGE`/`_TOUCH_UP`. Changed from the L1 draft (which
-answered `ZE_ENOTIMPL`): `ze_request_paint`, `ze_touch_control` and `ze_pot_control` take
-`timeout_ms` like every call that queues (0: queued), and `ze_pot_control` names the knob
+**API changes:** `ANTON_API_VERSION` 3. `anton_options` gained `widget_op_cap` and `widget_rate`
+(at the end; an older `struct_size` keeps the defaults). New: `anton_widget_watch`;
+`ANTON_TOUCH_*`, `ANTON_POT_TOUCH_DOWN`/`_CHANGE`/`_TOUCH_UP`. Changed from the L1 draft (which
+answered `ANTON_ENOTIMPL`): `anton_request_paint`, `anton_touch_control` and `anton_pot_control` take
+`timeout_ms` like every call that queues (0: queued), and `anton_pot_control` names the knob
 (`pot` 1-12, one of the control's inputs: the event's `id` and `valueId` come from it).
-`ze_stats` gained `"widgets":{"watched","frames","bitmaps","largestOps"}`.
+`anton_stats` gained `"widgets":{"watched","frames","bitmaps","largestOps"}`.
 
 **Deviations from the plan:**
-- `ze_pot_control` takes the pot (the plan's signature had none, but the callback's event
+- `anton_pot_control` takes the pot (the plan's signature had none, but the callback's event
   names the knob and its value; Euclidean's quick knobs need it).
 - The text of a frame is laid out by the firmware (pens per glyph) rather than handed to the
   replayer's font metrics; the string is inline (no string table: one op, one string).
@@ -644,9 +644,9 @@ answered `ZE_ENOTIMPL`): `ze_request_paint`, `ze_touch_control` and `ze_pot_cont
 - The op cap counts drawing calls (colour calls are free); a paint is recorded completely (up to
   2^20 calls, then TRUNCATED) and then either written or rasterised, so the script runs once per
   frame.
-- `ElectraWidget` takes the frame as bytes (a copy into a QByteArray: tens of kilobytes at
+- `AntonWidget` takes the frame as bytes (a copy into a QByteArray: tens of kilobytes at
   most, a bitmap 4 bytes a pixel) rather than a pointer handoff: Python can hand
-  `ze_widget_frame`'s pointer to nothing safer, and the item keeps its copy across the
+  `anton_widget_frame`'s pointer to nothing safer, and the item keeps its copy across the
   library's next frame. Its palette property is `theme` (QQuickItem has a `palette`).
 - The library makes no touch gestures: the caller sends CLICK/DOUBLECLICK after the UP, as the
   unit's touch layer does; the item emits them so.
@@ -654,7 +654,7 @@ answered `ZE_ENOTIMPL`): `ze_request_paint`, `ze_touch_control` and `ze_pot_cont
   the unit's active-control underline (`ControlComponent::paint`) is not part of it.
 
 **Tests:**
-- `tests/zynelectra_test.py` (135 checks; 160 with `--jack`): the widget fixture
+- `tests/anton_test.py` (135 checks; 160 with `--jack`): the widget fixture
   (`tests/fixtures/widgets`: PIXELS draws 5000 pixels, PAD has touch, pot and pot touch
   callbacks and paints what they heard, PLAIN has no paint callback) and Euclidean as two
   sources: page view flags; errors (no paint/touch/knob callback, no control, a knob that is not
@@ -670,50 +670,50 @@ answered `ZE_ENOTIMPL`): `ze_request_paint`, `ze_touch_control` and `ze_pot_cont
   (a value event of slot 21); the frames gone with the source. Plain, ASan + UBSan and TSan,
   each with and without `--jack`: all ok.
 - `tests/widget_test.py` (plain build, in one PySide6 process with the library): the module
-  loads (`import ElectraWidget`), its NEEDED Qt libraries are sonames only, and the process maps
+  loads (`import AntonWidget`), its NEEDED Qt libraries are sonames only, and the process maps
   one copy of each libQt6, PySide's own: the system's Qt 6.12.1 with PySide6 6.12.0 here, and,
   with `--python`, a venv with the PyPI `PySide6-Essentials` 6.12.0 wheel (its bundled Qt
   6.12.0: the plugin built against 6.12.1 loads, all 12 Qt libraries mapped from the wheel's
   `PySide6/Qt/lib`). Twelve frames - Euclidean's PATTERNS at **300 x 120** and QUICK MODE, the
   gallery's eight custom widgets (every graphics call) at their own size, PIXELS (the bitmap),
   PAD - replayed by the item (an offscreen QQuickView at DPR 2, grabbed) and by the Python
-  replayer at DPR 2, compared with each other and with the emulator's hi-res frame
-  (`build/electra --hires 2 --rows marker`, the control cropped at its bounds, smooth-scaled
+  replayer at DPR 2, compared with each other and with `anton`'s hi-res frame
+  (`build/anton --hires 2 --rows marker`, the control cropped at its bounds, smooth-scaled
   where the size differs). Metric: the mean absolute difference per channel (0-255) and the
   share of pixels off by more than 64 in a channel. Item ~ Python: 0.000 / 0 % for all twelve
   (the same QPainter calls). Item ~ hi-res: PATTERNS at 300 x 120 0.61 / 0.36 %, QUICK MODE
-  0.49 / 0 %, shapes 0.43, arcs 0.27, text faces 0.07, text sizes 0.04, colours 1.04 (RGB565 on
-  the emulator), curves 0.19, wide text 0.03, grid 0.06, PIXELS 0.00, PAD 0.28 (all 0 % off);
+  0.49 / 0 %, shapes 0.43, arcs 0.27, text faces 0.07, text sizes 0.04, colours 1.04 (RGB565 in
+  `anton`), curves 0.19, wide text 0.03, grid 0.06, PIXELS 0.00, PAD 0.28 (all 0 % off);
   limits 4 / 4 % at the native size, 6 / 6 % scaled. An unknown op skipped by the item
   (`unknownOps` 1, the same picture); clip, save and restore; a theme (BLUE replaced, item and
   Python alike); a mouse click at (150, 60) of the 300 x 120 item giving touched(Down, Up,
   Click) at (490.5, 208.0) of the 981 x 416 control. Images in `tests/build/widgets/`. Also
   all ok with the ASan + UBSan library in the PySide6 process (`LD_PRELOAD` libasan,
-  `--lib build-asan/libzynelectra.so`).
+  `--lib build-asan/libanton.so`).
 - The standalone on the changed core: `tests/run.sh` 40/40, `tests/engine_test.py`,
-  `tests/lv2_test.py`, `tests/jack_test.py`; `tests/zynelectra_test.py --jack`.
+  `tests/lv2_test.py`, `tests/jack_test.py`; `tests/anton_test.py --jack`.
 
 **What L4 needs to show a widget cell:**
 1. From the page view: a control with `"custom": true, "hasPaint": true` is a widget; its
    `bounds` give its logical size (the frame's header has it too) and the grid span (§8.4).
-2. Load the module once: `engine.addImportPath(<dir of ElectraWidget>)` (the package's
-   `/usr/lib/.../qml`, here `build/qml`), and check once that `import ElectraWidget` creates an
-   item; if not, log it and draw with `zynelectra_widget.render()` into the cell's image.
-3. For each widget cell shown: `ze_widget_watch(slot, control, 1)` (worker thread or with a
-   timeout; it records the first frame); when the cell goes, `ze_widget_watch(slot, control,
+2. Load the module once: `engine.addImportPath(<dir of AntonWidget>)` (the package's
+   `/usr/lib/.../qml`, here `build/qml`), and check once that `import AntonWidget` creates an
+   item; if not, log it and draw with `anton_widget.render()` into the cell's image.
+3. For each widget cell shown: `anton_widget_watch(slot, control, 1)` (worker thread or with a
+   timeout; it records the first frame); when the cell goes, `anton_widget_watch(slot, control,
    0)` (or `control` 0 for the whole slot on a page change).
-4. On `ZE_VIEW_FRAME_READY` (slot, page, control) from the view ring at the tick:
-   `ze_widget_frame(slot, control)` -> bytes and generation -> the cell's
-   `ElectraWidget.frame` (and `generation`). Several FRAME_READYs of one widget between two
+4. On `ANTON_VIEW_FRAME_READY` (slot, page, control) from the view ring at the tick:
+   `anton_widget_frame(slot, control)` -> bytes and generation -> the cell's
+   `AntonWidget.frame` (and `generation`). Several FRAME_READYs of one widget between two
    ticks need one read. No Lua runs on the UI thread; the call takes a lock and copies a
    pointer.
-5. The item's `touched(event, x, y, id)` -> `ze_touch_control(slot, control, event, x, y, id,
+5. The item's `touched(event, x, y, id)` -> `anton_touch_control(slot, control, event, x, y, id,
    0)` (timeout 0 from the UI thread: queued); the encoders of the columns the widget spans in
-   the active row -> `ze_pot_control(slot, control, pot, ZE_POT_CHANGE, delta, 0)` with the
+   the active row -> `anton_pot_control(slot, control, pot, ANTON_POT_CHANGE, delta, 0)` with the
    `potId` of the control's input for that column (page view `inputs`), and the encoder's
-   touch as `ZE_POT_TOUCH_DOWN`/`_UP`. The callbacks' effects come back as value events and
+   touch as `ANTON_POT_TOUCH_DOWN`/`_UP`. The callbacks' effects come back as value events and
    new frames.
-6. Optional: `theme` for the palette (16 the control's background, 0-5 Electra's named
+6. Optional: `theme` for the palette (16 the control's background, 0-5 the Electra One's named
    colours) to zynthian's theme tokens; `preserveAspect` where a cell's shape differs much from
    the control's.
 
@@ -724,7 +724,7 @@ the library makes no gestures (CLICK/DOUBLECLICK are the caller's).
 ## 13. L4 feedback fixes (2026-12-02)
 
 Branch `l2fix` (firmware `electra-host-l2fix`). What electra-engine's first runs of the library
-in zynthian's Qt process found, the causes and the fixes. `ZE_API_VERSION` 4.
+in zynthian's Qt process found, the causes and the fixes. `ANTON_API_VERSION` 4.
 
 **1. The join was a pulse early and a sixteenth off** (a source loaded while the transport
 rolls, against an already running one; 3 of 3 runs with Euclidean, −24 to −26 ms at
@@ -750,17 +750,17 @@ rolls, against an already running one; 3 of 3 runs with Euclidean, −24 to −2
   `midiTagTransport` and `midiInWaiting`, released in `processMidi`; the library marks the
   slot at its load). With the longer wait a preset that counts every clock from its load (the
   engine fixture) would otherwise play out of phase until the bar.
-- Test (`tests/zynelectra_test.py --jack`, `test_join_euclidean`): Euclidean in two slots at
+- Test (`tests/anton_test.py --jack`, `test_join_euclidean`): Euclidean in two slots at
   100 BPM, channel 1 with 5 pulses in 16 steps (irregular, so a step off shows), the second
-  restored (load + `ze_state_set`, CLK SRC external from the state) while rolling, against a
+  restored (load + `anton_state_set`, CLK SRC external from the state) while rolling, against a
   master 200 frames into the bar and against one whose tick stalls (stock zynseq): every note
   of the joined source within 3 ms of the running source's and the running source's hits
   meanwhile all on the joined source's. Before the fix: −26 .. +126 ms, steps missing. The L2
   transport test now also checks that the joining fixture plays nothing before its Continue.
 
 **2. System SysEx on a source's input stopped the runtime.** `F0 00 21 45 7F 78 F7` into a
-source client's `Port 1 in` rebooted it (`ZE_EDEAD`). The firmware hands every message with
-Electra's manufacturer id on the USB device ports (Port 1, Port 2) to its SysEx API
+source client's `Port 1 in` rebooted it (`ANTON_EDEAD`). The firmware hands every message with
+the Electra One's manufacturer id on the USB device ports (Port 1, Port 2) to its SysEx API
 (`SysexCallbacks.cpp`: "accepting Electra SysEx messages on non-CTRL port"), whatever command
 follows; a preset never sees one there. Every command of that API acts on the whole runtime:
 reboot (`7F 78`) and update mode (`7F 7F`) stop it for good, uploads, removals, swaps and staged
@@ -770,7 +770,7 @@ switches, `03` MIDI learn, `14` live control, the logger (`7F 7D`, `14 7D`), win
 rule:** in the library, every Electra SysEx on a source's Port 1 in or Port 2 in is dropped
 (`host/linux/midi.cpp`, before it reaches the board), with one log line a second at most
 (`host: slot N: Electra SysEx on Port 1 in ignored, ... (F0 00 21 45 7F 78 F7: reboot, 3 more
-since the last line)`) and a count (`ze_stats` `midiIn.sysexIgnored`). Kept: Electra SysEx on
+since the last line)`) and a count (`anton_stats` `midiIn.sysexIgnored`). Kept: Electra SysEx on
 MIDI 1/2 in (those ports never reach the API: a preset's like any other), and all other SysEx
 (patch dumps, the responses presets ask for), which goes the board's way, untagged, to every
 context as before (L2). CTRL in stays unread. Test: reboot, update mode, Lua (`08 0D`) and an
@@ -778,18 +778,18 @@ upload's start into a source's Port 1 in, then one more after a second: the runt
 five counted, two log lines (the second "3 more"), the Lua not run, a CC after them still
 reaching the source.
 
-**3. `ZE_EDEAD` from the rings; `ze_alive`.** The value, view and lane reads of a dead runtime
-hand out what is left and then answer `ZE_EDEAD`; `ze_read_log` keeps working (the cause is
-there). New `int ze_alive(ze_runtime *)`: 1 alive, 0 dead, `ZE_EINVAL` for no runtime; an
+**3. `ANTON_EDEAD` from the rings; `anton_alive`.** The value, view and lane reads of a dead runtime
+hand out what is left and then answer `ANTON_EDEAD`; `anton_read_log` keeps working (the cause is
+there). New `int anton_alive(anton_runtime *)`: 1 alive, 0 dead, `ANTON_EINVAL` for no runtime; an
 atomic load, no lock (for every tick). The wrapper: `alive()`.
 
-**4. `ze_destroy` of a dead runtime closes the JACK clients** (it skipped them, so a dead
+**4. `anton_destroy` of a dead runtime closes the JACK clients** (it skipped them, so a dead
 runtime's clients stayed in zynthian's JACK graph). The parked firmware thread never touches
 them again, so they are closed from the caller's thread (the runtime's memory stays, the
 parked thread may read it). Test: a child process with the test-only
-`ZYNELECTRA_TEST_SYSEX_THROUGH=1` (the SysEx filter off), two sources with clients, a reboot
-SysEx through jacktest's new `sysex=` action: `ze_alive` 1 then 0, each ring drained then
-`ZE_EDEAD`, the cause in the log, `ze_stats` and the calls `ZE_EDEAD`, and after `ze_destroy`
+`ANTON_TEST_SYSEX_THROUGH=1` (the SysEx filter off), two sources with clients, a reboot
+SysEx through jacktest's new `sysex=` action: `anton_alive` 1 then 0, each ring drained then
+`ANTON_EDEAD`, the cause in the log, `anton_stats` and the calls `ANTON_EDEAD`, and after `anton_destroy`
 none of the clients' 22 ports left (libjack).
 
 **5. The standalone did not link on Alpine/musl** ("hidden symbol `__wrap_malloc` ...
@@ -801,85 +801,85 @@ executable's hidden `__wrap_malloc`, which it refuses; glibc's are `malloc@GLIBC
 executable exports them with either C library (`--export-dynamic-symbol`); at run time a
 shared library's `malloc` is still the C library's, as before. Reproduced and verified in an
 `alpine:3.22` container (gcc 14.2, binutils 2.44, musl): the link failed before, links after,
-`nm -D build/electra` shows the four `__wrap_*`, and `tests/run.sh` there passes 34 with 6
-skipped (no Qt in the container; with `ELECTRA_TOOLS` set, as the binary is outside the
+`nm -D build/anton` shows the four `__wrap_*`, and `tests/run.sh` there passes 34 with 6
+skipped (no Qt in the container; with the tools directory given by environment, as the binary is outside the
 tree). The library linked there before and after. No JACK server in the container: the
 library's JACK paths were not run on musl.
 
 **6. Small ones.**
-- Thread names: `electra-fw` (the firmware thread, unless it is the process's main thread, as
-  in the headless standalone), `electra-jackin` (each JACK client's delivery thread),
-  `electra-alsain`/`electra-alsaout` and `electra-hires` (standalone). JACK's process threads are
+- Thread names: `anton-fw` (the firmware thread, unless it is the process's main thread, as
+  in the headless standalone), `anton-jackin` (each JACK client's delivery thread),
+  `anton-alsain`/`anton-alsaout` and `anton-hires` (standalone). JACK's process threads are
   libjack's own (pipewire names them).
 - Log levels. The firmware writes nearly everything at `LOG_ERROR` (its logger shows that level
   whenever it is on: "error" there means "always"): a Euclidean load gave about 500 error
   lines, its script probing for controls (`getControl: control does not exist`). For the log
   ring its `LOG_ERROR` lines are now sorted by what they say: an error when it says failed,
   cannot, invalid, refused, broken, overflow, error ...; a warning when something is missing or
-  ignored (no such, unknown, not found, dropped, ignored ...); else the new `ZE_LOG_DEBUG` (6).
-  `LOG_LUA` lines stay `ZE_LOG_LUA` (the scripts' `print`/`logger.write`, and now Lua's own
-  writes, which were `ZE_LOG_HOST`), except the firmware's report of a script's error ("error
-  running function 'onReady': ..."), which is `ZE_LOG_ERROR`. The header gives each level's
+  ignored (no such, unknown, not found, dropped, ignored ...); else the new `ANTON_LOG_DEBUG` (6).
+  `LOG_LUA` lines stay `ANTON_LOG_LUA` (the scripts' `print`/`logger.write`, and now Lua's own
+  writes, which were `ANTON_LOG_HOST`), except the firmware's report of a script's error ("error
+  running function 'onReady': ..."), which is `ANTON_LOG_ERROR`. The header gives each level's
   severity; the wrapper's `LOG_SEVERITY` maps them to Python's logging (`LUA`, `DEBUG` and
   `TRACE` debug, `HOST` and `INFO` info). A Euclidean load now: no error lines, 265 debug, 6
   info, 4 Lua. The standalone's stderr is unchanged.
 
-**7. Page view flags for widget callbacks.** A queued `ze_pot_control` (timeout 0) cannot
-report `ZE_EREFUSED`, so zynthian sent each widget's first knob event with a 1 s wait to learn
-whether there is a callback. Each control of the page view (01 52 / `ze_page_view`) now ends
+**7. Page view flags for widget callbacks.** A queued `anton_pot_control` (timeout 0) cannot
+report `ANTON_EREFUSED`, so zynthian sent each widget's first knob event with a 1 s wait to learn
+whether there is a callback. Each control of the page view (01 52 / `anton_page_view`) now ends
 with `"hasPotCallback"` (its script set `setPotCallback` or `setPotTouchCallback`) and
 `"hasTouchCallback"` (`setTouchCallback`) beside `custom`/`hasPaint` (firmware:
 `MainWindowSurface.cpp`, SYSEX-API.md; the same code writes background sources' views).
-`tests/surface-view.sim` and `surface-view-grid.sim` expect them; `zynelectra_test.py`: the
+`tests/surface-view.sim` and `surface-view-grid.sim` expect them; `anton_test.py`: the
 widget fixture (PAD both, PIXELS and PLAIN neither), Euclidean's PATTERNS both, Send LFO's
 controls neither.
 
-**8. The knob step scale** (documented in `zynelectra.h`, "Knob steps", from the firmware's
+**8. The knob step scale** (documented in `anton.h`, "Knob steps", from the firmware's
 `Pot.h`, `settings.h`, `ChangeAccumulator.h`, `PotBroadcaster.cpp`, `SysexApi.cpp`; the mk2's
 documentation says nothing about a callback's delta or acceleration). The knobs are endless
 pots without detents, 8192 counts a turn. This firmware has **no velocity acceleration**
 (`ChangeAccumulator.h` says why the old tables, up to 500x, were dropped): a proportional value
 spans its range in 300 degrees, a discrete or short one (or none) moves an entry per 45
 degrees; fractions are banked, forgotten at the touch end. An API knob step is 1/64 turn (fine
-1/512): 53.3 steps a proportional range, 8 a discrete entry. `ze_turn_pot` scales so on the
+1/512): 53.3 steps a proportional range, 8 a discrete entry. `anton_turn_pot` scales so on the
 source on screen, but on a source off screen (every library source unless foregrounded) it is
-one value step per delta, unscaled (unchanged, now said). `ze_pot_control(ZE_POT_CHANGE)`
+one value step per delta, unscaled (unchanged, now said). `anton_pot_control(ANTON_POT_CHANGE)`
 hands delta to the callback as `event.delta`, which on the unit is the scaled change: so it
 bypasses the unit's scaling (not an acceleration). Euclidean's quick values (-100..100) are
 3.75 callback units a knob step, which its script divides by 6: one pulse per 6 raw deltas.
-New (instead of the suggested `ZE_POT_ACCEL`, since there is no acceleration to apply):
-events `ZE_POT_TURN` (4) and `ZE_POT_TURN_FINE` (5) for `ze_pot_control`, delta in knob
+New (instead of the suggested `ANTON_POT_ACCEL`, since there is no acceleration to apply):
+events `ANTON_POT_TURN` (4) and `ANTON_POT_TURN_FINE` (5) for `anton_pot_control`, delta in knob
 steps, scaled as the unit scales its knob for the value on that knob (the input's value's
-span and sensitivity, an accumulator per slot, control and knob, reset at `ZE_POT_TOUCH_UP`);
-the callback hears `ZE_POT_CHANGE` with the whole change. Recommendation for a 24-detent
-encoder: `ZE_POT_TURN` with 3 steps a detent (16.9 degrees of the unit's knob, about the
-detent's 15), `ZE_POT_TURN_FINE` with 3 for fine. Test: PAD's level (0-127) turned by 10
+span and sensitivity, an accumulator per slot, control and knob, reset at `ANTON_POT_TOUCH_UP`);
+the callback hears `ANTON_POT_CHANGE` with the whole change. Recommendation for a 24-detent
+encoder: `ANTON_POT_TURN` with 3 steps a detent (16.9 degrees of the unit's knob, about the
+detent's 15), `ANTON_POT_TURN_FINE` with 3 for fine. Test: PAD's level (0-127) turned by 10
 knob steps gets delta 23 (23.8, the rest banked); after a touch end 3 fine steps give
-nothing, 3 more give 1; a control without a knob callback `ZE_EREFUSED`.
+nothing, 3 more give 1; a control without a knob callback `ANTON_EREFUSED`.
 
-**Tests:** `tests/zynelectra_test.py` 145 checks, 195 with `--jack`: plain, ASan + UBSan and
+**Tests:** `tests/anton_test.py` 145 checks, 195 with `--jack`: plain, ASan + UBSan and
 TSan, each with and without `--jack`, all ok. The standalone on the changed core:
 `tests/run.sh` 40/40, `tests/engine_test.py`, `tests/lv2_test.py`, `tests/jack_test.py`,
 `tests/widget_test.py` pass. In `alpine:3.22`: the link, `tests/run.sh` 34 passed and 6 skipped
-(no Qt), `tests/zynelectra_test.py` without presets or JACK (the container has neither) all ok. Under TSan the running
+(no Qt), `tests/anton_test.py` without presets or JACK (the container has neither) all ok. Under TSan the running
 sources' notes can come a sixteenth late while the firmware thread loads Euclidean (the L2
 leftover, a load blocking the thread), so the join test compares the running source's notes
 from the joined source's first on.
 
-**API changes (4):** `ze_alive`; `ZE_LOG_DEBUG`; `ZE_POT_TURN`/`ZE_POT_TURN_FINE`; the page
+**API changes (4):** `anton_alive`; `ANTON_LOG_DEBUG`; `ANTON_POT_TURN`/`ANTON_POT_TURN_FINE`; the page
 view's `hasPotCallback`/`hasTouchCallback`; the value, view and lane rings answer
-`ZE_EDEAD` once a dead runtime's are drained; `ze_destroy` closes a dead runtime's clients;
-`ze_stats` `midiIn.sysexIgnored`; the join is at the next bar and the shared clock waits for
-it; the Electra's own SysEx is dropped on Port 1/2 in. No struct changed.
+`ANTON_EDEAD` once a dead runtime's are drained; `anton_destroy` closes a dead runtime's clients;
+`anton_stats` `midiIn.sysexIgnored`; the join is at the next bar and the shared clock waits for
+it; the Electra One's own SysEx is dropped on Port 1/2 in. No struct changed.
 
 ## 14. Groups in the page view (2026-12-03)
 
-Branch `groups` (firmware `electra-host-groups`). zynthian draws Electra sources in their native
+Branch `groups` (firmware `electra-host-groups`). zynthian draws Electra One sources in their native
 placement and colours and needs the page's groups (the labelled frames and label bars around
-controls); it read them from the preset file, which misses Lua's changes. `ZE_API_VERSION`
+controls); it read them from the preset file, which misses Lua's changes. `ANTON_API_VERSION`
 stays 4: a key added to the page view, no new call, event kind or struct.
 
-**The page view** (01 52 and `ze_page_view`, one implementation, `writeSurfaceView` in
+**The page view** (01 52 and `anton_page_view`, one implementation, `writeSurfaceView` in
 `MainWindowSurface.cpp`) gains `"groups"` after `"controls"`, before `"knobs"`: every group of
 the page shown, hidden ones included, in id order, from the firmware's live `Group` objects
 (the preset's `groups` map, which Lua's `group:setLabel`, `setColor`, `setVisible`,
@@ -904,7 +904,7 @@ frame [14, 96, 659, 81] is row 2, columns 1-4; MOD SOURCE LOCATION [682, 6, 325,
 over row 1, columns 5-6; Config's PATTERN CONTROLS [682, 186, 325, 171] rows 3-4.
 
 **Announcing changes: the structure hash.** `hashStructure` (`host/bsp/hostsurface.cpp`), which
-gives every source's `ZE_VIEW_CONTROLS_CHANGED` (polled ten times a second per slot) and is
+gives every source's `ANTON_VIEW_CONTROLS_CHANGED` (polled ten times a second per slot) and is
 part of the background sources' view hash (`CHANGED`), now also covers each group of every
 page: id, page, label, colour, variant, visibility, bounds. Chosen over hooking the setters
 because it catches every path (Lua, SysEx, a background context's delegate, a load) the same
@@ -929,22 +929,22 @@ setters now go through `setGroupBounds`.
   variant: `7E 62 01` each time and the view has it; a group of page 2 relabelled: no event,
   page 2's view has it; a preset switch brings back the file's groups.
   `tests/surface-view-grid.sim`: a page without groups has `"groups":[]`.
-- `tests/zynelectra_test.py`: Euclidean's groups (none on Patterns; Modulation's five, in id
+- `tests/anton_test.py`: Euclidean's groups (none on Patterns; Modulation's five, in id
   order, on the screen and the grid; MODULATION DEST / DEPTH and MOD SOURCE LOCATION exactly;
   Config's PATTERN CONTROLS two rows high). A new fixture, `tests/fixtures/groups`, whose
   script changes its groups from a value function (STEP, a virtual value, driven with
-  `ze_set_value`): renamed and recoloured, hidden, `setBounds`, `setSlot(1, 1, 0)` in the
+  `anton_set_value`): renamed and recoloured, hidden, `setBounds`, `setSlot(1, 1, 0)` in the
   background, another page's group relabelled, then on screen `setVariant(0)` (CONTROLS_CHANGED
-  and CHANGED) and shown again: each time `ZE_VIEW_CONTROLS_CHANGED` for its slot and the page
+  and CHANGED) and shown again: each time `ANTON_VIEW_CONTROLS_CHANGED` for its slot and the page
   view following; no event when nothing changed.
 
 All green: `tests/run.sh` 40/40, `tests/engine_test.py`, `tests/lv2_test.py`,
-`tests/jack_test.py`, `tests/widget_test.py`; `tests/zynelectra_test.py` 169 checks (was 145),
+`tests/jack_test.py`, `tests/widget_test.py`; `tests/anton_test.py` 169 checks (was 145),
 with `--jack`, and under ASan + UBSan (`build-asan`), all ok.
 
 ## 15. Paint purity (2026-12-03)
 
-Branch `purity` (firmware `electra-host-purity`). `ZE_API_VERSION` 5.
+Branch `purity` (firmware `electra-host-purity`). `ANTON_API_VERSION` 5.
 
 **Why.** Recording (§12) assumes a paint callback only draws. Only watched widgets are
 re-recorded, on their own value changes and `control:repaint()`, and a replay at another size
@@ -980,7 +980,7 @@ control, `schedule.after/every/cancel/whenNotes`, `helpers.delay`), and the rest
 bindings in parallel; TODO.md), and fields a script keeps on its own tables. The paint count
 per control is kept too (`painted`, `paints`), so a survey can show that every widget painted.
 
-**Modes.** `ze_options.paint_purity` (appended; an older `struct_size` keeps the default)
+**Modes.** `anton_options.paint_purity` (appended; an older `struct_size` keeps the default)
 and the standalone's `--paint-purity off|warn|refuse`:
 - **warn** (the default) lets the call run.
 - **refuse** skips it: the binding does nothing and returns nil. It doesn't raise a Lua error,
@@ -988,7 +988,7 @@ and the standalone's `--paint-purity off|warn|refuse`:
   paint draws to its end.
 - **off** counts and logs nothing.
 
-Counts: `ze_stats` `widgets.impure` {`mode`, `total`, `byApi`, `byControl` [{`slot`,
+Counts: `anton_stats` `widgets.impure` {`mode`, `total`, `byApi`, `byControl` [{`slot`,
 `control`, `api`, `count`, `where`}], `paints`, `painted`}, and the control port's `purity`.
 
 **Survey** (`tools/purity_survey.py`, the standalone, i.e. the screen's paint path). Every
@@ -1031,14 +1031,14 @@ So the display-list model holds for every real preset we have. The recorder path
 exercised for Euclidean in the library test: all 25 widgets on its 6 pages recorded, touched
 and turned, with no impure call.
 
-**Tests.** `tests/zynelectra_test.py` `test_purity`:
+**Tests.** `tests/anton_test.py` `test_purity`:
 - The suite's paints before it (Send LFO, Euclidean, the widget fixture) counted, with nothing
   impure.
 - Euclidean: every widget of every page recorded, touched and knob-turned, with impure calls
   asserted equal to `EUCLIDEAN_IMPURE_CALLS` (0), so a regression shows.
 - The fixture `tests/fixtures/widgets/impure.*`: its paint sets another control's value,
   sends a CC and changes the timer's period, drawing before and after. Warned: one
-  `ZE_LOG_WARNING` per API for three paints, each with its Lua line; counted (total 9, 3 per
+  `ANTON_LOG_WARNING` per API for three paints, each with its Lua line; counted (total 9, 3 per
   API); the calls ran (TARGET's value events, the frame's "AFTER 3 403").
 - Refused, in a child runtime: one "(refused)" warning per API, counted, the calls skipped
   (TARGET 0, no value event, the period unchanged), and the paint still drew to its end.
@@ -1047,22 +1047,22 @@ and turned, with no impure call.
 
 The 10 s summary line was checked by hand in the standalone ("19 more in 10 s").
 `tests/run.sh` 40/40, `engine_test`, `lv2_test`, `jack_test`, `widget_test`, and
-`zynelectra_test` with and without `--jack` all pass, and `zynelectra_test` passes under
+`anton_test` with and without `--jack` all pass, and `anton_test` passes under
 ASan + UBSan.
 
-**API changes (5):** `ze_options.paint_purity` and `ZE_PAINT_PURITY_OFF/WARN/REFUSE`;
-`ze_stats` `widgets.impure`. The Python wrapper has `create(..., paint_purity=...)`.
+**API changes (5):** `anton_options.paint_purity` and `ANTON_PAINT_PURITY_OFF/WARN/REFUSE`;
+`anton_stats` `widgets.impure`. The Python wrapper has `create(..., paint_purity=...)`.
 
 ## 16. The load and state tools in C++ (2026-12-03)
 
-`ze_create`, `ze_source_load` and `ze_state_set` no longer need python3: the work of
+`anton_create`, `anton_source_load` and `anton_state_set` no longer need python3: the work of
 `tools/load_preset.py` (with `tools/eproj_convert.py`) and `tools/state_tool.py restore` is
 done in-process by `host/linux/presetfiles.cpp` (the files of a preset or a state, the
 EEPROM's last active slot), `host/linux/eproj.cpp` (`.eproj` to mk2 `.epr`: the mk2 and mini
 layouts, the older format, hand-placed bounds, shared lists as overlays, upper-cased names of
 older projects) and `host/linux/pyjson.cpp`. The library has no child process left: `runTool`
 and its `posix_spawn` code are gone, and so is the library's search for the tools.
-`ze_options.tools_dir` is ignored (kept for the struct's layout). build/electra uses the same
+`anton_options.tools_dir` is ignored (kept for the struct's layout). build/anton uses the same
 code for `--load`, the control port's `load` and `state set`. The Python tools stay in
 `tools/` for the command line.
 
@@ -1105,8 +1105,8 @@ Where they differ, it's on input the tools fail on anyway:
 | | python3 tools | in-process |
 |---|---|---|
 | the files alone (load / state restore) | 50 / 46 ms (a child each) | 5.7 / 3.3 ms |
-| `ze_source_load` (until `onReady`) | 76 ms | 31 ms |
-| `ze_state_set` (with its 150 ms settle) | 222 ms | 179 ms |
+| `anton_source_load` (until `onReady`) | 76 ms | 31 ms |
+| `anton_state_set` (with its 150 ms settle) | 222 ms | 179 ms |
 | firmware thread: longest `betweenPasses` / pass | 16 / 9 ms | 16 / 9 ms |
 
 The firmware thread was never blocked by the tools: they ran on the caller's thread before
@@ -1114,15 +1114,15 @@ the command was queued, and still do. What it does (moving the staged files, the
 load) is unchanged. The gain is the caller's wait, a process per call, and python3 as a
 run-time dependency.
 
-**Tests.** `zynelectra_test` `test_no_python` replaces the python3-children check. It uses a
+**Tests.** `anton_test` `test_no_python` replaces the python3-children check. It uses a
 child runtime with `PATH` led by a poisoned `python3` that records its runs and fails, and
-`tools_dir` and `$ELECTRA_TOOLS` pointing at it. In it, Send LFO, Euclidean and the engine
+`tools_dir` pointing at it. In it, Send LFO, Euclidean and the engine
 fixture load and their states round-trip; no child process is made (SIGCHLD counted);
 python3 never ran; a broken preset is refused with the reason in the log.
 
 ## 17. Leftovers (2026-12-03)
 
-Branch `inputs` (firmware `electra-host-inputs`). `ZE_API_VERSION` 6. The open items of §11-§15
+Branch `inputs` (firmware `electra-host-inputs`). `ANTON_API_VERSION` 6. The open items of §11-§15
 that zynthian notices, each with a test.
 
 **1. SysEx in per source** (§11 "SysEx in untagged"). SysEx on a source's JACK inputs now
@@ -1131,7 +1131,7 @@ reaches only that source's context, like its other messages. `host/linux/midi.cp
 message together per source and port from however many JACK events it came in (a long one is
 often split: the first event without its F7, the rest data bytes; real-time bytes inside go on
 at once; a status byte ends an unterminated one, dropped), up to 256 KiB, then drops the
-Electra's own on Port 1/2 as before (§13) and hands the rest whole to
+firmware's own on Port 1/2 as before (§13) and hands the rest whole to
 `hostMidiInTaggedSysex` (`host/bsp/hostmiditag.cpp`): a 1 MiB byte ring beside the channel
 messages' record ring, with a marker record where it came, so a source's SysEx stays in order
 with its other messages. The firmware's MIDI interrupt (`hostReadTaggedMidi`) hands a message
@@ -1145,7 +1145,7 @@ it aside without its tag): then it waits, and what came after it with it. Firmwa
 `readMidi()` and `readCtrlMidi()` now also set `MidiInTargetScope(0)` (an interrupt that came
 while `processMidi()` handled a message for one context, a script in `delay()`, made the
 board's untagged messages reach that context alone). The JACK process thread is unchanged (no
-lock, no allocation). `ze_stats` `midiIn.sysex`, `midiIn.sysexDropped`. Test
+lock, no allocation). `anton_stats` `midiIn.sysex`, `midiIn.sysexDropped`. Test
 (`test_inputs_per_source`, `--jack`; the new fixture `tests/fixtures/inputs`): the fixture in
 two slots, its `midi.onSysex` setting virtual values (count, length, byte sum): `F0 7D 01..05
 F7` and a 1000-byte message in 10 JACK events (`build/jacktest` `longsysex=1000,100`) into
@@ -1153,7 +1153,7 @@ the first client, `F0 7D 11 F7` into the second: each heard exactly its own (2 a
 one whole (length and sum right); 3 taken, none dropped.
 
 **2. Held notes per context** (§11). `schedule.whenNotes`' keys down (`HeldNotes`, the only
-reader of that state) were one set for every context. Under `ELECTRA_HOST` each context keeps
+reader of that state) were one set for every context. Under `ANTON_HOST` each context keeps
 its own (`ContextState::heldNotes`), updated by `schedule_onMidiMessage` for the contexts a
 message reaches (`midiInReaches`), so each follows only its own tagged input; on the unit,
 where every context hears every input, the shared set stays. A context's set starts empty at
@@ -1161,7 +1161,7 @@ its load (the unit's follows from power-on: LUA-API.md says so now). Test (same 
 `--jack`): C and E held on source A's input, G on B's: B's `whenNotes({60, 64, 67})` does not
 fire (it did with the shared set); G on A's then fires A's once, and its release.
 
-**3. `ze_turn_pot` off screen.** Decided: a flag, `ZE_POT_KNOB_STEPS` (4), not a new default.
+**3. `anton_turn_pot` off screen.** Decided: a flag, `ANTON_POT_KNOB_STEPS` (4), not a new default.
 Without it a turn off screen is still a value step per delta: zynthian's engine sends its
 encoder's detents that way (one detent, one list entry), and with the unit's scaling a list
 would need 8 steps an entry, so a silent change would break it. With the flag, a source off
@@ -1169,8 +1169,8 @@ screen gets exactly the knob's scaling (`host/bsp/hostsurface.cpp` `scaledTurn`:
 `ChangeAccumulator` with the value's pot steps and sensitivity, encoder mode for lists and
 pads as `ListControl`/`PadControl`, 1/64-turn steps (fine 1/512), the change applied as 14 55's
 steps, which is what the window's faders and lists do with it), the fractions banked per slot,
-knob and control until `ze_touch_pot(on 0)` or the end of `ZE_POT_WITH_TOUCH`; a Custom
-control's turn goes to its knob callback as `ZE_POT_TURN`. On screen the flag changes nothing.
+knob and control until `anton_touch_pot(on 0)` or the end of `ANTON_POT_WITH_TOUCH`; a Custom
+control's turn goes to its knob callback as `ANTON_POT_TURN`. On screen the flag changes nothing.
 Test (`test_knob_steps`): the fixture's 0-127 fader and 5-item list, the same sequence of turns,
 fine turns and touch ends off screen with the flag and on screen (foregrounded) without:
 identical (fader 23, 26, 28, ..., list 0, 1, 3, 3, 3, 4, ...); without the flag off screen 3
@@ -1190,18 +1190,18 @@ nothing counted).
 characters, DEL - to glyph 0, the space: no ink, a space's advance; nothing is decoded, no box
 drawn. The recorder lays text out with the same tables (a pen per byte), and both replayers
 already drew nothing for those bytes (`ch <= 0x20 || ch > 0x7E`): the three agree. Checked and
-documented (docs/electra-display-list.md "Text"), not changed: no UTF-8 rendering, since the
+documented (docs/display-list.md "Text"), not changed: no UTF-8 rendering, since the
 pens and widths are the unit's (a space per byte) and a glyph drawn into that gap would collide
 or overflow and break a script's own layout; it would show text the unit never shows. Tests:
 `tests/fixtures/widgets/text.*` (UTF8: "Aé€B", "x\x7fy\x01z", "ÜBER" left, centred, right;
-ASCII: the same with a space per byte): `zynelectra_test.py` (the print ops' pens and widths
-equal), `widget_test.py` (the item, the Python replayer and the emulator's hi-res frame each
+ASCII: the same with a space per byte): `anton_test.py` (the print ops' pens and widths
+equal), `widget_test.py` (the item, the Python replayer and `anton`'s hi-res frame each
 draw UTF8 pixel for pixel as ASCII).
 
 **6. The firmware thread's block during a load** (§11). Measured: `host/bsp/hostcore.cpp`
 notes the time between two chances for the timers (the MIDI interrupt that takes the clock
 and every source's input in) to run, from the main loop, `delay()` or a display preempt point;
-`ze_stats` `firmware.longestStallMs` (since the boot), `lastLoadBlockMs` (the longest while the
+`anton_stats` `firmware.longestStallMs` (since the boot), `lastLoadBlockMs` (the longest while the
 last load, unload or state restore was under way: a window the library opens when the busy
 flag is set and closes when the command releases it, so nothing in the load path changed),
 `longestLoadBlockMs`, `loadsMeasured`. Here (x86, plain build): Send LFO 1.8 ms, Euclidean
@@ -1232,19 +1232,19 @@ frame 48000, tick stalled, the roll started at frame 300000 (mid-beat): with the
 quarter note of the engine fixture on the master's beats (within 0.5 ms), its bar notes on the
 bars, no relocation; without (for comparison) the bars are off until a relocation.
 
-**API changes (6):** `ZE_POT_KNOB_STEPS`; SysEx on a source's inputs reaches only its context;
+**API changes (6):** `ANTON_POT_KNOB_STEPS`; SysEx on a source's inputs reaches only its context;
 `schedule.whenNotes` sees only the notes held on its source's input; `group:set*` are checked
-in paints; `ze_stats` `firmware.longestStallMs`, `lastLoadBlockMs`, `longestLoadBlockMs`,
-`loadsMeasured`, `midiIn.sysex`, `midiIn.sysexDropped`; `ze_touch_pot(on 0)` off screen forgets
-banked knob steps. No struct or signature changed. The wrapper: `ZE_POT_KNOB_STEPS`,
-`ZE_API_VERSION` 6.
+in paints; `anton_stats` `firmware.longestStallMs`, `lastLoadBlockMs`, `longestLoadBlockMs`,
+`loadsMeasured`, `midiIn.sysex`, `midiIn.sysexDropped`; `anton_touch_pot(on 0)` off screen forgets
+banked knob steps. No struct or signature changed. The wrapper: `ANTON_POT_KNOB_STEPS`,
+`ANTON_API_VERSION` 6.
 
 **Still open:** the Pi figures of the load block (target tests); zynseq without
 `bbt_offset` keeps the heuristic; the unit's stale list index on screen (firmware, not the
 library's); TODO.md has the rest (L3's gestures, the ZynthianOS plugin check, the tools in
 C++, the paint that keeps state between paints).
 
-**Tests:** `tests/zynelectra_test.py` 200 checks, 257 with `--jack`, all ok (plain build), and
+**Tests:** `tests/anton_test.py` 200 checks, 257 with `--jack`, all ok (plain build), and
 with `--jack` under ASan + UBSan and under TSan, all ok, no sanitizer report.
 `tests/widget_test.py` all ok (14 frames, the text comparison); `tests/run.sh` 40/40,
 `tests/engine_test.py`, `tests/lv2_test.py`, `tests/jack_test.py` pass (jack_test once more on
@@ -1265,9 +1265,9 @@ and run the harnesses, the targets, corpora and dictionaries in detail.
 **The harnesses** (`tests/fuzz`, `-DFUZZ=ON` with clang: libFuzzer + ASan + UBSan, a UBSan
 report a crash; the normal builds get `build/fuzz_replay` for the regressions):
 `staging` (presetfiles/eproj/pyjson on arbitrary .epr, .eproj, .lua and states, as
-`ze_source_load`/`ze_state_set` stage them, and pyjson's round trip), `load` (a preset loaded
+`anton_source_load`/`anton_state_set` stage them, and pyjson's round trip), `load` (a preset loaded
 and unloaded the library's way in one runtime: `Presets::parseInto`, the main chunk and
-`onReady`, page views, `ze_state_get`, on screen, widgets painted; or `ze_state_set`), `midi`
+`onReady`, page views, `anton_state_get`, on screen, widgets painted; or `anton_state_set`), `midi`
 (arbitrary MIDI into two sources' inputs through `midiFromOutsideTagged`), `sysexapi` (Electra
 SysEx through to the firmware's SysEx API), `api` (C API call sequences with arbitrary
 arguments, `FuzzedDataProvider`), `display` (the C++ replayer into a QImage), and
@@ -1318,14 +1318,14 @@ staging refuses broken JSON before the firmware's parser sees it.
    bytecode; a damaged chunk corrupted the heap (heap-use-after-free; found while writing the
    Lua dictionary, confirmed with a script that damages a dump). The firmware's Lua loads text
    only on the host now.
-13. `commands.run("reboot")` / `"sleep"` from a preset ended the runtime (`ZE_EDEAD`) or
+13. `commands.run("reboot")` / `"sleep"` from a preset ended the runtime (`ANTON_EDEAD`) or
     stalled every source; the library refuses the power commands (`hostSetPowerCommands`).
 14. A command the firmware thread had in hand when the firmware reset (that reboot from a load's
-    main chunk) was never answered: `ze_source_load` waited out its timeout (forever with -1).
-    `failAll` answers those too (`ZE_EDEAD`), `finish` once.
+    main chunk) was never answered: `anton_source_load` waited out its timeout (forever with -1).
+    `failAll` answers those too (`ANTON_EDEAD`), `finish` once.
 15. `pyjson::floatRepr` of an infinity or NaN read past its stack buffer (looking for an 'e'
     that "inf" does not have): an .eproj placement of `1e999`, on the caller's thread during
-    `ze_source_load` (`staging`). repr's names now.
+    `anton_source_load` (`staging`). repr's names now.
 
 *Reachable only from the SysEx API (the standalone's CTRL port, the unit; the library drops
 Electra SysEx on the sources' inputs):*
@@ -1375,15 +1375,15 @@ a minute) found nothing more after 15/16 were fixed.
 `pcall`, in coroutines, and — after the `sysexapi` harness timed out on callbacks each cut
 at 250 ms but called many times a pass — as a budget per main loop pass). No hang outside
 Lua was found in the library's paths (`load`, `midi`, `api`). The `sysexapi` harness timed out
-twice more (a 20 s `ze_pages`) after the per-pass budget, not reproducible from the input alone
+twice more (a 20 s `anton_pages`) after the per-pass budget, not reproducible from the input alone
 (it depends on what the inputs before it left: queued SysEx, uploaded files); the harness now
 prints the firmware thread's stack on a timeout for the next run. The SysEx API is not
 reachable through the library.
 
 **Not covered:** the JACK process callback and its rings (`jackmidi.cpp` before
 `midiFromOutsideTagged`) and JACK transport; the Qt Quick item beyond the replayer
-(`ElectraWidget.cpp`'s events); concurrency (the harnesses run one caller thread; TSan runs
-of `zynelectra_test.py` stay the check); resource limits (a script's memory, `string.rep`,
+(`AntonWidget.cpp`'s events); concurrency (the harnesses run one caller thread; TSan runs
+of `anton_test.py` stay the check); resource limits (a script's memory, `string.rep`,
 patterns: the watchdog does not cut C calls); the firmware's Lua 5.4.3 itself beyond the random
 scripts (its known bugs, lua.org/bugs.html); the remaining float-to-integer conversions in the
 drawing code (the ARM saturates, x86 wraps and the drawing clips; the fuzzer found two, more
@@ -1391,7 +1391,7 @@ are likely); the Lua watchdog in the library itself (TODO.md).
 
 **Tests:** `tests/fuzz_replay.sh` (every regression input through `build-asan/fuzz_replay`
 and, when there, `build-fuzz`'s harnesses; the display lists through the Python decoder):
-PASS, 19 load, 1 staging, 2 sysexapi, 2 display inputs, ~20 s. `tests/zynelectra_test.py`
+PASS, 19 load, 1 staging, 2 sysexapi, 2 display inputs, ~20 s. `tests/anton_test.py`
 213 checks plain, 270 with `--jack`, 213 under ASan + UBSan (and 213 under TSan, once), all ok (`test_power_commands` new);
 `tests/run.sh` 40/40; `engine_test.py`, `lv2_test.py`, `jack_test.py`, `widget_test.py`,
 `presetfiles_test.py` (3084 checks) pass.

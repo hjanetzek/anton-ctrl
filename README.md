@@ -1,29 +1,36 @@
-# Electra One mk1 firmware on Linux
+# Anton: a Linux host for Electra One presets and firmware (unofficial)
 
-The Electra One mk1 firmware (`firmware-mk1/`, the MIDI Controller app) built for the
-Linux desktop against a host board layer (`host/`). The plan, its state and its findings are
-in [PLAN.md](PLAN.md).
+Anton runs Electra One presets (`.epr`, `.eproj`) on Linux: the Electra One mk1 firmware
+(`firmware-mk1/`, the MIDI Controller app) built for the Linux desktop against a host board
+layer (`host/`), as a standalone program (`build/anton`) and as a library for zynthian
+(`libanton.so`). It speaks the Electra One SysEx API and MIDI as the unit does. The plan, its
+state and its findings are in [PLAN.md](PLAN.md).
+
+Anton is an unofficial project, not affiliated with Electra One. It is built on the Electra
+One mk1 firmware, which Electra One publishes under the GNU GPL v3 (github.com/electraone/firmware-mk1);
+`firmware-mk1/` is an unofficial fork of it (branch `anton-host`), and Anton as a whole is
+under the same licence.
 
 ## Checkout
 
 ```sh
-git clone … electra-one && cd electra-one
+git clone … anton-ctrl && cd anton-ctrl
 git submodule update --init
 ```
 
-The submodule is on a local branch `electra-host`: upstream (github.com/electraone/firmware-mk1
-at 93ad374) plus small `ELECTRA_HOST` changes, one commit each (PLAN.md §3.9). They can be
-exported for upstream with `git -C firmware-mk1 format-patch 93ad374..electra-host`.
+The submodule is on a local branch `anton-host`: upstream (github.com/electraone/firmware-mk1
+at 93ad374) plus small `ANTON_HOST` changes, one commit each (PLAN.md §3.9). They can be
+exported for upstream with `git -C firmware-mk1 format-patch 93ad374..anton-host`.
 
 ### Parallel work in worktrees
 
-`electra-host` also lives in a local hub, `~/bastel/github/firmware-mk1` (a clone of
+`anton-host` also lives in a local hub, `~/bastel/github/firmware-mk1` (a clone of
 upstream). This checkout's `.git/config` points the submodule there
 (`submodule.firmware-mk1.url`), so a worktree can clone the firmware from disk.
 
 ```sh
-tools/worktree.sh add r5          # ../electra-one-r5: branch r5, firmware branch electra-host-r5
-# … work, commit; firmware commits: git -C firmware-mk1 push origin electra-host-r5
+tools/worktree.sh add r5          # ../anton-ctrl-r5: branch r5, firmware branch anton-host-r5
+# … work, commit; firmware commits: git -C firmware-mk1 push origin anton-host-r5
 tools/worktree.sh finish r5       # what is to merge (firmware and outer)
 tools/worktree.sh remove r5       # only when committed and pushed to the hub
 ```
@@ -42,7 +49,7 @@ sequencer client) and Python 3. SDL2 is no longer used.
 
 ```sh
 cmake -S . -B build -G Ninja
-cmake --build build                 # -> build/electra
+cmake --build build                 # -> build/anton
 ```
 
 Options: `-DSANITIZE=ON` (ASan + UBSan, use a separate build directory, e.g.
@@ -59,8 +66,8 @@ too slowly to pass.
 ```sh
 cmake -S . -B build-prof -G Ninja -DPROFILE=ON -DHIRES=OFF && cmake --build build-prof
 tools/mkcard.sh /tmp/prof stress-max
-perf record -g --call-graph fp -o /tmp/perf.data build-prof/electra --headless --no-alsa --card /tmp/prof &
-# ... switch pages: tools/electra_ctl.py vmidi send ctrl F0 00 21 45 09 0A 01 F7, then quit
+perf record -g --call-graph fp -o /tmp/perf.data build-prof/anton --headless --no-alsa --card /tmp/prof &
+# ... switch pages: tools/anton_remote.py vmidi send ctrl F0 00 21 45 09 0A 01 F7, then quit
 perf report -i /tmp/perf.data --children --sort symbol
 ```
 
@@ -68,10 +75,10 @@ perf report -i /tmp/perf.data --children --sort symbol
 
 ```sh
 tools/mkcard.sh /tmp/card                # a card with the compat preset in slot 1
-build/electra --card /tmp/card           # the window
-build/electra --card /tmp/card --scale 0.75
-build/electra --headless --card /tmp/card
-build/electra --card /tmp/card --hires 2 # the window with the hi-res display
+build/anton --card /tmp/card           # the window
+build/anton --card /tmp/card --scale 0.75
+build/anton --headless --card /tmp/card
+build/anton --card /tmp/card --hires 2 # the window with the hi-res display
 ```
 
 The window (the Qt Quick front end, `host/qt`; docs/qt-frontend-plan.md): the screen with
@@ -90,7 +97,7 @@ to any size, the panel keeping its aspect. `--scale F` sizes it (1304 × 870 × 
 | Shift with wheel, arrows or drag | fine steps (1/8) |
 | `F1` `F2` `F3` | left top, middle, bottom button (control sets 1, 2, 3) |
 | `F4` `F5` `F6` | right top (request patches), middle (snapshots), bottom (pages) |
-| `F12` | `window-N.png` (in the working directory, or `$ELECTRA_SCREENSHOT_DIR`) |
+| `F12` | `window-N.png` (in the working directory, or `$ANTON_SCREENSHOT_DIR`) |
 | `P` | Toggle Performance (the preset's performance page, or back; an emulator convenience) |
 | drag down on the screen | a swipe: from the left the preset menu, the centre the performance page, the right the main menu; up: the page selection |
 | `Ctrl+Q` or closing the window | quit |
@@ -104,7 +111,7 @@ software scene graph is used instead; `QT_QUICK_BACKEND` overrides that. `--ui q
 still accepted (it is the only window now; `--ui sdl` is refused).
 
 ```sh
-build/electra --card /tmp/card --panel compact
+build/anton --card /tmp/card --panel compact
 ```
 
 **The compact panel** (`--panel compact`): one row of 6 encoders under the screen, 6 row
@@ -172,7 +179,7 @@ The control port: `button row1`…`row6 [down|up]` the row buttons, `row` the ac
   (default mk2, the target since 2026-11-21). `mk1` changes only that: the mk2 Lua API and
   everything else stay.
 - `--paint-purity off|warn|refuse`: the paint purity check (the library's
-  `ze_options.paint_purity`, `include/zynelectra.h` "Paint purity"). A paint callback should
+  `anton_options.paint_purity`, `include/anton.h` "Paint purity"). A paint callback should
   only draw; a call with a side effect from one (a value set, MIDI sent, a timer changed, data
   persisted, a page switched, another control repainted, ...) is noticed: `warn` (the default)
   logs a warning to stderr the first time for a control and API, with the Lua line (`paint
@@ -187,31 +194,31 @@ The firmware's log goes to stderr.
 The control port takes one text command per datagram and answers each:
 
 ```sh
-tools/electra_ctl.py ping           # pong
-tools/electra_ctl.py uptime         # seconds, main loop passes, timer calls, longest pass, heap
-tools/electra_ctl.py tasks          # each firmware task: runs, last run, longest run
-tools/electra_ctl.py log 20         # the last lines of the firmware log
-tools/electra_ctl.py screenshot /tmp/screen.png   # a PNG of the panel
-tools/electra_ctl.py load my.epr 5  # a preset (.epr with its .lua, or .eproj) into slot 5
-tools/electra_ctl.py screenshot /tmp/hi.png hires # the hi-res display (--hires N)
-tools/electra_ctl.py pixel 40 60    # one pixel of the panel, RRGGBB
-tools/electra_ctl.py pot 1 10       # turn knob 1 by 10 steps of 1/64 turn
-tools/electra_ctl.py potTouch 1 1   # touch knob 1 (0: release)
-tools/electra_ctl.py touch 92 67 800    # a touch of 800 ms at 92, 67
-tools/electra_ctl.py button rightBottom # leftTop ... rightBottom, [down|up]
-tools/electra_ctl.py pipe list      # the data pipes and subscriptions of the running preset
-tools/electra_ctl.py pipe send 1 2 lfo1 0.5   # a sample, as if the preset in bank 1 slot 2 sent it
-tools/electra_ctl.py pin 2          # slot 2 pinned: running in the background (unpin 2)
-tools/electra_ctl.py contexts       # the presets in memory: bank, slot, foreground, pinned, suspended
-tools/electra_ctl.py lua 2 'print(x)'   # Lua in the state of slot 2's preset (a pinned one too)
-tools/electra_ctl.py performance    # Toggle Performance: the preset's performance page, or back
-tools/electra_ctl.py purity         # the paint purity check's counts (--paint-purity), JSON
-tools/electra_ctl.py quit
+tools/anton_remote.py ping           # pong
+tools/anton_remote.py uptime         # seconds, main loop passes, timer calls, longest pass, heap
+tools/anton_remote.py tasks          # each firmware task: runs, last run, longest run
+tools/anton_remote.py log 20         # the last lines of the firmware log
+tools/anton_remote.py screenshot /tmp/screen.png   # a PNG of the panel
+tools/anton_remote.py load my.epr 5  # a preset (.epr with its .lua, or .eproj) into slot 5
+tools/anton_remote.py screenshot /tmp/hi.png hires # the hi-res display (--hires N)
+tools/anton_remote.py pixel 40 60    # one pixel of the panel, RRGGBB
+tools/anton_remote.py pot 1 10       # turn knob 1 by 10 steps of 1/64 turn
+tools/anton_remote.py potTouch 1 1   # touch knob 1 (0: release)
+tools/anton_remote.py touch 92 67 800    # a touch of 800 ms at 92, 67
+tools/anton_remote.py button rightBottom # leftTop ... rightBottom, [down|up]
+tools/anton_remote.py pipe list      # the data pipes and subscriptions of the running preset
+tools/anton_remote.py pipe send 1 2 lfo1 0.5   # a sample, as if the preset in bank 1 slot 2 sent it
+tools/anton_remote.py pin 2          # slot 2 pinned: running in the background (unpin 2)
+tools/anton_remote.py contexts       # the presets in memory: bank, slot, foreground, pinned, suspended
+tools/anton_remote.py lua 2 'print(x)'   # Lua in the state of slot 2's preset (a pinned one too)
+tools/anton_remote.py performance    # Toggle Performance: the preset's performance page, or back
+tools/anton_remote.py purity         # the paint purity check's counts (--paint-purity), JSON
+tools/anton_remote.py quit
 ```
 
 ## MIDI
 
-`build/electra` is an ALSA sequencer client, "Electra Controller", with the unit's ports:
+`build/anton` is an ALSA sequencer client, "Electra Controller", with the unit's ports:
 
 | ALSA port | On the unit |
 | --- | --- |
@@ -251,10 +258,10 @@ Through; don't use it while another program bridges Midi Through).
 - **Best:** pick "Electra Controller / Electra CTRL" in the editor directly, if the browser
   lists it. Chrome's ALSA backend lists user clients like this one. It lists only Midi Through
   when its udev view of the sound cards doesn't match the sequencer's card clients (e.g. a
-  sandboxed browser), which freezes its port list. Start build/electra first, then restart the
+  sandboxed browser), which freezes its port list. Start build/anton first, then restart the
   browser.
 - **Midi Through bridge:** works too (`--through`, or `aconnect` both ways). Midi Through sends
-  everything back to everyone, so the Electra's own replies come back into CTRL, possibly in
+  everything back to everyone, so the firmware's own replies come back into CTRL, possibly in
   the middle of an upload. The host recognises and drops those echoes; it logs "connected both
   ways with Midi Through" when it sees the loop.
 - **No pacing from Chrome:** Chrome sends a preset in 256-byte events as fast as it can, with
@@ -270,7 +277,7 @@ The unit's two USB host sockets take class-compliant MIDI devices. Here they tak
 clients:
 
 ```sh
-build/electra --card /tmp/card --usb-host "Launchpad,Midi Fighter"
+build/anton --card /tmp/card --usb-host "Launchpad,Midi Fighter"
 ```
 
 Each pattern matches clients by name (the first match takes the first free socket); a client
@@ -278,7 +285,7 @@ is a device and its ports are its cables. Devices that appear later are plugged 
 show up, and unplugged when they go. The firmware sees each within 2 seconds (its USB host
 scan); the USB host window (right bottom, then right top) and `02 10` show it, with the client
 name as the product. Its MIDI comes in on the USB host port it is assigned to (port 1 by
-default; `usbHostAssigments` in the configuration), and what the Electra sends on that port
+default; `usbHostAssigments` in the configuration), and what the firmware sends on that port
 goes to its first port (cable).
 
 Virtual devices over the control port: `vmidi attach host1 NAME [VID PID]`, `vmidi send
@@ -286,16 +293,16 @@ host1[:CABLE] HEX`, `vmidi detach host1`.
 
 ## Running as a zynthian engine
 
-What zynthian's Electra source engine (`zynthian_engine_electra`, docs/zynthian-page-model.md
+What zynthian's engine for Electra One presets (`zynthian_engine_electra`, docs/zynthian-page-model.md
 §4 and "M3 status") needs: one headless instance per source processor, in a directory of its
 own, as a JACK MIDI client named after the processor, following JACK transport, with its data
 pipes ("lanes") pushed over UDP and its state saved and restored over the control port.
 
 ```sh
-build/electra --instance ~/.local/share/zynthian/electra/electra_01 --midi jack \
-    --client-name electra_01 --load "data/Euclidean 1.2.eproj"
+build/anton --instance ~/.local/share/zynthian/anton/anton_01 --midi jack \
+    --client-name anton_01 --load "data/Euclidean 1.2.eproj"
 # stdout, once the presets loaded at the start have run their onReady:
-ready port=40706 midi=jack transport=jack pid=772943 client=electra_01
+ready port=40706 midi=jack transport=jack pid=772943 client=anton_01
 ```
 
 | Option | Does |
@@ -329,7 +336,7 @@ Tool processor's output reaches the next processor):
 
 What comes in is handed to the firmware one JACK period after its cycle, at its frame's
 offset; what the firmware sends goes out one period after it was sent, at the matching frame:
-the spacing survives, the latency is constant (two periods there and back). The Electra's own
+the spacing survives, the latency is constant (two periods there and back). The firmware's own
 router passes MIDI on as configured (by default incoming clock and notes on Port 1 come out of
 Port 1 again, so of `midi_out` too).
 
@@ -411,7 +418,7 @@ each load (before the script, as a kept state is) and once more after its `onRea
 they came in: the values' functions run; Euclidean sets its values in `onReady`), loads the
 foreground (the same slot is loaded again) and the pinned ones, and answers when all have run
 their `onReady`. A suspended preset gets its files and values back and comes up with them when
-shown. Not in the state: the Electra's own snapshots (`ctrlv2/snaps`), the presets on the card
+shown. Not in the state: the firmware's own snapshots (`ctrlv2/snaps`), the presets on the card
 that are not in memory, the setup.
 
 ```sh
@@ -419,61 +426,61 @@ tests/engine_test.py      # instances, the ready line, lanes, state round trips 
 tests/jack_test.py        # the JACK client and transport (skipped without a JACK server)
 ```
 
-## The library (libzynelectra.so)
+## The library (libanton.so)
 
 The same core as a shared library for zynthian's process (docs/zynthian-inprocess-plan.md,
 steps L1, L2 and L3 done, the fixes from L4's first runs, the paint purity check and the
-leftovers of §17: API 6): `build/libzynelectra.so` beside `build/electra`, its C API in
-`include/zynelectra.h` (the reference, in the header's comments), a ctypes wrapper in
-`zynlibs/zynelectra/zynelectra.py` (for zynthian-ui to carry unchanged, in the style of
+leftovers of §17: API 6): `build/libanton.so` beside `build/anton`, its C API in
+`include/anton.h` (the reference, in the header's comments), a ctypes wrapper in
+`zynlibs/anton/anton.py` (for zynthian-ui to carry unchanged, in the style of
 zynseq.py). One runtime per process; up to 16 sources (presets in slots of the runtime's card)
 in it at once, each with its own JACK client.
 
 ```python
-import zynelectra                                   # zynlibs/zynelectra
-ze = zynelectra.zynelectra()                        # $ZYNELECTRA_LIB, else beside the file
-ze.create("/tmp/electra", transport=zynelectra.ZE_TRANSPORT_JACK)
-ze.source_load(0, "data/Send LFO.eproj", jackname="electra-01")
-ze.source_load(1, "data/Euclidean 1.2.eproj", jackname="electra-02")
-ze.read_lanes()           # ([(0, "output", -0.94, seq)], overflowed)
-ze.page_view(1)           # 01 52's document of slot 1: controls with bounds, custom, hasPaint
-ze.set_value(0, 1, 53, "value"); ze.read_values()   # value events, each with its slot
-ze.state_get(1, "/tmp/euclid.json"); ze.state_set(1, "/tmp/euclid.json")  # slot 0 runs on
-ze.widget_watch(1, 1)     # a Lua widget (Euclidean's PATTERNS): FRAME_READY view events
-data, generation = ze.widget_frame(1, 1)            # its display list
-ze.touch_control(1, 1, zynelectra.ZE_TOUCH_CLICK, 10, 20)  # to its touch callback
-ze.source_unload(0); ze.read_log(); ze.destroy()
+import anton                                   # zynlibs/anton
+an = anton.anton()                        # $ANTON_LIB, else beside the file
+an.create("/tmp/anton", transport=anton.ANTON_TRANSPORT_JACK)
+an.source_load(0, "data/Send LFO.eproj", jackname="anton-01")
+an.source_load(1, "data/Euclidean 1.2.eproj", jackname="anton-02")
+an.read_lanes()           # ([(0, "output", -0.94, seq)], overflowed)
+an.page_view(1)           # 01 52's document of slot 1: controls with bounds, custom, hasPaint
+an.set_value(0, 1, 53, "value"); an.read_values()   # value events, each with its slot
+an.state_get(1, "/tmp/euclid.json"); an.state_set(1, "/tmp/euclid.json")  # slot 0 runs on
+an.widget_watch(1, 1)     # a Lua widget (Euclidean's PATTERNS): FRAME_READY view events
+data, generation = an.widget_frame(1, 1)            # its display list
+an.touch_control(1, 1, anton.ANTON_TOUCH_CLICK, 10, 20)  # to its touch callback
+an.source_unload(0); an.read_log(); an.destroy()
 ```
 
 - **Build hygiene:** no Qt (the library never makes a QGuiApplication or sets
   `QT_QPA_PLATFORM`), no wrapped allocator (the RAM model is "unlimited"), position
-  independent, every symbol hidden but `ze_*` (`-fvisibility=hidden`, a version script; Lua and
+  independent, every symbol hidden but `anton_*` (`-fvisibility=hidden`, a version script; Lua and
   the Arduino names stay inside). Nothing goes to stdout or stderr: the firmware's log, the
-  host's lines and Lua's own writes go to a ring (`ze_read_log`; the firmware's trace lines
+  host's lines and Lua's own writes go to a ring (`anton_read_log`; the firmware's trace lines
   only with `log_trace`). The firmware writes nearly everything at its "error" level (the one
   its logger always shows), so its lines are sorted by what they say: errors (failed, cannot,
-  invalid, refused, a script's Lua error), warnings (missing, ignored), else `ZE_LOG_DEBUG`;
-  the scripts' `print`/`logger.write` are `ZE_LOG_LUA`, a debug severity
-  (`zynelectra.LOG_SEVERITY` maps every level to Python's logging). A reset the firmware asks
-  for stops the runtime (`ZE_EDEAD`) instead of exec'ing the host process: `ze_alive` turns 0
-  (lock-free, for the ticks), the rings hand out what is left and then answer `ZE_EDEAD`,
-  `ze_read_log` still reads (the cause), and `ze_destroy` closes its JACK clients.
-- **Threads:** named (`electra-fw` the firmware's, `electra-jackin` each JACK client's
+  invalid, refused, a script's Lua error), warnings (missing, ignored), else `ANTON_LOG_DEBUG`;
+  the scripts' `print`/`logger.write` are `ANTON_LOG_LUA`, a debug severity
+  (`anton.LOG_SEVERITY` maps every level to Python's logging). A reset the firmware asks
+  for stops the runtime (`ANTON_EDEAD`) instead of exec'ing the host process: `anton_alive` turns 0
+  (lock-free, for the ticks), the rings hand out what is left and then answer `ANTON_EDEAD`,
+  `anton_read_log` still reads (the cause), and `anton_destroy` closes its JACK clients.
+- **Threads:** named (`anton-fw` the firmware's, `anton-jackin` each JACK client's
   delivery thread; JACK's process threads are libjack's own).
 - **Threads:** the firmware runs on its own thread; every call is thread-safe and queues a
   command that runs between two main loop passes; the calls that wait take `timeout_ms`
-  (`ZE_ETIMEDOUT`; 0: queue and return). Events come through rings (value events 1024,
+  (`ANTON_ETIMEDOUT`; 0: queue and return). Events come through rings (value events 1024,
   view events 256, log 256 × 160 bytes, lanes a latest-value table of 64 with sequence
   numbers), each with an overflow flag; nothing calls back.
-- **Sources:** `ze_source_load(slot, preset, lua, jackname, jack_out)` writes the preset
+- **Sources:** `anton_source_load(slot, preset, lua, jackname, jack_out)` writes the preset
   (as `tools/load_preset.py` does, into a staging card on the caller's thread), makes its JACK client
   (named exactly `jackname`, M3's ports in M3's order; `NULL`: none), ends the slot's old preset,
   loads the new one as a pinned preset context and waits until its `onReady` has run. The
-  firmware's screen stays on an empty slot; `ze_source_foreground(slot)` puts a source on it
-  (-1: none). Every call's slot selects that source: page views (`ze_page_view`, any page;
-  `ze_pages`), input (`ze_set_value`, `ze_step_value`, `ze_reset_value`, `ze_turn_pot`,
-  `ze_touch_pot`, `ze_set_active_value`, `ze_step_active_value`; the generic provider's 02 52,
-  14 53-14 56 of docs/surface-link.md §6c as calls; `ze_turn_pot` with `ZE_POT_KNOB_STEPS`
+  firmware's screen stays on an empty slot; `anton_source_foreground(slot)` puts a source on it
+  (-1: none). Every call's slot selects that source: page views (`anton_page_view`, any page;
+  `anton_pages`), input (`anton_set_value`, `anton_step_value`, `anton_reset_value`, `anton_turn_pot`,
+  `anton_touch_pot`, `anton_set_active_value`, `anton_step_active_value`; the generic provider's 02 52,
+  14 53-14 56 of docs/surface-link.md §6c as calls; `anton_turn_pot` with `ANTON_POT_KNOB_STEPS`
   scales a turn of a source off screen as the unit's knob does, as on screen; without it, off
   screen is a value step per delta), lanes, state. Value events (7E 63) and
   view events carry their source's slot: page view changed and page switched (the screen's from
@@ -481,13 +488,13 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   "controls changed" per source (a hash of each one's controls and groups, ten times a
   second). The page view lists the page's groups too (`groups`: label, colour, variant,
   visibility, bounds, cell and span, live after Lua's changes). The state
-  is M3's electra-state JSON of one source's preset; `ze_state_set` puts the state's
+  is M3's electra-state JSON of one source's preset; `anton_state_set` puts the state's
   foreground preset into that slot and leaves the other sources running.
 - **MIDI per source:** each source's JACK client carries only what its preset context sent
   (midi_out as `jack_out` says, the port outputs as they are), and what comes in on its inputs
   reaches only that context, SysEx and the notes `schedule.whenNotes` sees held included (a long
   SysEx split over several JACK events is put together first; CTRL in is not read). SysEx
-  for the Electra itself (`F0 00 21 45`) on Port 1 in or Port 2 in is dropped, with a log line
+  for the firmware itself (`F0 00 21 45`) on Port 1 in or Port 2 in is dropped, with a log line
   a second at most: the firmware hands it to its SysEx API, whose every command acts on the
   whole runtime (`7F 78` reboot and `7F 7F` update mode would stop it for good). One JACK
   transport follower for the runtime (in one of the clients) feeds every context's clock;
@@ -496,7 +503,7 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   the same pattern step as the sources that started at a bar, on the same pulses); a timebase
   master whose tick stalls within the beat (stock zynseq) is interpolated from the frames
   (where in the beat a roll starts: from its `JackBBTFrameOffset` when it sets one).
-- **Stalls:** `ze_stats` `firmware.longestStallMs` is the firmware thread's longest time
+- **Stalls:** `anton_stats` `firmware.longestStallMs` is the firmware thread's longest time
   without a chance for its MIDI interrupt (the other sources' clocks wait that long);
   `lastLoadBlockMs` the longest during the last load, unload or restore (2-10 ms for the presets
   in `data/` here: parsing yields to the interrupt, the main chunk and `onReady` run in passes
@@ -504,25 +511,25 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
 - **Lua widgets (L3):** a Custom control with a paint callback (the page view's `hasPaint`) is
   recorded, not rasterised: its paint callback runs in its source's context against a
   recording `graphics` backend, and every call becomes an op of a display list in the control's
-  logical coordinates (docs/electra-display-list.md: versioned, per-op lengths, ARGB colours
-  with Electra's named colours as palette indexes, text with the firmware's glyph positions).
-  `ze_request_paint` records once; `ze_widget_watch` adds a widget to the visible set, which is
+  logical coordinates (docs/display-list.md: versioned, per-op lengths, ARGB colours
+  with the Electra One's named colours as palette indexes, text with the firmware's glyph positions).
+  `anton_request_paint` records once; `anton_widget_watch` adds a widget to the visible set, which is
   re-recorded when its values change or its script calls `repaint()`, at most `widget_rate`
-  (30) times a second; each frame is published with a generation and a `ZE_VIEW_FRAME_READY`
-  event, and read with `ze_widget_frame` (no copy). A frame of more than `widget_op_cap` (4096)
+  (30) times a second; each frame is published with a generation and a `ANTON_VIEW_FRAME_READY`
+  event, and read with `anton_widget_frame` (no copy). A frame of more than `widget_op_cap` (4096)
   drawing calls is one 1x bitmap from the firmware's own renderer. Touches and knobs go to the
-  control's callbacks: `ze_touch_control` (DOWN, MOVE, UP, CLICK, DOUBLECLICK in logical
-  coordinates), `ze_pot_control` (`ZE_POT_CHANGE`: the callback's delta as is; `ZE_POT_TURN`:
+  control's callbacks: `anton_touch_control` (DOWN, MOVE, UP, CLICK, DOUBLECLICK in logical
+  coordinates), `anton_pot_control` (`ANTON_POT_CHANGE`: the callback's delta as is; `ANTON_POT_TURN`:
   knob steps of 1/64 turn scaled as the unit's knob, 3 a detent of a 24-detent encoder; the
   scale is in the header's "Knob steps"); the page view's `hasPotCallback` and
   `hasTouchCallback` say which a control takes.
 - **Paint purity (API 5):** recording holds only for paint callbacks that just draw (only
-  watched widgets are re-recorded; a replay at another size runs no Lua). `ze_options.
-  paint_purity` (`ZE_PAINT_PURITY_WARN`, the default; `_REFUSE`; `_OFF`): a Lua call with a
+  watched widgets are re-recorded; a replay at another size runs no Lua). `anton_options.
+  paint_purity` (`ANTON_PAINT_PURITY_WARN`, the default; `_REFUSE`; `_OFF`): a Lua call with a
   side effect made while a paint callback runs (in the recorder and on the firmware's screen
-  alike) is logged as a `ZE_LOG_WARNING` line, once per control and API and then a count at
+  alike) is logged as a `ANTON_LOG_WARNING` line, once per control and API and then a count at
   most every 10 s, naming the slot, the control, the API and the Lua line, and counted in
-  `ze_stats` `widgets.impure` (`total`, `byApi`, `byControl`); refuse also skips the call (nil
+  `anton_stats` `widgets.impure` (`total`, `byApi`, `byControl`); refuse also skips the call (nil
   to the script; not a Lua error, which would cut the paint short). The calls covered are
   listed in the header. The presets in `data/` make none (docs/zynthian-inprocess-plan.md §15).
 - **No python3, no child processes:** a load's and a state restore's files are checked and
@@ -530,14 +537,14 @@ ze.source_unload(0); ze.read_log(); ze.destroy()
   `tools/eproj_convert.py` and `tools/state_tool.py restore`; JSON as Python's `json` reads
   and writes it, `host/linux/pyjson.cpp`), byte for byte what the tools write
   (`tests/presetfiles_test.py`). Euclidean's files take about 6 ms (the tool took 50 ms).
-  `ze_options.tools_dir` is ignored; the Python tools stay for the command line. build/electra
+  `anton_options.tools_dir` is ignored; the Python tools stay for the command line. build/anton
   (`--load`, the control port's `load` and `state set`) uses the same code.
 
 ```sh
-tests/zynelectra_test.py                                   # the harness (data/ presets)
-tests/zynelectra_test.py --jack                            # also JACK: clients, MIDI, transport
-tests/zynelectra_test.py --lib build-asan/libzynelectra.so # ASan + UBSan (cmake -DSANITIZE=ON)
-tests/zynelectra_test.py --lib build-tsan/libzynelectra.so # TSan (cmake -DSANITIZE_THREAD=ON)
+tests/anton_test.py                                   # the harness (data/ presets)
+tests/anton_test.py --jack                            # also JACK: clients, MIDI, transport
+tests/anton_test.py --lib build-asan/libanton.so # ASan + UBSan (cmake -DSANITIZE=ON)
+tests/anton_test.py --lib build-tsan/libanton.so # TSan (cmake -DSANITIZE_THREAD=ON)
 tests/fuzz_replay.sh                                       # the fuzz regressions (build-asan)
 ```
 
@@ -549,16 +556,16 @@ the SysEx API, the C API, the display-list replayers), built with clang in their
 TARGET SECONDS JOBS`; the inputs of the bugs they found are replayed by `tests/fuzz_replay.sh`
 in the normal builds (`build/fuzz_replay`).
 
-The widgets are drawn by the `ElectraWidget` QML module (`build/qml/ElectraWidget`, a
+The widgets are drawn by the `AntonWidget` QML module (`build/qml/AntonWidget`, a
 `QQuickPaintedItem` in C++, public Qt API only, built against Qt 6.12 with `-DWIDGET=ON`, the
 default when Qt 6.12 Quick is there; it links neither the library nor Lua) or, where it cannot
-be loaded, by the Python replayer (`zynlibs/zynelectra/zynelectra_widget.py`: `decode`,
+be loaded, by the Python replayer (`zynlibs/anton/anton_widget.py`: `decode`,
 `to_json`, `render` into a QImage with PySide6's QPainter):
 
 ```qml
-import ElectraWidget        // engine.addImportPath(".../build/qml")
-ElectraWidget {
-    frame: widgetFrame      // the bytes of ze_widget_frame (a QByteArray), replayed at the
+import AntonWidget        // engine.addImportPath(".../build/qml")
+AntonWidget {
+    frame: widgetFrame      // the bytes of anton_widget_frame (a QByteArray), replayed at the
                             // item's size and device pixel ratio
     theme: { "16": "transparent", "3": Theme.accent }   // palette index -> colour
     onTouched: (event, x, y, id) => engine.touchControl(slot, control, event, x, y, id)
@@ -572,9 +579,9 @@ tests/widget_test.py --python VENV/bin/python   # also the module under a PySide
 ```
 
 A sanitizer build of the library needs its runtime loaded before Python: the harness runs
-itself again with `LD_PRELOAD` (and `tests/zynelectra-tsan.supp`: pipewire-jack is not
+itself again with `LD_PRELOAD` (and `tests/anton-tsan.supp`: pipewire-jack is not
 instrumented). With `--jack` it uses `build/jacktest` (tests/tools/jacktest.c, built when
-missing) as the other end and as the timebase master. The standalone `electra` is a front end
+missing) as the other end and as the timebase master. The standalone `anton` is a front end
 over the same core (`host/core/runtime.cpp`: the firmware thread; window, control port and
 command line in `host/linux`, `host/qt`). `-DLIBRARY=OFF` builds without the library. The
 standalone links with `--wrap=malloc,…` (its RAM model); the wrappers have default visibility
@@ -585,15 +592,15 @@ unversioned `malloc` references too): checked with Alpine 3.22 in a container.
 
 ```sh
 tools/mkcard.sh /tmp/card           # a card with the compat presets in slots 1-4 (compat in slot 1)
-build/electra --headless --card /tmp/card
+build/anton --headless --card /tmp/card
 tests/run.sh                        # every tests/*.sim on a fresh card: PASS/FAIL
-ELECTRA=build-asan/electra tests/run.sh
+ANTON=build-asan/anton tests/run.sh
 tests/alsa.sh                       # over the real ALSA sequencer, with electraone-cli
 tests/realworld.sh                  # community presets in data/ (skipped without them)
 tests/pipes.sh                      # data pipes from a pinned preset (--pin), one process
 tests/engine_test.py                # as a zynthian engine: --instance, ready, lanes, state
 tests/jack_test.py                  # the JACK MIDI client and JACK transport (needs a server)
-tests/zynelectra_test.py            # libzynelectra.so through its Python wrapper (above)
+tests/anton_test.py                 # libanton.so through its Python wrapper (above)
 tests/fuzz_replay.sh                # the fuzz harnesses' regression inputs (docs/fuzzing.md)
 tests/presetfiles_test.sh           # the core's preset and state files against the Python
                                     # tools', byte for byte (every preset in data/; build/presetfiles)
@@ -604,18 +611,18 @@ EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display runn
 
 A `.sim` script holds control-port commands, `wait MS` and expectations
 (`expect pixel X Y RRGGBB [TOL]`, `expect screenshot NAME [TOL]`, `expect log REGEX`,
-`expect reply CMD = REGEX`, `expect CABLE HEX`); see `tools/electra_sim.py`.
+`expect reply CMD = REGEX`, `expect CABLE HEX`); see `tools/anton_sim.py`.
 `SIM_UPDATE=1 tests/run.sh tests/screens.sim` writes the reference screenshots again.
 On a build without Qt 6 a script that needs `--hires` (`tests/hires.sim`) is reported as
 SKIP; when every script was skipped, `tests/run.sh` exits with 77.
 
 ```sh
-tools/electra_walk.py /tmp/walk     # every page, control set and a few detail views of the
+tools/anton_walk.py /tmp/walk     # every page, control set and a few detail views of the
                                     # compat presets: screenshots, contact sheets, index.md
-tools/electra_walk.py /tmp/walk --hires 3   # also a hi-res screenshot of each, and its sheet
+tools/anton_walk.py /tmp/walk --hires 3   # also a hi-res screenshot of each, and its sheet
 tools/make_gallery.py               # the widget gallery: tests/fixtures/gallery/*.epr (every
                                     # control type, variant and state; tests/gallery.sim)
-tools/electra_walk.py /tmp/gallery --gallery --epr tests/fixtures/gallery/gallery-pads.epr
+tools/anton_walk.py /tmp/gallery --gallery --epr tests/fixtures/gallery/gallery-pads.epr
                                     # a gallery preset at 1x, 2x and 3x: three contact sheets
 tools/hires_compare.py data/euclidean3.svg /tmp/hi.png --scale 2 --out /tmp/cmp
                                     # the hi-res frame against the web editor's SVG preview
@@ -630,7 +637,7 @@ the `--load` before it, otherwise the next slot after the previous one. The last
 is the slot the firmware boots into:
 
 ```sh
-build/electra --card /tmp/card --load "data/Euclidean 1.2.eproj" \
+build/anton --card /tmp/card --load "data/Euclidean 1.2.eproj" \
     --load "data/CARTESIAN 1.0.eproj" --slot 2 \
     --load tests/fixtures/events/events.epr --slot 12
 ```
@@ -639,10 +646,10 @@ At run time, over the control port, with no MIDI upload: written into the card, 
 switched to.
 
 ```sh
-tools/electra_ctl.py load "data/Send LFO.eproj" 3
+tools/anton_remote.py load "data/Send LFO.eproj" 3
 ```
 
-`build/electra` does the work of `tools/load_preset.py` in-process (no python3 at run time);
+`build/anton` does the work of `tools/load_preset.py` in-process (no python3 at run time);
 the tool stays for the command line (`tools/load_preset.py FILE --card DIR --slot N`), and
 `build/presetfiles load FILE --card DIR --slot N` runs the C++ side the same way.
 

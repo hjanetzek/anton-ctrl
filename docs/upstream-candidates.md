@@ -7,10 +7,10 @@ nice to have, not a requirement (PLAN.md §3.9).
 **How to keep this file:**
 
 - One entry per problem. When a fix exists, put it as its own commit on the submodule
-  branch `electra-host`, separate from host-only changes, and give the commit id here.
-- Host-only changes (`ELECTRA_HOST` guards, host build adaptations) don't belong here,
+  branch `anton-host`, separate from host-only changes, and give the commit id here.
+- Host-only changes (`ANTON_HOST` guards, host build adaptations) don't belong here,
   unless they show a real upstream problem.
-- Status: **open** (found, no fix yet), **fixed** (a commit on `electra-host`), **sent**
+- Status: **open** (found, no fix yet), **fixed** (a commit on `anton-host`), **sent**
   (offered upstream, with a link), **merged**, **dropped** (with the reason).
 - Severity: **bug** (wrong behaviour or undefined behaviour on the unit too),
   **portability** (breaks only other compilers or file systems), **cosmetic**.
@@ -27,7 +27,7 @@ nice to have, not a requirement (PLAN.md §3.9).
 | B6 | `apps/controller/src/Model/Presets.cpp:264–268`, `Presets::reset` | `preset.reset()` frees the control values, then `parameterMap.clear()` walks their `nextDestination` chains (`LookupEntry::removeAllDestinations`), reading and writing freed memory | On every preset load after the first: reads and nullptr writes into freed heap blocks, which `preset.reset()`'s own later allocations (e.g. `luaFunctions`) may already reuse: heap corruption | ASan (preset switch after an upload, `tests/alsa.sh`) | fixed `7efcfec` |
 | B7 | `src/Hardware/USBDevice.h/.cpp` | the USB vendor and product ids are kept as `uint8_t` | The USB host device list (`02 10`) reports a device's `vid`/`pid` cut to their low byte (1234:5678 as 52, 120) | virtual USB host device, `tests/usbhost.sim` | fixed `946294d` |
 | B8 | `src/Midi/MidiOutput.cpp`, `sendUsbHostDevices` | an unplugged socket is skipped only when its driver name is empty, but `USBDevice::reset()` leaves "NONE" | After a device is unplugged, `02 10` lists a nameless device with ids 0:0 until the next device is plugged in | virtual USB host device, `tests/usbhost.sim` | fixed `91e0bbf` |
-| B9 | `src/Midi/MidiUsbHost.h`, every `send…` | output for Electra port `p` goes to `USBDevices[p]`, i.e. to USB host socket `p`, and on cable `p`; but `USBDevices` is indexed by socket, and each socket's device has its own port assignment (`midiBus`, default port 1) | A device in socket 2 gets nothing of what the Electra sends on port 1 (its default), and a device in socket 1 assigned to port 2 gets nothing; output for port 2 reaches socket 2's device on cable 2, which a one-cable device ignores. Input is right (`readMidi` maps each socket by its `midiBus`). Expected: send to every socket whose `midiBus` is `p`, on cable 1. | virtual USB host devices (one in socket 2 only) | fixed `f04c52b` |
+| B9 | `src/Midi/MidiUsbHost.h`, every `send…` | output for Electra One port `p` goes to `USBDevices[p]`, i.e. to USB host socket `p`, and on cable `p`; but `USBDevices` is indexed by socket, and each socket's device has its own port assignment (`midiBus`, default port 1) | A device in socket 2 gets nothing of what the Electra One sends on port 1 (its default), and a device in socket 1 assigned to port 2 gets nothing; output for port 2 reaches socket 2's device on cable 2, which a one-cable device ignores. Input is right (`readMidi` maps each socket by its `midiBus`). Expected: send to every socket whose `midiBus` is `p`, on cable 1. | virtual USB host devices (one in socket 2 only) | fixed `f04c52b` |
 | B10 | `apps/controller/src/Model/Database.h` `open()`, `Snapshots::initialise`, `SnapshotsView::updateSnapsButtons` | `open()` opens with `FILE_WRITE`, which on SdFat includes `O_CREAT`: opening a database that does not exist creates an empty file, which every later `open()` reports as "File is broken", and which `createSnapshotDatabase()` never replaces (it creates only where no file exists). The snapshots window does this with no preset loaded or after a preset that failed to parse: the project id is empty and the path is `ctrlv2/snaps//snapshot.db` | Seen on the host (a 0-byte `snaps//snapshot.db`, "Database::open: File is broken" repeating); the same on a unit by reading the code (SdFat's `FILE_WRITE` is `O_RDWR \| O_CREAT \| O_AT_END`). Expected: a missing database is not opened, no snapshots without a project id, and an empty file is made again. | open the snapshots window with no preset loaded | fixed `4d0fe21` |
 | B11 | `apps/controller/src/Model/Preset.cpp`, `Preset::parseValue` | a pad's default is stored as the message's `onValue`/`offValue`, but `Control::setDefaultValue` tells on from off by `defaultValue == 1` (a pad's value is 0 or 1) | A pad with `"defaultValue": "on"` and any `onValue` other than 1 (the usual 127) comes up off | the widget gallery (`tests/gallery.sim`) | fixed `1321080` |
 | B12 | `src/Components/List.cpp`, `List::setIndex` | reads `getList()->getMaxIndex()` with no null check; a list value without an `overlayId` has no list | A preset with such a list control crashes while its page is built (null pointer read) | the widget gallery, ASan | fixed `f01c0cb` |
@@ -94,7 +94,7 @@ toolchain and try them on a unit, B9 in particular).
 run mk2 presets; they come after the fixes and before the host-only commits.
 
 **Host only (8 commits, `ad59c87..electra-host`), not for upstream as they are:** the size
-asserts skipped on 64-bit (`ELECTRA_HOST`), Print::printf without newlib's vdprintf, the
+asserts skipped on 64-bit (`ANTON_HOST`), Print::printf without newlib's vdprintf, the
 Logger's host hook, Reset and RamMonitor for the host, the ArduinoJson capacity scale, the
 `--model` hook, and the hi-res display's text hook and `paintHiRes()` (phase 9).
 B11–B16 and C2 (2026-11-21/22, the widget gallery), B17, B18 and B19 are on top of the branch for now, after the mk2
