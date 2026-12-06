@@ -36,7 +36,7 @@ logo, and keep the logo clear of Electra One's wordmark.
 
 | Now | Anton | Notes |
 | --- | --- | --- |
-| repository `electra-one` | `anton-ctrl` (owner, 2026-12-06; `anton` alone is likely taken on GitHub/PyPI) | directory `~/bastel/github/anton-ctrl`; the hub stays `~/bastel/github/firmware-mk1` |
+| repository `electra-one` | `anton-ctrl` (owner, 2026-12-06; `anton` alone is likely taken on GitHub/PyPI) | directory `~/bastel/github/anton-ctrl`; firmware-mk1 is a subtree since 2026-12-06 (no hub needed) |
 | CMake `project(electra)` | `project(anton)` | |
 | binary `build/electra` | `build/anton` | the standalone emulator; its window title "Anton" |
 | `libzynelectra.so`, target `zynelectra` | `libanton.so`, target `libanton` (`OUTPUT_NAME anton`) | soname `libanton.so.1` (`VERSION 1.0.0`); the CMake target can't be `anton`, the executable's |
@@ -60,7 +60,7 @@ logo, and keep the logo clear of Electra One's wordmark.
 | Now | Anton | Notes |
 | --- | --- | --- |
 | macro `ELECTRA_HOST` (74 uses in `firmware-mk1`, 22 here) | `ANTON_HOST` | our host build switch; upstream never defines it |
-| branch `electra-host` (+ `electra-host-*` worktree branches) | `anton-host` | in the hub and the submodule; old branch kept as an alias until the switch is verified, then deleted |
+| branch `electra-host` (+ `electra-host-*` worktree branches) | `anton-host` | made in the hub 2026-12-06, `electra-host` deleted; since the subtree conversion (`d2b553e`) a historical branch only |
 | upstream names (`ElectraMidi`, `processElectraSysex`, `Electra` in identifiers, `electra.one` URLs) | unchanged | their code |
 
 ### zynthian-ui (electra-engine's side, the user's fork)
@@ -115,7 +115,7 @@ One coordinated pass, after the name check. Nothing is pushed until the end.
 | R5 | Directory and remotes: `~/bastel/github/electra-one` → `~/bastel/github/anton-ctrl` (worktrees re-added with `tools/worktree.sh`), memory notes updated | owner's machine | builds from the new path |
 | R6 | Publication: the GitHub repository `anton-ctrl`, the firmware fork published as a fork of `electraone/firmware-mk1` (branch `anton-host`), README with the not-affiliated line, licence and attribution. GPL-3; keep upstream copyright headers and the bundled libraries' licence files; a short "modified for Anton, unofficial, not affiliated with Electra One" notice; `data/` is never published | owner | pushed (only when the owner says so) |
 
-R1 and R2 can land together (the submodule pointer moves with R1); R4 follows R1-R3 so
+R1 and R2 landed together (the submodule pointer moved with R1; a subtree since); R4 follows R1-R3 so
 zynthian re-copies once.
 
 ## 5. Brand assets
@@ -174,9 +174,9 @@ mechanical; unknown hits fail it.
 - In the fork: `ELECTRA_HOST` and `ARDUINOJSON_ELECTRA_HOST_SCALE` → `ANTON_HOST`,
   `ARDUINOJSON_ANTON_HOST_SCALE`; comments naming the zynelectra library → libanton; the
   splash (§5).
-- `tools/worktree.sh` makes `anton-host-NAME` branches from `anton-host` (which the owner
-  creates in the hub at the merge) and puts a worktree beside the main checkout, named after
-  its directory (`../electra-one-NAME` now, `../anton-ctrl-NAME` after R5).
+- `tools/worktree.sh` puts a worktree beside the main checkout, named after its directory
+  (`../electra-one-NAME` now, `../anton-ctrl-NAME` after R5); since the subtree conversion
+  (2026-12-06) without firmware branches or the hub.
 - The gate: `tools/rename_gate.py` passes. Its classes: compat (`Electra One`, `Electra
   SysEx`, `Electra info`), format (`electra-state`, `"ZE"`), device-names, upstream
   (identifiers, log texts, the compat harness's files, Electra Link, the splash text quoted),

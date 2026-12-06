@@ -8,36 +8,36 @@ state and its findings are in [PLAN.md](PLAN.md).
 
 Anton is an unofficial project, not affiliated with Electra One. It is built on the Electra
 One mk1 firmware, which Electra One publishes under the GNU GPL v3 (github.com/electraone/firmware-mk1);
-`firmware-mk1/` is an unofficial fork of it (branch `anton-host`), and Anton as a whole is
+`firmware-mk1/` is an unofficial fork of it (a subtree with its history), and Anton as a whole is
 under the same licence.
 
 ## Checkout
 
 ```sh
 git clone … anton-ctrl && cd anton-ctrl
-git submodule update --init
+git submodule update --init cli     # optional: electraone-cli, for tests/alsa.sh
 ```
 
-The submodule is on a local branch `anton-host`: upstream (github.com/electraone/firmware-mk1
-at 93ad374) plus small `ANTON_HOST` changes, one commit each (PLAN.md §3.9). They can be
-exported for upstream with `git -C firmware-mk1 format-patch 93ad374..anton-host`.
+`firmware-mk1/` is a subtree with its full history (since 2026-12-06): upstream
+(github.com/electraone/firmware-mk1 at 93ad374, by Martin Pavlas and contributors) plus Anton's
+`ANTON_HOST` changes (PLAN.md §3.9). Its history before the subtree merge (`d2b553e`) is under
+the original paths: `git log d2b553e^2 -- src/Lua`. Upstream's later commits come in with
+`git subtree pull --prefix=firmware-mk1 electraone master` (remote `electraone`); a change
+for upstream goes out as a patch (`git format-patch` of the commit, paths relative to
+`firmware-mk1/` with `--relative=firmware-mk1`).
 
 ### Parallel work in worktrees
 
-`anton-host` also lives in a local hub, `~/bastel/github/firmware-mk1` (a clone of
-upstream). This checkout's `.git/config` points the submodule there
-(`submodule.firmware-mk1.url`), so a worktree can clone the firmware from disk.
-
 ```sh
-tools/worktree.sh add r5          # ../anton-ctrl-r5: branch r5, firmware branch anton-host-r5
-# … work, commit; firmware commits: git -C firmware-mk1 push origin anton-host-r5
-tools/worktree.sh finish r5       # what is to merge (firmware and outer)
-tools/worktree.sh remove r5       # only when committed and pushed to the hub
+tools/worktree.sh add r5          # ../anton-ctrl-r5 on branch r5
+# … work, commit
+tools/worktree.sh finish r5       # what is to merge
+git merge r5
+tools/worktree.sh remove r5       # only when clean and merged
 ```
 
 Each worktree has its own `build/` and `tests/build/`. Give each a different control port
-for the tests (`PORT=5300 tests/run.sh`). Local-path submodule clones need
-`-c protocol.file.allow=always`, which the script passes.
+for the tests (`PORT=5300 tests/run.sh`).
 
 ## Build
 
@@ -700,4 +700,4 @@ tools/survey.sh --baseline          # the firmware against its own bsp/ (the sta
 ```
 
 Run it with bash. It writes `build/survey/summary.txt`; the committed results are in
-`survey/`. Run it after each bump of the submodule.
+`survey/`. Run it after each `git subtree pull` of upstream's firmware.

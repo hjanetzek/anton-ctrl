@@ -15,8 +15,10 @@ presets are all mk2 by now.
       `anton_` C API (API 8), `libanton.so.1`, `AntonWidget`, `ANTON_*` envs, docs; `ANTON_HOST`
       in the fork; the splash shows "Anton" instead of the E1 mark; `tools/rename_gate.py`
       passes; the layout rules' new hash in the plan (§4).
-- [ ] At the merge: the branch `anton-host` in the hub, with `electra-host-rename` merged;
-      `tools/worktree.sh` expects it.
+- [x] At the merge: the branch `anton-host` in the hub (2026-12-06); `electra-host` deleted.
+- [x] `firmware-mk1/` as a subtree with its full history (2026-12-06, merge `d2b553e`): no
+      submodule, no hub workflow; `tools/worktree.sh` a plain worktree helper; upstream as the
+      remote `electraone` (`git subtree pull --prefix=firmware-mk1 electraone master`).
 - [x] R2b: open fonts for the host build: the 1× faces from Liberation Sans, DejaVu Sans Mono
       and Open Sans (`makefont.py --open` -> `FontsOpen.inc`, `-DOPEN_FONTS`, default ON), with
       the unit's cells, baselines and advances; the 1× references regenerated (glyph pixels

@@ -2,7 +2,8 @@
 # survey.sh - the host syntax survey (PLAN.md 6, phase 1): every firmware
 # source of the host build, compiled with -fsyntax-only with exactly the
 # flags of the CMake build (build/compile_commands.json). Kept for pin bumps:
-# run it after moving the submodule, before fixing the build.
+# run it after a `git subtree pull` of upstream's firmware, before fixing
+# the build.
 #
 #   tools/survey.sh [BUILD_DIR]          default build/; writes
 #                                        BUILD_DIR/survey/{summary.txt,*.err}

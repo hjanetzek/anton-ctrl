@@ -6,8 +6,9 @@ nice to have, not a requirement (PLAN.md §3.9).
 
 **How to keep this file:**
 
-- One entry per problem. When a fix exists, put it as its own commit on the submodule
-  branch `anton-host`, separate from host-only changes, and give the commit id here.
+- One entry per problem. When a fix exists, put it as its own commit touching only
+  `firmware-mk1/` (the subtree), separate from host-only changes, and give the commit id
+  here; `git format-patch --relative=firmware-mk1 -1 <id>` makes the patch for upstream.
 - Host-only changes (`ANTON_HOST` guards, host build adaptations) don't belong here,
   unless they show a real upstream problem.
 - Status: **open** (found, no fix yet), **fixed** (a commit on `anton-host`), **sent**

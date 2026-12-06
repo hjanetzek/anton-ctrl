@@ -2,7 +2,7 @@
 
 Status: 2026-11-20. A plan and hand-over for the agent who implements it. Nothing is built
 yet. The repository holds `firmware-mk1` as a submodule (github.com/electraone/firmware-mk1 at
-93ad374, 2026-10-30, v5.0.6) and this file.
+93ad374, 2026-10-30, v5.0.6; a subtree since 2026-12-06, §3.9) and this file.
 
 Marks: **verified** = read in the code or measured; **assumed** = an estimate or a guess still
 to be checked. The paths below are relative to this repository unless they start with `~`.
@@ -566,7 +566,7 @@ can still be offered. A change that is cleaner without a guard needs none.
 From the host survey of phase 1 and the boot of phase 2 (**verified** 2026-11-20,
 `tools/survey.sh`, `survey/host.txt`, ASan/UBSan boot). They are small, and each is guarded by
 `#ifdef ANTON_HOST` or is a portable fix that upstream can take as it is. One commit each on
-the branch `anton-host` of the submodule (`git log 93ad374..anton-host`):
+the branch `anton-host` (a submodule then, a subtree since 2026-12-06: `git log 93ad374..d2b553e^2`):
 
 | Where | Problem on the host | Fix (commit on `anton-host`) |
 | --- | --- | --- |
@@ -603,6 +603,12 @@ upstream's GitHub, nothing is pushed). The earlier idea, patch files in
 branch is simpler to build from and `git format-patch 93ad374..anton-host` gives the same
 patch files for upstream. A pin bump is a rebase of `anton-host` onto the new upstream
 commit, then `tools/survey.sh`.
+
+**Changed 2026-12-06 (the owner's decision):** `firmware-mk1/` is a subtree with its full
+history (merge `d2b553e`; the branch's last commit `d867f90`); firmware and host changes are
+now one commit each, in this repository. Upstream's later commits come in with
+`git subtree pull --prefix=firmware-mk1 electraone master` (then `tools/survey.sh`); a fix for
+upstream goes out as `git format-patch --relative=firmware-mk1` of its commit.
 
 ### 3.10 The model flag
 
@@ -824,7 +830,7 @@ anton-ctrl/
 ├── cmake/
 │   ├── MakeVars.cmake          the firmware Makefile's variables (from the MDT port, plus mk_query)
 │   └── printvars.mk            makes make print its evaluated source lists (mk_query)
-├── firmware-mk1/               submodule, on its local branch anton-host (§3.9)
+├── firmware-mk1/               the firmware: a subtree with its history (§3.9)
 ├── survey/                     the survey results: host.txt, baseline-upstream.txt
 ├── host/
 │   ├── hostcompat.h            force-included
