@@ -180,10 +180,45 @@ jobs:
     needs: [arch, asan, alpine]
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-    permissions: { contents: write }
     concurrency: { group: nura-builds-release, cancel-in-progress: false }
     steps:
       - uses: actions/checkout@v5
       - env: { TOKEN: "${{ secrets.ZYNTHIAN_NURA_DISPATCH_TOKEN }}" }
         run: tools/nura-dispatch.sh anton-ctrl-release anton-ctrl-release.yml
+
+  arch-builds-testing:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/testing' && github.repository == 'hjanetzek/anton-ctrl'
+    needs: [arch, asan, alpine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    concurrency: { group: arch-builds-testing, cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v5
+      - env:
+          BUILDS_REPO: hjanetzek/arch-builds
+          TOKEN: ${{ secrets.ZYNTHIAN_ARCH_DISPATCH_TOKEN }}
+          NURA_CANCELLED_OK: "1"
+        run: tools/nura-dispatch.sh anton-ctrl-testing anton-ctrl-testing.yml all
+
+  arch-builds-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hjanetzek/anton-ctrl'
+    needs: [arch, asan, alpine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    concurrency: { group: arch-builds-release, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v5
+      - env:
+          BUILDS_REPO: hjanetzek/arch-builds
+          TOKEN: "${{ secrets.ZYNTHIAN_ARCH_DISPATCH_TOKEN }}"
+        run: tools/nura-dispatch.sh anton-ctrl-release anton-ctrl-release.yml
+
+  # the released commit, once both package builds (Alpine and Arch) succeeded
+  packaged:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hjanetzek/anton-ctrl'
+    needs: [nura-builds-release, arch-builds-release]
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v5
       - run: git push --force origin "$GITHUB_SHA:refs/heads/packaged"

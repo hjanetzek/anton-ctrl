@@ -82,7 +82,8 @@ perf report -i /tmp/perf.data --children --sort symbol
 `cmake --install build --prefix /usr` installs `lib/libanton.so.1` (with the dev symlink,
 `include/anton.h` and `lib/pkgconfig/anton.pc`), the AntonWidget QML module in
 `ANTON_QML_DIR/AntonWidget` (default `lib/zynthian/qml`, where zynthian looks) and, with
-`HIRES`, `bin/anton`. `packaging/alpine/APKBUILD` is the Alpine packaging spec nura-builds
+`HIRES`, `bin/anton`. `packaging/arch/PKGBUILD` is the Arch spec arch-builds builds from
+(x86_64, aarch64). `packaging/alpine/APKBUILD` is the Alpine packaging spec nura-builds
 builds the `anton-ctrl` and `anton-ctrl-dev` packages from (aarch64, x86_64, armv7).
 
 ## Run
@@ -652,12 +653,14 @@ prints a SKIP line (`engine_test.py`'s Send LFO and Euclidean, `anton_test.py`'s
 only); everything on the repository's fixtures runs. Not in CI: `alsa.sh`, `timing.sh` and
 `engine_test.py`'s ALSA part (no sequencer in a container), `realworld.sh` (data/ only), TSan.
 
-**Packages (nura-builds):** a push to `testing` or `main` whose tests pass dispatches
-hjanetzek/nura-builds (`tools/nura-dispatch.sh`, the repository secret
-`ZYNTHIAN_NURA_DISPATCH_TOKEN`) and waits for its run: `testing` builds the
-anton-ctrl-testing package (a newer push cancels the older build); `main` the release, which
-nura-builds publishes only when `packaging/alpine/APKBUILD`'s pkgver/pkgrel is newer than
-the published one; on success the branch `packaged` is moved to the commit.
+**Packages (nura-builds, arch-builds):** a push to `testing` or `main` whose tests pass
+dispatches hjanetzek/nura-builds (Alpine: `packaging/alpine/APKBUILD`, secret
+`ZYNTHIAN_NURA_DISPATCH_TOKEN`) and hjanetzek/arch-builds (Arch Linux / ALARM:
+`packaging/arch/PKGBUILD`, secret `ZYNTHIAN_ARCH_DISPATCH_TOKEN`) with
+`tools/nura-dispatch.sh` (`BUILDS_REPO` picks the repository) and waits for their runs:
+`testing` builds the anton-ctrl-testing packages (a newer push cancels the older build);
+`main` the release, a new version per commit. When both release builds succeed, the branch
+`packaged` is moved to the commit.
 
 ```sh
 tools/anton_walk.py /tmp/walk     # every page, control set and a few detail views of the
