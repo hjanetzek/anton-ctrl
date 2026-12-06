@@ -65,8 +65,8 @@ logo, and keep the logo clear of Electra One's wordmark.
 
 ### zynthian-ui (electra-engine's side, the user's fork)
 
-Decided by the owner with electra-engine (2026-12-06) and kept: the engine code **`EL`** (per
-preset entries `EL/<preset>`, the generic entry "Lua Sources", "Lua MIDI scripts (plays
+Decided by the owner with electra-engine (2026-12-06): the engine code becomes **`AT`** (per
+preset entries `AT/<preset>`; it was `EL`, changed in R4 by the owner's decision), the generic entry "Lua Sources", "Lua MIDI scripts (plays
 Electra One presets)": compatibility prose), the layout **Grid** (`grid`/`grid4x2`, no
 fallback), the theme **Slate**. None of them uses the mark as a name. What's left for R4:
 
@@ -78,7 +78,7 @@ fallback), the theme **Slate**. None of them uses the mark as a name. What's lef
 | jacknames `electra-NN`, instance dirs `<data>/electra/<jackname>` | `anton-NN`, `<data>/anton/<jackname>` | user-visible in routing: migration of snapshots' connections and a move of the instance dirs |
 | preset dirs `presets/electra` (user banks, system data) | `presets/anton` | a move on first start |
 | internal file and class names (`zynthian_engine_electra.py`, `zynthian_electra_model.py`, `ElectraModel`), docs `electra-engine.md`, `qt-electra-layout.md` | electra-engine's and the owner's call | not product names; renaming them is consistency, not a trademark need |
-| favourites `preset-favorites/EL.json`, snapshots' engine code | unchanged | `EL` stays |
+| engine code `EL`, favourites `preset-favorites/EL.json` | `AT`, `AT.json` | no migration (only test use so far); test snapshots rewritten |
 | `zynthian_ctrldev_electra_one` (upstream's driver for the real unit) | unchanged | |
 
 ### Packaging (nura-builds)
@@ -95,7 +95,7 @@ fallback), the theme **Slate**. None of them uses the mark as a name. What's lef
 
 - Saved data keeps working: the card layout, preset files, `electra-state` JSON
   (`"format": "electra-state"` names the Electra One's state format, used by our state
-  get/set; **kept**, it's a format id) and snapshots zynthian stored with the engine (its code `EL` stays; the jacknames in
+  get/set; **kept**, it's a format id) and snapshots zynthian stored with the engine (its code is `AT` since R4, without a migration: only test snapshots existed; the jacknames in
   their connections need the migration of R4).
 - Commit history isn't rewritten. Old commit messages say "electra"; that's history.
 - `data/` (the owner's presets, untracked) is untouched.
@@ -111,7 +111,7 @@ One coordinated pass, after the name check. Nothing is pushed until the end.
 | R2 | The firmware fork: `ELECTRA_HOST` → `ANTON_HOST`, branch `anton-host` in the hub | firmware-mk1 | **done** 2026-12-06 on `electra-host-rename` (§8); the branch `anton-host` is made in the hub at the merge |
 | R2b | Open fonts (low priority, after the rename is merged): a host build variant of the firmware's faces (`firmware-mk1/src/Graphics/Fonts/Fonts.inc`, made by `tools/makefont/makefont.py` from macOS Helvetica, Arial Bold and Menlo, plus Open Sans) from open fonts: Liberation Sans for Helvetica and Arial (metric-compatible, so layouts keep the unit's widths), DejaVu Sans Mono for Menlo, Open Sans unchanged. Why: to match the zynthian themes' fonts (Slate and the others). The 1× reference screens are regenerated; text widths and positions stay the unit's. The hi-res renderer and the widget replay use open fonts already | firmware-mk1 (host build), here | **done** 2026-12-06 (§9): `makefont.py --open` → `FontsOpen.inc`, `-DOPEN_FONTS` (default ON); advances identical but one (Liberation Sans Bold 17 px `z`, kept at the unit's); 1× references regenerated, suites green |
 | R3 | The shared layout rules renamed: the new file's hash sent to electra-engine | here | **done** 2026-12-06: `tools/lv2/anton_layout.py` sha256 `a00c0af5454ed9a31fb098693205111c533e7838d557f4453db43c28e5de5d1e`; zynthian re-copies it in R4 |
-| R4 | zynthian-ui per §2 (wrapper copies, envs, the layout rules' copy, jacknames and instance dirs, preset dirs); a migration for snapshots' jacknames/connections and a move of the preset and instance dirs; `EL`, Grid and Slate unchanged | zynthian-ui (electra-engine) | their suite green; a snapshot saved before the rename loads after it |
+| R4 | zynthian-ui per §2 (wrapper copies, envs, the layout rules' copy, jacknames and instance dirs, preset dirs); engine code `EL` → `AT`; no migrations (only test use: test snapshots rewritten); Grid and Slate unchanged | zynthian-ui (electra-engine) | their suite green, the test snapshots rewritten |
 | R5 | Directory and remotes: `~/bastel/github/electra-one` → `~/bastel/github/anton-ctrl` (worktrees re-added with `tools/worktree.sh`), memory notes updated | owner's machine | builds from the new path |
 | R6 | Publication: the GitHub repository `anton-ctrl`, the firmware fork published as a fork of `electraone/firmware-mk1` (branch `anton-host`), README with the not-affiliated line, licence and attribution. GPL-3; keep upstream copyright headers and the bundled libraries' licence files; a short "modified for Anton, unofficial, not affiliated with Electra One" notice; `data/` is never published | owner | pushed (only when the owner says so) |
 
