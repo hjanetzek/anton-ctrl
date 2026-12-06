@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""engine_test.py - build/electra as a zynthian engine runs it (README "Running
+"""engine_test.py - build/anton as a zynthian engine runs it (README "Running
 as a zynthian engine"), without JACK (tests/jack_test.py has that):
 
 - instances: --instance DIR (its own card and EEPROM, headless, a free
@@ -18,7 +18,7 @@ as a zynthian engine"), without JACK (tests/jack_test.py has that):
   Send LFO's LFO at the expected rate and shape.
 
     PORT=5830 tests/engine_test.py          (uses PORT .. PORT+9)
-    ELECTRA=build-asan/electra tests/engine_test.py
+    ANTON=build-asan/anton tests/engine_test.py
 """
 import json
 import math
@@ -35,13 +35,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO / "tools"))
-import electra_png  # noqa: E402
+import anton_png  # noqa: E402
 
-ELECTRA = Path(os.environ.get("ELECTRA", REPO / "build" / "electra")).resolve()
+ANTON = Path(os.environ.get("ANTON", REPO / "build" / "anton")).resolve()
 PORT = int(os.environ.get("PORT", "5830"))
 WORK = Path(os.environ.get("WORK", HERE / "build" / "engine"))
 DATA = REPO / "data"
-SLOW = "asan" in str(ELECTRA) or "tsan" in str(ELECTRA)
+SLOW = "asan" in str(ANTON) or "tsan" in str(ANTON)
 SOURCE = REPO / "tests/fixtures/engine/source.epr"
 SENDER = REPO / "tests/fixtures/pipes/sender.epr"
 
@@ -73,7 +73,7 @@ class Instance:
     def __init__(self, name, port, *args, midi="none"):
         self.directory = WORK / name
         self.log = WORK / (name + ".log")
-        command = [str(ELECTRA), "--instance", str(self.directory), "--port", str(port),
+        command = [str(ANTON), "--instance", str(self.directory), "--port", str(port),
                    "--midi", midi, *map(str, args)]
         self.process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                         stderr=open(self.log, "w"), text=True, cwd=WORK)
@@ -394,15 +394,15 @@ def test_euclidean():
     time.sleep(1)
     other("screenshot %s" % (WORK / "euclidean-after.png"))
     other.quit()
-    a = electra_png.read(str(WORK / "euclidean-before.png"))
-    b = electra_png.read(str(WORK / "euclidean-after.png"))
-    count, box = electra_png.compare(a, b, tolerance=8)
+    a = anton_png.read(str(WORK / "euclidean-before.png"))
+    b = anton_png.read(str(WORK / "euclidean-after.png"))
+    count, box = anton_png.compare(a, b, tolerance=8)
     check(count == 0, "the same screen after the restore (%d pixels differ, %s)" % (count, box))
 
 
 def main():
-    if not ELECTRA.exists():
-        print("FAIL engine: no %s" % ELECTRA)
+    if not ANTON.exists():
+        print("FAIL engine: no %s" % ANTON)
         return 1
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
@@ -415,7 +415,7 @@ def main():
         test_alsa_name()
         if (DATA / "Send LFO.eproj").exists() and (DATA / "Euclidean 1.2.eproj").exists():
             test_send_lfo()
-            if "tsan" in str(ELECTRA):
+            if "tsan" in str(ANTON):
                 # Lua's error() longjmps out of a pcall, which ThreadSanitizer
                 # cannot follow ("can't find longjmp buf"); Euclidean does it
                 print("skip: Euclidean under ThreadSanitizer (Lua's longjmp)")

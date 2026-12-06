@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """eproj_convert.py - an editor project (.eproj) as a preset (.epr) for
-build/electra, so a project downloaded from app.electra.one is enough on its
+build/anton, so a project downloaded from app.electra.one is enough on its
 own (TODO.md, "Loading presets").
 
     tools/eproj_convert.py PROJECT.eproj [-o OUT.epr] [--layout mk2|mini]

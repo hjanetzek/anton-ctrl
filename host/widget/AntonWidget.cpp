@@ -1,8 +1,8 @@
 /*
- * ElectraWidget.cpp - the Lua widget item (ElectraWidget.h).
+ * AntonWidget.cpp - the Lua widget item (AntonWidget.h).
  */
-#include "ElectraWidget.h"
-#include "ElectraReplay.h"
+#include "AntonWidget.h"
+#include "AntonReplay.h"
 
 #include <QLineF>
 #include <QMouseEvent>
@@ -12,7 +12,7 @@
 static const int tapMs = 500;
 static const qreal tapDistance = 12;
 
-ElectraWidget::ElectraWidget(QQuickItem *parent) : QQuickPaintedItem(parent)
+AntonWidget::AntonWidget(QQuickItem *parent) : QQuickPaintedItem(parent)
 {
     setAntialiasing(true);
     setAcceptedMouseButtons(Qt::LeftButton);
@@ -20,18 +20,18 @@ ElectraWidget::ElectraWidget(QQuickItem *parent) : QQuickPaintedItem(parent)
     setFillColor(Qt::transparent);
 }
 
-void ElectraWidget::setFrame(const QByteArray &frame)
+void AntonWidget::setFrame(const QByteArray &frame)
 {
     frameData = frame;
-    ElectraReplay::Header header;
-    isValid = ElectraReplay::readHeader(frameData, &header);
+    AntonReplay::Header header;
+    isValid = AntonReplay::readHeader(frameData, &header);
     width_ = isValid ? header.width : 0;
     height_ = isValid ? header.height : 0;
     emit frameChanged();
     update();
 }
 
-void ElectraWidget::setGeneration(int generation)
+void AntonWidget::setGeneration(int generation)
 {
     if (generation != frameGeneration) {
         frameGeneration = generation;
@@ -39,7 +39,7 @@ void ElectraWidget::setGeneration(int generation)
     }
 }
 
-void ElectraWidget::setTheme(const QVariantMap &theme)
+void AntonWidget::setTheme(const QVariantMap &theme)
 {
     paletteMap = theme;
     colours.clear();
@@ -58,7 +58,7 @@ void ElectraWidget::setTheme(const QVariantMap &theme)
     update();
 }
 
-void ElectraWidget::setPreserveAspect(bool on)
+void AntonWidget::setPreserveAspect(bool on)
 {
     if (on != aspect) {
         aspect = on;
@@ -67,11 +67,11 @@ void ElectraWidget::setPreserveAspect(bool on)
     }
 }
 
-void ElectraWidget::paint(QPainter *painter)
+void AntonWidget::paint(QPainter *painter)
 {
-    ElectraReplay::Stats stats;
+    AntonReplay::Stats stats;
     if (isValid) {
-        ElectraReplay::paint(*painter, frameData, QRectF(0, 0, width(), height()), colours, aspect,
+        AntonReplay::paint(*painter, frameData, QRectF(0, 0, width(), height()), colours, aspect,
                              &stats);
     }
     ops = stats.ops;
@@ -79,23 +79,23 @@ void ElectraWidget::paint(QPainter *painter)
     emit painted();
 }
 
-QPointF ElectraWidget::toLogical(qreal x, qreal y) const
+QPointF AntonWidget::toLogical(qreal x, qreal y) const
 {
-    ElectraReplay::Header header;
-    if (!ElectraReplay::readHeader(frameData, &header)) {
+    AntonReplay::Header header;
+    if (!AntonReplay::readHeader(frameData, &header)) {
         return QPointF(x, y);
     }
-    return ElectraReplay::toLogical(header, QRectF(0, 0, width(), height()), aspect,
+    return AntonReplay::toLogical(header, QRectF(0, 0, width(), height()), aspect,
                                     QPointF(x, y));
 }
 
-void ElectraWidget::emitTouch(int event, const QPointF &position)
+void AntonWidget::emitTouch(int event, const QPointF &position)
 {
     const QPointF logical = toLogical(position.x(), position.y());
     emit touched(event, logical.x(), logical.y(), 0);
 }
 
-void ElectraWidget::mousePressEvent(QMouseEvent *event)
+void AntonWidget::mousePressEvent(QMouseEvent *event)
 {
     pressedAt = event->position();
     pressedFor.start();
@@ -105,7 +105,7 @@ void ElectraWidget::mousePressEvent(QMouseEvent *event)
     event->accept();
 }
 
-void ElectraWidget::mouseMoveEvent(QMouseEvent *event)
+void AntonWidget::mouseMoveEvent(QMouseEvent *event)
 {
     if (QLineF(pressedAt, event->position()).length() > tapDistance) {
         moved = true;
@@ -114,7 +114,7 @@ void ElectraWidget::mouseMoveEvent(QMouseEvent *event)
     event->accept();
 }
 
-void ElectraWidget::mouseReleaseEvent(QMouseEvent *event)
+void AntonWidget::mouseReleaseEvent(QMouseEvent *event)
 {
     emitTouch(Up, event->position());
     if (!moved && pressedFor.isValid() && pressedFor.elapsed() <= tapMs) {
@@ -125,7 +125,7 @@ void ElectraWidget::mouseReleaseEvent(QMouseEvent *event)
 }
 
 /* Qt's second press of a double click comes as this instead of a press */
-void ElectraWidget::mouseDoubleClickEvent(QMouseEvent *event)
+void AntonWidget::mouseDoubleClickEvent(QMouseEvent *event)
 {
     pressedAt = event->position();
     pressedFor.start();

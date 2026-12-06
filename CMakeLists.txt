@@ -1,11 +1,11 @@
-# CMakeLists.txt - the Electra One mk1 firmware on the Linux desktop
+# CMakeLists.txt - Anton: the Electra One mk1 firmware on the Linux desktop
 # (see PLAN.md and README.md)
 #
-#   cmake -S . -B build -G Ninja && cmake --build build      -> build/electra
+#   cmake -S . -B build -G Ninja && cmake --build build      -> build/anton
 #   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan), -DPROFILE=ON,
 #            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF, -DWIDGET=OFF
-#   also build/libzynelectra.so: the core as a library (include/zynelectra.h),
-#   and build/qml/ElectraWidget: the QML module that draws its Lua widgets
+#   also build/libanton.so: the core as a library (include/anton.h),
+#   and build/qml/AntonWidget: the QML module that draws its Lua widgets
 #
 # The firmware's source lists and include paths are its Makefile's, as make
 # evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
@@ -13,7 +13,7 @@
 # replaced by host/.
 #
 cmake_minimum_required(VERSION 3.20)
-project(electra C CXX)
+project(anton C CXX)
 
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE RelWithDebInfo)
@@ -154,11 +154,11 @@ function(firmware_flags TARGET)
 			ELECTRA_TRACE_BUFFER_SIZE=32768 BUFFER_SIZE_UP=64
 			SEGGER_RTT_MAX_NUM_UP_BUFFERS=2 SEGGER_RTT_MAX_NUM_DOWN_BUFFERS=1)
 	endif()
-	target_compile_definitions(${TARGET} PRIVATE ${FW_DEFINES} ELECTRA_HOST=1)
+	target_compile_definitions(${TARGET} PRIVATE ${FW_DEFINES} ANTON_HOST=1)
 	target_compile_options(${TARGET} PRIVATE ${FW_FLAGS} ${SANITIZE_FLAGS}
 		$<$<COMPILE_LANGUAGE:CXX>:${FW_CXX_FLAGS}> -Wno-deprecated-declarations)
 	# the core is built once for the standalone and the library: position
-	# independent, its symbols hidden (the library exports only ze_*; Lua's
+	# independent, its symbols hidden (the library exports only anton_*; Lua's
 	# and the Arduino names stay inside it)
 	set_target_properties(${TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON
 		C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
@@ -219,79 +219,82 @@ if(FUZZ)
 	return()
 endif()
 
-# --- libzynelectra.so: the core as a library, the C API of
-# include/zynelectra.h (docs/zynthian-inprocess-plan.md, README "The
-# library"). No Qt, no wrapped allocator, only ze_* exported.
-option(LIBRARY "libzynelectra.so" ON)
+# --- libanton.so: the core as a library, the C API of
+# include/anton.h (docs/zynthian-inprocess-plan.md, README "The
+# library"). No Qt, no wrapped allocator, only anton_* exported.
+option(LIBRARY "libanton.so" ON)
 if(LIBRARY)
-	add_library(zynelectra SHARED "${HOST}/lib/zynelectra.cpp" ${HOST_CORE_SOURCES}
+	add_library(libanton SHARED "${HOST}/lib/anton.cpp" ${HOST_CORE_SOURCES}
 		$<TARGET_OBJECTS:firmware> $<TARGET_OBJECTS:hostmemory_lib>)
-	target_include_directories(zynelectra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+	target_include_directories(libanton PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
 		"${HOST}/core" "${HOST}/linux" "${HOST}/bsp")
-	target_compile_options(zynelectra PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
-	set_target_properties(zynelectra PROPERTIES C_VISIBILITY_PRESET hidden
+	target_compile_options(libanton PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
+	# target libanton (the executable is target anton): libanton.so.1, the
+	# soname's number the ABI's (bumped on an incompatible change)
+	set_target_properties(libanton PROPERTIES OUTPUT_NAME anton VERSION 1.0.0 SOVERSION 1
+		C_VISIBILITY_PRESET hidden
 		CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
 		LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
-		LINK_DEPENDS "${HOST}/lib/zynelectra.map")
+		LINK_DEPENDS "${HOST}/lib/anton.map")
 	execute_process(COMMAND git describe --always --dirty
-		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE ZE_DESCRIBE
+		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE ANTON_DESCRIBE
 		OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-	target_compile_definitions(zynelectra PRIVATE "ZE_BUILD_DESCRIPTION=\"electra-one ${ZE_DESCRIBE}\"")
-	target_link_options(zynelectra PRIVATE "LINKER:--gc-sections"
-		"LINKER:--version-script=${HOST}/lib/zynelectra.map" "LINKER:--no-undefined"
+	target_compile_definitions(libanton PRIVATE "ANTON_BUILD_DESCRIPTION=\"anton-ctrl ${ANTON_DESCRIBE}\"")
+	target_link_options(libanton PRIVATE "LINKER:--gc-sections"
+		"LINKER:--version-script=${HOST}/lib/anton.map" "LINKER:--no-undefined"
 		"LINKER:--exclude-libs,ALL" ${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
-	target_link_libraries(zynelectra PRIVATE Threads::Threads ZLIB::ZLIB ${CMAKE_DL_LIBS})
+	target_link_libraries(libanton PRIVATE Threads::Threads ZLIB::ZLIB ${CMAKE_DL_LIBS})
 	if(JACK AND JACK2_FOUND)
-		target_sources(zynelectra PRIVATE ${HOST_CORE_JACK_SOURCES})
-		target_compile_definitions(zynelectra PRIVATE HOST_WITH_JACK=1)
-		target_link_libraries(zynelectra PRIVATE PkgConfig::JACK2)
+		target_sources(libanton PRIVATE ${HOST_CORE_JACK_SOURCES})
+		target_compile_definitions(libanton PRIVATE HOST_WITH_JACK=1)
+		target_link_libraries(libanton PRIVATE PkgConfig::JACK2)
 	endif()
 endif()
 
 # the Linux front end: main loop, control port (no firmware headers)
 file(GLOB HOST_LINUX_SOURCES CONFIGURE_DEPENDS "${HOST}/linux/*.cpp" "${HOST}/core/*.cpp")
 if(HOST_LINUX_SOURCES)
-	add_executable(electra ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>
+	add_executable(anton ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>
 		$<TARGET_OBJECTS:hostmemory>)
-	target_include_directories(electra PRIVATE "${HOST}/linux" "${HOST}/core" "${HOST}/bsp")
-	target_compile_options(electra PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
+	target_include_directories(anton PRIVATE "${HOST}/linux" "${HOST}/core" "${HOST}/bsp")
+	target_compile_options(anton PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
 	# the allocator is wrapped (host/bsp/hostmemory.cpp); unused code is
 	# dropped, as in the firmware's own link
 	# the wrappers have default visibility and are exported (hostmemory.cpp:
 	# with musl the linker wraps the shared libraries' unversioned malloc
 	# references too, and refuses hidden wrappers), so glibc and musl link
 	# alike
-	target_link_options(electra PRIVATE "LINKER:--gc-sections"
+	target_link_options(anton PRIVATE "LINKER:--gc-sections"
 		"LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"
 		"LINKER:--export-dynamic-symbol=__wrap_malloc,--export-dynamic-symbol=__wrap_calloc"
 		"LINKER:--export-dynamic-symbol=__wrap_realloc,--export-dynamic-symbol=__wrap_free"
 		${HOST_TASK_WRAPS} ${SANITIZE_FLAGS})
-	target_link_libraries(electra PRIVATE Threads::Threads ZLIB::ZLIB)
+	target_link_libraries(anton PRIVATE Threads::Threads ZLIB::ZLIB)
 	# the ALSA sequencer client (host/linux/alsamidi.cpp), when ALSA is there
 	if(PkgConfig_FOUND)
 		pkg_check_modules(ALSA IMPORTED_TARGET alsa)
 	endif()
 	if(ALSA_FOUND)
-		target_compile_definitions(electra PRIVATE HOST_WITH_ALSA=1)
-		target_link_libraries(electra PRIVATE PkgConfig::ALSA)
+		target_compile_definitions(anton PRIVATE HOST_WITH_ALSA=1)
+		target_link_libraries(anton PRIVATE PkgConfig::ALSA)
 	else()
 		message(WARNING "ALSA not found: building without the sequencer client")
 		list(REMOVE_ITEM HOST_LINUX_SOURCES "${HOST}/linux/alsamidi.cpp")
-		set_property(TARGET electra PROPERTY SOURCES ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>
+		set_property(TARGET anton PROPERTY SOURCES ${HOST_LINUX_SOURCES} $<TARGET_OBJECTS:firmware>
 			$<TARGET_OBJECTS:hostmemory>)
 	endif()
 	# the JACK MIDI client and transport (host/linux/jackmidi.cpp, --midi
 	# jack), when JACK (jack2 or pipewire-jack) is there
 	if(JACK AND JACK2_FOUND)
-		target_compile_definitions(electra PRIVATE HOST_WITH_JACK=1)
-		target_link_libraries(electra PRIVATE PkgConfig::JACK2)
+		target_compile_definitions(anton PRIVATE HOST_WITH_JACK=1)
+		target_link_libraries(anton PRIVATE PkgConfig::JACK2)
 	else()
 		if(JACK)
 			message(WARNING "JACK not found: building without the JACK MIDI client")
 		endif()
-		get_property(ELECTRA_SOURCES TARGET electra PROPERTY SOURCES)
-		list(REMOVE_ITEM ELECTRA_SOURCES "${HOST}/linux/jackmidi.cpp")
-		set_property(TARGET electra PROPERTY SOURCES ${ELECTRA_SOURCES})
+		get_property(ANTON_SOURCES TARGET anton PROPERTY SOURCES)
+		list(REMOVE_ITEM ANTON_SOURCES "${HOST}/linux/jackmidi.cpp")
+		set_property(TARGET anton PROPERTY SOURCES ${ANTON_SOURCES})
 	endif()
 	# the hi-res display (host/hires, --hires N), when Qt 6 is there: built
 	# with the host's flags, not the firmware's (Qt's ABI and -fshort-enums
@@ -301,28 +304,28 @@ if(HOST_LINUX_SOURCES)
 		find_package(Qt6 QUIET COMPONENTS Gui)
 	endif()
 	if(HIRES AND Qt6Gui_FOUND)
-		target_sources(electra PRIVATE "${HOST}/hires/hires.cpp" "${HOST}/qt/qtapp.cpp")
-		target_include_directories(electra PRIVATE "${HOST}/qt" "${HOST}/hires")
-		target_compile_definitions(electra PRIVATE HOST_WITH_HIRES=1)
-		target_link_libraries(electra PRIVATE Qt6::Gui)
+		target_sources(anton PRIVATE "${HOST}/hires/hires.cpp" "${HOST}/qt/qtapp.cpp")
+		target_include_directories(anton PRIVATE "${HOST}/qt" "${HOST}/hires")
+		target_compile_definitions(anton PRIVATE HOST_WITH_HIRES=1)
+		target_link_libraries(anton PRIVATE Qt6::Gui)
 	elseif(HIRES)
 		message(WARNING "Qt 6 not found: building without the hi-res display")
 	endif()
 	# the window: the Qt Quick front end (host/qt; docs/qt-frontend-plan.md),
-	# when Qt 6 Quick is there: QML compiled in (module Electra). Without it
+	# when Qt 6 Quick is there: QML compiled in (module Anton). Without it
 	# the build is headless only
 	option(QTQUICK "the window, the Qt Quick front end, when Qt 6 Quick is found" ON)
 	if(HIRES AND Qt6Gui_FOUND AND QTQUICK)
 		find_package(Qt6 QUIET COMPONENTS Quick Qml)
 	endif()
 	if(HIRES AND Qt6Gui_FOUND AND QTQUICK AND Qt6Quick_FOUND)
-		set_target_properties(electra PROPERTIES AUTOMOC ON)
+		set_target_properties(anton PROPERTIES AUTOMOC ON)
 		foreach(qml Main Knob HwButton)
 			set_source_files_properties("${HOST}/qt/qml/${qml}.qml" PROPERTIES
 				QT_RESOURCE_ALIAS "${qml}.qml")
 		endforeach()
-		qt_add_qml_module(electra
-			URI Electra
+		qt_add_qml_module(anton
+			URI Anton
 			VERSION 1.0
 			NO_RESOURCE_TARGET_PATH
 			QML_FILES "${HOST}/qt/qml/Main.qml" "${HOST}/qt/qml/Knob.qml"
@@ -330,42 +333,42 @@ if(HOST_LINUX_SOURCES)
 			SOURCES "${HOST}/qt/ScreenItem.h" "${HOST}/qt/ScreenItem.cpp"
 				"${HOST}/qt/PanelBackend.h" "${HOST}/qt/PanelBackend.cpp"
 				"${HOST}/qt/frontend.cpp")
-		target_compile_definitions(electra PRIVATE HOST_WITH_QTQUICK=1)
-		target_link_libraries(electra PRIVATE Qt6::Quick Qt6::Qml)
+		target_compile_definitions(anton PRIVATE HOST_WITH_QTQUICK=1)
+		target_link_libraries(anton PRIVATE Qt6::Quick Qt6::Qml)
 	elseif(QTQUICK AND HIRES AND Qt6Gui_FOUND)
 		message(WARNING "Qt 6 Quick not found: building without the window (headless only)")
 	elseif(NOT (HIRES AND Qt6Gui_FOUND))
 		message(WARNING "no Qt 6 (or HIRES off): building without the window (headless only)")
 	endif()
-	set_target_properties(electra PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	set_target_properties(anton PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
-# --- the ElectraWidget QML module (host/widget; docs/electra-display-list.md):
-# the item that replays libzynelectra's Lua widget display lists, loaded into
-# zynthian's PySide6 application from build/qml (import ElectraWidget). Qt 6.12
+# --- the AntonWidget QML module (host/widget; docs/display-list.md):
+# the item that replays libanton's Lua widget display lists, loaded into
+# zynthian's PySide6 application from build/qml (import AntonWidget). Qt 6.12
 # (the baseline on every target: a plugin built with a newer minor version
 # than the Qt it is loaded into is refused), public API only; it links
 # neither the library nor Lua, and the core stays Qt-free.
-option(WIDGET "the ElectraWidget QML module, when Qt 6.12 Quick is found" ON)
+option(WIDGET "the AntonWidget QML module, when Qt 6.12 Quick is found" ON)
 if(WIDGET)
 	find_package(Qt6 6.12 QUIET COMPONENTS Gui Quick Qml)
 endif()
 if(WIDGET AND Qt6Quick_FOUND)
 	qt_policy(SET QTP0001 NEW)
-	qt_add_qml_module(electrawidget
-		URI ElectraWidget
+	qt_add_qml_module(antonwidget
+		URI AntonWidget
 		VERSION 1.0
-		PLUGIN_TARGET electrawidget
-		OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/ElectraWidget"
-		SOURCES "${HOST}/widget/ElectraWidget.h" "${HOST}/widget/ElectraWidget.cpp"
-			"${HOST}/widget/ElectraReplay.h" "${HOST}/widget/ElectraReplay.cpp")
-	set_target_properties(electrawidget PROPERTIES AUTOMOC ON)
-	target_include_directories(electrawidget PRIVATE "${HOST}/widget")
-	target_compile_options(electrawidget PRIVATE -Wall ${SANITIZE_FLAGS})
+		PLUGIN_TARGET antonwidget
+		OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/AntonWidget"
+		SOURCES "${HOST}/widget/AntonWidget.h" "${HOST}/widget/AntonWidget.cpp"
+			"${HOST}/widget/AntonReplay.h" "${HOST}/widget/AntonReplay.cpp")
+	set_target_properties(antonwidget PROPERTIES AUTOMOC ON)
+	target_include_directories(antonwidget PRIVATE "${HOST}/widget")
+	target_compile_options(antonwidget PRIVATE -Wall ${SANITIZE_FLAGS})
 	# only the Qt libraries it uses (Qt6::Quick's link interface brings OpenGL and
 	# Network)
-	target_link_options(electrawidget PRIVATE "LINKER:--as-needed" ${SANITIZE_FLAGS})
-	target_link_libraries(electrawidget PRIVATE Qt6::Quick Qt6::Gui Qt6::Qml)
+	target_link_options(antonwidget PRIVATE "LINKER:--as-needed" ${SANITIZE_FLAGS})
+	target_link_libraries(antonwidget PRIVATE Qt6::Quick Qt6::Gui Qt6::Qml)
 elseif(WIDGET)
-	message(WARNING "Qt 6.12 Quick not found: building without the ElectraWidget QML module")
+	message(WARNING "Qt 6.12 Quick not found: building without the AntonWidget QML module")
 endif()

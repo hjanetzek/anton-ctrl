@@ -1,5 +1,5 @@
 -- the engine source fixture (tests/engine.sh, tests/jack.sh): what an
--- Electra source preset does for zynthian, without the community presets.
+-- Electra One source preset does for zynthian, without the community presets.
 --
 -- - a sine on the data pipe config.pipeName ("lfo" until setPipeName() says
 --   otherwise), 100 samples a second; its frequency is RATE / 64 Hz, its

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """display_py_random.py - the Python display-list decoder and replayer
-(zynlibs/zynelectra/zynelectra_widget.py) on random and mutated lists: a bad
+(zynlibs/anton/anton_widget.py) on random and mutated lists: a bad
 list must give DisplayListError (decode, to_json, paint and render) or be
 drawn, nothing else (docs/fuzzing.md; the C++ replayer's is the libFuzzer
 harness fuzz_display).
@@ -26,9 +26,9 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(REPO, "zynlibs", "zynelectra"))
+sys.path.insert(0, os.path.join(REPO, "zynlibs", "anton"))
 
-import zynelectra_widget as zw  # noqa: E402
+import anton_widget as zw  # noqa: E402
 
 EXTREMES_F = [0.0, -0.0, 1.0, -1.0, 1e30, -1e30, 3.4e38, float("inf"), float("-inf"),
 	float("nan"), 1e-45, 65535.0, -65536.0, 0.5]

@@ -14,11 +14,11 @@ set(FUZZ_RUNTIME_TARGETS load midi sysexapi api)
 # the core without JACK (the harnesses make no clients) as objects: the C
 # API, the firmware thread, the MIDI ports, the loads and the state
 function(fuzz_core_objects NAME)
-	add_library(${NAME} OBJECT "${HOST}/lib/zynelectra.cpp" ${HOST_CORE_SOURCES})
+	add_library(${NAME} OBJECT "${HOST}/lib/anton.cpp" ${HOST_CORE_SOURCES})
 	target_include_directories(${NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
 		"${HOST}/core" "${HOST}/linux" "${HOST}/bsp")
 	target_compile_options(${NAME} PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
-	target_compile_definitions(${NAME} PRIVATE "ZE_BUILD_DESCRIPTION=\"electra-one fuzz\"")
+	target_compile_definitions(${NAME} PRIVATE "ANTON_BUILD_DESCRIPTION=\"anton-ctrl fuzz\"")
 endfunction()
 
 # what a harness needs to compile against
@@ -59,7 +59,7 @@ if(FUZZ)
 
 	if(Qt6Gui_FOUND)
 		add_executable(fuzz_display "${FUZZ_SRC}/fuzz_display.cpp"
-			"${HOST}/widget/ElectraReplay.cpp")
+			"${HOST}/widget/AntonReplay.cpp")
 		fuzz_harness_flags(fuzz_display)
 		target_compile_options(fuzz_display PRIVATE ${FUZZ_FLAGS})
 		target_link_options(fuzz_display PRIVATE ${FUZZ_LINK})
@@ -89,7 +89,7 @@ else()
 		target_link_options(fuzz_replay PRIVATE ${SANITIZE_FLAGS} ${HOST_TASK_WRAPS})
 		if(Qt6Gui_FOUND)
 			target_sources(fuzz_replay PRIVATE "${FUZZ_SRC}/fuzz_display.cpp"
-				"${HOST}/widget/ElectraReplay.cpp")
+				"${HOST}/widget/AntonReplay.cpp")
 			target_compile_definitions(fuzz_replay PRIVATE FUZZ_WITH_DISPLAY=1)
 			target_link_libraries(fuzz_replay PRIVATE Qt6::Gui)
 		endif()

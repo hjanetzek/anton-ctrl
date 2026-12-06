@@ -4,7 +4,7 @@ state (host/linux/presetfiles.cpp, through build/presetfiles) compared byte
 for byte with what the Python tools write (tools/load_preset.py with
 tools/eproj_convert.py, tools/state_tool.py restore):
 
-- loads: every .epr and .eproj in data/ (or $ELECTRA_DATA) and in
+- loads: every .epr and .eproj in data/ (or $ANTON_DATA) and in
   tests/fixtures, each into a fresh card and into one with a stale script
   and an EEPROM in the slot; an explicit --lua, a script with CRLF and CR
   line ends and a BOM; synthetic projects for the converter's corners (the
@@ -37,7 +37,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-DATA = Path(os.environ.get("ELECTRA_DATA", REPO / "data"))
+DATA = Path(os.environ.get("ANTON_DATA", REPO / "data"))
 
 failures = []
 counts = {"ok": 0}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""load_preset.py - a preset into a slot of a build/electra card, checked first
-(build/electra --load and the control port's "load"; README "Loading presets").
+"""load_preset.py - a preset into a slot of a build/anton card, checked first
+(build/anton --load and the control port's "load"; README "Loading presets").
 
     tools/load_preset.py FILE --card DIR [--slot N] [--lua FILE] [--eeprom PATH]
 

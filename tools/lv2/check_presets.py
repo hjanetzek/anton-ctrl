@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""check_presets.py - load presets in build/electra, headless, one at a time,
-and report what the firmware said about each (docs/lv2-to-electra.md).
+"""check_presets.py - load presets in build/anton, headless, one at a time,
+and report what the firmware said about each (docs/lv2-to-anton.md).
 
     tools/lv2/check_presets.py PRESET.epr ... [--port 5601] [--json]
                                [--sim FILE.sim] [--logs DIR]
@@ -9,7 +9,7 @@ Each .epr is loaded with the .lua beside it (or an .eproj as it is) on a
 fresh card. Reported per preset: loaded or not (the firmware's "preset
 loaded" line), the controls and pages in the file, the preset parser's
 complaints (log lines from Preset::parse... and the JSON reader) and Lua
-errors (" lua ... error", "attempt to"). With --sim, an electra_sim.py script
+errors (" lua ... error", "attempt to"). With --sim, an anton_sim.py script
 runs against each preset after it loads (its result is reported too).
 Exit status 1 when any preset fails. Standard library only.
 """
@@ -25,8 +25,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parent.parent.parent
-CTL = REPO / "tools" / "electra_ctl.py"
-SIM = REPO / "tools" / "electra_sim.py"
+CTL = REPO / "tools" / "anton_remote.py"
+SIM = REPO / "tools" / "anton_sim.py"
 
 LUA_ERROR = re.compile(r" lua .*error| lua .*attempt to|attempt to (call|index|perform|compare)")
 # the firmware logs much at "error" level; a preset's problems are error
@@ -41,12 +41,12 @@ def ctl(port, *command, timeout=0.3):
                            *command], capture_output=True, text=True)
 
 
-def check(preset, port, electra, sim=None, logs=None):
+def check(preset, port, anton, sim=None, logs=None):
     preset = Path(preset)
     work = Path(tempfile.mkdtemp(prefix="lv2check-"))
     card = work / "card"
-    log = (Path(logs) / (preset.stem + ".log")) if logs else work / "electra.log"
-    args = [str(electra), "--headless", "--no-alsa", "--port", str(port), "--card", str(card),
+    log = (Path(logs) / (preset.stem + ".log")) if logs else work / "anton.log"
+    args = [str(anton), "--headless", "--no-alsa", "--port", str(port), "--card", str(card),
             "--load", str(preset)]
     result = {"preset": str(preset)}
     if preset.suffix == ".epr":
@@ -93,7 +93,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("presets", nargs="+")
     parser.add_argument("--port", type=int, default=5601)
-    parser.add_argument("--electra", default=str(REPO / "build" / "electra"))
+    parser.add_argument("--anton", default=str(REPO / "build" / "anton"))
     parser.add_argument("--sim")
     parser.add_argument("--logs")
     parser.add_argument("--json", action="store_true")
@@ -103,7 +103,7 @@ def main():
     results = []
     failed = 0
     for preset in args.presets:
-        r = check(preset, args.port, args.electra, args.sim, args.logs)
+        r = check(preset, args.port, args.anton, args.sim, args.logs)
         results.append(r)
         failed += not r["ok"]
         if not args.json:

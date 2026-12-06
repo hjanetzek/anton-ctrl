@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lv2_test.py - tools/lv2 (docs/lv2-to-electra.md) on its own fixture,
+"""lv2_test.py - tools/lv2 (docs/lv2-to-anton.md) on its own fixture,
 tests/fixtures/lv2/mapping-test.lv2 (a made-up plugin with one port for each
 mapping case).
 
@@ -9,14 +9,14 @@ Checks the Turtle reader on tricky syntax, zynthian's pages as lv2model.py
 derives them, the converted preset (.epr: control types, values, NRPN
 numbers, knobs, envelopes, labels, pages), the Lua (formatter table, the
 SysEx binding) and the --midi cc variant; then loads the preset in
-build/electra (tools/lv2/check_presets.py): no parse or Lua errors, the
+build/anton (tools/lv2/check_presets.py): no parse or Lua errors, the
 announcement answered on the driver's hello, a knob sending its NRPN and an
 incoming NRPN moving the control. Exit status 0 when everything holds.
 
-The layout rules' packings (electra_layout.pages_of, "blocks" and "rows",
+The layout rules' packings (anton_layout.pages_of, "blocks" and "rows",
 docs/zynthian-page-model.md §10) on made-up screens, and on the neutral
 fixture tests/fixtures/layout-rows/controls.json against expected-blocks.json
-and expected-rows.json (electra_layout.layout_json), and the real engines'
+and expected-rows.json (anton_layout.layout_json), and the real engines'
 screens of tests/fixtures/layout-zynthian/screens.json (zynthian-ui's fixture
 input) against its expected-rows.json (6 x 6 and 4 x 2). The zynthian copy of
 the rules (zyngine/electra_layout.py in zynthian-ui) is this file and must give
@@ -33,12 +33,12 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools" / "lv2"))
-import electra_layout  # noqa: E402
+import anton_layout  # noqa: E402
 import lv2model  # noqa: E402
 import ttl  # noqa: E402
 
 FIXTURE = REPO / "tests" / "fixtures" / "lv2" / "mapping-test.lv2"
-CONVERT = REPO / "tools" / "lv2" / "lv2_to_electra.py"
+CONVERT = REPO / "tools" / "lv2" / "lv2_to_anton.py"
 CHECK = REPO / "tools" / "lv2" / "check_presets.py"
 LAYOUT_FIXTURE = REPO / "tests" / "fixtures" / "layout-rows"
 ZYNTHIAN_FIXTURE = REPO / "tests" / "fixtures" / "layout-zynthian"
@@ -161,7 +161,7 @@ def test_preset(out):
     check('[12]={k="log",lo=20,hi=20000,d=0,u="Hz"}' in lua, "formatter entry of a log port")
     check('{12,1,"cutoff"}' in lua and '{8193,0,"spread"}' in lua, "SysEx binding table")
     mapping = json.loads((out / "Mapping Test.map.json").read_text())
-    check(len(mapping["controls"]) == 48 and mapping["uri"] == "urn:electra-one:test:mapping",
+    check(len(mapping["controls"]) == 48 and mapping["uri"] == "urn:anton-ctrl:test:mapping",
           "map.json")
 
     preset_cc = convert(out / "cc", "--midi", "cc", "--channel", "3")
@@ -177,17 +177,17 @@ def test_preset(out):
 # -- layout packings ----------------------------------------------------------
 
 def made_up(*groups):
-    """screens for electra_layout from (group name, count[, envelope stages])
+    """screens for anton_layout from (group name, count[, envelope stages])
     tuples: count float controls, or the given envelope stages."""
     screens = []
     for group in groups:
         name, count = group[0], group[1]
         if len(group) > 2:
-            controls = [electra_layout.Control(name + " " + st, "%s_%s" % (name.lower().replace(" ", "_"), st),
+            controls = [anton_layout.Control(name + " " + st, "%s_%s" % (name.lower().replace(" ", "_"), st),
                                                "float", envelope=st, group_name=name)
                         for st in group[2]]
         else:
-            controls = [electra_layout.Control("%s %d" % (name, i + 1),
+            controls = [anton_layout.Control("%s %d" % (name, i + 1),
                                                "%s_%d" % (name.lower().replace(" ", "_"), i + 1),
                                                "float", group_name=name) for i in range(count)]
         for i in range(0, len(controls), 4):
@@ -212,7 +212,7 @@ def grid_ok(cells, what, columns=6, rows=6):
 
 
 def test_rows():
-    rows = lambda *g: electra_layout.pages_of(made_up(*g), "rows")  # noqa: E731
+    rows = lambda *g: anton_layout.pages_of(made_up(*g), "rows")  # noqa: E731
     adsr = ("attack", "decay", "sustain", "release")
     # rows of 6, in order
     (name, cells), = placed(rows(("Osc", 8)))
@@ -260,11 +260,11 @@ def test_rows():
     pages = placed(rows(("Steps", 36), ("Mute", 2)))
     check([n for n, _ in pages] == ["Steps", "Mute"], "rows: a full page leaves no row %r" % pages)
     # other grids: the Mini's 4 x 2; an envelope wider than a row stays controls
-    pages = electra_layout.pages_of(made_up(("Osc", 3), ("Mute", 2), ("Amp Env", 0, adsr)), "rows", 4, 2)
+    pages = anton_layout.pages_of(made_up(("Osc", 3), ("Mute", 2), ("Amp Env", 0, adsr)), "rows", 4, 2)
     check([[(c.row, c.col, c.span) for c in p.cells] for p in pages]
           == [[(0, 0, 1), (0, 1, 1), (0, 2, 1), (1, 0, 1), (1, 1, 1)], [(0, 0, 4)]],
           "rows 4x2: %r" % [[(c.row, c.col, c.span) for c in p.cells] for p in pages])
-    page, = electra_layout.pages_of(made_up(("Amp Env", 0, adsr)), "rows", 3, 2)
+    page, = anton_layout.pages_of(made_up(("Amp Env", 0, adsr)), "rows", 3, 2)
     check([(c.row, c.col, c.span, c.envelope) for c in page.cells]
           == [(0, 0, 1, None), (0, 1, 1, None), (0, 2, 1, None), (1, 0, 1, None)],
           "rows 3x2: an envelope wider than a row stays controls")
@@ -286,11 +286,11 @@ def test_rows():
     test_spans()
     # blocks stays the default
     screens = made_up(("Osc", 8), ("Amp", 4))
-    check(placed(electra_layout.pages_of(screens)) == placed(electra_layout.pages_of(screens, "blocks"))
-          and placed(electra_layout.pages_of(screens))[0][1][4][:2] == (0, 2),
+    check(placed(anton_layout.pages_of(screens)) == placed(anton_layout.pages_of(screens, "blocks"))
+          and placed(anton_layout.pages_of(screens))[0][1][4][:2] == (0, 2),
           "blocks: the default, a screen a 2x2 block")
     for page in rows(("Osc", 7), ("Amp Env", 0, adsr), ("Steps", 30)) \
-            + electra_layout.pages_of(made_up(("Osc", 7), ("Amp Env", 0, adsr), ("Steps", 30))):
+            + anton_layout.pages_of(made_up(("Osc", 7), ("Amp Env", 0, adsr), ("Steps", 30))):
         grid_ok([(c.row, c.col, c.span, c.vspan) for c in page.cells], "pages_of %s" % page.name)
 
 
@@ -299,7 +299,7 @@ def spanned(*groups):
     with a span"""
     screens = []
     for name, controls in groups:
-        controls = [electra_layout.Control(n, n.lower().replace(" ", "_"), "widget", group_name=name, span=span)
+        controls = [anton_layout.Control(n, n.lower().replace(" ", "_"), "widget", group_name=name, span=span)
                     for n, span in controls]
         for i in range(0, len(controls), 4):
             screens.append((name, name, name, controls[i:i + 4]))
@@ -312,7 +312,7 @@ def test_spans():
         return [[(c.row, c.col, c.span, c.rows, c.ports[0].symbol) for c in p.cells] for p in pages]
 
     def rows(*groups, size=(6, 6)):
-        return electra_layout.pages_of(spanned(*groups), "rows", *size)
+        return anton_layout.pages_of(spanned(*groups), "rows", *size)
 
     one = [("x%d" % i, (1, 1)) for i in range(8)]
     # a wide cell on the row when it has room, else on the next row (as an envelope)
@@ -322,7 +322,7 @@ def test_spans():
     check(cells(rows(("A", one[:4] + [("w", (3, 1))])))[0][4] == (1, 0, 3, 1, "w"),
           "spans: a wide cell on the next row")
     # a tall cell starts a row at column 0; its rows are reserved whole, even right of a narrow one
-    page, = electra_layout.pack_rows(spanned(("A", one[:2] + [("t", (2, 3))] + one[2:4])))
+    page, = anton_layout.pack_rows(spanned(("A", one[:2] + [("t", (2, 3))] + one[2:4])))
     check([type(r).__name__ for r in page.rows] == ["list", "list", "ReservedRow", "ReservedRow", "list"]
           and [[(c.column, c.span, c.rows) for c in r] for r in page.rows]
           == [[(0, 1, 1), (1, 1, 1)], [(0, 2, 3)], [], [], [(0, 1, 1), (1, 1, 1)]]
@@ -342,14 +342,14 @@ def test_spans():
     # in a section larger than a page a page break never falls inside a tall cell's rows
     pages = rows(("A", one * 3 + [("t", (6, 3))] + one[:2]))
     check([p.name for p in pages] == ["A", "A 2"] and cells(pages)[1][:1] == [(0, 0, 6, 3, "t")]
-          and len(electra_layout.pack_rows(spanned(("A", one * 3 + [("t", (6, 3))] + one[:2])))[0].rows) == 4,
+          and len(anton_layout.pack_rows(spanned(("A", one * 3 + [("t", (6, 3))] + one[:2])))[0].rows) == 4,
           "spans: a tall cell to the next page whole %r" % cells(pages))
     # spans clamped to the grid
     check(cells(rows(("A", [("t", (9, 9))]), size=(4, 2))) == [[(0, 0, 4, 2, "t")]]
           and cells(rows(("A", [("t", (9, 9))]), size=(4, 1))) == [[(0, 0, 4, 1, "t")]],
           "spans: clamped to the grid")
     # the 2 x 2 blocks ignore spans
-    check(cells(electra_layout.pages_of(spanned(("A", [("t", (6, 4)), ("u", (2, 1))]))))
+    check(cells(anton_layout.pages_of(spanned(("A", [("t", (6, 4)), ("u", (2, 1))]))))
           == [[(0, 0, 1, 1, "t"), (1, 0, 1, 1, "u")]], "spans: blocks ignore them")
     for size in ((6, 6), (4, 2)):
         for page in rows(("A", one[:5]), ("B", [("t", (6, 4)), ("q", (1, 1))]), ("C", [("w", (3, 1))] + one),
@@ -365,18 +365,18 @@ def fixture_screens():
         for c in screen["controls"]:
             args = dict(c)
             args["points"] = [tuple(p) for p in args.get("points", ())]
-            controls.append(electra_layout.Control(group_name=screen["group"], **args))
+            controls.append(anton_layout.Control(group_name=screen["group"], **args))
         screens.append((screen["name"], screen["group"], screen["group"], controls))
     return screens
 
 
 def expected_layout(packing):
-    return {"_comment": ["electra_layout.layout_json(controls.json, %r): what the zynthian copy"
+    return {"_comment": ["anton_layout.layout_json(controls.json, %r): what the zynthian copy"
                          % packing,
                          "(zyngine/electra_layout.py in zynthian-ui) must give too. Generated by",
                          "python3 tests/lv2_test.py --update-layout-fixture; do not edit by hand."],
             "packing": packing,
-            "pages": electra_layout.layout_json(fixture_screens(), packing)}
+            "pages": anton_layout.layout_json(fixture_screens(), packing)}
 
 
 def zynthian_cases():
@@ -391,7 +391,7 @@ def zynthian_cases():
             for c in s["controls"]:
                 args = dict(c)
                 args["points"] = [tuple(p) for p in args.get("points", ())]
-                controls.append(electra_layout.Control(**args))
+                controls.append(anton_layout.Control(**args))
             screens.append((s["page"], s["key"], s["group"], controls))
         cases.append((case["name"], screens))
     return cases
@@ -402,9 +402,9 @@ def expected_zynthian():
     "rows") on each grid size, a case a line."""
     cases = []
     for name, screens in zynthian_cases():
-        cases.append({"name": name, "rows": {"%dx%d" % size: electra_layout.layout_json(screens, "rows", *size)
+        cases.append({"name": name, "rows": {"%dx%d" % size: anton_layout.layout_json(screens, "rows", *size)
                                              for size in ZYNTHIAN_SIZES}})
-    head = {"_comment": ["electra_layout.layout_json(screens.json's screens, \"rows\", columns, rows) for the mk2's",
+    head = {"_comment": ["anton_layout.layout_json(screens.json's screens, \"rows\", columns, rows) for the mk2's",
                          "6 x 6 and the Mini's 4 x 2. Generated by python3 tests/lv2_test.py",
                          "--update-layout-fixture; do not edit by hand."]}
     lines = [json.dumps(case, separators=(",", ":")) for case in cases]
@@ -412,7 +412,7 @@ def expected_zynthian():
 
 
 def update_layout_fixture():
-    for packing in electra_layout.PACKINGS:
+    for packing in anton_layout.PACKINGS:
         path = LAYOUT_FIXTURE / ("expected-%s.json" % packing)
         path.write_text(json.dumps(expected_layout(packing), indent=1) + "\n")
         print("wrote %s" % path)
@@ -422,7 +422,7 @@ def update_layout_fixture():
 
 
 def test_layout_fixture():
-    for packing in electra_layout.PACKINGS:
+    for packing in anton_layout.PACKINGS:
         path = LAYOUT_FIXTURE / ("expected-%s.json" % packing)
         expected = json.loads(path.read_text())
         got = json.loads(json.dumps(expected_layout(packing)))
@@ -503,7 +503,7 @@ def test_rows_preset(out):
 SIM = """\
 wait 300
 send port1 F0 7D 5A 45 10 F7
-expect port1 F0 7D 5A 45 01 ~ urn:electra-one:test:mapping
+expect port1 F0 7D 5A 45 01 ~ urn:anton-ctrl:test:mapping
 expect port1 F0 7D 5A 45 02 00 1E 00 ~ volume
 expect port1 F0 7D 5A 45 03 F7
 pot 1 3
@@ -543,11 +543,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lv2test-") as tmp:
         epr = test_preset(Path(tmp))
         epr_rows = test_rows_preset(Path(tmp) / "rows")
-        electra = REPO / "build" / "electra"
-        if not args.no_emulator and electra.exists():
+        anton = REPO / "build" / "anton"
+        if not args.no_emulator and anton.exists():
             test_emulator([epr, epr_rows], args.port)
         elif not args.no_emulator:
-            print("SKIP emulator: no build/electra")
+            print("SKIP emulator: no build/anton")
     print("%s lv2_test: %d failures" % ("FAIL" if failures else "PASS", len(failures)))
     return 1 if failures else 0
 

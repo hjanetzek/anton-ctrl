@@ -28,13 +28,13 @@
  * the hook away.
  *
  * Off by default (0) in the standalone; the library turns it on
- * (ze_options.lua_watchdog_ms, 250 ms by default, API 7) and so do the fuzz
+ * (anton_options.lua_watchdog_ms, 250 ms by default, API 7) and so do the fuzz
  * harnesses (tests/fuzz), so a script's endless loop is a Lua error and not
  * a hang of the firmware thread (in zynthian: of every source).
  *
  * Each cut is logged once as a warning (the source's slot, the function
  * and the Lua line it was cut at) and counted per slot (hostLuaWatchdogJson,
- * ze_stats "luaWatchdog"); the re-raises that follow until the firmware's
+ * anton_stats "luaWatchdog"); the re-raises that follow until the firmware's
  * call is reached are not counted again. Firmware thread; built with the
  * firmware's flags.
  */

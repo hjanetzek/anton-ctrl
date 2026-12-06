@@ -295,7 +295,7 @@ std::string checkState(const Value &state)
 {
     const Value *format = state.isObject() ? state.find("format") : nullptr;
     if (!format || !format->isString() || format->text != "electra-state") {
-        return "not an electra state (format \"electra-state\")";
+        return "not a state document (format \"electra-state\")";
     }
     const Value *version = state.find("version");
     if (!version || !pyjson::equal(*version, Value::integer(1))) {

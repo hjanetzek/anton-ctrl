@@ -7,7 +7,7 @@
  * (FUZZ_REPLAY), which runs given inputs through a named target once each
  * (tests/fuzz_replay.sh: the regression inputs in tests/fuzz/regressions).
  *
- * The runtime harnesses (load, midi, sysexapi, api) share one ze_runtime
+ * The runtime harnesses (load, midi, sysexapi, api) share one anton_runtime
  * (fuzz_common.cpp: one per process, as the library allows), each with its
  * own presets in its own slots, the Lua watchdog on (a script's endless
  * loop is a Lua error, not a hang) and every call bounded by a timeout: a
@@ -33,13 +33,13 @@ struct FuzzRegistration {
 #define FUZZ_TARGET(NAME) extern "C" int LLVMFuzzerTestOneInput
 #endif
 
-struct ze_runtime;
+struct anton_runtime;
 
 namespace fuzz
 {
 
 /* the runtime (made at the first call; aborts when it cannot be) */
-ze_runtime *runtime(void);
+anton_runtime *runtime(void);
 /* a scratch directory of this process (made once) */
 const std::string &scratch(void);
 /* a file of the repository (FUZZ_SOURCE_DIR) */

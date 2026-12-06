@@ -1,10 +1,10 @@
-# ThreadSanitizer suppressions for tests/zynelectra_test.py with
-# build-tsan/libzynelectra.so (preloaded libtsan in an uninstrumented
+# ThreadSanitizer suppressions for tests/anton_test.py with
+# build-tsan/libanton.so (preloaded libtsan in an uninstrumented
 # python3). Each entry says why it is not a race of the library's.
 # pipewire-jack (libjack from pipewire, libpipewire, libspa) is not
 # instrumented: its own locking in jack_client_open shows up as an unlock
 # of an unlocked mutex, and its threads' accesses as races (as in
-# tests/tsan.supp for build-tsan/electra; only with --jack)
+# tests/tsan.supp for build-tsan/anton; only with --jack)
 mutex:libpipewire-0.3.so
 race:libpipewire-0.3.so
 race:libspa-support.so

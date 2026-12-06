@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""widget_test.py - the Lua widgets' replayers (L3, docs/electra-display-list.md):
-the ElectraWidget QML module (build/qml) and the Python replayer
-(zynlibs/zynelectra/zynelectra_widget.py), in one PySide6 process with
-libzynelectra.so, as zynthian will run them:
+"""widget_test.py - the Lua widgets' replayers (L3, docs/display-list.md):
+the AntonWidget QML module (build/qml) and the Python replayer
+(zynlibs/anton/anton_widget.py), in one PySide6 process with
+libanton.so, as zynthian will run them:
 
-- the module loads into PySide6's QML engine (import ElectraWidget), its
+- the module loads into PySide6's QML engine (import AntonWidget), its
   NEEDED Qt libraries are libQt6*.so.6 sonames only, and in the process every
   libQt6 is mapped once, from PySide's own Qt (the system's here; with
   --python a venv's PySide6 wheel runs the same check in a child);
@@ -15,7 +15,7 @@ libzynelectra.so, as zynthian will run them:
   grabbed) and by the Python replayer at the same size and ratio:
   Euclidean's grid at 300 x 120, the others at their own logical size;
 - both compared with each other and with the emulator's hi-res render of the
-  same control (build/electra --hires 2, cropped from the frame at the
+  same control (build/anton --hires 2, cropped from the frame at the
   control's bounds, scaled to the item's pixels where the size differs).
   The metric: the mean absolute difference per channel (0-255) and the share
   of pixels that differ by more than 64 in some channel;
@@ -30,10 +30,10 @@ libzynelectra.so, as zynthian will run them:
   coordinates.
 
 The images go to tests/build/widgets/ (NAME-item.png, NAME-python.png,
-NAME-hires.png). The presets come from data/ (or $ELECTRA_DATA).
+NAME-hires.png). The presets come from data/ (or $ANTON_DATA).
 
-    tests/widget_test.py [--lib build/libzynelectra.so] [--qml build/qml]
-                         [--electra build/electra] [--python VENV/bin/python]
+    tests/widget_test.py [--lib build/libanton.so] [--qml build/qml]
+                         [--anton build/anton] [--python VENV/bin/python]
 """
 import argparse
 import os
@@ -47,11 +47,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-sys.path.insert(0, str(REPO / "zynlibs" / "zynelectra"))
-import zynelectra as z  # noqa: E402
-import zynelectra_widget as zw  # noqa: E402
+sys.path.insert(0, str(REPO / "zynlibs" / "anton"))
+import anton as z  # noqa: E402
+import anton_widget as zw  # noqa: E402
 
-DATA = Path(os.environ.get("ELECTRA_DATA", REPO / "data"))
+DATA = Path(os.environ.get("ANTON_DATA", REPO / "data"))
 EUCLIDEAN = DATA / "Euclidean 1.2.eproj"
 GALLERY = HERE / "fixtures" / "gallery" / "gallery-custom.epr"
 WIDGETS = HERE / "fixtures" / "widgets" / "widgets.epr"
@@ -93,24 +93,24 @@ def needed(path):
 
 def check_plugin(qml_dir, engine_check=True):
     """The module loads; one copy of each Qt library, PySide's. Returns the
-    QQmlEngine's component for an ElectraWidget."""
+    QQmlEngine's component for an AntonWidget."""
     from PySide6 import QtCore, QtQml
     import PySide6
-    plugin = Path(qml_dir) / "ElectraWidget" / "libelectrawidget.so"
+    plugin = Path(qml_dir) / "AntonWidget" / "libantonwidget.so"
     sonames = needed(plugin)
     qt = [n for n in sonames if n.startswith("libQt6")]
     check(qt and all(n.endswith(".so.6") for n in qt)
-          and not any("zynelectra" in n or "lua" in n.lower() for n in sonames),
-          "the plugin needs %s (no libzynelectra, no Lua)" % qt)
+          and not any("anton" in n or "lua" in n.lower() for n in sonames),
+          "the plugin needs %s (no libanton, no Lua)" % qt)
     engine = QtQml.QQmlEngine()
     engine.addImportPath(str(Path(qml_dir).resolve()))
     component = QtQml.QQmlComponent(engine)
-    component.setData(b"import QtQuick\nimport ElectraWidget\nElectraWidget {}\n", QtCore.QUrl())
+    component.setData(b"import QtQuick\nimport AntonWidget\nAntonWidget {}\n", QtCore.QUrl())
     item = component.create()
     check(item is not None and not component.errors(),
-          "import ElectraWidget in PySide6 %s (Qt %s): %s" % (
+          "import AntonWidget in PySide6 %s (Qt %s): %s" % (
               PySide6.__version__, QtCore.qVersion(),
-              [e.toString() for e in component.errors()] or "an ElectraWidget"))
+              [e.toString() for e in component.errors()] or "an AntonWidget"))
     mapped = qt_mappings()
     pyside_core = None
     for name in mapped.get("libQt6Core.so.6", ()):
@@ -153,7 +153,7 @@ def compare(a, b):
 
 
 class ItemRenderer:
-    """An ElectraWidget in an offscreen QQuickView at the device pixel ratio
+    """An AntonWidget in an offscreen QQuickView at the device pixel ratio
     (QT_SCALE_FACTOR, set before the application)."""
 
     def __init__(self, qml_dir):
@@ -164,7 +164,7 @@ class ItemRenderer:
         self.view.setColor(QtGui.QColor("black"))
         self.view.setResizeMode(QtQuick.QQuickView.SizeRootObjectToView)
         self.qml = Path(tempfile.mkdtemp(prefix="widget-qml-")) / "item.qml"
-        self.qml.write_text("import QtQuick\nimport ElectraWidget\nElectraWidget {}\n")
+        self.qml.write_text("import QtQuick\nimport AntonWidget\nAntonWidget {}\n")
         self.view.setSource(QtCore.QUrl.fromLocalFile(str(self.qml)))
         self.item = self.view.rootObject()
         self.touches = []
@@ -180,7 +180,7 @@ class ItemRenderer:
         return self.view.grabWindow()
 
 
-def hires_frames(electra, presets, work):
+def hires_frames(anton, presets, work):
     """The emulator's hi-res frames (2x) of each preset on screen: {slot: QImage}."""
     from PySide6 import QtGui
     card = work / "hires-card"
@@ -190,10 +190,10 @@ def hires_frames(electra, presets, work):
     log = open(work / "hires.log", "w")
     # --rows marker: no control dimmed outside the active control set (the
     # widgets have no control sets)
-    process = subprocess.Popen([str(electra), "--headless", "--no-alsa", "--hires", "2", "--port",
+    process = subprocess.Popen([str(anton), "--headless", "--no-alsa", "--hires", "2", "--port",
                                 str(port), "--card", str(card), "--rows", "marker"],
                                stdout=log, stderr=log)
-    ctl = [sys.executable, str(REPO / "tools" / "electra_ctl.py"), "--port", str(port)]
+    ctl = [sys.executable, str(REPO / "tools" / "anton_remote.py"), "--port", str(port)]
 
     def ask(*words):
         return subprocess.run(ctl + list(words), capture_output=True, text=True).stdout.strip()
@@ -253,9 +253,9 @@ def venv_check(python, qml_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--lib", default=str(REPO / "build" / "libzynelectra.so"))
+    parser.add_argument("--lib", default=str(REPO / "build" / "libanton.so"))
     parser.add_argument("--qml", default=str(REPO / "build" / "qml"))
-    parser.add_argument("--electra", default=str(REPO / "build" / "electra"))
+    parser.add_argument("--anton", default=str(REPO / "build" / "anton"))
     parser.add_argument("--python", action="append", default=[],
                         help="also check the plugin under this interpreter (a venv's PySide6)")
     parser.add_argument("--plugin-only", action="store_true", help=argparse.SUPPRESS)
@@ -271,43 +271,43 @@ def main():
         renderer = ItemRenderer(args.qml)
         image = renderer.render(zw_sample(), 40, 20)
         check(image.width() == 40 * DPR and image.pixelColor(10, 10).red() > 200,
-              "an ElectraWidget draws: %s" % (image.size().toTuple(),))
+              "an AntonWidget draws: %s" % (image.size().toTuple(),))
         return 1 if failures else 0
     for python in args.python:
         print("-- the module under %s" % python)
         venv_check(python, args.qml)
     if not EUCLIDEAN.exists():
-        print("SKIP the frames: no %s (set ELECTRA_DATA)" % EUCLIDEAN)
+        print("SKIP the frames: no %s (set ANTON_DATA)" % EUCLIDEAN)
         return 1 if failures else 0
 
     OUT.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="widget-test-"))
-    print("-- the frames (libzynelectra %s)" % args.lib)
-    ze = z.zynelectra(args.lib)
-    ze.create(str(work / "instance"), transport=z.ZE_TRANSPORT_INTERNAL, timeout_ms=60000)
-    ze.source_load(1, EUCLIDEAN)
-    ze.source_load(2, GALLERY)
-    ze.source_load(3, WIDGETS)
-    ze.source_load(4, TEXT)
+    print("-- the frames (libanton %s)" % args.lib)
+    an = z.anton(args.lib)
+    an.create(str(work / "instance"), transport=z.ANTON_TRANSPORT_INTERNAL, timeout_ms=60000)
+    an.source_load(1, EUCLIDEAN)
+    an.source_load(2, GALLERY)
+    an.source_load(3, WIDGETS)
+    an.source_load(4, TEXT)
     cases = []  # (name, slot, control, bounds, size)
     for slot, names in ((1, ("PATTERNS", "QUICK MODE")), (2, None), (3, ("PIXELS", "PAD")),
                         (4, None)):
-        for c in ze.page_view(slot)["controls"]:
+        for c in an.page_view(slot)["controls"]:
             if c["hasPaint"] and (names is None or c["name"] in names):
                 size = (300, 120) if c["name"] == "PATTERNS" else tuple(c["bounds"][2:])
                 cases.append(("%s-%s" % (slot, c["name"].lower().replace(" ", "-")), slot,
                               c["id"], c["bounds"], size))
     frames = {}
     for name, slot, control, bounds, size in cases:
-        ze.request_paint(slot, control)
-        frames[name] = ze.widget_frame(slot, control)[0]
+        an.request_paint(slot, control)
+        frames[name] = an.widget_frame(slot, control)[0]
         (OUT / ("%s.json" % name)).write_text(zw.to_json(frames[name], indent=1))
     check(len(frames) == 14 and zw.decode(frames["3-pixels"]).bitmap,
           "%d frames recorded (PIXELS as a bitmap)" % len(frames))
-    ze.destroy()
+    an.destroy()
 
     print("-- the emulator's hi-res frames")
-    hires = hires_frames(args.electra, [(1, EUCLIDEAN), (2, GALLERY), (3, WIDGETS), (4, TEXT)],
+    hires = hires_frames(args.anton, [(1, EUCLIDEAN), (2, GALLERY), (3, WIDGETS), (4, TEXT)],
                          work)
 
     print("-- replayed: the item and the Python replayer at DPR %d" % DPR)

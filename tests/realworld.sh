@@ -11,7 +11,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
-ELECTRA=${ELECTRA:-$REPO/build/electra}
+ANTON=${ANTON:-$REPO/build/anton}
 PORT=${PORT:-5104}
 DATA=${DATA:-"$REPO/data"}   # e.g. another checkout's, from a worktree
 WORK=${WORK:-"$HERE/build/realworld"}
@@ -69,24 +69,24 @@ for row in "${table[@]}"; do
 		"$REPO/tools/eproj_extract.py" "$DATA/$p.eproj" --epr "$epr" --card "$card" \
 			> /dev/null 2>&1
 		log="$WORK/$name-$model.log"
-		"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --model "$model" > "$log" 2>&1 &
+		"$ANTON" --headless --no-alsa --port "$PORT" --card "$card" --model "$model" > "$log" 2>&1 &
 		pid=$!
 		for _ in $(seq 50); do
-			"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+			"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 			sleep 0.1
 		done
 		sleep 3
 		result=PASS
 		# the firmware keeps the first 20 characters of a preset's name
 		grep -qF "preset loaded: name='${p:0:20}'" "$log" || result="FAIL (not loaded)"
-		"$REPO/tools/electra_ctl.py" --port "$PORT" screenshot "$WORK/$name-$model.png" > /dev/null \
+		"$REPO/tools/anton_remote.py" --port "$PORT" screenshot "$WORK/$name-$model.png" > /dev/null \
 			|| result="FAIL (no answer)"
 		playing=""
 		if [ -n "$run" ] && [ "$result" = PASS ]; then
 			read -r set x y note <<< "$run"
 			printf 'button %s\nwait 500\ntouch %s %s 150\nwait 2500\nexpect din1 %s\n' \
 				"$set" "$x" "$y" "$note" > "$WORK/$name-run.sim"
-			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-run.sim" \
+			if "$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/$name-run.sim" \
 				> "$WORK/$name-$model-run.out" 2>&1; then
 				playing=", playing"
 			else
@@ -101,7 +101,7 @@ for row in "${table[@]}"; do
 			esac
 			printf 'wait 500\npot %s 3\nwait 300\nexpect %s %s\n' "$pot" "$cable" "$expected" \
 				> "$WORK/$name-knob.sim"
-			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-knob.sim" \
+			if "$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/$name-knob.sim" \
 				> "$WORK/$name-$model-knob.out" 2>&1; then
 				playing="$playing, knob sends $expected"
 			else
@@ -121,7 +121,7 @@ for row in "${table[@]}"; do
 				echo "send ctrl F0 00 21 45 08 0D 'local v = controls.get($tap):getValue():getValue() print(\"tap=\" .. tostring(v >= 140 and v <= 160) .. \" \" .. v)' F7"
 				echo "expect ctrl F0 00 21 45 7F 00 ~ tap=true"
 			} > "$WORK/$name-tap.sim"
-			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-tap.sim" \
+			if "$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/$name-tap.sim" \
 				> "$WORK/$name-$model-tap.out" 2>&1; then
 				playing="$playing, tap tempo"
 			else
@@ -143,7 +143,7 @@ for row in "${table[@]}"; do
 				read -r set x y note <<< "$run"
 				printf 'send ctrl F0 00 21 45 09 08 00 00 F7\nexpect log resume: slot 1 resumed\nwait 2500\nexpect din1 %s\n' \
 					"$note" > "$WORK/$name-resume.sim"
-				if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/$name-resume.sim" \
+				if "$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/$name-resume.sim" \
 					> "$WORK/$name-$model-resume.out" 2>&1; then
 					playing="$playing, resumed playing"
 				else
@@ -163,7 +163,7 @@ for row in "${table[@]}"; do
 				result="FAIL (SEQ OUT's interfaces not parsed)"
 			fi
 		fi
-		"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+		"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 		wait $pid || result="FAIL (exit $?)"
 		errors=$(grep -c ' lua .*error\| lua .*attempt to' "$log")
 		if [ "$errors" -gt 0 ] && [ "$result" = PASS ]; then
@@ -190,11 +190,11 @@ if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "
 	"$REPO/tools/eproj_extract.py" "$DATA/Send LFO.eproj" --epr "$WORK/Send-LFO.epr" \
 		--card "$card" --slot 2 > /dev/null 2>&1
 	log="$WORK/pipes.log"
-	"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" --model mk2 --pin 2 \
+	"$ANTON" --headless --no-alsa --port "$PORT" --card "$card" --model mk2 --pin 2 \
 		> "$log" 2>&1 &
 	pid=$!
 	for _ in $(seq 100); do
-		"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+		"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 		sleep 0.1
 	done
 	result=PASS
@@ -202,7 +202,7 @@ if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "
 	printf '%s\n' "expect log pin: slot 2 pinned: name='Send LFO'" "wait 1000" \
 		'lua 2 controls.get(20):setOverride("lfo1") print("named")' \
 		"expect log lua: named" "wait 2500" > "$WORK/pipes-lfo.sim"
-	"$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/pipes-lfo.sim" > "$WORK/pipes-lfo.out" 2>&1 \
+	"$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/pipes-lfo.sim" > "$WORK/pipes-lfo.out" 2>&1 \
 		|| result="FAIL (Send LFO pinned: not named, $WORK/pipes-lfo.out)"
 	printf '%s\n' "expect log preset loaded: name='Euclidean 1.2'" "wait 500" \
 		"$(lua 'controls.get(129):getValue():setValue(1) resubscribeMod() print("sub=" .. tostring(modSubBank) .. "," .. tostring(modSubSlot))')" \
@@ -211,7 +211,7 @@ if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "
 		"expect ctrl F0 00 21 45 7F 00 ~ probing" "wait 1500" \
 		"$(lua 'schedule.cancel(probe) local ch = channels[1] ch.modDest = MOD_DEST_VELOCITY ch.modDepth = 50 ch.modLfoIndex = 1 applyModulation() local want = math.floor(math.max(-1, math.min(1, modRawValues[1])) * 50 + 0.5) print("lfo=" .. tostring(hi - lo > 1) .. "," .. tostring(lo >= -1 and hi <= 1) .. "," .. tostring(ch.modVelocityOffset == want) .. string.format(" %.2f %.2f %d", lo, hi, ch.modVelocityOffset))')" \
 		"expect ctrl F0 00 21 45 7F 00 ~ lfo=true,true,true" > "$WORK/pipes-euclidean.sim"
-	if [ "$result" = PASS ] && ! "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/pipes-euclidean.sim" \
+	if [ "$result" = PASS ] && ! "$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/pipes-euclidean.sim" \
 		> "$WORK/pipes-euclidean.out" 2>&1; then
 		result="FAIL (Euclidean heard no LFO: $(grep -o 'lfo=[^ ]* [-0-9. ]*' "$log" | tail -1), $WORK/pipes-euclidean.out)"
 	fi
@@ -221,7 +221,7 @@ if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "
 	# to three times (getBpm measures the last 24)
 	printf '%s\n' 'lua 2 local f = transport.onClock pulses = 0 transport.onClock = function(m) pulses = pulses + 1 f(m) end controls.get(10):getValue():setValue(1) print("sync on")' \
 		"expect log lua: sync on" > "$WORK/pipes-sync.sim"
-	if [ "$result" = PASS ] && "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/pipes-sync.sim" \
+	if [ "$result" = PASS ] && "$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/pipes-sync.sim" \
 		> "$WORK/pipes-sync.out" 2>&1; then
 		synced=0
 		for attempt in 1 2 3; do
@@ -229,7 +229,7 @@ if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "
 				--pulses $([ $attempt -eq 1 ] && echo 96 || echo 48) >> "$WORK/pipes-sync.out" 2>&1
 			printf '%s\n' "lua 2 local b = transport.getBpm() or 0 print(\"sync$attempt=\" .. tostring(pulses >= 60) .. \",\" .. tostring(math.abs(b - 125) < 8) .. string.format(\" %d %.1f\", pulses, b))" \
 				"expect log lua: sync$attempt=true,true" > "$WORK/pipes-sync-$attempt.sim"
-			if "$REPO/tools/electra_sim.py" --port "$PORT" "$WORK/pipes-sync-$attempt.sim" \
+			if "$REPO/tools/anton_sim.py" --port "$PORT" "$WORK/pipes-sync-$attempt.sim" \
 				>> "$WORK/pipes-sync.out" 2>&1; then
 				synced=1
 				break
@@ -240,7 +240,7 @@ if [ -f "$DATA/Euclidean 1.2.eproj" ] && [ -f "$DATA/Send LFO.eproj" ] && [ -f "
 	elif [ "$result" = PASS ]; then
 		result="FAIL (Send LFO pinned: no SYNC, $WORK/pipes-sync.out)"
 	fi
-	"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+	"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 	wait $pid || result="FAIL (exit $?)"
 	errors=$(grep -c ' lua .*error\| lua .*attempt to' "$log")
 	if [ "$errors" -gt 0 ] && [ "$result" = PASS ]; then

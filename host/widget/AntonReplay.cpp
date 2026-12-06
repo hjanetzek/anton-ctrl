@@ -1,8 +1,8 @@
 /*
- * ElectraReplay.cpp - the display list drawn with QPainter (ElectraReplay.h,
- * docs/electra-display-list.md).
+ * AntonReplay.cpp - the display list drawn with QPainter (AntonReplay.h,
+ * docs/display-list.md).
  */
-#include "ElectraReplay.h"
+#include "AntonReplay.h"
 
 #include <QFont>
 #include <QImage>
@@ -17,7 +17,7 @@
 #include <map>
 #include <vector>
 
-namespace ElectraReplay
+namespace AntonReplay
 {
 
 namespace
@@ -391,7 +391,7 @@ bool paint(QPainter &p, const QByteArray &data, const QRectF &target,
                 p.setBrush(Qt::NoBrush);
                 const QRectF box(cx + 0.5 - mid, cy + 0.5 - mid, 2 * mid, 2 * mid);
                 /* Qt: degrees counter-clockwise from three o'clock; the
-                 * Electra's clockwise from twelve */
+                 * Electra One's clockwise from twelve */
                 QPainterPath path;
                 path.arcMoveTo(box, 90 - start);
                 path.arcTo(box, 90 - start, -sweep);
@@ -478,4 +478,4 @@ bool paint(QPainter &p, const QByteArray &data, const QRectF &target,
     return true;
 }
 
-} // namespace ElectraReplay
+} // namespace AntonReplay

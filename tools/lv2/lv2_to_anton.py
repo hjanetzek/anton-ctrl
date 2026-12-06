@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""lv2_to_electra.py - an LV2 plugin's zynthian controller pages as an Electra
-One mk2 preset (docs/lv2-to-electra.md).
+"""lv2_to_anton.py - an LV2 plugin's zynthian controller pages as an Electra
+One mk2 preset (docs/lv2-to-anton.md).
 
-    tools/lv2/lv2_to_electra.py PLUGIN [--out DIR] [--name NAME] [--uri URI]
+    tools/lv2/lv2_to_anton.py PLUGIN [--out DIR] [--name NAME] [--uri URI]
                                 [--midi zynthian|cc] [--channel N]
                                 [--colors HEX,HEX,...] [--color-by group|section|kind]
                                 [--packing blocks|rows]
-    tools/lv2/lv2_to_electra.py --list [--source DIR] [--json]
+    tools/lv2/lv2_to_anton.py --list [--source DIR] [--json]
 
 PLUGIN is an LV2 bundle (a directory of .ttl files), one .ttl file, or a
 plugin URI, name or bundle name looked up in --source (default
@@ -21,7 +21,7 @@ OUT/<name>.map.json (what each control addresses). More than 12 pages of
 controls give several presets, "<name> 1", "<name> 2", ...
 
 The pieces: ttl.py reads the Turtle, lv2model.py describes the ports and
-zynthian's pages as zynthian-ui does, electra_layout.py (no TTL) lays the
+zynthian's pages as zynthian-ui does, anton_layout.py (no TTL) lays the
 pages out and writes the project. Addressing (--midi zynthian, default): the
 NRPN number is the port index, 8192 + n for patch:writable parameters (n:
 their position sorted by symbol), on --channel; --midi cc: CCs channel by
@@ -41,7 +41,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-import electra_layout as layout  # noqa: E402
+import anton_layout as layout  # noqa: E402
 import eproj_convert  # noqa: E402
 import lv2model  # noqa: E402
 
@@ -66,7 +66,7 @@ def to_control(port, address):
 
 
 def screens(plugin):
-    """zynthian's controller pages of the plugin, as electra_layout wants them."""
+    """zynthian's controller pages of the plugin, as anton_layout wants them."""
     numbers = addresses(plugin)
     return [(name, key, group, [to_control(p, numbers[p.symbol]) for p in ports])
             for name, key, group, ports in plugin.zynthian_pages()]
@@ -93,7 +93,7 @@ def find_plugins(spec, source, uri=None):
 
 
 def summary(plugin, packing="blocks"):
-    """The counts of the results table (docs/lv2-to-electra.md)."""
+    """The counts of the results table (docs/lv2-to-anton.md)."""
     scr = screens(plugin)
     pages = layout.pages_of(scr, packing)
     cells = [c for page in pages for c in page.cells]
@@ -126,7 +126,7 @@ def convert(plugin, args):
         print("%s: no controls to map, no preset" % plugin.name, file=sys.stderr)
         return []
     options = layout.Options(args.midi, args.channel, args.colors, args.color_by, args.packing)
-    description = ("%s <%s>, from zynthian's LV2 metadata by tools/lv2/lv2_to_electra.py"
+    description = ("%s <%s>, from zynthian's LV2 metadata by tools/lv2/lv2_to_anton.py"
                    % (plugin.name, plugin.uri))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkcard.sh - a card directory for build/electra with the firmware's compat
+# mkcard.sh - a card directory for build/anton with the firmware's compat
 # presets in slots (PLAN.md 3.6):
 #   bank 1 slot 1 (p000): compat, slot 2 (p001): stress-max,
 #   slot 3 (p002): stress-mixed, slot 4 (p003): stress-sysex

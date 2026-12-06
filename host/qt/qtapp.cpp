@@ -38,7 +38,7 @@ bool hostQtApplication(int argc, char **argv, bool offscreen)
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
     }
     static int qtArgc = 1;
-    static char *qtArgv[] = { argc > 0 ? argv[0] : (char *)"electra", nullptr };
+    static char *qtArgv[] = { argc > 0 ? argv[0] : (char *)"anton", nullptr };
     /* QCoreApplication sets the locale from the environment
      * (setlocale(LC_ALL, "")): printf would write "5,1" for the firmware
      * and the control port. Put back what was there. */

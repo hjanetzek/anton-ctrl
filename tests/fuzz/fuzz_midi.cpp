@@ -17,11 +17,11 @@
  *     length in the next two bytes (big-endian), modulo 64, 512, 4096 or
  *     70000 (a large SysEx), + 1
  * Each event is a SysEx when its first byte is F0 (the fuzzer finds that);
- * the Electra's own SysEx (F0 00 21 45) is dropped on these inputs, as in
+ * the Electra One's own SysEx (F0 00 21 45) is dropped on these inputs, as in
  * the library (fuzz_sysexapi lets it through).
  */
 #include "fuzz.h"
-#include "zynelectra.h"
+#include "anton.h"
 
 #include <vector>
 

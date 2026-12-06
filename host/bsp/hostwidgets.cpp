@@ -1,6 +1,6 @@
 /*
- * hostwidgets.cpp - the Lua widgets of the zynelectra library (L3,
- * hostapi.h, docs/electra-display-list.md): a Custom control's paint
+ * hostwidgets.cpp - the Lua widgets of libanton (L3,
+ * hostapi.h, docs/display-list.md): a Custom control's paint
  * callback recorded as a display list instead of drawn, and its touch and
  * knob callbacks run without a window. Firmware thread; built with the
  * firmware's flags.
@@ -39,7 +39,7 @@
 #include <string>
 #include <vector>
 
-/* --- the format (docs/electra-display-list.md) --- */
+/* --- the format (docs/display-list.md) --- */
 
 namespace
 {
@@ -72,7 +72,7 @@ const uint8_t headerLength = 16;
 const uint16_t flagBitmap = 1;
 const uint16_t flagTruncated = 2;
 
-/* the palette: Electra's named colours (the Lua globals) and the control's
+/* the palette: the Electra One's named colours (the Lua globals) and the control's
  * background */
 const uint8_t paletteNone = 0xFF;
 const uint8_t paletteBackground = 16;

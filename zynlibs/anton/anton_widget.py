@@ -1,20 +1,20 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
 # ******************************************************************************
-# ZYNTHIAN PROJECT: Zynelectra widget display lists
+# ZYNTHIAN PROJECT: Anton widget display lists
 #
-# The display lists of libzynelectra's Lua widgets (electra-one:
-# docs/electra-display-list.md, include/zynelectra.h "Lua widgets"):
+# The display lists of libanton's Lua widgets (anton-ctrl:
+# docs/display-list.md, include/anton.h "Lua widgets"):
 #
 #   decode(data)            -> DisplayList (header and ops; standard library)
 #   to_json(data)           -> a JSON text of it (tests, debugging)
 #   render(data, w, h, dpr) -> QImage of the frame at w x h logical pixels
-#                              (PySide6; the fallback when the ElectraWidget
+#                              (PySide6; the fallback when the AntonWidget
 #                              QML item cannot be loaded)
 #   paint(painter, data, rect)  the same onto any QPainter
 #
-# The replayer draws as the C++ ElectraWidget item does (host/widget/
-# ElectraReplay.cpp): the Electra's pixel model at any scale, anti-aliased,
+# The replayer draws as the C++ AntonWidget item does (host/widget/
+# AntonReplay.cpp): the Electra One's pixel model at any scale, anti-aliased,
 # text with vector faces at the firmware's glyph positions. Unknown ops are
 # skipped (each op carries its length).
 # ******************************************************************************
@@ -114,7 +114,7 @@ class DisplayList:
 
 
 def _unpack(layout, payload, at=0):
-	"""struct.unpack_from as the C++ replayer reads (ElectraReplay.cpp
+	"""struct.unpack_from as the C++ replayer reads (AntonReplay.cpp
 	Reader): zeros past the payload's end, a float that is not finite as 0"""
 	need = at + struct.calcsize(layout)
 	if len(payload) < need:
@@ -380,7 +380,7 @@ def paint(painter, data, rect=None, palette=None, preserve_aspect=False):
 			painter.setBrush(QtCore.Qt.NoBrush)
 			cx, cy = f["cx"] + 0.5, f["cy"] + 0.5
 			box = QtCore.QRectF(cx - radius, cy - radius, 2 * radius, 2 * radius)
-			# Qt: degrees counter-clockwise from three o'clock; the Electra's
+			# Qt: degrees counter-clockwise from three o'clock; the Electra One's
 			# clockwise from twelve
 			path = QtGui.QPainterPath()
 			path.arcMoveTo(box, 90 - start)

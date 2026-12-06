@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""electra_walk.py - every page and control set of a preset, and the detail
+"""anton_walk.py - every page and control set of a preset, and the detail
 view of a few controls, as screenshots, a contact sheet and an index
 (PLAN.md 5, phase 7).
 
-    tools/electra_walk.py OUTDIR [--preset NAME ...] [--details N]
-    tools/electra_walk.py OUTDIR --gallery --epr tests/fixtures/gallery/gallery-pads.epr ...
+    tools/anton_walk.py OUTDIR [--preset NAME ...] [--details N]
+    tools/anton_walk.py OUTDIR --gallery --epr tests/fixtures/gallery/gallery-pads.epr ...
 
 For each preset (default: the four compat presets, firmware-mk1/tools/compat/
-presets) it starts build/electra headless on a fresh card with that preset in
+presets) it starts build/anton headless on a fresh card with that preset in
 slot 1 and walks it:
 
 - each page, switched with the SysEx API (09 0A n on the CTRL cable, until the
@@ -34,7 +34,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
-import electra_png  # noqa: E402
+import anton_png  # noqa: E402
 
 PRESETS = REPO / "firmware-mk1" / "tools" / "compat" / "presets"
 SCREEN_TOP = 25  # a control's bounds are below the status line at the top
@@ -73,7 +73,7 @@ class Control:
         return None
 
 
-def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=0,
+def walk(name, out, anton, port, details, epr=None, lua=None, extra=(), hires=0,
          gallery=False):
     work = out / name
     if not (gallery and hires > 2):  # a gallery's second run adds its 3x shots
@@ -91,7 +91,7 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=
         if lua:
             shutil.copy(lua, card / "ctrlv2" / "p000.lua")
     log = open(out / (name + ".log"), "w")
-    process = subprocess.Popen([str(electra), "--headless", "--no-alsa", "--port", str(port),
+    process = subprocess.Popen([str(anton), "--headless", "--no-alsa", "--port", str(port),
                                 "--card", str(card)] + list(extra)
                                + (["--hires", str(hires)] if hires else []),
                                stdout=log, stderr=subprocess.STDOUT)
@@ -186,15 +186,15 @@ def walk(name, out, electra, port, details, epr=None, lua=None, extra=(), hires=
 
     # a gallery's sheets are at half size, to be read
     factor = 2 if gallery else 4
-    images = [electra_png.read(p) for p, _ in shots]
+    images = [anton_png.read(p) for p, _ in shots]
     sheet = out / (name + "-contact.png")
-    electra_png.write(sheet, electra_png.contact_sheet(images, columns=3, factor=factor))
+    anton_png.write(sheet, anton_png.contact_sheet(images, columns=3, factor=factor))
     if hires:
-        images = [electra_png.read(p.with_name(p.stem + ("-hires%d.png" % hires if gallery
+        images = [anton_png.read(p.with_name(p.stem + ("-hires%d.png" % hires if gallery
                                                          else "-hires.png")))
                   for p, _ in shots]
-        electra_png.write(out / (name + "-contact-hires%s.png" % (hires if gallery else "")),
-                          electra_png.contact_sheet(images, columns=3, factor=factor * hires))
+        anton_png.write(out / (name + "-contact-hires%s.png" % (hires if gallery else "")),
+                          anton_png.contact_sheet(images, columns=3, factor=factor * hires))
     return pages_found(shots), shots, sheet
 
 
@@ -212,7 +212,7 @@ def main():
     parser.add_argument("--lua", action="append", default=[],
                         help="the Lua of the --epr at the same position ('' for none)")
     parser.add_argument("--option", action="append", default=[],
-                        help="an option for build/electra, e.g. --option=--model --option=mk2")
+                        help="an option for build/anton, e.g. --option=--model --option=mk2")
     parser.add_argument("--details", type=int, default=3,
                         help="detail views of the first N controls of page 1 (default 3)")
     parser.add_argument("--hires", type=int, default=0,
@@ -223,7 +223,7 @@ def main():
                         "control of each type, variant and mode on any page, the USB host, preset "
                         "selection and snapshots windows too, and the walk at 2x and at 3x: "
                         "PRESET-contact.png, -contact-hires2.png, -contact-hires3.png, at half size")
-    parser.add_argument("--electra", default=str(REPO / "build" / "electra"))
+    parser.add_argument("--anton", default=str(REPO / "build" / "anton"))
     parser.add_argument("--port", type=int, default=5103)
     args = parser.parse_args()
 
@@ -236,10 +236,10 @@ def main():
         if lua is None and args.gallery and Path(epr).with_suffix(".lua").is_file():
             lua = str(Path(epr).with_suffix(".lua"))  # a gallery's own Lua
         jobs.append((Path(epr).stem.replace(" ", "-"), epr, lua))
-    index = ["# Walk", "", "build/electra, %s." % time.strftime("%Y-%m-%d"), ""]
+    index = ["# Walk", "", "build/anton, %s." % time.strftime("%Y-%m-%d"), ""]
     for name, epr, lua in jobs:
         for hires in ((2, 3) if args.gallery else (args.hires,)):
-            pages, shots, sheet = walk(name, out, Path(args.electra), args.port, args.details,
+            pages, shots, sheet = walk(name, out, Path(args.anton), args.port, args.details,
                                        epr, lua, args.option, hires, args.gallery)
         print("%s: %d pages, %d screenshots, %s" % (name, pages, len(shots), sheet))
         index += ["## %s" % name, "", "%d pages. Contact sheet: [%s](%s), left to right:" %

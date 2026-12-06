@@ -22,7 +22,7 @@
  *     error, so the retry duplicates the event for them.)
  *   seqsysex CLIENT:PORT -HEX...           (e.g. -F0002145027FF7)
  *   seqsysex - ... [DELAY_MS]  no destination: to whoever subscribes to
- *     this client's port (a device plugged into build/electra --usb-host
+ *     this client's port (a device plugged into build/anton --usb-host
  *     seqsysex), after DELAY_MS; the message need not be a SysEx
  */
 #include <alsa/asoundlib.h>

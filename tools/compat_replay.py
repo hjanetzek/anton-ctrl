@@ -5,7 +5,7 @@ build (PLAN.md 6, phase 7).
 firmware-mk1/tools/compat records a unit's behavioural trace over a J-Link and
 its MIDI with receivemidi, for each stimulus scenario (scenarios.py), and
 compares two recordings (electra_compat.py compare). This plays the same
-scenarios against build-trace/electra (cmake -DTRACE=ON): the trace comes
+scenarios against build-trace/anton (cmake -DTRACE=ON): the trace comes
 from the same firmware code (src/System/Trace.cpp) into a file, the stimuli go
 in and the MIDI comes out through the control port's virtual cables, and the
 result is written as a recording of the harness's own format, so that its
@@ -160,16 +160,16 @@ def make_card(card):
     (card.parent / (card.name + ".eeprom")).write_bytes(bytes(eeprom))
 
 
-def record(scenario, electra, out, port):
+def record(scenario, anton, out, port):
     work = out / scenario.name
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     card = work / "card"
     make_card(card)
     trace_file = work / "trace.txt"
-    log = open(work / "electra.log", "w")
+    log = open(work / "anton.log", "w")
     process = subprocess.Popen(
-        [str(electra), "--headless", "--no-alsa", "--port", str(port),
+        [str(anton), "--headless", "--no-alsa", "--port", str(port),
          "--card", str(card), "--trace", str(trace_file)],
         stdout=log, stderr=subprocess.STDOUT)
     control = Control(port)
@@ -206,11 +206,11 @@ def record(scenario, electra, out, port):
         "scenario_description": scenario.description,
         "firmware": {"version": boot.fields.get("fw", "?") if boot else "?",
                      "application": boot.fields.get("app", "?") if boot else "?"},
-        "host": "Linux host build (build-trace/electra, vmidi)",
+        "host": "Linux host build (build-trace/anton, vmidi)",
         "repository_revision": subprocess.run(
             ["git", "-C", str(REPO / "firmware-mk1"), "rev-parse", "--short", "HEAD"],
             capture_output=True, text=True).stdout.strip(),
-        "elf": str(electra),
+        "elf": str(anton),
         "trace": lines,
         "midi_out": {p: control.midi[p] for p in PORTS},
         "integrity": {"records": len(lines), "dropped": 0, "gaps": gaps,
@@ -223,7 +223,7 @@ def record(scenario, electra, out, port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--electra", default=str(REPO / "build-trace" / "electra"))
+    parser.add_argument("--anton", default=str(REPO / "build-trace" / "anton"))
     parser.add_argument("--out", default=str(REPO / "tests" / "build" / "compat"))
     parser.add_argument("--port", type=int, default=5102)
     parser.add_argument("--compare", action="store_true",
@@ -240,7 +240,7 @@ def main():
     names = args.scenario or sorted(scenarios.SCENARIOS)
     status = 0
     for name in names:
-        path = record(scenarios.get(name), Path(args.electra), out, args.port)
+        path = record(scenarios.get(name), Path(args.anton), out, args.port)
         print("recorded", path)
         baseline = COMPAT / "baseline" / ("v3.5.4-%s.json" % name)
         if args.compare and baseline.exists():

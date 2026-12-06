@@ -1,9 +1,9 @@
-"""electra_png.py - RGB PNG reading, writing, comparing and contact sheets,
+"""anton_png.py - RGB PNG reading, writing, comparing and contact sheets,
 with the Python standard library only (zlib), for the walker and the
 regression scripts.
 
 Reads 8-bit RGB and RGBA PNGs, non-interlaced, with any of the five row
-filters (build/electra writes filter 0; other tools may not).
+filters (build/anton writes filter 0; other tools may not).
 """
 import struct
 import zlib

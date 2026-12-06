@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # alsa.sh - the MIDI ports over the real ALSA sequencer (PLAN.md 6, phase 5):
-# build/electra with its sequencer client, driven by electraone-cli
+# build/anton with its sequencer client, driven by electraone-cli
 # (build/cli/electraone, from the cli/ submodule), aseqdump and
 # build/seqsysex (tests/tools/seqsysex.c). Skipped (exit 77) without a
 # sequencer or without the tools.
@@ -9,7 +9,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
-ELECTRA=${ELECTRA:-$REPO/build/electra}
+ANTON=${ANTON:-$REPO/build/anton}
 CLI=${CLI:-$REPO/build/cli/electraone}
 PORT=${PORT:-5101}
 WORK=${WORK:-"$HERE/build/alsa"}
@@ -25,11 +25,11 @@ fi
 
 rm -rf "$WORK"; mkdir -p "$WORK"
 "$REPO/tools/mkcard.sh" "$WORK/card" > /dev/null
-"$ELECTRA" --headless --port "$PORT" --card "$WORK/card" > "$WORK/electra.log" 2>&1 &
+"$ANTON" --headless --port "$PORT" --card "$WORK/card" > "$WORK/anton.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2> /dev/null; kill $dump 2> /dev/null' EXIT
 for _ in $(seq 50); do
-	"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+	"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 	sleep 0.1
 done
 # the client of this instance (another may be running: its ports would
@@ -49,7 +49,7 @@ check() {	# NAME COMMAND...: PASS if the command succeeds
 }
 waitlog() {	# REGEX: within 10 s
 	for _ in $(seq 100); do
-		grep -qE "$1" "$WORK/electra.log" && return 0
+		grep -qE "$1" "$WORK/anton.log" && return 0
 		sleep 0.1
 	done
 	return 1
@@ -62,7 +62,7 @@ check info bash -c "$(declare -f cli); CLI='$CLI' client=$client; cli info | gre
 aseqdump -p "$client:0" > "$WORK/aseqdump.out" 2>&1 &
 dump=$!
 sleep 0.5
-"$REPO/tools/electra_ctl.py" --port "$PORT" pot 1 10 > /dev/null
+"$REPO/tools/anton_remote.py" --port "$PORT" pot 1 10 > /dev/null
 sleep 0.5
 kill $dump 2> /dev/null
 check knob grep -qE 'Control change +0, controller 7, value 23' "$WORK/aseqdump.out"
@@ -94,9 +94,9 @@ check events-subscribe bash -c "$(declare -f cli); CLI='$CLI' client=$client
 	cli raw --bytes 'F0 00 21 45 14 79 00 01 F7'"
 (cli events listen --duration 3 > "$WORK/events.out" 2>&1 &)
 sleep 1
-"$REPO/tools/electra_ctl.py" --port "$PORT" pot 1 2 > /dev/null
+"$REPO/tools/anton_remote.py" --port "$PORT" pot 1 2 > /dev/null
 sleep 0.3
-"$REPO/tools/electra_ctl.py" --port "$PORT" vmidi send port1 B0 07 40 > /dev/null
+"$REPO/tools/anton_remote.py" --port "$PORT" vmidi send port1 B0 07 40 > /dev/null
 sleep 2.5
 check events-listen bash -c "python3 -c \"
 import re
@@ -139,7 +139,7 @@ check upload-small bash -c "$(declare -f cli); CLI='$CLI' client=$client
 check loaded-small waitlog "Default preset loaded: filename=/ctrlv2/p006.epr"
 check lua-small waitlog "Lua extension file initialized: file=ctrlv2/p006.lua"
 check same-small cmp "$WORK/card/ctrlv2/p006.epr" "$PRESETS/compat.epr"
-"$REPO/tools/electra_ctl.py" --port "$PORT" screenshot "$WORK/slot7.png" > /dev/null
+"$REPO/tools/anton_remote.py" --port "$PORT" screenshot "$WORK/slot7.png" > /dev/null
 
 # a large preset (stress-mixed, 150 KB) through the cli's staged File
 # Transfer upload (256-byte chunks), with its script, into slot 9
@@ -157,7 +157,7 @@ d = json.load(open('$WORK/parameter-map-large.json'))
 assert d['projectId'] == 'stress-mixed' and len(d['parameters']) > 100, len(d['parameters'])
 print(len(d['parameters']), 'parameters,', len(open('$WORK/parameter-map-large.json').read()), 'bytes')
 \""
-"$REPO/tools/electra_ctl.py" --port "$PORT" screenshot "$WORK/slot9.png" > /dev/null
+"$REPO/tools/anton_remote.py" --port "$PORT" screenshot "$WORK/slot9.png" > /dev/null
 
 # a broken preset (not whole JSON) is refused, by the legacy upload and by a
 # staged commit alike, and what was in the slot stays
@@ -207,9 +207,9 @@ open('$WORK/big.syx', 'wb').write(bytes([0xF0, 0, 0x21, 0x45, 1, 1]) + s.encode(
 "$REPO/build/seqsysex" "$client:2" -F00021451408000AF7 16 500 > /dev/null 2>&1   # select slot 11
 check upload-unpaced bash -c "'$REPO/build/seqsysex' $client:2 '$WORK/big.syx' -256 15000 | grep -q 'F0 00 21 45 7E 01'"
 check same-unpaced cmp "$WORK/card/ctrlv2/p010.epr" "$WORK/big.epr"
-check no-overrun bash -c "! grep -q 'ALSA input overrun' '$WORK/electra.log'"
+check no-overrun bash -c "! grep -q 'ALSA input overrun' '$WORK/anton.log'"
 
-"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
 
 # --- the USB host sockets with real ALSA clients (phase 6) ---
@@ -217,11 +217,11 @@ wait $pid
 # seqsysex as the one in socket 2 (it sends a CC); both plugged in after
 # the start, so found through the sequencer's announcements
 "$REPO/tools/mkcard.sh" "$WORK/card2" > /dev/null
-"$ELECTRA" --headless --port "$PORT" --card "$WORK/card2" --usb-host "aseqdump,seqsysex" \
+"$ANTON" --headless --port "$PORT" --card "$WORK/card2" --usb-host "aseqdump,seqsysex" \
 	> "$WORK/usbhost.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do
-	"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+	"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 	sleep 0.1
 done
 aseqdump > "$WORK/usbhost-aseqdump.out" 2>&1 &
@@ -231,7 +231,7 @@ check usb-attach waitusb "scanUSBHost: device MIDI1 0:0: connected"
 check usb-product waitusb "Assigning new MIDI1 device to midiBus 0: aseqdump"
 client=$(aconnect -l | sed -n "s/^client \([0-9]*\): 'Electra Controller' .*pid=$pid\].*/\1/p")
 check usb-list bash -c "'$REPO/build/seqsysex' $client:2 -F00021450210F7 16 800 | python3 -c 'import sys; print(bytes(int(x, 16) for x in sys.stdin.read().split()))' | grep -q 'product.:.aseqdump'"
-"$REPO/tools/electra_ctl.py" --port "$PORT" pot 1 10 > /dev/null
+"$REPO/tools/anton_remote.py" --port "$PORT" pot 1 10 > /dev/null
 sleep 0.5
 check usb-out grep -qE 'Control change +0, controller 7, value 23' "$WORK/usbhost-aseqdump.out"
 # seqsysex plugged in: socket 2; after 3 s (the firmware scans every 2 s) a
@@ -242,20 +242,20 @@ check usb-attach2 grep -q "device MIDI2 0:0: connected" "$WORK/usbhost.log"
 # unplugged again (seqsysex has exited): the socket is free
 check usb-detach waitusb "device MIDI2 0:0: disconnected"
 kill $dump 2> /dev/null
-"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
 
 # --- the default model, mk2: electraone info reports it ---
 "$REPO/tools/mkcard.sh" "$WORK/card3" > /dev/null
-"$ELECTRA" --headless --port "$PORT" --card "$WORK/card3" > "$WORK/model.log" 2>&1 &
+"$ANTON" --headless --port "$PORT" --card "$WORK/card3" > "$WORK/model.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do
-	"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+	"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 	sleep 0.1
 done
 client=$(aconnect -l | sed -n "s/^client \([0-9]*\): 'Electra Controller' .*pid=$pid\].*/\1/p")
 check model-mk2 bash -c "$(declare -f cli); CLI='$CLI' client=$client; cli info | grep -q '\"model\":\"mk2\",\"modelNum\":2'"
-"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 wait $pid
 
 # --- Midi Through, connected both ways (--through): the browser's case ---
@@ -273,10 +273,10 @@ elif [ "$others" -gt 0 ] && [ "${ALSA_THROUGH:-0}" != 1 ]; then
 	echo "skip through (Midi Through is in use by another client; ALSA_THROUGH=1 runs it anyway)"
 else
 	"$REPO/tools/mkcard.sh" "$WORK/card4" > /dev/null
-	"$ELECTRA" --headless --port "$PORT" --card "$WORK/card4" --through > "$WORK/through.log" 2>&1 &
+	"$ANTON" --headless --port "$PORT" --card "$WORK/card4" --through > "$WORK/through.log" 2>&1 &
 	pid=$!
 	for _ in $(seq 50); do
-		"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+		"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 		sleep 0.1
 	done
 	sleep 1
@@ -295,9 +295,9 @@ open('$WORK/through.syx', 'wb').write(bytes.fromhex('F0002145027FF7') + bytes([0
 		sleep 0.25
 	done
 	check through-unpaced cmp "$WORK/card4/ctrlv2/p000.epr" "$WORK/through.epr"
-	"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+	"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 	wait $pid
 fi
 
-if [ $failed -eq 0 ]; then echo "PASS alsa (log: $WORK/electra.log)"; else echo "FAIL alsa (log: $WORK/electra.log)"; fi
+if [ $failed -eq 0 ]; then echo "PASS alsa (log: $WORK/anton.log)"; else echo "FAIL alsa (log: $WORK/anton.log)"; fi
 exit $failed

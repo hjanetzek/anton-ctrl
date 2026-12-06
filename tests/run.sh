@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # run.sh - the regression scripts (PLAN.md 5): for each tests/*.sim, a fresh
-# card from tools/mkcard.sh (the compat presets in slots), build/electra
+# card from tools/mkcard.sh (the compat presets in slots), build/anton
 # headless on its own control port, the script played by
-# tools/electra_sim.py, PASS or FAIL. The log of each run is kept next to
+# tools/anton_sim.py, PASS or FAIL. The log of each run is kept next to
 # the card in tests/build/NAME.log.
 #
 #   tests/run.sh [SCRIPT.sim ...]           default: all tests/*.sim
-#   ELECTRA=build-asan/electra tests/run.sh another binary
+#   ANTON=build-asan/anton tests/run.sh another binary
 #   EXTRA_OPTIONS="--hires 2" tests/run.sh  more options for every run (the
 #                                           1x output must not change)
 # "# window" in the script (or "# qt", the older name): the window, the Qt
@@ -16,7 +16,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
-ELECTRA=${ELECTRA:-$REPO/build/electra}
+ANTON=${ANTON:-$REPO/build/anton}
 PORT=${PORT:-5100}
 WORK=${WORK:-"$HERE/build"}
 mkdir -p "$WORK"
@@ -37,20 +37,20 @@ for test in "$@"; do
 	# "# card: NAME" in the script puts that preset in slot 1
 	first=$(sed -n 's/^# card: *//p' "$test" | head -1)
 	"$REPO/tools/mkcard.sh" "$card" $first > /dev/null
-	# "# options: ..." in the script: more options for build/electra
+	# "# options: ..." in the script: more options for build/anton
 	options="$(sed -n 's/^# options: *//p' "$test" | head -1) ${EXTRA_OPTIONS:-}"
 	# "# env: VAR=VALUE ..." in the script: more environment for the run
 	environment=$(sed -n 's/^# env: *//p' "$test" | head -1)
 	if grep -q '^# \(window\|qt\)$' "$test"; then
-		env QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} $environment "$ELECTRA" --no-alsa \
+		env QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} $environment "$ANTON" --no-alsa \
 			--port "$PORT" --card "$card" $options > "$WORK/$name.log" 2>&1 &
 	else
-		"$ELECTRA" --headless --no-alsa --port "$PORT" --card "$card" $options > "$WORK/$name.log" 2>&1 &
+		"$ANTON" --headless --no-alsa --port "$PORT" --card "$card" $options > "$WORK/$name.log" 2>&1 &
 	fi
 	pid=$!
 	# up when the control port answers
 	for _ in $(seq 50); do
-		"$REPO/tools/electra_ctl.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
+		"$REPO/tools/anton_remote.py" --port "$PORT" --timeout 0.2 ping > /dev/null 2>&1 && break
 		kill -0 $pid 2> /dev/null || break
 		sleep 0.1
 	done
@@ -62,13 +62,13 @@ for test in "$@"; do
 		continue
 	fi
 	ran=$((ran + 1))
-	if "$REPO/tools/electra_sim.py" --port "$PORT" "$test" > "$WORK/$name.out"; then
+	if "$REPO/tools/anton_sim.py" --port "$PORT" "$test" > "$WORK/$name.out"; then
 		result=PASS
 	else
 		result=FAIL
 		failed=1
 	fi
-	"$REPO/tools/electra_ctl.py" --port "$PORT" quit > /dev/null 2>&1
+	"$REPO/tools/anton_remote.py" --port "$PORT" quit > /dev/null 2>&1
 	wait $pid
 	status=$?
 	if [ $status -ne 0 ]; then

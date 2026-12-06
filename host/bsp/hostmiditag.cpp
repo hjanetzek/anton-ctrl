@@ -1,10 +1,10 @@
 /*
  * hostmiditag.cpp - MIDI in meant for one preset context (hostapi.h
- * hostMidiInTagged; the zynelectra library's JACK clients, one per source:
+ * hostMidiInTagged; libanton's JACK clients, one per source:
  * docs/zynthian-inprocess-plan.md L2).
  *
  * A source's client hands its input here with the source's slot as the tag;
- * the firmware's MIDI interrupt (readMidi, TaskReadMidi.cpp, ELECTRA_HOST)
+ * the firmware's MIDI interrupt (readMidi, TaskReadMidi.cpp, ANTON_HOST)
  * takes the messages into its incoming queue as the board's ports would
  * have delivered them, routed as they are (the router's thru, sent for the
  * tagged context), each carrying its tag (MidiMessageTransport::tag);

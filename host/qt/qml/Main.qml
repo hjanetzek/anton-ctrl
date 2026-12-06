@@ -9,7 +9,7 @@
 // screen and its button lit (--rows marker|button).
 import QtQuick
 import QtQuick.Window
-import Electra
+import Anton
 
 Window {
     id: root
@@ -21,7 +21,7 @@ Window {
     minimumHeight: 218
     visible: true
     color: "#000000"
-    title: "Electra One mk1"
+    title: "Anton"
 
     Item {
         id: panel

@@ -20,7 +20,7 @@ std::string stateRestoreBegin(const std::string &file, int intoSlot = 0);
  * what to answer */
 int stateRestorePoll(std::string *reply);
 
-/* The library's per-source restore (ze_state_set), the other presets in
+/* The library's per-source restore (anton_state_set), the other presets in
  * memory left as they are (nothing unpinned, nothing switched), in steps:
  *   1. stateStageSlot (any thread): the state's foreground preset (else its
  *      first) written for slot intoSlot (1-72) into the card at stageCard

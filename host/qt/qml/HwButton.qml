@@ -1,7 +1,7 @@
 // HwButton.qml - one of the 6 buttons beside the screen: pressed while the
 // mouse holds it; drawn pressed while the firmware sees it down.
 import QtQuick
-import Electra
+import Anton
 
 Item {
     id: buttonItem

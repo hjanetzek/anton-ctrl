@@ -3,7 +3,7 @@
 // Pressed = knob touch; dragging up turns it clockwise, a step per 4 pixels
 // (Shift: fine); the wheel turns it.
 import QtQuick
-import Electra
+import Anton
 
 Item {
     id: knobItem

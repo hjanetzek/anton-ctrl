@@ -1,6 +1,6 @@
 /*
- * jackmidi.h - JACK MIDI clients (--midi jack; the zynelectra library's
- * sources): the Electra's ports as JACK MIDI ports, and JACK transport fed
+ * jackmidi.h - JACK MIDI clients (--midi jack; libanton's
+ * sources): the unit's ports as JACK MIDI ports, and JACK transport fed
  * into the firmware's transport (--transport jack). README "Running as a
  * zynthian engine", "The library".
  *
@@ -40,7 +40,7 @@
 #include <string>
 
 struct JackMidiOptions {
-    std::string clientName = "electra";
+    std::string clientName = "anton";
     /* follow JACK transport (--transport jack): this client may run the
      * process's transport follower */
     bool transport = false;
@@ -60,7 +60,7 @@ struct JackMidiOptions {
     bool ctrlIn = true;
 };
 
-/* a client's counts so far (ze_stats) */
+/* a client's counts so far (anton_stats) */
 struct JackMidiStats {
     bool running = false;
     bool shutDown = false;

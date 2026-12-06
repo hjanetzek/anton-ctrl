@@ -1,15 +1,15 @@
 /*
- * ElectraWidget.h - a Lua widget of libzynelectra in QML (the module
- * "ElectraWidget", docs/electra-display-list.md): a QQuickPaintedItem that
+ * AntonWidget.h - a Lua widget of libanton in QML (the module
+ * "AntonWidget", docs/display-list.md): a QQuickPaintedItem that
  * draws a widget's display list at its own size and device pixel ratio and
  * reports touches in the widget's logical coordinates. It never talks to
- * the library: the caller hands it the frames (ze_widget_frame's bytes) and
- * forwards its touches (ze_touch_control). Public Qt API only, so it loads
+ * the library: the caller hands it the frames (anton_widget_frame's bytes) and
+ * forwards its touches (anton_touch_control). Public Qt API only, so it loads
  * into any Qt 6 of the minor version it was built with or later (PySide6's
  * own, matched by soname).
  *
- *   import ElectraWidget
- *   ElectraWidget {
+ *   import AntonWidget
+ *   AntonWidget {
  *       frame: engine.widgetFrame(slot, control)   // QByteArray / bytes
  *       theme: { 16: "transparent", 1: zynthianTheme.red }
  *       onTouched: (event, x, y, id) => engine.touchControl(slot, control, event, x, y, id)
@@ -26,18 +26,18 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
-class ElectraWidget : public QQuickPaintedItem
+class AntonWidget : public QQuickPaintedItem
 {
     Q_OBJECT
     QML_ELEMENT
 
-    /* the display list (ze_widget_frame's bytes): a copy, kept until the
+    /* the display list (anton_widget_frame's bytes): a copy, kept until the
      * next one; setting it repaints */
     Q_PROPERTY(QByteArray frame READ frame WRITE setFrame NOTIFY frameChanged)
     /* the frame's generation, as the caller had it (informative: the item
      * repaints on every new frame) */
     Q_PROPERTY(int generation READ generation WRITE setGeneration NOTIFY generationChanged)
-    /* palette index (the list's: 0-5 Electra's named colours, 16 the
+    /* palette index (the list's: 0-5 the Electra One's named colours, 16 the
      * control's background) -> colour: a theme's tokens in place of the
      * list's own colours. Keys are numbers or their text. */
     Q_PROPERTY(QVariantMap theme READ theme WRITE setTheme NOTIFY themeChanged)
@@ -45,7 +45,7 @@ class ElectraWidget : public QQuickPaintedItem
      * scaled uniformly, centred */
     Q_PROPERTY(bool preserveAspect READ preserveAspect WRITE setPreserveAspect NOTIFY
                    preserveAspectChanged)
-    /* the frame's logical size (the control's Electra pixels), 0 x 0 with
+    /* the frame's logical size (the control's Electra One pixels), 0 x 0 with
      * none */
     Q_PROPERTY(int logicalWidth READ logicalWidth NOTIFY frameChanged)
     Q_PROPERTY(int logicalHeight READ logicalHeight NOTIFY frameChanged)
@@ -56,11 +56,11 @@ class ElectraWidget : public QQuickPaintedItem
     Q_PROPERTY(int unknownOps READ unknownOps NOTIFY painted)
 
 public:
-    /* the events of touched(), as zynelectra.h's ZE_TOUCH_* */
+    /* the events of touched(), as anton.h's ANTON_TOUCH_* */
     enum TouchEvent { Down = 1, Move = 2, Up = 3, Click = 5, DoubleClick = 6 };
     Q_ENUM(TouchEvent)
 
-    explicit ElectraWidget(QQuickItem *parent = nullptr);
+    explicit AntonWidget(QQuickItem *parent = nullptr);
 
     void paint(QPainter *painter) override;
 
@@ -115,7 +115,7 @@ signals:
     void preserveAspectChanged();
     void painted();
     /* a touch on the item, in the frame's logical coordinates: forward it
-     * to ze_touch_control. Down, Move..., Up, then Click after the Up of a
+     * to anton_touch_control. Down, Move..., Up, then Click after the Up of a
      * tap (DoubleClick for the second tap of a double one) */
     void touched(int event, qreal x, qreal y, int id);
 

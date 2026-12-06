@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""purity_survey.py - the paint purity survey (include/zynelectra.h "Paint
-purity", docs/zynthian-inprocess-plan.md): each preset run in build/electra
+"""purity_survey.py - the paint purity survey (include/anton.h "Paint
+purity", docs/zynthian-inprocess-plan.md): each preset run in build/anton
 headless (the firmware's screen: every visible control paints when the
 screen needs it), paged through every page, its Custom controls touched,
 knobs turned, then left running a few seconds, all along with MIDI clock
@@ -8,7 +8,7 @@ knobs turned, then left running a few seconds, all along with MIDI clock
 chord held every other quarter note; the paint purity
 check's counts (the control port's "purity") and its warning lines.
 
-    tools/purity_survey.py [--electra build/electra] [--port 5390]
+    tools/purity_survey.py [--anton build/anton] [--port 5390]
                            [--seconds 5] [--json OUT] PRESET...
 """
 import argparse
@@ -65,10 +65,10 @@ def clock(port, stop):
         sock.sendto(("vmidi send %s FC" % cable).encode(), ("127.0.0.1", port))
 
 
-def survey(electra, preset, port, seconds, work):
+def survey(anton, preset, port, seconds, work):
     card = work / "card"
-    log = work / "electra.log"
-    process = subprocess.Popen([str(electra), "--headless", "--no-alsa", "--port", str(port),
+    log = work / "anton.log"
+    process = subprocess.Popen([str(anton), "--headless", "--no-alsa", "--port", str(port),
                                 "--card", str(card), "--load", str(preset),
                                 "--paint-purity", "warn"],
                                stdout=subprocess.DEVNULL, stderr=open(log, "w"))
@@ -125,7 +125,7 @@ def survey(electra, preset, port, seconds, work):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--electra", default=str(REPO / "build" / "electra"))
+    parser.add_argument("--anton", default=str(REPO / "build" / "anton"))
     parser.add_argument("--port", type=int, default=5390)
     parser.add_argument("--seconds", type=float, default=5)
     parser.add_argument("--json", help="the results as JSON")
@@ -137,7 +137,7 @@ def main():
         base = Path(args.keep) if args.keep else Path(tempfile.mkdtemp(prefix="purity-"))
         work = base / Path(preset).stem.replace(" ", "_")
         work.mkdir(parents=True, exist_ok=True)
-        r = survey(Path(args.electra), Path(preset), args.port, args.seconds, work)
+        r = survey(Path(args.anton), Path(preset), args.port, args.seconds, work)
         results.append(r)
         p = r["purity"]
         print("== %s: %d impure calls in %d paints, pages (id, custom controls) %s"

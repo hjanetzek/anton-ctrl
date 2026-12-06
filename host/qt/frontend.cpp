@@ -1,6 +1,6 @@
 /*
  * frontend.cpp - the Qt Quick front end (docs/qt-frontend-plan.md, Q0-Q1):
- * Main.qml (compiled in, module Electra) with the panel - ScreenItem, the
+ * Main.qml (compiled in, module Anton) with the panel - ScreenItem, the
  * knobs and buttons (PanelBackend) - the event loop on the main thread and
  * the firmware on its own. The window of the host (the SDL window it
  * replaced is gone since Q3); --headless runs without it.
@@ -152,7 +152,7 @@ bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void))
 
     QQmlApplicationEngine engine;
     engine.setInitialProperties({ { "uiScale", scale } });
-    engine.loadFromModule("Electra", "Main");
+    engine.loadFromModule("Anton", "Main");
     if (engine.rootObjects().isEmpty()) {
         fprintf(stderr, "host: the Qt window did not load\n");
         return false;
@@ -163,9 +163,9 @@ bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void))
     }
     panel = window->findChild<QQuickItem *>("panel");
     QObject::connect(PanelBackend::instance(), &PanelBackend::screenshotRequested, [] {
-        /* in the working directory, or in ELECTRA_SCREENSHOT_DIR */
+        /* in the working directory, or in ANTON_SCREENSHOT_DIR */
         char file[1024];
-        const char *dir = getenv("ELECTRA_SCREENSHOT_DIR");
+        const char *dir = getenv("ANTON_SCREENSHOT_DIR");
         snprintf(file, sizeof file, "%s%swindow-%d.png", dir ? dir : "", dir ? "/" : "",
                  ++screenshots);
         if (window && window->grabWindow().save(file, "PNG")) {

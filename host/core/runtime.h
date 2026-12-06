@@ -1,7 +1,7 @@
 /*
- * runtime.h - the core both front ends share: the standalone electra
+ * runtime.h - the core both front ends share: the standalone anton
  * (host/linux/main.cpp: window, control port, command line) and the
- * zynelectra library (host/lib: the C API, include/zynelectra.h).
+ * library libanton (host/lib: the C API, include/anton.h).
  *
  * The firmware runs on one thread, the firmware thread: initialise() once,
  * then the main loop until quitRequested. Each pass runs the due
@@ -29,7 +29,7 @@ struct LoopStats {
 extern LoopStats loopStats;
 
 /* the main loop ends at its next pass (the control port's "quit", a signal,
- * ze_destroy) */
+ * anton_destroy) */
 extern std::atomic<bool> quitRequested;
 
 struct RuntimeHooks {

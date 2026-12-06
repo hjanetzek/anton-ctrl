@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""jack_test.py - build/electra's JACK MIDI client and JACK transport (--midi
+"""jack_test.py - build/anton's JACK MIDI client and JACK transport (--midi
 jack, --transport jack; README "Running as a zynthian engine"), against a
 running JACK server (jack2 or pipewire-jack) with build/jacktest
 (tests/tools/jacktest.c) as the other end and as the timebase master, as
@@ -21,7 +21,7 @@ Uses tests/fixtures/engine/source.{epr,lua}. Skipped (exit 77) without a
 JACK server or libjack.
 
     PORT=5820 tests/jack_test.py
-    ELECTRA=build-tsan/electra tests/jack_test.py      (race reports; looser timing)
+    ANTON=build-tsan/anton tests/jack_test.py      (race reports; looser timing)
 """
 import os
 import re
@@ -35,11 +35,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-ELECTRA = Path(os.environ.get("ELECTRA", REPO / "build" / "electra")).resolve()
+ANTON = Path(os.environ.get("ANTON", REPO / "build" / "anton")).resolve()
 PORT = int(os.environ.get("PORT", "5820"))
 WORK = Path(os.environ.get("WORK", HERE / "build" / "jack"))
 JACKTEST = REPO / "build" / "jacktest"
-SLOW = "asan" in str(ELECTRA) or "tsan" in str(ELECTRA)
+SLOW = "asan" in str(ANTON) or "tsan" in str(ANTON)
 BPM = 100.0
 
 failures = []
@@ -79,7 +79,7 @@ def build_jacktest():
 def start_instance(name, port, *extra, log=None):
     directory = WORK / (log or name)
     process = subprocess.Popen(
-        [str(ELECTRA), "--instance", str(directory), "--port", str(port), "--midi", "jack",
+        [str(ANTON), "--instance", str(directory), "--port", str(port), "--midi", "jack",
          "--client-name", name, "--midi-trace", "--load",
          str(REPO / "tests/fixtures/engine/source.epr"), *extra],
         stdout=subprocess.PIPE, stderr=open(WORK / ((log or name) + ".log"), "w"), text=True)
@@ -122,14 +122,14 @@ def parse(output):
 
 
 def main():
-    if not ELECTRA.exists():
-        print("FAIL jack: no %s" % ELECTRA)
+    if not ANTON.exists():
+        print("FAIL jack: no %s" % ANTON)
         return 1
     if not shutil.which("cc") or not build_jacktest():
         skip("cannot build build/jacktest (needs cc and libjack)")
-    help_text = subprocess.run([str(ELECTRA), "--help"], capture_output=True, text=True).stderr
+    help_text = subprocess.run([str(ANTON), "--help"], capture_output=True, text=True).stderr
     if "--midi alsa|jack|none" not in help_text:
-        skip("build/electra without --midi")
+        skip("build/anton without --midi")
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     name = "m3jack_%d" % os.getpid()
