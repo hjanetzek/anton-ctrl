@@ -45,7 +45,7 @@ jobs:
             ttf-liberation ttf-dejavu ttf-opensans
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: .ccache
           key: ccache-arch-${{ github.run_id }}
@@ -83,7 +83,7 @@ jobs:
         run: tools/rename_gate.py
       - name: Logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: arch-logs
           path: |
@@ -102,7 +102,7 @@ jobs:
             alsa-lib jack2 qt6-base python
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: .ccache
           key: ccache-asan-${{ github.run_id }}
@@ -131,7 +131,7 @@ jobs:
             zlib-dev alsa-lib-dev jack-dev python3
           git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: .ccache
           key: ccache-alpine-${{ github.run_id }}
