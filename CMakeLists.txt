@@ -3,7 +3,8 @@
 #
 #   cmake -S . -B build -G Ninja && cmake --build build      -> build/anton
 #   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan), -DPROFILE=ON,
-#            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF, -DWIDGET=OFF
+#            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF, -DWIDGET=OFF,
+#            -DOPEN_FONTS=OFF (the unit's own 1x faces)
 #   also build/libanton.so: the core as a library (include/anton.h),
 #   and build/qml/AntonWidget: the QML module that draws its Lua widgets
 #
@@ -92,6 +93,11 @@ option(ZERO_MALLOC "zeroed allocations (host/bsp/hostmemory.cpp)" ON)
 # file given with --trace (host/bsp/hosttrace.cpp): for the compatibility
 # harness, tools/compat_replay.py. Use its own build directory.
 option(TRACE "the firmware's behavioural trace (build-trace/)" OFF)
+# the firmware's 1x faces cut from open typefaces (Liberation Sans, DejaVu Sans
+# Mono, Open Sans: firmware-mk1/src/Graphics/Fonts/FontsOpen.inc, makefont.py
+# --open) with the unit's cells, baselines and advances; OFF draws the unit's
+# own (Fonts.inc), which the device build always does
+option(OPEN_FONTS "the open 1x faces (FontsOpen.inc) rather than the unit's" ON)
 option(SANITIZE_THREAD "ThreadSanitizer (build-tsan/; not with SANITIZE)" OFF)
 # frame pointers everywhere, for perf record --call-graph fp (build-prof/;
 # README "Profiling")
@@ -155,6 +161,9 @@ function(firmware_flags TARGET)
 			SEGGER_RTT_MAX_NUM_UP_BUFFERS=2 SEGGER_RTT_MAX_NUM_DOWN_BUFFERS=1)
 	endif()
 	target_compile_definitions(${TARGET} PRIVATE ${FW_DEFINES} ANTON_HOST=1)
+	if(OPEN_FONTS)
+		target_compile_definitions(${TARGET} PRIVATE ANTON_OPEN_FONTS=1)
+	endif()
 	target_compile_options(${TARGET} PRIVATE ${FW_FLAGS} ${SANITIZE_FLAGS}
 		$<$<COMPILE_LANGUAGE:CXX>:${FW_CXX_FLAGS}> -Wno-deprecated-declarations)
 	# the core is built once for the standalone and the library: position

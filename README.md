@@ -55,6 +55,11 @@ cmake --build build                 # -> build/anton
 Options: `-DSANITIZE=ON` (ASan + UBSan, use a separate build directory, e.g.
 `cmake -S . -B build-asan -G Ninja -DSANITIZE=ON -DZERO_MALLOC=OFF`), `-DZERO_MALLOC=OFF` (no
 zeroed allocations). Run the ASan build with `ASAN_OPTIONS=detect_leaks=0`.
+`-DOPEN_FONTS=OFF` draws the 1× text in the unit's own faces (Helvetica, Arial Bold, Menlo,
+Open Sans) instead of the default open ones (Liberation Sans, DejaVu Sans Mono, Open Sans:
+`firmware-mk1/src/Graphics/Fonts/FontsOpen.inc`, `tools/makefont/makefont.py --open` in the
+fork), which keep the unit's cells, baselines and advances, so text sits and wraps exactly as
+on the unit; the 1× reference screens (`tests/fixtures/screens`) are the open faces'.
 `-DSANITIZE_THREAD=ON` builds with ThreadSanitizer (e.g. `build-tsan`); run it with
 `TSAN_OPTIONS=suppressions=$PWD/tests/tsan.supp` (Qt and D-Bus are not instrumented, and
 their own locking shows up as false reports), and expect the timing-sensitive sims to run

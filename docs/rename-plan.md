@@ -109,7 +109,7 @@ One coordinated pass, after the name check. Nothing is pushed until the end.
 | R0 | Name check: trademark registers (EUIPO, USPTO, WIPO Global Brand Database) and music products for "Anton"; the GitHub name; the owner confirms | owner | confirmed |
 | R1 | This repository: files and identifiers per §2 (a script: `git mv` for files, then a checked list of `sed` replacements on identifiers, not blind "electra" → "anton", since prose about the real unit and the protocol stays); `ze_` → `anton_`; API version 8; README and docs rewritten where they name our program | electra-one, branch `rename` in a worktree | **done** 2026-12-06 (§8) |
 | R2 | The firmware fork: `ELECTRA_HOST` → `ANTON_HOST`, branch `anton-host` in the hub | firmware-mk1 | **done** 2026-12-06 on `electra-host-rename` (§8); the branch `anton-host` is made in the hub at the merge |
-| R2b | Open fonts (low priority, after the rename is merged): a host build variant of the firmware's faces (`firmware-mk1/src/Graphics/Fonts/Fonts.inc`, made by `tools/makefont/makefont.py` from macOS Helvetica, Arial Bold and Menlo, plus Open Sans) from open fonts: Liberation Sans for Helvetica and Arial (metric-compatible, so layouts keep the unit's widths), DejaVu Sans Mono for Menlo, Open Sans unchanged. Why: to match the zynthian themes' fonts (Slate and the others). The 1× reference screens are regenerated; text widths and positions stay the unit's. The hi-res renderer and the widget replay use open fonts already | firmware-mk1 (host build), here | the 1× references regenerated, suites green |
+| R2b | Open fonts (low priority, after the rename is merged): a host build variant of the firmware's faces (`firmware-mk1/src/Graphics/Fonts/Fonts.inc`, made by `tools/makefont/makefont.py` from macOS Helvetica, Arial Bold and Menlo, plus Open Sans) from open fonts: Liberation Sans for Helvetica and Arial (metric-compatible, so layouts keep the unit's widths), DejaVu Sans Mono for Menlo, Open Sans unchanged. Why: to match the zynthian themes' fonts (Slate and the others). The 1× reference screens are regenerated; text widths and positions stay the unit's. The hi-res renderer and the widget replay use open fonts already | firmware-mk1 (host build), here | **done** 2026-12-06 (§9): `makefont.py --open` → `FontsOpen.inc`, `-DOPEN_FONTS` (default ON); advances identical but one (Liberation Sans Bold 17 px `z`, kept at the unit's); 1× references regenerated, suites green |
 | R3 | The shared layout rules renamed: the new file's hash sent to electra-engine | here | **done** 2026-12-06: `tools/lv2/anton_layout.py` sha256 `a00c0af5454ed9a31fb098693205111c533e7838d557f4453db43c28e5de5d1e`; zynthian re-copies it in R4 |
 | R4 | zynthian-ui per §2 (wrapper copies, envs, the layout rules' copy, jacknames and instance dirs, preset dirs); a migration for snapshots' jacknames/connections and a move of the preset and instance dirs; `EL`, Grid and Slate unchanged | zynthian-ui (electra-engine) | their suite green; a snapshot saved before the rename loads after it |
 | R5 | Directory and remotes: `~/bastel/github/electra-one` → `~/bastel/github/anton-ctrl` (worktrees re-added with `tools/worktree.sh`), memory notes updated | owner's machine | builds from the new path |
@@ -132,7 +132,8 @@ zynthian re-copies once.
   shows it (only its file name is in the SysEx upload code). The window front end draws no
   image; its title is "Anton".
 - Fonts: the firmware's fonts are part of the GPL repository; the hi-res renderer maps them to
-  Open Sans / Liberation Sans (open licences). No change.
+  Open Sans / Liberation Sans (open licences). The host build's 1× faces are open too since
+  R2b (§9); the device build keeps the unit's.
 - Screenshots in docs: ours (emulator renders) are fine; don't publish `data/*.png` (third
   parties' preset screenshots).
 
@@ -185,3 +186,36 @@ mechanical; unknown hits fail it.
   file and the gate).
 - zynthian (R4) re-copies `zynlibs/anton/` and `tools/lv2/anton_layout.py` (hash in §4); the
   in-process plan's UI strings now say "Anton engine unavailable", "Anton runtime stopped".
+
+## 9. What R2b did (2026-12-06)
+
+- `firmware-mk1/tools/makefont/makefont.py --open` writes `src/Graphics/Fonts/FontsOpen.h` and
+  `FontsOpen.inc`: the eighteen faces of `Fonts.inc` cut from Liberation Sans Regular/Bold (for
+  Helvetica and Arial Bold) and DejaVu Sans Mono Book/Bold (for Menlo), found with `fc-match`
+  (or named by flags). Open Sans's four faces are carried over from `Fonts.inc` byte for byte:
+  they were cut from the mk2's variable `OpenSans[wdth,wght].ttf` at wdth 87.5 / wght 550 and
+  700, which isn't on this machine (Arch's ttf-opensans 3.003 is static, at 75 and 100 width);
+  `--open-sans FILE` re-cuts them from a variable Open Sans (Google Fonts' current one: three
+  advances round the other way, `/` `\` at 17 px and `*` at 22 px, one pixel narrower).
+- Each open face takes its pixel size, baseline row, digit ink box and every advance from
+  `Fonts.inc`, so every table and the layout code work unchanged. The comparison (the advances
+  the open faces would have had at the unit's sizes): Liberation Sans against Helvetica 0 of
+  95 at 11 and 46 px; Liberation Sans Bold against Arial Bold 0 at 11 and 47 px and 1 at 17 px
+  (`z` 9 → 8, kept at 9); DejaVu Sans Mono against Menlo 0 in all eight faces. Liberation Sans
+  Bold at 11 and 17 px reaches a row above the unit's cell (the top row of `` ` `` and of `$`
+  is cut); its Huge digits are a row or two shorter than the unit's (the unit's ink box kept).
+  Feeding every face of `Fonts.inc` back through the generator reproduces `Fonts.h` and
+  `Fonts.inc` byte for byte, so the default output is unchanged; those files are untouched.
+- The switch: `src/Graphics/Fonts/Faces.h` includes `FontsOpen.h` under `ANTON_OPEN_FONTS`, else
+  `Fonts.h` (`TextAtlas.h`, `host/ra8876/hostshadow.cpp`, `host/bsp/hostwidgets.cpp` include
+  it), and `FontData.cpp` picks the `.inc` the same way. CMake's `OPEN_FONTS` (default ON)
+  defines `ANTON_OPEN_FONTS` for the host build; the device's Makefile never does.
+- The 1× references: all 44 `tests/fixtures/screens` and the walk fixtures regenerated. Every
+  difference is in glyph pixels: over the 48 screenshots the sims take, the hi-res render
+  (`--hires 2`, which draws vector glyphs at the pens and baselines the 1× layout hands it) is
+  pixel-identical between `-DOPEN_FONTS=OFF` and `ON`, so every position, width, line break and
+  truncation is the unit's; the 1× differences (55872 pixels over the 44 references) fall in
+  clusters no taller than a face's ink (12 px, 34 px for the Huge digits), and the same holds
+  for the 97 screenshots of a walk over the four compat presets. `tests/pages.sim` and
+  `tests/pagetouch.sim` checked a pixel inside a glyph (the `A` of "PAGE 01"); they check one
+  of the tile above the name now.

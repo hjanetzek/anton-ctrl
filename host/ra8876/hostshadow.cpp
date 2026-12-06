@@ -9,7 +9,7 @@
  * glyph from the hook instead, with a vector font.
  */
 #include "FrameBuffer.h"
-#include "Fonts/Fonts.h"
+#include "Fonts/Faces.h"
 #include "HiResGraphics.h"
 #include "hostapi.h"
 #include "hosthires.h"

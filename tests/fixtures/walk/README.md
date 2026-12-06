@@ -1,7 +1,8 @@
 # Walker fixtures
 
 `tools/anton_walk.py` over the four compat presets (firmware-mk1/tools/compat/presets),
-2026-11-21, firmware v5.0.6 + `electra-host`:
+2026-12-06, firmware v5.0.6 + `anton-host`, in the host build's open faces (`-DOPEN_FONTS`,
+docs/rename-plan.md §9; first made 2026-11-21):
 
 - `*-contact.png`: every screenshot of a preset at quarter size, three to a row, in the order
   of `index.md` (each page with control sets 1, 2, 3; then the detail view of the first three
