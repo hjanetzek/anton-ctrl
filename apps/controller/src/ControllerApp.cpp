@@ -73,7 +73,7 @@ void Controller::initialise(void)
             const bool shown = (owner == &foregroundContext());
 
             /* the value-change event (7E 63), when a host asked for it:
-             * the screen's only, or every context's (the zynelectra
+             * the screen's only, or every context's (the anton
              * library) */
             if (shown || valueEvents.isAllContexts()) {
                 valueEvents.note(*owner, entry, origin, millis());

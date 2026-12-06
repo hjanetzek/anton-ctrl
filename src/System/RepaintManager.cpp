@@ -22,7 +22,7 @@
 #include "RepaintManager.h"
 #include "Component.h"
 #include "Window.h"
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 #include "HiResGraphics.h"
 #endif
 
@@ -156,7 +156,7 @@ void RepaintManager::paintComponent(Component *component)
 {
     g.setActiveWindowPosition(component->getScreenX(), component->getScreenY());
     g.setActiveWindowSize(component->getWidth(), component->getHeight());
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     bool hiRes = false;
     if (HiResGraphics::enabled()) {
         HiResGraphics hires(g.getCanvasAddress(),
@@ -169,7 +169,7 @@ void RepaintManager::paintComponent(Component *component)
     HiResGraphics::suppress(hiRes);
 #endif
     component->paint(g);
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     HiResGraphics::suppress(false);
 #endif
 

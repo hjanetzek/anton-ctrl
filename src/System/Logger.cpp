@@ -32,7 +32,7 @@
 #include <cstdio>
 #include <cstring>
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* the host build shows every message, whatever the logger's state */
 void host_log(uint8_t level, const char *message);
 #endif
@@ -78,7 +78,7 @@ void Logger::write(uint8_t level, const char *format, ...)
      * formatted once and shared, so tracing costs no extra stack in what can
      * be an interrupt context. */
     const bool traceWanted = true;
-#elif defined(ELECTRA_HOST)
+#elif defined(ANTON_HOST)
     const bool traceWanted = true;
 #else
     const bool traceWanted = false;
@@ -94,7 +94,7 @@ void Logger::write(uint8_t level, const char *format, ...)
         va_end(ap);
 
         TRACE_LOG(level, buf + 5);
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
         host_log(level, buf + 5);
 #endif
 

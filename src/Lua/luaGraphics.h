@@ -63,9 +63,9 @@ private:
     LuaPaint previous;
 };
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /**
- * @brief The host's recorder of a paint (the zynelectra library's Lua
+ * @brief The host's recorder of a paint (libanton's Lua
  *        widgets, host/bsp/hostwidgets.cpp).
  *
  * While one is installed the drawing calls go to it instead of the display,

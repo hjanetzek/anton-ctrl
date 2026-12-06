@@ -1033,7 +1033,7 @@ static void f_call (lua_State *L, void *ud) {
 
 
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* the host's MIDI per preset context (src/Midi/MidiOwner.h): what a state's
  * script sends is its context's (src/Lua/luaExtensionBase.cpp) */
 unsigned char electraLuaEnter (lua_State *L);
@@ -1045,7 +1045,7 @@ LUA_API int lua_pcallk (lua_State *L, int nargs, int nresults, int errfunc,
   struct CallS c;
   int status;
   ptrdiff_t func;
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
   unsigned char hostOwner = electraLuaEnter(L);
 #endif
   lua_lock(L);
@@ -1088,7 +1088,7 @@ LUA_API int lua_pcallk (lua_State *L, int nargs, int nresults, int errfunc,
   }
   adjustresults(L, nresults);
   lua_unlock(L);
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
   electraLuaLeave(hostOwner);
 #endif
   return status;

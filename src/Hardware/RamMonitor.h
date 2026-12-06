@@ -34,7 +34,7 @@
 #ifndef RAMMONITOR_H
 #define RAMMONITOR_H "1.0"
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* The host build has its own: this one walks the memory between the heap
  * and the stack of the Teensy's linker layout, writing markers into it. */
 #include "HostRamMonitor.h"
@@ -224,6 +224,6 @@ public:
     }
 };
 
-#endif // ELECTRA_HOST
+#endif // ANTON_HOST
 
 #endif

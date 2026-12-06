@@ -36,7 +36,7 @@
 #include <vector>
 
 class Window;
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 class HiResGraphics;
 #endif
 
@@ -269,7 +269,7 @@ public:
         return (false);
     }
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     /**
      * The host build's hi-res display (host/bsp/HiResGraphics.h): the
      * component drawn again by its own hand at N x, before paint(). True

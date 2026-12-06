@@ -6,7 +6,7 @@
  * @brief The generic provider's page view (01 52) and value change (14 55)
  *        for any preset context (docs/surface-link.md 6c): the window's
  *        (MainWindow::sendPageView, changeSurfaceValue) and a background
- *        preset's (the host's zynelectra library, host/bsp/hostsurface.cpp),
+ *        preset's (the host's libanton, host/bsp/hostsurface.cpp),
  *        from one implementation (MainWindowSurface.cpp).
  */
 

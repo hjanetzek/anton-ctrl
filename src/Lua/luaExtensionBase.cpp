@@ -120,7 +120,7 @@ static const LuaLazyGlobal baseGlobals[] = {
     LuaLazyGlobal::module("window", luaopen_window),
 };
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* the host's Lua watchdog (host/bsp/hostluawatch.cpp, hostapi.h): off
  * unless the host turned it on */
 void hostLuaWatchdogState(lua_State *L);
@@ -128,7 +128,7 @@ void hostLuaWatchdogEnter(void);
 void hostLuaWatchdogLeave(void);
 #endif
 
-/* lua_pcall (lapi.c, ELECTRA_HOST): what the state's script sends is sent
+/* lua_pcall (lapi.c, ANTON_HOST): what the state's script sends is sent
  * for its context (MidiOwner.h), whoever called it; the previous owner is
  * given back when the call returns */
 extern "C" uint8_t electraLuaEnter(lua_State *L)
@@ -139,7 +139,7 @@ extern "C" uint8_t electraLuaEnter(lua_State *L)
     if (context) {
         midiOwnerTag = contextTag(*context);
     }
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     /* the outermost call starts the watchdog's clock */
     hostLuaWatchdogEnter();
 #endif
@@ -148,7 +148,7 @@ extern "C" uint8_t electraLuaEnter(lua_State *L)
 
 extern "C" void electraLuaLeave(uint8_t saved)
 {
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     hostLuaWatchdogLeave();
 #endif
     midiOwnerTag = saved;
@@ -164,7 +164,7 @@ lua_State *initLua(PresetContext &context)
     /* the context every binding finds through ctx(L), before any runs */
     *static_cast<PresetContext **>(lua_getextraspace(lua)) = &context;
     context.L = lua;
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     hostLuaWatchdogState(lua);
 #endif
     luaL_requiref(lua, LUA_GNAME, luaopen_base, 1);

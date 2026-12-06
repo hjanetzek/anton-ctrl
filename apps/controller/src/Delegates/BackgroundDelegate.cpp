@@ -235,7 +235,7 @@ void BackgroundDelegate::setGroupVariant(uint16_t groupId, uint8_t newVariant)
     }
 }
 
-/* as MainWindow's: the zynelectra library's page view lists the groups */
+/* as MainWindow's: libanton's page view lists the groups */
 void BackgroundDelegate::setGroupSlot(uint16_t groupId,
                                       uint8_t newSlot,
                                       uint8_t newWidth,

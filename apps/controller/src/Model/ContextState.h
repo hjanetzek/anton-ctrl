@@ -31,7 +31,7 @@ struct ContextState {
     /* schedule.after/every, and schedule.whenNotes */
     ScheduledFunctions scheduler;
     NoteTriggers noteTriggers;
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     /* the keys down on the inputs, as this context heard them (the host's
      * tagged input reaches one context: MidiOwner.h); on the unit every
      * context hears the same, and one set is shared (luaSchedule.cpp) */

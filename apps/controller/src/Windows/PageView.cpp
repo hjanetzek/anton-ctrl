@@ -21,7 +21,7 @@
 
 #include "PageView.h"
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 int hostActiveControlSetType(void);
 #endif
 
@@ -31,7 +31,7 @@ int hostActiveControlSetType(void);
  * controls outside the set; the dimming behind a window (dimAll) stays. */
 ActiveControlSetType PageView::controlSetType(void) const
 {
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     const int imposed = hostActiveControlSetType();
 
     if (imposed >= 0) {

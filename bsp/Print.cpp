@@ -76,7 +76,7 @@ int Print::printf(const char *format, ...)
 	va_start(ap, format);
 #ifdef __STRICT_ANSI__
 	return 0;  // TODO: make this work with -std=c++0x
-#elif defined(ELECTRA_HOST)
+#elif defined(ANTON_HOST)
 	/* newlib's vdprintf() takes the Print object as its file descriptor,
 	 * which a 64-bit pointer does not fit */
 	char buffer[256];
@@ -97,7 +97,7 @@ int Print::printf(const __FlashStringHelper *format, ...)
 	va_start(ap, format);
 #ifdef __STRICT_ANSI__
 	return 0;
-#elif defined(ELECTRA_HOST)
+#elif defined(ANTON_HOST)
 	char buffer[256];
 	int n = vsnprintf(buffer, sizeof(buffer), (const char *)format, ap);
 	va_end(ap);

@@ -19,7 +19,7 @@
 * along with this program.
 */
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 #include "HiResGraphics.h"
 #endif
 #include "luaGraphics.h"
@@ -32,7 +32,7 @@
  * graphicsCallAllowed() and the purity check (luaPaint.h). */
 LuaPaint luaPaint;
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* host/bsp/hostpurity.cpp: reports the call, true when it may go ahead;
  * counts the paints */
 bool hostPaintImpure(lua_State *L, int slot, uint16_t controlId, const char *api);
@@ -41,7 +41,7 @@ void hostPaintBegins(int slot, uint16_t controlId);
 
 bool luaPaintImpureCall(lua_State *L, const char *api)
 {
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     return (hostPaintImpure(L, luaPaint.slot, luaPaint.controlId, api));
 #else
     (void)L;
@@ -50,7 +50,7 @@ bool luaPaintImpureCall(lua_State *L, const char *api)
 #endif
 }
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 LuaGraphicsRecorder *luaGraphicsRecorder = nullptr;
 
 /* the call goes to the host's recorder when one is installed */
@@ -69,7 +69,7 @@ LuaGraphicsScope::LuaGraphicsScope(int slot, uint16_t controlId)
     luaPaint.running = true;
     luaPaint.slot = slot;
     luaPaint.controlId = controlId;
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     hostPaintBegins(slot, controlId);
 #endif
 }
@@ -102,7 +102,7 @@ static bool graphicsCallAllowed(lua_State *L, const char *function)
     if (luaPaint.running) {
         return (true);
     }
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     if (luaGraphicsRecorder) {
         return (true);
     }
@@ -694,7 +694,7 @@ void luaGraphicsDrawArc(double centreXArgument,
             y = clamp(centreY + (std::sin(radians) * r));
         };
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     /* The host's hi-res display: the arc itself, anti-aliased, rather than
      * the 1x triangles - whose corners are rounded to whole pixels - drawn
      * again N times larger. In the active window's coordinates, a pixel's

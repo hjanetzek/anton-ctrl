@@ -39,7 +39,7 @@ static uint16_t screenCoordinate(float v)
     return ((v >= 65535.0f) ? 65535 : (uint16_t)v);
 }
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 #include "HiResGraphics.h"
 
 /*
@@ -86,7 +86,7 @@ void LookAndFeel::fillSmoothRoundRect(Graphics &g,
     const uint16_t side = (width < height) ? width : height;
     const uint16_t blendRadius = (radius > 0) ? radius - 1 : 0;
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     const bool hiRes = HiResGraphics::active();
 
     if (hiRes) {
@@ -202,7 +202,7 @@ void LookAndFeel::drawSmoothRoundRect(Graphics &g,
 {
     const uint16_t side = (width < height) ? width : height;
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     const bool hiRes = HiResGraphics::active();
 
     if (hiRes && (width > 0) && (height > 0)) {

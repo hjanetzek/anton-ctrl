@@ -76,7 +76,7 @@ lua_State *System::L = nullptr;
 bool System::repaintActive = false;
 bool System::sysExBusy = false;
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* host/bsp/hostcore.cpp: the timers are running from inside a display
  * operation */
 bool hostTimersPreempting(void);
@@ -84,7 +84,7 @@ bool hostTimersPreempting(void);
 
 bool System::displayBusy(void)
 {
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     if (hostTimersPreempting()) {
         return (true);
     }

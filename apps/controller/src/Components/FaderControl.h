@@ -49,7 +49,7 @@ public:
                                    int16_t midiValue,
                                    uint8_t handle = 0) override;
     void paint(Graphics &g) override;
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     /* FaderControlHiRes.cpp */
     bool paintHiRes(Graphics &g, HiResGraphics &hires) override;
 #endif
@@ -57,7 +57,7 @@ public:
     AssignableList list;
 
 private:
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     void paintTrackHiRes(HiResGraphics &hires,
                          uint16_t width,
                          uint32_t colour,

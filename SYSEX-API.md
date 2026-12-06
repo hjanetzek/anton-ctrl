@@ -250,7 +250,7 @@ One message, written a piece at a time as `01 41`; keys in this order:
   no names of their own on this model: the id is the name.
 - `custom`, `hasPaint`, `hasPotCallback` and `hasTouchCallback`, last in each
   control: a Custom control; one with a Lua paint callback (a widget the
-  zynelectra library's users draw themselves; `bounds` is its place on the
+  libanton's users draw themselves; `bounds` is its place on the
   1024 x 600 screen); one whose script set a knob callback
   (`setPotCallback` or `setPotTouchCallback`); one with a touch callback
   (`setTouchCallback`).

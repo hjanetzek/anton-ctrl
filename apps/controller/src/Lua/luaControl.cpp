@@ -5,7 +5,7 @@
 #include "MainDelegate.h"
 #include "luaPaint.h"
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* host/bsp/hostwidgets.cpp: a script asked for the control's repaint (slot
  * 1-72, the context's tag) */
 void hostControlRepaint(int slot, uint16_t controlId);
@@ -169,7 +169,7 @@ int control_repaint(lua_State *L)
         if (Component *component = control->getComponent()) {
             component->repaint();
         }
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
         /* the host's widgets: a control of any context, with or without a
          * component (host/bsp/hostwidgets.cpp) */
         hostControlRepaint(contextTag(ctx(L)), control->getId());

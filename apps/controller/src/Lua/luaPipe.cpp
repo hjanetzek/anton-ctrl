@@ -41,7 +41,7 @@
 #include <string>
 #include "luaPaint.h"
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* the host passes a sample on to whoever listens outside (control.cpp) */
 void hostPipeOut(uint8_t bank,
                  uint8_t slot,
@@ -294,7 +294,7 @@ namespace
         const PresetContext &owner = *pipe->owner;
         pipe->sent++;
         publish(bankOf(owner), slotOf(owner), pipe->name, value, now);
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
         hostPipeOut(bankOf(owner), slotOf(owner), pipe->name, value, now);
 #endif
         lua_pushboolean(L, 1);

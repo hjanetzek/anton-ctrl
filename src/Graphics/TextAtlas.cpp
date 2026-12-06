@@ -29,7 +29,7 @@
 
 #include <cstring>
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* The host's hi-res display (host/ra8876/hostshadow.cpp) draws each glyph
  * again with a vector font, where the blit below puts it: the face, the
  * character, the ink box's position in the active window, the width it is
@@ -279,7 +279,7 @@ void TextAtlas::drawString(uint16_t x,
         /* Only the ink is stored, so the blit is the size of the ink and the
          * bearings put it back where the character cell wants it. */
         if ((glyph.width != 0) && (glyph.height != 0)) {
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
             hostTextGlyph(this,
                           face,
                           index,
@@ -382,7 +382,7 @@ void TextAtlas::expandGlyph(uint32_t address,
         width = glyph.width;
     }
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     hostTextGlyph(this, face, index, x, y, width, colour);
 #endif
 

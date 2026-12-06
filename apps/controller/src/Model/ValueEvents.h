@@ -14,7 +14,7 @@
  * (the latest wins), so the last change of a sweep always arrives.
  *
  * The screen's preset's values only, as on the unit; or every context's
- * (setAllContexts: the host's zynelectra library), each event sent for its
+ * (setAllContexts: the host's libanton), each event sent for its
  * context (MidiOwner.h), so the host tells them apart.
  */
 

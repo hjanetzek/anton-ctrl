@@ -86,7 +86,7 @@ void transport_reset(PresetContext &context);
 void transport_suspend(PresetContext &context);
 void transport_resume(PresetContext &context);
 void transport_noteClock(PresetContext &context, MidiInput midiInput);
-/* The host's transport (ELECTRA_HOST: JACK transport, the host build's
+/* The host's transport (ANTON_HOST: JACK transport, the host build's
  * --transport jack): its tempo, and where the clock it feeds arrives
  * (interface, port). getTempo() and the internal clock follow the host's
  * tempo while there is one; getBpm() answers it for a context that follows

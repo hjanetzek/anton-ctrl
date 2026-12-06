@@ -115,7 +115,7 @@ private:
 };
 
 /* The size is the Teensy's RAM budget, not a layout anything depends on: a
- * 64-bit host build (ELECTRA_HOST) has eight-byte pointers. */
-#ifndef ELECTRA_HOST
+ * 64-bit host build (ANTON_HOST) has eight-byte pointers. */
+#ifndef ANTON_HOST
 static_assert(sizeof(Span<int>) == 5, "Span is meant to be five bytes");
 #endif

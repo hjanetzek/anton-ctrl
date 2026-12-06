@@ -53,7 +53,7 @@ const char *valueIdsDx7Env[] = {
  * paid for that many times. The face cost nothing: it went into padding the
  * bitfield was already leaving behind. Adding a field that grows this is a
  * decision, and it should be made on purpose rather than noticed later. */
-#ifndef ELECTRA_HOST /* 64-bit pointers on the host build */
+#ifndef ANTON_HOST /* 64-bit pointers on the host build */
 static_assert(sizeof(Control) == 32,
               "sizeof(Control) has changed - every preset pays for it once "
               "per control, so check that it was meant");

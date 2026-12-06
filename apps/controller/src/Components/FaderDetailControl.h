@@ -37,7 +37,7 @@ public:
 
     void onTouchMove(const TouchEvent &touchEvent) override;
     void paint(Graphics &g) override;
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     /* The detail's fader is laid out by its own paint(), not the fader's:
      * FaderControl::paintHiRes() would draw the small fader in its place on
      * the hi-res display. The native drawing of paint() is what it shows. */

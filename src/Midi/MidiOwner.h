@@ -4,7 +4,7 @@
  * @file MidiOwner.h
  *
  * @brief Which preset context the MIDI going out is sent for, and which one
- *        the MIDI coming in is meant for (the host's zynelectra library: one
+ *        the MIDI coming in is meant for (the host's libanton: one
  *        JACK client per source, docs/zynthian-inprocess-plan.md L2).
  *
  * A context's tag is 1 + bank * 12 + slot (luaContext.h contextTag); 0 is

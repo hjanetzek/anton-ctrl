@@ -385,8 +385,8 @@ that made it), `root`, `transpose`, `velocity` (their average) and `spread`
 
 A note belongs to the device the preset hands that port and channel to. The held
 notes are followed from power-on, preset or none, so a trigger set while a chord
-is already down sees it. On the host (`ELECTRA_HOST`) each preset context keeps
-its own, from its load on, of the messages that reach it: the zynelectra
+is already down sees it. On the host (`ANTON_HOST`) each preset context keeps
+its own, from its load on, of the messages that reach it: the anton
 library's sources each have their own MIDI input, and notes held on one source's
 input are not held for another. A Note Off, a Note On of velocity 0, All Sound Off,
 All Notes Off, the mode messages and a System Reset release notes; the sustain

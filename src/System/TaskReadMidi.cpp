@@ -29,7 +29,7 @@
 #include "SysexCallbacks.h"
 #include "MidiOwner.h"
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* the host's tagged input (host/bsp/hostmiditag.cpp): the messages each
  * meant for one preset context, or for all, into incomingQueueL2 */
 void hostReadTaggedMidi(void);
@@ -116,7 +116,7 @@ void readMidi(void)
         return;
     }
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     hostReadTaggedMidi();
 #endif
 

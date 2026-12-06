@@ -27,7 +27,7 @@
 
 #pragma once
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* the host build restarts the process */
 extern "C" void host_cpu_restart(void);
 #define CPU_RESTART host_cpu_restart()

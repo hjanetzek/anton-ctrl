@@ -12,7 +12,7 @@
 #include "MidiCallbacks.h"
 #include "luaExtension.h"
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 /* the host's state restore (host/bsp/hostcontrolset.cpp): the map file to
  * load into the slot's (0-based presetId) map once, or false */
 bool hostTakeMapRestore(uint8_t presetId, char *file, size_t size);
@@ -177,7 +177,7 @@ bool Presets::parseInto(PresetContext &c, const char *presetFile, uint8_t preset
                 if (keepPresetState) {
                     context->map->recall();
                 }
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
                 /* the host's state restore (the control port's "state
                  * set"): the values it saved, as a kept state is recalled */
                 {

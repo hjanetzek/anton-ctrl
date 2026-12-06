@@ -24,7 +24,7 @@
  *
  * @brief The fader and the dial drawn for the host build's hi-res display.
  *
- * Host build only (ELECTRA_HOST; empty on the unit). The layout is
+ * Host build only (ANTON_HOST; empty on the unit). The layout is
  * paint()'s, computed the same way from the same metrics - the track's row
  * and height, where the bar starts and ends, where the value and the name
  * stand - so state, bounds and touch stay the firmware's. What differs is
@@ -37,7 +37,7 @@
  * Taken from FaderControl.cpp and LookAndFeel::paintKnob at 93ad374.
  */
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 
 #include "FaderControl.h"
 #include "ControlMetrics.h"

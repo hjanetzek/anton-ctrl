@@ -116,7 +116,7 @@ inline VariantSlot* CollectionData::getSlot(TAdaptedString key) const {
 
 inline VariantSlot* CollectionData::getSlot(size_t index) const {
   // an empty collection has no head: array[1] of [] read through null
-  // (electra-one tests/fuzz: a preset's "bounds": [])
+  // (anton-ctrl tests/fuzz: a preset's "bounds": [])
   if (!_head)
     return 0;
   return _head->next(index);

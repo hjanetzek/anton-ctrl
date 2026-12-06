@@ -25,13 +25,13 @@
 #include <cstdlib>
 #include <cstring>
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
 int hostControllerModel(void);
 #endif
 
 namespace
 {
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     /* The host build answers as the model given with --model (the default
      * mk1): a host saying it is an mk2, not an mk2. */
 #define CONTROLLER_MODEL (hostControllerModel())

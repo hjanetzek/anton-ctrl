@@ -37,7 +37,7 @@ namespace
      * preset context's are references in its own Lua state). The notes held
      * on the inputs are everyone's on the unit, where every context hears
      * every input; on the host, whose tagged input reaches one context
-     * (MidiOwner.h: the zynelectra library's sources, each with its own
+     * (MidiOwner.h: libanton's sources, each with its own
      * MIDI), each context keeps the ones it heard. */
     ScheduledFunctions &schedulerOf(lua_State *L)
     {
@@ -49,7 +49,7 @@ namespace
         return (ctx(L).state->noteTriggers);
     }
 
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
     HeldNotes &heldNotesOf(lua_State *L)
     {
         return (ctx(L).state->heldNotes);
@@ -715,7 +715,7 @@ void schedule_onMidiMessage(MidiInput midiInput,
 {
     const uint8_t port = midiInput.getPort();
 
-#ifndef ELECTRA_HOST
+#ifndef ANTON_HOST
     if (!heldNotes.process(midiInput.getInterfaceType(),
                            port,
                            type,
@@ -749,7 +749,7 @@ void schedule_onMidiMessage(MidiInput midiInput,
             || !midiInReaches(*context)) {
             continue;
         }
-#ifdef ELECTRA_HOST
+#ifdef ANTON_HOST
         if (!context->state->heldNotes.process(midiInput.getInterfaceType(),
                                                port,
                                                type,
