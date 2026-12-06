@@ -78,6 +78,13 @@ namespace
 
     void paintLogo(Graphics &g, uint16_t colour)
     {
+#ifdef ANTON_HOST
+        /* Anton (the unofficial host build) does not show Electra One's
+         * mark: the splash is its name and the version (printSplashText) */
+        (void)g;
+        (void)colour;
+        return;
+#endif
         g.setColour(colour);
 
         for (const auto &rect : logoOutline) {
@@ -130,7 +137,11 @@ void printSplashText(Graphics &g)
 
     g.system().printText(0,
                          addressY,
+#ifdef ANTON_HOST
+                         "Anton",
+#else
                          "electra one mk1",
+#endif
                          TextStyle::smallTransparent,
                          SCREEN_WIDTH,
                          TextAlign::center);
