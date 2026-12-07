@@ -15,6 +15,7 @@
 #include "Model/Preset.h"
 #include "Model/ParameterMap.h"
 #include "luaPipe.h"
+#include "luaModulation.h"
 #include "luaTransport.h"
 #include "MidiInterface.h"
 
@@ -193,6 +194,13 @@ std::string hostDescribeLanes(void)
 {
     static char text[8192];
     pipe_describeAll(text, sizeof text);
+    return (text);
+}
+
+std::string hostModulationJson(void)
+{
+    char text[512];
+    modulation_describe(text, sizeof text);
     return (text);
 }
 

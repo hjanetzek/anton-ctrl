@@ -283,7 +283,17 @@ int hostRunDueTimers(void)
 
 static const uint64_t preemptCheckUs = 50;
 
-void hostPreemptPoint(void)
+/* the time the preempting timer runs took, all told (the Lua watchdog
+ * leaves it out of a script's budget) */
+static uint64_t preemptedUs = 0;
+
+/* a coarser one for Lua (the count hook, the collector, the lexer): every
+ * 250 us, the clock's period: a script interleaved with the timers every
+ * 50 us ran slower (TSan's Euclidean load, its onReady cut by the watchdog)
+ * for latency the engine's 1 ms grid does not need */
+static const uint64_t luaPreemptCheckUs = 250;
+
+static void preemptPoint(uint64_t interval)
 {
     static uint64_t nextCheck = 0;
     if (inTimer || irqDepth > 0) {
@@ -293,12 +303,35 @@ void hostPreemptPoint(void)
     if (now < nextCheck || !hostOnFirmwareThread()) {
         return;
     }
-    nextCheck = now + preemptCheckUs;
+    nextCheck = now + interval;
     preempting = true;
     if (runDueTimers(true) > 0) {
         preemptRuns++;
+        preemptedUs += nowMicros() - now;
     }
     preempting = false;
+}
+
+void hostPreemptPoint(void)
+{
+    preemptPoint(preemptCheckUs);
+}
+
+void hostPreemptPointLua(void)
+{
+    preemptPoint(luaPreemptCheckUs);
+}
+
+uint64_t hostPreemptedUs(void)
+{
+    return preemptedUs;
+}
+
+/* for Lua's C (firmware-mk1/lib/lua: the collector's steps, the lexer's
+ * tokens), which runs long without an instruction for the count hook */
+extern "C" void host_preempt_point(void)
+{
+    hostPreemptPointLua();
 }
 
 bool hostTimersPreempting(void)

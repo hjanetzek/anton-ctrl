@@ -127,7 +127,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 8
+#define ANTON_API_VERSION 9
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -446,9 +446,15 @@ typedef struct {
 } anton_lane_sample;
 int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *overflow);
 /* the lanes of slot (-1: all) as JSON (anton_free): [{"slot","bank","bankSlot",
- * "name","samples","min","max","range":"0..1"|"-1..1"|"raw"|"unknown"}],
- * every pipe the presets acquired; min, max and the range are what has been
- * seen (pipes declare no range; null before the first sample) */
+ * "name","samples","min","max","range":"0..1"|"-1..1"|"raw"|"unknown",
+ * "timing"}], every pipe the presets acquired; min, max and the range are what
+ * has been seen (pipes declare no range; null before the first sample).
+ * "timing" (API 9; null without two samples) is of the samples sent since the
+ * previous anton_lanes call that listed the lane, before the lane_rate throttle: {"intervals",
+ * "meanMs","sdMs","maxMs"} between their arrivals (when the firmware sent
+ * them, host clock), {"stampMeanMs","stampSdMs","stampMaxMs"} between their
+ * own time stamps (a native modulation stamps each sample with its exact
+ * time on the engine's grid), "maxStep" the largest change between two */
 int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
 
 /* view events: what the page views of the source in slot show has
@@ -569,7 +575,14 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "midiIn": "tagged" channel messages taken from the sources' inputs,
  * "dropped" for a full queue, "sysex" SysEx messages taken, "sysexDropped"
  * those that did not fit (over 256 KiB, a full ring, unterminated),
- * "sysexIgnored" the firmware's own on Port 1/2 (above). */
+ * "sysexIgnored" the firmware's own on Port 1/2 (above).
+ * "modulation" (API 9; docs/modulation.md): the modulation engine's
+ * {"rate" (samples a second, 1000),"active" (modulations running, every
+ * source's),"samples" (computed since the boot),"missed" (grid ticks the
+ * firmware thread could not take),"sent" (parameter messages sent),
+ * "coalesced" (changed samples held back by a parameter's output rate),
+ * "dropped" (a full DIN line),"callbacks","errors" (of the Lua callback
+ * targets)}. */
 int anton_stats(anton_runtime *rt, char **json);
 
 /* --- Lua widgets (L3; docs/display-list.md) ---
@@ -639,7 +652,9 @@ int anton_stats(anton_runtime *rt, char **json);
  *     control:repaint() of another control (its own is harmless: one
  *       repaint request, one re-recording);
  *     groups (API 6): group:setLabel, setColor, setVisible, setBounds,
- *       setSlot, setHorizontalSpan, setVerticalSpan, setVariant.
+ *       setSlot, setHorizontalSpan, setVerticalSpan, setVariant;
+ *     the modulation engine (API 9): modulation.lfo, envelope, steps,
+ *       stopAll; modulation:set, stop, trigger, release.
  *   Not checked: fields a script keeps on its own objects, print and
  *   logger.write. A call a checked call causes
  *   (an onChange function a setValue runs) still counts as the paint's.

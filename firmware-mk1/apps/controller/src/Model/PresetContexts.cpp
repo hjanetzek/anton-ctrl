@@ -9,6 +9,7 @@
 #include "ParameterMap.h"
 #include "luaTimer.h"
 #include "luaTransport.h"
+#include "luaModulation.h"
 
 #include <algorithm>
 
@@ -79,6 +80,7 @@ void PresetContexts::destroy(PresetContext *context)
     /* what the core still holds of it (Presets::reset has stopped them; a
      * second time does nothing) */
     timer_reset(*context);
+    modulation_reset(*context);
     transport_reset(*context);
 
     /* the map first: its entries chain the preset's values */

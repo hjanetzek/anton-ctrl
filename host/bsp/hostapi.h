@@ -28,6 +28,11 @@ double hostNextTimerDueIn(void);
 /* the due timers from inside a display operation, rate-limited (the host
  * RA8876); and whether that is what is running now (System::displayBusy) */
 void hostPreemptPoint(void);
+/* the same for Lua's long stretches (the count hook, the collector, the
+ * lexer), checked every 250 us */
+void hostPreemptPointLua(void);
+/* the time the timer runs at preempt points took so far (firmware thread) */
+uint64_t hostPreemptedUs(void);
 bool hostTimersPreempting(void);
 /* a timer of the host's own, as an IntervalTimer: an "interrupt" on the
  * firmware thread, also from inside the display's operations */
@@ -210,6 +215,10 @@ bool hostPresetsSettled(int *foreground);
 /* every data pipe the presets in memory acquired, a line each, "lane BANK
  * SLOT NAME sent N" */
 std::string hostDescribeLanes(void);
+/* the modulation engine's figures, a JSON object (luaModulation.cpp
+ * modulation_describe): rate, active, samples, missed, sent, coalesced,
+ * dropped, callbacks, errors. Firmware thread */
+std::string hostModulationJson(void);
 
 /* how many times the preset of a slot (1-72) has been loaded so far: a load
  * asked for is done when this has grown */

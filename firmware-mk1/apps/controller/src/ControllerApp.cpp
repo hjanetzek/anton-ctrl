@@ -9,6 +9,8 @@
 #include "luaMidi.h"
 #include "luaTransport.h"
 #include "luaPipe.h"
+#include "luaModulation.h"
+#include "TaskRunScheduled.h"
 #include "luaExtension.h"
 #include "Trace.h"
 
@@ -30,6 +32,9 @@ void Controller::initialise(void)
     /* The held notes are followed from the start, preset or none, so a
      * script that waits for a chord knows the keys already down. */
     MidiInputCallback::onAnyMessageCallback = &schedule_onMidiMessage;
+
+    /* the modulation engine's samples, from the MIDI clock's interrupt */
+    runMidiClockHook = &modulation_tick;
 
     // Get info about the last used preset
     uint8_t presetId = System::runtimeInfo.getLastActivePreset();
@@ -379,6 +384,10 @@ void Controller::runScheduled(void)
          * the midi.at() sends go out from a timer (runMidiClock) */
         transport_run(context->L);
     }
+    /* the modulation engine's main-loop half (its samples come from the
+     * MIDI clock's interrupt): the parameters' bases, its pipes' samples
+     * to the firmware's subscribers, its Lua functions */
+    modulation_run();
     /* the data pipes' subscribed functions, for what was sent since */
     pipe_run();
 }

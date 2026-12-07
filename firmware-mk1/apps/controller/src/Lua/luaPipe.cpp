@@ -411,6 +411,86 @@ void pipe_fromOutside(uint8_t bank,
     publish(bank, slot, name, value, timeUs);
 }
 
+int16_t pipe_acquireFor(PresetContext &context, const char *name, lua_Integer *handle)
+{
+    uint8_t own = 0;
+    for (uint16_t i = 0; i < PipeSlots; i++) {
+        Pipe &pipe = pipes[i];
+        if (pipe.used && (pipe.owner == &context)) {
+            own++;
+            if (strncmp(pipe.name, name, MaxName) == 0) {
+                *handle = pipe.handle;
+                return ((int16_t)i);
+            }
+        }
+    }
+    for (uint16_t i = 0; (own < MaxPipes) && (i < PipeSlots); i++) {
+        Pipe &pipe = pipes[i];
+        if (!pipe.used) {
+            pipe.owner = &context;
+            if (++lastHandle <= 0) {
+                lastHandle = 1;
+            }
+            pipe.handle = lastHandle;
+            strncpy(pipe.name, name, MaxName);
+            pipe.name[MaxName] = '\0';
+            pipe.sent = 0;
+            pipe.used = true;
+            *handle = pipe.handle;
+            return ((int16_t)i);
+        }
+    }
+    return (-1);
+}
+
+namespace
+{
+    Pipe *pipeAt(PresetContext &context, int16_t index, lua_Integer handle)
+    {
+        if ((index < 0) || (index >= (int16_t)PipeSlots)) {
+            return (nullptr);
+        }
+        Pipe &pipe = pipes[index];
+        return ((pipe.used && (pipe.owner == &context) && (pipe.handle == handle)) ? &pipe
+                                                                                   : nullptr);
+    }
+} // namespace
+
+bool pipe_sampleLocal(PresetContext &context, int16_t index, lua_Integer handle, float value,
+                      uint32_t timeUs)
+{
+    Pipe *pipe = pipeAt(context, index, handle);
+    if (!pipe) {
+        return (false);
+    }
+#ifndef ANTON_HOST
+    pipe->sent++;
+#endif
+    publish(bankOf(context), slotOf(context), pipe->name, value, timeUs);
+    return (true);
+}
+
+bool pipe_sampleOut(PresetContext &context, int16_t index, lua_Integer handle, float value,
+                    uint32_t timeUs)
+{
+#ifdef ANTON_HOST
+    Pipe *pipe = pipeAt(context, index, handle);
+    if (!pipe) {
+        return (false);
+    }
+    pipe->sent++;
+    hostPipeOut(bankOf(context), slotOf(context), pipe->name, value, timeUs);
+    return (true);
+#else
+    (void)context;
+    (void)index;
+    (void)handle;
+    (void)value;
+    (void)timeUs;
+    return (false);
+#endif
+}
+
 void pipe_listen(uint8_t bank,
                  uint8_t slot,
                  const char *name,

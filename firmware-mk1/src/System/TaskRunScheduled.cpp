@@ -38,8 +38,14 @@ void runScheduled(void)
  * and the midi.at() messages that are due. No Lua and no display here; the
  * Lua callbacks the clock owes run from runScheduled.
  */
+void (*runMidiClockHook)(void) = nullptr;
+
 void runMidiClock(void)
 {
     midi_sendDue(millis());
     transport_tick();
+    /* the application's (the modulation engine's samples) */
+    if (runMidiClockHook) {
+        runMidiClockHook();
+    }
 }

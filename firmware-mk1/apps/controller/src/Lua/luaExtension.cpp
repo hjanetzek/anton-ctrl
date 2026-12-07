@@ -23,6 +23,7 @@
 #include "luaExtension.h"
 #include "luaMk2.h"
 #include "luaPipe.h"
+#include "luaModulation.h"
 #include "luaLazyGlobals.h"
 #include "TextBase.h"
 
@@ -117,6 +118,7 @@ static const LuaLazyGlobal controllerGlobals[] = {
     LuaLazyGlobal::module("info", luaopen_info),
     LuaLazyGlobal::module("json", luaopen_json),
     LuaLazyGlobal::module("midici", luaopen_midici),
+    LuaLazyGlobal::module("modulation", luaopen_modulation),
     LuaLazyGlobal::module("osc", luaopen_osc),
     LuaLazyGlobal::module("overlays", luaopen_overlays),
     LuaLazyGlobal::module("pages", luaopen_pages),

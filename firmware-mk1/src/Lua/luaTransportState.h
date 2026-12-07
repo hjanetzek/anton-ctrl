@@ -43,9 +43,30 @@ struct ClockSource {
 /* the last 25 incoming pulses, for getBpm() */
 constexpr uint8_t measuredPulses = 25;
 
+/* Where the transport the context follows is (the clock arriving from its
+ * source, as the follower counts it: Start, Continue, Stop, Song Position,
+ * Clock), for the modulation engine's sync (luaTransport.cpp
+ * transport_beatsAt). Written on the main loop with interrupts masked; read
+ * by the engine's interrupt. */
+struct TransportPosition {
+    bool rolling = false;
+    /* clocks counted since Start (Song Position sets 6 a sixteenth) */
+    int64_t pulses = 0;
+    /* micros64 of the last counted clock, and of the last Stop */
+    uint64_t pulseUs = 0;
+    /* the length of a pulse (us): the host's tempo when it has one, else
+     * the measured clock, 120 BPM before any */
+    float pulseLengthUs = 60000000.0f / (24.0f * 120.0f);
+    /* while stopped: the beats where it stopped and since when (a synced
+     * modulation runs on at the last tempo) */
+    double stoppedBeats = 0;
+    uint64_t stoppedUs = 0;
+};
+
 struct TransportState {
     /* transport.enable(): its callbacks wired */
     bool enabled = false;
+    TransportPosition position;
     InternalClock clock;
     ClockSource source;
     uint32_t pulseTimes[measuredPulses] = {};

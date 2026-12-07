@@ -30,3 +30,6 @@
 void runScheduled(void);
 /** The internal clock and midi.at(), from a timer interrupt. */
 void runMidiClock(void);
+/* what the application adds to runMidiClock (the same interrupt, every
+ * 250 us): no Lua, no display, nothing that waits */
+extern void (*runMidiClockHook)(void);

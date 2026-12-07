@@ -1395,3 +1395,42 @@ PASS, 19 load, 1 staging, 2 sysexapi, 2 display inputs, ~20 s. `tests/anton_test
 213 checks plain, 270 with `--jack`, 213 under ASan + UBSan (and 213 under TSan, once), all ok (`test_power_commands` new);
 `tests/run.sh` 40/40; `engine_test.py`, `lv2_test.py`, `jack_test.py`, `widget_test.py`,
 `presetfiles_test.py` (3084 checks) pass.
+
+## 19. Native modulation, step 1 (2026-12-07)
+
+Branch `modengine`. `ANTON_API_VERSION` 9. The reference is docs/modulation.md (design,
+figures, tests) and LUA-API.md "Anton extensions" (the `modulation` Lua module).
+
+**What zynthian gets without a change:** a preset that leaves its LFO to the engine
+(`modulation.lfo{..., target = {pipe = "lfo"}}`) feeds its lane at 1 kHz from the MIDI
+clock's interrupt instead of 50-100 Hz from a Lua timer; the lane table still publishes at
+`lane_rate` (default 200), the latest sample each time, so `ModulationSource.push` at the
+lane tap's rate is unchanged. A synced modulation follows the runtime's one JACK transport
+follower, phase-locked to its clock (tested across a tempo change of the timebase master: each
+edge within 1.5 ms of the master's beat). A parameter target drives the preset's own MIDI out
+(only on change, at most 200 a second by default) out of the source's JACK client, so a
+CC-mapped engine follows without zynthian's modulation manager. During another source's load
+the engine's lane kept 97% of its samples (the largest gap 8 ms, all of it C++); a Lua LFO's
+gaps reached 92 ms (Send LFO's 101 ms).
+
+**API (9), additive:** `anton_stats` `modulation` {rate, active, samples, missed, sent,
+coalesced, dropped, callbacks, errors}; `anton_lanes` `timing` per lane (the samples since the
+previous call that listed it, before the throttle: arrival and stamp intervals, the largest
+step); the paint purity list gains the engine's calls. No struct or signature changed.
+
+**Host change that every source feels:** the timer interrupts (MIDI in, the clock, `midi.at`,
+the engine) now preempt Lua (every 1000 VM instructions, the collector's steps, the lexer), as
+on the unit: the load block of Tea for One (§17: 9.9 ms) is 2.4 ms now, the engine fixture's
+1.1 ms, Euclidean's 3.5 ms (x86; CARTESIAN stays at 7 ms, its C++).
+
+**Next:** timestamped lanes (every sample with its time), sample-accurate 14-bit MIDI out
+rendered in the JACK callback, and zynthian applying modulation with ramps between
+timestamped samples (TODO.md).
+
+**Tests** (x86, this branch's last commit): `tests/run.sh` 41/41 (`modulation.sim` new, also
+with build-asan's `anton`); `tests/modulation_test.py` 21 checks, 25 with `--jack`, plain, ASan +
+UBSan and TSan; `tests/anton_test.py` 220 checks, 277 with `--jack`, plain and ASan + UBSan, 220
+under TSan; under TSan with `--jack` the join's two "both play channel 1" checks fail, as they
+(and two more of the join's) do on the base commit (b227892) under TSan here; `engine_test.py`,
+`lv2_test.py`, `widget_test.py`, `jack_test.py`, `presetfiles_test.py` (3196 checks),
+`tests/fuzz_replay.sh` (the api target's new input) and `tools/rename_gate.py` pass.

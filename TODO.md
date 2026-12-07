@@ -335,17 +335,40 @@ callbacks run from the 1 ms task and wait for the end of a paint.
 - [ ] **R6: a finer clock.** The clock timer at 100 µs (or finer) and preemption every
       25 µs. Measure CPU and jitter. Target: 384 PPQN within 10% of a tick at 120 BPM,
       also during page switches (`tests/timing.sh` with a PPQN parameter).
-- [ ] **High-rate modulation without Lua in the hot path.** Data pipes are real (with
-      timestamped samples, and on the control port: `pipe watch`, `pipe send`; see the mk2
-      Lua API section); still to do: a native modulation path (`parameterMap.modulate` driven
-      from a timer, or a small built-in LFO/envelope engine fed by the preset or Lua
-      parameters), so a modulation runs at the timer rate while Lua only sets it up.
-      Decide how Lua-defined shapes run fast enough: precomputed tables, or a Lua
-      callback per block of samples rather than per sample.
+- [ ] **High-rate modulation without Lua in the hot path.** Step 1 done
+      (docs/modulation.md); the next steps below.
+  - [x] **Step 1, a native engine:** the `modulation` Lua module (an Anton extension,
+        LUA-API.md "Anton extensions"): LFOs (sine, triangle, saw, ramp, square with width,
+        random, smooth random, a table of up to 256 points), envelopes (AD/ADSR, by Lua or by
+        notes) and step sequences (glide), rate in Hz or synced to the transport follower's
+        position (phase-locked across tempo changes), sampled at 1 kHz from the MIDI clock's
+        interrupt with the phase computed from the time. Targets: a pipe (every sample to the
+        lanes), a preset parameter's MIDI out (as `parameterMap.modulate`, only on change, at
+        most 200/s on the host, 100/s on the unit by default) and a Lua function at a low rate.
+        Per context, torn down with it; not in the state (the script makes them at its load).
+        The host's timer interrupts now preempt Lua (the count hook, the collector, the lexer),
+        as on the unit. Measured (`tests/modulation_bench.py`): a Lua LFO 100 samples/s with
+        gaps up to 92 ms during another preset's load (Send LFO 50/s, 101 ms); the engine
+        1000/s on the lane, 200/s on the CC, gaps up to 8 ms during loads (CARTESIAN's C++
+        parse and teardown).
+        Lua-defined shapes: a table (`table=`, interpolated), no per-sample Lua.
+  - [ ] **Timestamped lanes:** every sample with its time (the engine's grid stamps) to the
+        library, not only the latest at `lane_rate`, so zynthian can place them in its own
+        time base (anton_read_lanes' successor or a second ring).
+  - [ ] **Sample-accurate 14-bit MIDI out from the JACK callback:** a parameter target
+        rendered into the source's JACK MIDI port in the process callback, at the frame of
+        each sample's time (the engine's function of time evaluated there), 14 bit where the
+        parameter has it; no MIDI out queue in between.
+  - [ ] **zynthian applying with ramps:** its modulation manager interpolating between
+        timestamped samples per target (LV2 control ports per block, OSC/CC at its cap)
+        instead of stepping at its 100 Hz tick.
+  - [ ] What still holds the firmware thread during a load (up to 8 ms here for CARTESIAN):
+        the preset's JSON parse and the old preset's teardown in C++, with no preempt point.
 - [ ] **Resolution on the way out.** MIDI caps it: 7-bit CC, 14-bit CC/NRPN, and DIN at
       31,250 baud, about 1,000 three-byte messages a second, shared. Rate-limit and
       coalesce per parameter for MIDI (latest value wins), while keeping the full rate and
-      resolution internally.
+      resolution internally. (Done for the engine's parameter targets: per target, only on
+      change, latest wins, a full DIN line skipped; not for Lua's own sends.)
 - [ ] **An integration API for the host application** (with the frame and event socket
       below, or in process as a library): modulation and parameter values as
       timestamped float or 14-bit+ streams at the full internal rate, plus the clock
@@ -355,7 +378,8 @@ callbacks run from the 1 ms task and wait for the end of a paint.
       for audio hosts?).
 - [ ] Lua timing: `timer.setPeriod` below 10 ms (the mk1 range is 10..60000) and
       `transport.onClock` at higher PPQN, only as far as Lua can keep up. Measure the Lua
-      callback cost and document the safe rates.
+      callback cost and document the safe rates. (A modulation needs neither now: the
+      engine samples at 1 kHz without Lua.)
 
 ## MIDI and the web editor
 
