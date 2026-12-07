@@ -32,7 +32,8 @@
  * interrupt, the MIDI clock and the modulation engine's samples preempt a
  * long script; here they run between two of its instructions (at most every
  * hookInstructions, checked every 50 us). So the hook is set on every state,
- * the watchdog on or off.
+ * the watchdog on or off. What those timer runs take is not charged to the
+ * script: the watchdog's clock leaves it out (hostPreemptedUs).
  *
  * Off by default (0) in the standalone; the library turns it on
  * (anton_options.lua_watchdog_ms, 250 ms by default, API 7) and so do the fuzz
@@ -147,11 +148,14 @@ std::string whereCut(lua_State *L)
 
 const int hookInstructions = 1000;
 
+/* the watchdog's clock: the time without what the timer interrupts took at
+ * preempt points (a script is not charged for them) */
 uint64_t nowMs(void)
 {
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+    const uint64_t us = (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+    return (us - hostPreemptedUs()) / 1000;
 }
 
 void hook(lua_State *L, lua_Debug *)

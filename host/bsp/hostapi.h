@@ -28,6 +28,8 @@ double hostNextTimerDueIn(void);
 /* the due timers from inside a display operation, rate-limited (the host
  * RA8876); and whether that is what is running now (System::displayBusy) */
 void hostPreemptPoint(void);
+/* the time the timer runs at preempt points took so far (firmware thread) */
+uint64_t hostPreemptedUs(void);
 bool hostTimersPreempting(void);
 /* a timer of the host's own, as an IntervalTimer: an "interrupt" on the
  * firmware thread, also from inside the display's operations */

@@ -575,7 +575,14 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "midiIn": "tagged" channel messages taken from the sources' inputs,
  * "dropped" for a full queue, "sysex" SysEx messages taken, "sysexDropped"
  * those that did not fit (over 256 KiB, a full ring, unterminated),
- * "sysexIgnored" the firmware's own on Port 1/2 (above). */
+ * "sysexIgnored" the firmware's own on Port 1/2 (above).
+ * "modulation" (API 9; docs/modulation.md): the modulation engine's
+ * {"rate" (samples a second, 1000),"active" (modulations running, every
+ * source's),"samples" (computed since the boot),"missed" (grid ticks the
+ * firmware thread could not take),"sent" (parameter messages sent),
+ * "coalesced" (changed samples held back by a parameter's output rate),
+ * "dropped" (a full DIN line),"callbacks","errors" (of the Lua callback
+ * targets)}. */
 int anton_stats(anton_runtime *rt, char **json);
 
 /* --- Lua widgets (L3; docs/display-list.md) ---
@@ -645,7 +652,9 @@ int anton_stats(anton_runtime *rt, char **json);
  *     control:repaint() of another control (its own is harmless: one
  *       repaint request, one re-recording);
  *     groups (API 6): group:setLabel, setColor, setVisible, setBounds,
- *       setSlot, setHorizontalSpan, setVerticalSpan, setVariant.
+ *       setSlot, setHorizontalSpan, setVerticalSpan, setVariant;
+ *     the modulation engine (API 9): modulation.lfo, envelope, steps,
+ *       stopAll; modulation:set, stop, trigger, release.
  *   Not checked: fields a script keeps on its own objects, print and
  *   logger.write. A call a checked call causes
  *   (an onChange function a setValue runs) still counts as the paint's.

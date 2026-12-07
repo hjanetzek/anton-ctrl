@@ -53,6 +53,7 @@ FILES = {
     "luaHelpers": ("helpers", None),
     "luaValue": (None, "ControlValue"),
     "luaMessage": (None, "Message"),
+    "luaModulation": ("modulation", "Modulation"),
 }
 
 # modules the mk2 has; those the firmware does not register at all are missing

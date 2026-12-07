@@ -283,6 +283,10 @@ int hostRunDueTimers(void)
 
 static const uint64_t preemptCheckUs = 50;
 
+/* the time the preempting timer runs took, all told (the Lua watchdog
+ * leaves it out of a script's budget) */
+static uint64_t preemptedUs = 0;
+
 void hostPreemptPoint(void)
 {
     static uint64_t nextCheck = 0;
@@ -297,8 +301,14 @@ void hostPreemptPoint(void)
     preempting = true;
     if (runDueTimers(true) > 0) {
         preemptRuns++;
+        preemptedUs += nowMicros() - now;
     }
     preempting = false;
+}
+
+uint64_t hostPreemptedUs(void)
+{
+    return preemptedUs;
 }
 
 /* for Lua's C (firmware-mk1/lib/lua: the collector's steps, the lexer's
