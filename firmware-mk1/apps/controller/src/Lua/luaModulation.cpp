@@ -896,7 +896,7 @@ namespace
             }
         }
         lua_pop(L, 1);
-        /* the device's own rate (ms between messages) slows it further */
+        /* its output rate: at most this many messages a second */
         double hz = DefaultOutputHz;
         optNumber(L, index, "rate", hz, 0.1, MaxOutputHz);
         t.intervalUs = (uint32_t)lround(1000000.0 / hz);

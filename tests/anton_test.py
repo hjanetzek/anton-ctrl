@@ -1873,8 +1873,9 @@ def test_log_levels(an, work):
     check(levels.get(z.ANTON_LOG_ERROR, 0) == 0 and probes
           and all(level == z.ANTON_LOG_DEBUG for level in probes)
           and levels.get(z.ANTON_LOG_DEBUG, 0) >= 100,
-          "Euclidean's load: no error lines, %d debug (its %d control probes): %s"
-          % (levels.get(z.ANTON_LOG_DEBUG, 0), len(probes), levels))
+          "Euclidean's load: no error lines, %d debug (its %d control probes): %s%s"
+          % (levels.get(z.ANTON_LOG_DEBUG, 0), len(probes), levels,
+             [text for level, _, text in lines if level <= z.ANTON_LOG_WARNING][:4]))
     routine = [(level, text) for level, _, text in lines
                if level in (z.ANTON_LOG_INFO, z.ANTON_LOG_HOST)]
     check(not routine, "Euclidean's load: no info/host lines (routine output is debug): %s"

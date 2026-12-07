@@ -815,7 +815,7 @@ static void freeobj (lua_State *L, GCObject *o) {
 */
 #ifdef ANTON_HOST
 /* the host's timer interrupts (host/bsp/hostcore.cpp): on the unit they
- * preempt the collector anywhere; here between two of its steps, and every
+ * preempt the collector anywhere; here every 32 of its steps, and every
  * 64 objects of a sweep (a closing state's whole list) */
 void host_preempt_point (void);
 #endif
@@ -1588,7 +1588,13 @@ static lu_mem singlestep (lua_State *L) {
   global_State *g = G(L);
   lu_mem work;
 #ifdef ANTON_HOST
-  host_preempt_point();
+  {
+    /* every 32 steps: a step is often one object, and the check reads
+     * the clock */
+    static unsigned int steps = 0;
+    if ((++steps & 31) == 0)
+      host_preempt_point();
+  }
 #endif
   lua_assert(!g->gcstopem);  /* collector is not reentrant */
   g->gcstopem = 1;  /* no emergency collections while collecting */

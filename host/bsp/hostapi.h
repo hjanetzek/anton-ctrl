@@ -28,6 +28,9 @@ double hostNextTimerDueIn(void);
 /* the due timers from inside a display operation, rate-limited (the host
  * RA8876); and whether that is what is running now (System::displayBusy) */
 void hostPreemptPoint(void);
+/* the same for Lua's long stretches (the count hook, the collector, the
+ * lexer), checked every 250 us */
+void hostPreemptPointLua(void);
 /* the time the timer runs at preempt points took so far (firmware thread) */
 uint64_t hostPreemptedUs(void);
 bool hostTimersPreempting(void);

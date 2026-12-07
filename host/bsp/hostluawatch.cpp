@@ -28,10 +28,10 @@
  * the hook away.
  *
  * The same hook is a preempt point for the timer interrupts
- * (hostPreemptPoint, host/bsp/hostcore.cpp): on the unit the MIDI
+ * (hostPreemptPointLua, host/bsp/hostcore.cpp): on the unit the MIDI
  * interrupt, the MIDI clock and the modulation engine's samples preempt a
  * long script; here they run between two of its instructions (at most every
- * hookInstructions, checked every 50 us). So the hook is set on every state,
+ * hookInstructions, checked every 250 us). So the hook is set on every state,
  * the watchdog on or off. What those timer runs take is not charged to the
  * script: the watchdog's clock leaves it out (hostPreemptedUs).
  *
@@ -164,7 +164,7 @@ void hook(lua_State *L, lua_Debug *)
      * samples, MIDI in) between two Lua instructions, as on the unit,
      * where they preempt a long script too: a preset's main chunk or a slow
      * callback no longer holds them up */
-    hostPreemptPoint();
+    hostPreemptPointLua();
     if (!deadlineMs || nowMs() <= deadlineMs) {
         /* a later pass: every hookInstructions again */
         if (lua_gethookcount(L) != hookInstructions) {
