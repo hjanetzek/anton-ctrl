@@ -10,7 +10,7 @@ presets are all mk2 by now.
 
 ## Rename to Anton (`docs/rename-plan.md`)
 
-- [ ] R0: the name check (trademark registers, the GitHub name), the owner confirms.
+- [x] R0: the name check (trademark registers, the GitHub name), confirmed by the owner 2026-12-06.
 - [x] R1-R3 (2026-12-06, branch `rename`, firmware `electra-host-rename`): files, identifiers,
       `anton_` C API (API 8), `libanton.so.1`, `AntonWidget`, `ANTON_*` envs, docs; `ANTON_HOST`
       in the fork; the splash shows "Anton" instead of the E1 mark; `tools/rename_gate.py`
