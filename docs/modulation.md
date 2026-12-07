@@ -1,0 +1,178 @@
+# The modulation engine (step 1: native generators)
+
+An Anton extension of the firmware (`firmware-mk1/apps/controller/src/Lua/luaModulation.cpp`;
+the units' firmware has no such module): LFOs, envelopes and step sequences computed
+natively at a fixed rate, while a preset's Lua only sets them up and changes their
+parameters. TODO.md "High-rate modulation without Lua in the hot path", step 1 of the plan
+(the next steps are at the end).
+
+## Why
+
+Modulation used to be computed sample by sample in preset Lua: Send LFO's `timer.onTick`
+computes the waveform and calls `pipe.send` (and `midi.sendControlChange`), 50 times a second.
+That is capped by `timer.setPeriod` (10 ms at the least: 100 Hz), runs on the firmware thread
+between paints, MIDI and preset loads, and every sample waits for the main loop: a preset
+loaded into another slot (zynthian loading a chain) held a Lua LFO for up to 90-100 ms (measured
+below), a jump of a quarter of its range.
+
+## Design
+
+**Rate: 1 kHz, from the MIDI clock's interrupt.** `runMidiClock` (every 250 µs, the
+interrupt that already sends the internal clock's pulses and `midi.at`'s held messages) calls
+`runMidiClockHook`, the engine's `modulation_tick`. On each millisecond of the grid
+(`micros64` rounded down to a multiple of 1000 µs) it computes every running modulation's
+value *at that exact time*. A tick the interrupt could not take (the main loop held it) is
+skipped and counted (`missed`), not caught up: its value would only be overwritten.
+
+**Phase from time, never accumulated.** A free-running generator's phase is
+`anchorPhase + rate × (t − anchorUs)`; the anchor moves only when Lua changes the rate (to
+the phase it had then, so nothing jumps), on `start=` and on `trigger()`. A synced one's is
+the transport's position in beats divided by the beats a cycle. So when the interrupt runs late
+the values are still the waveform's at their stamps; jitter moves when a sample is delivered,
+never what it is. `m:valueAt(ms)` evaluates the same pure function at any time.
+
+**Threading.** Two halves, as the MIDI clock has them:
+
+- the interrupt (`modulation_tick`): computes, then drives what is safe from an interrupt: a
+  parameter's MIDI message (`MidiOutput::sendNow`, as `midi.at` does; the DIN line takes a
+  whole message or none of it), a pipe's sample out to the host (`pipe_sampleOut` →
+  `hostPipeOut`, ANTON_HOST only). It reads what the main loop writes with interrupts masked,
+  allocates nothing, calls no Lua, touches no display.
+- the main loop (`modulation_run`, from `Controller::runScheduled` every millisecond): reads
+  each parameter target's stored value (the base it modulates around) from the map, hands a
+  pipe's latest sample to the firmware's own subscribers (`pipe_sampleLocal`: Lua
+  subscriptions and performances' dataPipe references, at most 100 a second, since their
+  functions are Lua) and calls the Lua callback targets at their low rate.
+
+On the host the "interrupts" are cooperative (host/bsp/hostcore.cpp): they ran between main
+loop tasks, inside `delay()` and at the display's preempt points. Preempt points were added so
+that Lua no longer holds them up, as it cannot on the unit: the Lua count hook (every 1000 VM
+instructions; `host/bsp/hostluawatch.cpp`, now set on every state, the watchdog on or off) and,
+under ANTON_HOST, every 32 of Lua's collector steps, its sweeps (every 64 objects) and its
+lexer (every 64 tokens; `firmware-mk1/lib/lua/lgc.c`, `llex.c`), each looking at the clock and
+running the due timers at most every 250 µs (`hostPreemptPointLua`; the display's points every
+50 µs: interleaving a script with the timers that often slowed it, under TSan past the
+watchdog's 250 ms for Euclidean's `onReady`). A preset's main chunk, a slow callback, a closing
+state's sweep and a long script's parse let the MIDI interrupt, the clock and the engine in.
+The watchdog is unchanged, but for its clock: what the interrupts take at these preempt points
+is not charged to the script's budget (`hostPreemptedUs`).
+
+**Contexts.** A modulation belongs to the preset context whose script made it: its pipes are
+that context's (the lane's slot), its MIDI is sent with the context's owner tag (`MidiOwnerScope`:
+the library sends it out of that source's JACK client only), its callbacks run in that state. A
+suspended context's modulations are kept but not sampled. They end with the context
+(`modulation_reset`, beside `pipe_reset`: a reload, a switch, an unload, a state restore, an
+eviction). Fixed tables: 64 modulations for all contexts, 16 a context, 4 targets each; a table
+shape's or a sequence's points (up to 256) are allocated when Lua sets them.
+
+**Not in the electra-state.** Modulations are made by the preset's script at its load (its main
+chunk or `onReady`) from its own values; a restored state reloads the preset, which makes them
+again. The state keeps the values they read (rate knobs and so on), not the modulations.
+
+**The transport.** Each context's transport follower (`TransportState.position`,
+`src/Lua/luaTransport.cpp`) counts the clock arriving from the context's clock source: Start (0),
+Continue, Stop, Song Position (6 pulses a sixteenth), Clock (24 a quarter note while rolling).
+The library's JACK transport follower feeds the same messages (its frame-accurate clock, and
+its tempo for the pulse length), as does MIDI clock on a port. The position at time `t` is the
+pulses counted plus the time since the last at the clock's tempo, at most one pulse on (a clock
+that stops holds there). A synced modulation is phase-locked to the counted pulses, so a tempo
+change keeps it on the beat (a tempo × time integration would drift). While the transport is
+stopped a synced modulation runs on from where it stopped at the last tempo (120 BPM before any
+clock), and jumps to the position at the next Start, Continue or Song Position.
+
+**Targets.**
+
+- `{pipe = "name"}`: a pipe of the context (as `pipe.acquire`): every sample (1 kHz) to the
+  host's lanes (anton_lanes, anton_read_lanes; `lane_rate` still throttles what the table
+  publishes, 1-2000 a second, default 200), the firmware's own subscribers at most 100 a second.
+  zynthian's lane bindings see it as any lane, with no change on its side.
+- `{control = id [, value = "value"]}` or `{device = d, type = PT_*, number = n}`: a preset
+  parameter's MIDI out, as `parameterMap.modulate` (the mk2's: "the modulated value is sent, but
+  it is not saved in the Parameter Map or processed by Lua callbacks or value formatters"):
+  `base + value × (max − min)` with the parameter's stored value as the base (`mode = "set"`:
+  `min + value × (max − min)`), rounded and held to the range. CC 7 and 14 bit, NRPN, RPN, pitch
+  bend and aftertouch (the rest have no continuous value, SysEx would run Lua template functions
+  in the interrupt). Coalesced: sent only when the MIDI value changed and at most `rate` times
+  a second (default 200 on the host, where it goes to JACK; 100 on the unit, where the DIN ports
+  share 31,250 baud; up to 1000): what changes inside the interval waits for its end and only
+  the latest goes. No value events (the base is what the screen and zynthian show).
+- `{fn = function(value, time) ... end, rate = 20}`: a Lua function at a low rate (0.1-100 a
+  second, default 20), from the main loop, with the latest sample and its time on the
+  `schedule.now()` clock; under the watchdog like every call into Lua.
+
+**Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
+`stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,
+`valueAt`, `get`, `isRunning`, `position`, `stats` are pure.
+
+## The Lua API
+
+LUA-API.md "Anton extensions" has the reference. In short:
+
+```lua
+if modulation then                     -- an Anton extension: nil on the units
+    lfo = modulation.lfo{ shape = "sine", rate = 2, depth = 0.5, bipolar = false,
+                          target = { { pipe = "cutoff" }, { control = 3, rate = 100 } } }
+    lfo:set{ sync = "1/8" }            -- phase-locked to the transport from now
+    env = modulation.envelope{ attack = 0.005, decay = 0.2, sustain = 0.6, release = 0.5,
+                               note = true, target = { control = 4 } }
+    seq = modulation.steps{ values = { 0, 0.25, 1, 0.5 }, sync = "1/16", glide = 0.2,
+                            target = { pipe = "seq" } }
+end
+```
+
+## Measured
+
+`tests/modulation_bench.py --jack` (x86 desktop, plain build, 5 s windows, `lane_rate` 2000 so
+the lane table does not throttle): the lane's timing is the library's tap (anton_lanes
+"timing": when each sample arrived, before the throttle), the CC is the 14-bit CC 1 on the
+source's `midi_out`, recorded with JACK frame times by `build/jacktest`. "load": another preset
+(Euclidean, CARTESIAN, the engine fixture in turn) loaded into a second slot over and over;
+"screen": the firmware's screen switched between the LFO's source and Euclidean every 100 ms.
+
+| | lane rate | lane interval sd / max | largest lane step | CC rate | CC interval sd / p99 / max | CC step mean / max (of 16383) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Send LFO (Lua, 20 ms), idle | 50/s | 0.07 / 20.2 ms | 0.092 | 50/s | 0.40 / 21.0 / 21.1 ms | 475 / 757 |
+| Send LFO, load | 50/s | 20.2 / 100.9 ms | 0.367 | 50/s | 17.8 / 86.0 / 98.9 ms | 592 / 3003 |
+| Send LFO, screen | 50/s | 0.30 / 22.5 ms | 0.092 | 50/s | 0.46 / 21.0 / 22.0 ms | 489 / 757 |
+| Lua LFO (10 ms, phase from the clock), idle | 100/s | 0.02 / 10.2 ms | 0.031 | 100/s | 0.47 / 10.8 / 11.0 ms | 327 / 515 |
+| Lua LFO, load | 100/s | 15.3 / 91.7 ms | 0.270 | 78/s | 14.6 / 84.3 / 91.9 ms | 420 / 4422 |
+| Lua LFO, screen | 100/s | 0.18 / 12.0 ms | 0.036 | 100/s | 0.53 / 10.9 / 12.6 ms | 328 / 594 |
+| engine (1 kHz), idle | 1000/s | 0.02 / 1.6 ms | 0.003 | 200/s | 0.41 / 5.5 / 6.2 ms | 164 / 258 |
+| engine, load | 967/s | 0.43 / 8.4 ms | 0.025 | 197/s | 0.98 / 10.3 / 13.7 ms | 166 / 455 |
+| engine, screen | 1000/s | 0.05 / 1.5 ms | 0.003 | 200/s | 0.42 / 5.5 / 6.0 ms | 164 / 258 |
+
+The baseline (the commit before the engine, `tests/modulation_bench.py` there) measured the same
+for the two Lua LFOs: gaps up to 77-89 ms during loads. The engine's lane samples carry their
+exact grid times (stamp sd 0.00 ms idle); during loads the skipped ticks show as longer stamps
+(97% of the samples still came). The CC's rate is its output cap (200/s); its step is the sine's
+change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (78/s against
+100/s). What still holds the firmware thread during a load (up to
+8 ms for CARTESIAN on this machine) is C++ (the preset parse and teardown), not Lua.
+
+## Tests
+
+- `tests/modulation.sim` (tests/run.sh): the module, every LFO shape against its formula at given
+  times and at the samples' own stamps, the random shapes (seeded, held, smooth meeting the next),
+  a table shape, steps with glide, an envelope (ADSR, release from where it was, AD, velocity),
+  `set` without a jump, the errors and limits; sync to MIDI clock (Start, 48 clocks at two
+  tempos: still on the beat, Song Position, Stop running on at the tempo); a parameter's MIDI out
+  (50 a second at most, nothing when unchanged, around the base, 14 bit and NRPN whole, by
+  message); a callback at its rate; a pipe's samples to the host and to a subscriber; two contexts
+  with their own, a reload ending the foreground's only, a suspended context not sampled.
+- `tests/modulation_test.py` (the library; `--jack`; ASan, TSan): two sources' lanes at 1 kHz
+  with their slots and published at a higher `lane_rate`; teardown by state restore, unload and
+  reload; paint purity warned and refused; the watchdog cutting a callback that never returns
+  while the engine samples on; with JACK, the MIDI out on its source's client only and at most at
+  its rate, a synced square on the master's beats across a tempo change (within 1.5 ms), an
+  envelope from notes.
+- `tests/modulation_bench.py`: the numbers above.
+
+## Next steps
+
+1. **Timestamped lanes**: the library's lanes carry each sample's time (the engine's stamps)
+   and every sample, not the latest, so zynthian can place them in its own time base.
+2. **Sample-accurate 14-bit MIDI out from the JACK callback**: a parameter target rendered into
+   the source's JACK MIDI port at the frame of each sample's time (the engine's function of time
+   evaluated in the process callback), 14 bit where the parameter has it.
+3. **zynthian applying with ramps**: its modulation manager interpolating between timestamped
+   samples per target (LV2 control ports per block) instead of stepping at its 100 Hz tick.

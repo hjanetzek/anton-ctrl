@@ -547,6 +547,15 @@ an.source_unload(0); an.read_log(); an.destroy()
   `anton_stats` `widgets.impure` (`total`, `byApi`, `byControl`); refuse also skips the call (nil
   to the script; not a Lua error, which would cut the paint short). The calls covered are
   listed in the header. The presets in `data/` make none (docs/zynthian-inprocess-plan.md §15).
+- **Native modulation (API 9; docs/modulation.md):** a preset can leave its LFOs, envelopes
+  and step sequences to the firmware's modulation engine (`modulation.lfo{...}`, an Anton
+  extension: LUA-API.md "Anton extensions"), sampled at 1 kHz without Lua, each driving a pipe
+  (the lanes: every sample, `lane_rate` still throttles the table), a parameter's MIDI out
+  (only on change, at most 200 a second by default) or a Lua function at a low rate; synced
+  ones follow the JACK transport phase-locked. `anton_stats` `modulation`; `anton_lanes`
+  `timing` (the samples' intervals and stamps since the last call, before the throttle). The
+  timer interrupts (the clock, MIDI in, the engine) preempt a preset's Lua, its collector and
+  its parse, as on the unit.
 - **No python3, no child processes:** a load's and a state restore's files are checked and
   written in-process (`host/linux/presetfiles.cpp`, the C++ port of `tools/load_preset.py`,
   `tools/eproj_convert.py` and `tools/state_tool.py restore`; JSON as Python's `json` reads
@@ -616,6 +625,8 @@ tests/pipes.sh                      # data pipes from a pinned preset (--pin), o
 tests/engine_test.py                # as a zynthian engine: --instance, ready, lanes, state
 tests/jack_test.py                  # the JACK MIDI client and JACK transport (needs a server)
 tests/anton_test.py                 # libanton.so through its Python wrapper (above)
+tests/modulation_test.py --jack     # the modulation engine through the library (docs/modulation.md)
+tests/modulation_bench.py --jack    # a modulation's lane and CC: rate, jitter, steps (Lua vs engine)
 tests/fuzz_replay.sh                # the fuzz harnesses' regression inputs (docs/fuzzing.md)
 tests/presetfiles_test.sh           # the core's preset and state files against the Python
                                     # tools', byte for byte (every preset in data/; build/presetfiles)
