@@ -127,7 +127,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 8
+#define ANTON_API_VERSION 9
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -446,9 +446,15 @@ typedef struct {
 } anton_lane_sample;
 int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *overflow);
 /* the lanes of slot (-1: all) as JSON (anton_free): [{"slot","bank","bankSlot",
- * "name","samples","min","max","range":"0..1"|"-1..1"|"raw"|"unknown"}],
- * every pipe the presets acquired; min, max and the range are what has been
- * seen (pipes declare no range; null before the first sample) */
+ * "name","samples","min","max","range":"0..1"|"-1..1"|"raw"|"unknown",
+ * "timing"}], every pipe the presets acquired; min, max and the range are what
+ * has been seen (pipes declare no range; null before the first sample).
+ * "timing" (API 9; null without two samples) is of the samples sent since the
+ * previous anton_lanes call, before the lane_rate throttle: {"intervals",
+ * "meanMs","sdMs","maxMs"} between their arrivals (when the firmware sent
+ * them, host clock), {"stampMeanMs","stampSdMs","stampMaxMs"} between their
+ * own time stamps (a native modulation stamps each sample with its exact
+ * time on the engine's grid), "maxStep" the largest change between two */
 int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
 
 /* view events: what the page views of the source in slot show has

@@ -32,7 +32,7 @@ import logging
 import json
 import os
 
-ANTON_API_VERSION = 8
+ANTON_API_VERSION = 9
 
 ANTON_OK = 0
 ANTON_EINVAL = -1

@@ -251,6 +251,17 @@ struct LaneEntry {
     float published = 0;
     uint64_t seq = 0;
     uint64_t readSeq = 0;
+    /* the timing of the samples since the last anton_lanes (its "timing"):
+     * the intervals between their arrivals in the tap (host clock) and
+     * between their own stamps (the sender's time), the largest step */
+    struct Timing {
+        uint64_t intervals = 0;
+        double sum = 0, sumSquares = 0, longest = 0;
+        double stampSum = 0, stampSumSquares = 0, stampLongest = 0;
+        float maxStep = 0;
+    } timing;
+    uint64_t lastArrivalUs = 0;
+    uint32_t lastStampUs = 0;
 };
 const int maxLanes = 64;
 
@@ -416,17 +427,38 @@ void dropLog(int, const char *)
 
 /* --- the lanes (a tap of the runtime's: firmware thread) --- */
 
-void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint32_t)
+void noteLaneTiming(LaneEntry &lane, float value, uint32_t stampUs, uint64_t nowUs)
+{
+    LaneEntry::Timing &t = lane.timing;
+    if (lane.lastArrivalUs != 0) {
+        const double interval = (double)(nowUs - lane.lastArrivalUs);
+        const double stamp = (double)(uint32_t)(stampUs - lane.lastStampUs);
+        t.intervals++;
+        t.sum += interval;
+        t.sumSquares += interval * interval;
+        t.longest = std::max(t.longest, interval);
+        t.stampSum += stamp;
+        t.stampSumSquares += stamp * stamp;
+        t.stampLongest = std::max(t.stampLongest, stamp);
+        t.maxStep = std::max(t.maxStep, fabsf(value - lane.latest));
+    }
+    lane.lastArrivalUs = nowUs;
+    lane.lastStampUs = stampUs;
+}
+
+void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint32_t stampUs)
 {
     anton_runtime *rt = current;
     if (!rt) {
         return;
     }
+    const uint64_t nowUs = monotonicMicros();
     std::lock_guard<std::mutex> guard(rt->lanesLock);
     LaneEntry *free = nullptr;
     for (LaneEntry &lane : rt->lanes) {
         if (lane.used && lane.bank == bank && lane.bankSlot == bankSlot
             && strncmp(lane.name, name, sizeof lane.name - 1) == 0) {
+            noteLaneTiming(lane, value, stampUs, nowUs);
             lane.latest = value;
             lane.fresh = true;
             lane.min = value < lane.min ? value : lane.min;
@@ -453,6 +485,8 @@ void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint
     free->latest = free->min = free->max = value;
     free->fresh = true;
     free->samples = 1;
+    free->lastArrivalUs = nowUs;
+    free->lastStampUs = stampUs;
 }
 
 /* the fresh samples published, at most laneRate times a second */
@@ -2005,15 +2039,18 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
             std::string name;
             uint64_t samples;
             float min, max;
+            LaneEntry::Timing timing;
         };
         std::vector<Seen> seen;
         {
-            /* the table copied, the lock let go */
+            /* the table copied (the timing taken: the next call has what
+             * came since), the lock let go */
             std::lock_guard<std::mutex> guard(rt->lanesLock);
-            for (const LaneEntry &lane : rt->lanes) {
+            for (LaneEntry &lane : rt->lanes) {
                 if (lane.used) {
                     seen.push_back({ lane.bank, lane.bankSlot, lane.name, lane.samples, lane.min,
-                                     lane.max });
+                                     lane.max, lane.timing });
+                    lane.timing = LaneEntry::Timing();
                 }
             }
         }
@@ -2039,13 +2076,32 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
             const std::string name = unescapeName(escaped);
             uint64_t samples = 0;
             float min = 0, max = 0;
+            LaneEntry::Timing timing;
             for (const Seen &lane : seen) {
                 if (lane.bank == bank && lane.bankSlot == bankSlot
                     && name.compare(0, sizeof(LaneEntry::name) - 1, lane.name) == 0) {
                     samples = lane.samples;
                     min = lane.min;
                     max = lane.max;
+                    timing = lane.timing;
                 }
+            }
+            std::string timingJson = "null";
+            if (timing.intervals > 0) {
+                const double n = (double)timing.intervals;
+                const double mean = timing.sum / n;
+                const double stampMean = timing.stampSum / n;
+                const double sd = sqrt(std::max(0.0, timing.sumSquares / n - mean * mean));
+                const double stampSd =
+                    sqrt(std::max(0.0, timing.stampSumSquares / n - stampMean * stampMean));
+                timingJson = "{\"intervals\":" + std::to_string(timing.intervals)
+                             + ",\"meanMs\":" + jsonNumber((float)(mean / 1000))
+                             + ",\"sdMs\":" + jsonNumber((float)(sd / 1000))
+                             + ",\"maxMs\":" + jsonNumber((float)(timing.longest / 1000))
+                             + ",\"stampMeanMs\":" + jsonNumber((float)(stampMean / 1000))
+                             + ",\"stampSdMs\":" + jsonNumber((float)(stampSd / 1000))
+                             + ",\"stampMaxMs\":" + jsonNumber((float)(timing.stampLongest / 1000))
+                             + ",\"maxStep\":" + jsonNumber(timing.maxStep) + "}";
             }
             const char *range = samples == 0                 ? "unknown"
                                 : (min >= 0 && max <= 1)     ? "0..1"
@@ -2057,7 +2113,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                    + ",\"samples\":" + std::to_string(samples)
                    + ",\"min\":" + (samples ? jsonNumber(min) : "null")
                    + ",\"max\":" + (samples ? jsonNumber(max) : "null") + ",\"range\":\""
-                   + range + "\"}";
+                   + range + "\",\"timing\":" + timingJson + "}";
         }
         out += "]";
         std::lock_guard<std::mutex> guard(self.lock);
