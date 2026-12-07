@@ -4,7 +4,7 @@
 -- (not added up per tick, so a late tick does not bend it); every sample
 -- to the data pipe "lfo" and, when the 14-bit value changed, out as CC 1
 -- (14 bit) on Port 1, channel 1 - what Send LFO does at 20 ms.
-local TWO_PI = 2 * math.pi
+local TWO_PI = 6.283185307179586 -- (math.pi is 3.1415 here, as on the unit)
 local floor, sin = math.floor, math.sin
 local lfo = pipe.acquire("lfo")
 local last = -1

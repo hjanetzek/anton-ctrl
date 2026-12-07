@@ -438,6 +438,81 @@ with it. On the host build the samples also reach the host: pinned presets
 running as instances of their own (`--pin`), and the control port's `pipe`
 commands.
 
+## Anton extensions
+
+What the host build (Anton, `ANTON_HOST`) adds to the API. The units' firmware has none of
+it: a preset checks before it uses it (`if modulation then ... end`).
+
+### `modulation` — `apps/controller/src/Lua/luaModulation.cpp`
+
+Modulation computed natively: LFOs, envelopes and step sequences sampled at 1 kHz (`RATE`)
+from the MIDI clock's interrupt, each driving up to four targets. The script sets them up and
+changes their parameters; no Lua runs per sample. Every value is computed from the time (a
+free phase anchored when the rate changes, or the transport's position), so a late sample is
+still the waveform's at its time. A modulation belongs to the preset that made it and ends with
+it (reloaded, switched away from and evicted, unloaded); it is not part of the state: the script
+makes it again at its load. Design and figures: docs/modulation.md in the host build.
+
+| Function | |
+| --- | --- |
+| `lfo(options)` | an LFO: a `Modulation` |
+| `envelope(options)` | an envelope (AD, or ADSR with `sustain`), triggered by `:trigger()` or by notes |
+| `steps(options)` | a step sequence: `values` (1-256), one a step, `glide` into each |
+| `stopAll()` | ends every modulation of the preset; answers how many |
+| `position()` | the preset's transport: beats (quarter notes), rolling, tempo (BPM) |
+| `stats()` | `rate`, `active` (the preset's), `allActive`, `samples`, `missed`, `sent`, `coalesced`, `dropped`, `errors` |
+| `RATE` | 1000, samples a second |
+
+Options (each optional):
+
+| Option | | Default |
+| --- | --- | --- |
+| `shape` | LFO: `"sine"`, `"triangle"`, `"saw"` (up), `"ramp"` (down), `"square"`, `"random"` (sample and hold), `"smooth"` (smooth random), `"table"` | `"sine"` |
+| `table` | LFO: 2-256 numbers, one cycle, linearly interpolated (cyclic); implies `shape = "table"` | |
+| `rate` | cycles a second (steps: steps a second), 0.0001-1000 | 1 (steps 4) |
+| `sync` | follow the transport instead of `rate`: a division `"1/4"` (a beat), `"1/16"`, `"1/8T"` (triplet), `"1/4."` (dotted), `"2 bars"` (of 4/4), or beats as a number; a cycle (a step) that long, phase-locked to the clock's position; `false` back to `rate` | |
+| `phase` | added to the phase, in cycles (0.25: a quarter cycle on) | 0 |
+| `start` | the time (`schedule.now()` clock, ms) the cycle (sequence) starts at phase 0 | now |
+| `width` | square: the high part of the cycle; triangle: where it peaks (0-1) | 0.5 |
+| `depth`, `offset` | the output is `offset + depth * generator` | 1, 0 |
+| `bipolar` | LFO: -1..1 (`false`: 0..1); envelope: 0..1 (`true`: -1..1) | LFO `true`, envelope `false` |
+| `seed` | the random shapes' sequence (the same seed, the same values) | 1 |
+| `glide` | steps: the part of a step spent gliding from the previous value (0-1) | 0 |
+| `attack`, `decay`, `sustain`, `release` | envelope, seconds and a level 0-1; without `sustain` it is AD (back to 0 after the decay) | 0.01, 0.3, none, 0.3 |
+| `note`, `channel` | envelope: triggered by a note on of the preset's MIDI in (`true`: any note, or a number), released by its note off; `channel` 1-16 (any by default) | |
+| `velocity` | envelope: the trigger's velocity scales the peak | `false` |
+| `target` | one target table or a list of up to four (below) | none |
+
+Targets:
+
+| Target | |
+| --- | --- |
+| `{ pipe = name }` | a data pipe of the preset (as `pipe.acquire`): every sample to the host (the library's lanes), to the firmware's own subscribers at most 100 a second |
+| `{ control = id [, value = valueId] }` | the control value's parameter, as `parameterMap.modulate`: its MIDI out sends `base + value * (max - min)`, the base being its stored value, without storing it (no callbacks, no formatters); sent only when the MIDI value changes, at most `rate` times a second (default 200 on the host, 100 on the unit, up to 1000). `mode = "set"`: `min + value * (max - min)` |
+| `{ device = id, type = PT_*, number = n }` | the same, by parameter. CC 7/14 bit, NRPN, RPN, pitch bend and aftertouch only |
+| `{ fn = function(value, time) ... end [, rate = 20] }` | a Lua function with the latest sample and its time (`schedule.now()` clock), at most `rate` times a second (0.1-100), from the main loop |
+
+Methods of a `Modulation`:
+
+| Method | |
+| --- | --- |
+| `set(options)` | changes any option but `target` (a new rate goes on from the current phase); `true`, `false` when it has ended |
+| `stop()` | ends it; `true`, `false` when it had ended already |
+| `trigger([velocity])` | envelope: attack from where it is (velocity 0-1); LFO, steps: the cycle (sequence) from its start |
+| `release()` | envelope: release from where it is |
+| `value()` | the latest sample and its time (ms); nil when it has ended |
+| `valueAt(ms)` | the value at a time on the `schedule.now()` clock (for a synced one, near now) |
+| `get()` | its options: `kind`, `shape`, `rate`, `sync`, `phase`, `depth`, `offset`, `bipolar`, `width`, `targets`, `samples` |
+| `isRunning()` | whether it has not ended |
+
+At most 16 modulations a preset (64 for all of them). Bad options raise ("failed: ..."); the
+calls with a side effect are refused in a paint callback like the rest (paint purity).
+A handle that goes out of scope does not stop its modulation (as a timer keeps running):
+`stop()` or `stopAll()` does. A synced modulation follows the clock arriving at the preset
+(Start, Continue, Stop, Song Position, Clock; the host's JACK transport arrives as these): while
+the transport is stopped it runs on at the last tempo, and jumps to the transport's position at
+the next Start, Continue or Song Position.
+
 ## Objects
 
 ### `Control` — from `controls.get()`

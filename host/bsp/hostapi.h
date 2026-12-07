@@ -210,6 +210,10 @@ bool hostPresetsSettled(int *foreground);
 /* every data pipe the presets in memory acquired, a line each, "lane BANK
  * SLOT NAME sent N" */
 std::string hostDescribeLanes(void);
+/* the modulation engine's figures, a JSON object (luaModulation.cpp
+ * modulation_describe): rate, active, samples, missed, sent, coalesced,
+ * dropped, callbacks, errors. Firmware thread */
+std::string hostModulationJson(void);
 
 /* how many times the preset of a slot (1-72) has been loaded so far: a load
  * asked for is done when this has grown */

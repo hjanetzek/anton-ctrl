@@ -27,6 +27,13 @@
  * cut short, only noticed at the next instruction; debug.sethook can take
  * the hook away.
  *
+ * The same hook is a preempt point for the timer interrupts
+ * (hostPreemptPoint, host/bsp/hostcore.cpp): on the unit the MIDI
+ * interrupt, the MIDI clock and the modulation engine's samples preempt a
+ * long script; here they run between two of its instructions (at most every
+ * hookInstructions, checked every 50 us). So the hook is set on every state,
+ * the watchdog on or off.
+ *
  * Off by default (0) in the standalone; the library turns it on
  * (anton_options.lua_watchdog_ms, 250 ms by default, API 7) and so do the fuzz
  * harnesses (tests/fuzz), so a script's endless loop is a Lua error and not
@@ -149,6 +156,11 @@ uint64_t nowMs(void)
 
 void hook(lua_State *L, lua_Debug *)
 {
+    /* the timer interrupts (the MIDI clock and the modulation engine's
+     * samples, MIDI in) between two Lua instructions, as on the unit,
+     * where they preempt a long script too: a preset's main chunk or a slow
+     * callback no longer holds them up */
+    hostPreemptPoint();
     if (!deadlineMs || nowMs() <= deadlineMs) {
         /* a later pass: every hookInstructions again */
         if (lua_gethookcount(L) != hookInstructions) {
@@ -211,9 +223,8 @@ std::string hostLuaWatchdogJson(void)
 
 void hostLuaWatchdogState(lua_State *L)
 {
-    if (limitMs) {
-        lua_sethook(L, hook, LUA_MASKCOUNT, hookInstructions);
-    }
+    /* always: the hook is also the timers' preempt point (above) */
+    lua_sethook(L, hook, LUA_MASKCOUNT, hookInstructions);
 }
 
 void hostLuaWatchdogEnter(void)

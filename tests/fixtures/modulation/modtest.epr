@@ -1,0 +1,277 @@
+{
+ "version": 3,
+ "name": "MOD TEST",
+ "projectId": "mod-test",
+ "pages": [
+  {
+   "id": 1,
+   "name": "MOD"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "GENERIC",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "CUTOFF",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 64,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 74,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "fader",
+   "name": "FINE",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 16383,
+     "defaultValue": 8192,
+     "message": {
+      "deviceId": 1,
+      "type": "cc14",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 16383
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "fader",
+   "name": "RES",
+   "color": "529DEC",
+   "bounds": [
+    354,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 16383,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "nrpn",
+      "parameterNumber": 300,
+      "min": 0,
+      "max": 16383
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "fader",
+   "name": "VIRT",
+   "color": "529DEC",
+   "bounds": [
+    521,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "fader",
+   "name": "SCOPE",
+   "color": "529DEC",
+   "bounds": [
+    688,
+    28,
+    146,
+    90
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 75,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "fader",
+   "name": "CMD",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    180,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     },
+     "function": "command"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "fader",
+   "name": "FUZZ",
+   "color": "529DEC",
+   "bounds": [
+    187,
+    180,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 7,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 16383,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 16383
+     },
+     "function": "fuzz"
+    }
+   ]
+  }
+ ]
+}

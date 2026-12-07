@@ -4,6 +4,7 @@
 #include "ValueEvents.h"
 #include "luaMk2.h"
 #include "luaPipe.h"
+#include "luaModulation.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
 #include "Profile.h"
@@ -336,6 +337,7 @@ void Presets::teardown(PresetContext &c, bool leave)
     /* What schedule.after(), every() and whenNotes() are holding, in the
      * registry of the state that is about to close. */
     schedule_reset(*context);
+    modulation_reset(*context);
     pipe_reset(*context);
     if (context->state) {
         pipe_unlisten(&context->state->performance);
@@ -520,6 +522,7 @@ void Presets::runLuaIn(PresetContext &c, const char *luaFile)
 
     clearControlCallbacks(*context);
     schedule_reset(*context);
+    modulation_reset(*context);
     pipe_reset(*context);
     midi_resetPending(*context);
     midi_releaseSounding(*context);

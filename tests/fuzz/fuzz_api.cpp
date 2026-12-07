@@ -5,9 +5,10 @@
  * touch events and coordinates, chosen by the input (FuzzedDataProvider),
  * against sources that stay loaded: Euclidean 1.2 (slot 0), CARTESIAN 1.0
  * (1), Send LFO (2) from data/ (when the link is there), the widget
- * fixtures widgets (3) and text (4), groups (5) and the surface fixture (6).
- * Slot 7 takes the state of another source now and then (anton_state_get,
- * anton_state_set).
+ * fixtures widgets (3) and text (4), groups (5), the surface fixture (6)
+ * and the modulation fixture (8: its FUZZ control's value picks a call of
+ * the modulation engine's Lua API and its options). Slot 7 takes the state
+ * of another source now and then (anton_state_get, anton_state_set).
  *
  * With FUZZ_SEED_DIR set, the first run writes seeds for the other
  * harnesses there: each source's state (load/, staging/) and its widgets'
@@ -29,6 +30,7 @@ namespace
 
 const int sources = 7;
 const int stateSlot = 7;
+const int modulationSlot = 8;
 
 void writeSeeds(anton_runtime *rt)
 {
@@ -90,6 +92,7 @@ void setup(void)
     fuzz::loadFixture(4, "tests/fixtures/widgets/text.epr");
     fuzz::loadFixture(5, "tests/fixtures/groups/groups.epr");
     fuzz::loadFixture(6, "tests/fixtures/surface/surface-view.epr");
+    fuzz::loadFixture(modulationSlot, "tests/fixtures/modulation/modtest.epr");
     writeSeeds(fuzz::runtime());
     fuzz::drain();
 }
@@ -102,7 +105,7 @@ int pickSlot(FuzzedDataProvider &in)
         case 1:
             return in.ConsumeIntegralInRange(-2, 80);
         default:
-            return in.ConsumeIntegralInRange(0, stateSlot);
+            return in.ConsumeIntegralInRange(0, modulationSlot);
     }
 }
 
@@ -193,7 +196,7 @@ void freeJson(int result, char *json)
 
 void call(anton_runtime *rt, FuzzedDataProvider &in)
 {
-    const int op = in.ConsumeIntegralInRange(0, 22);
+    const int op = in.ConsumeIntegralInRange(0, 23);
     const int slot = pickSlot(in);
     char *json = nullptr;
     bool none = false;
@@ -381,6 +384,14 @@ void call(anton_runtime *rt, FuzzedDataProvider &in)
         case 22: {
             /* a second watch-off of everything, then the frames again */
             fuzz::check(anton_widget_watch(rt, slot, 0, 0, pickTimeout(in)), "anton_widget_watch");
+            break;
+        }
+        case 23: {
+            /* the modulation fixture's FUZZ control: a call of the engine's
+             * Lua API picked by the value's bits */
+            fuzz::check(anton_set_value(rt, modulationSlot, 7, "value",
+                                        in.ConsumeIntegralInRange(0, 16383), pickTimeout(in)),
+                        "anton_set_value");
             break;
         }
     }

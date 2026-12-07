@@ -813,6 +813,13 @@ static void freeobj (lua_State *L, GCObject *o) {
 ** collection cycle. Return where to continue the traversal or NULL if
 ** list is finished. ('*countout' gets the number of elements traversed.)
 */
+#ifdef ANTON_HOST
+/* the host's timer interrupts (host/bsp/hostcore.cpp): on the unit they
+ * preempt the collector anywhere; here between two of its steps, and every
+ * 64 objects of a sweep (a closing state's whole list) */
+void host_preempt_point (void);
+#endif
+
 static GCObject **sweeplist (lua_State *L, GCObject **p, int countin,
                              int *countout) {
   global_State *g = G(L);
@@ -822,6 +829,10 @@ static GCObject **sweeplist (lua_State *L, GCObject **p, int countin,
   for (i = 0; *p != NULL && i < countin; i++) {
     GCObject *curr = *p;
     int marked = curr->marked;
+#ifdef ANTON_HOST
+    if ((i & 63) == 63)
+      host_preempt_point();
+#endif
     if (isdeadm(ow, marked)) {  /* is 'curr' dead? */
       *p = curr->next;  /* remove 'curr' from list */
       freeobj(L, curr);  /* erase 'curr' */
@@ -1576,6 +1587,9 @@ static int sweepstep (lua_State *L, global_State *g,
 static lu_mem singlestep (lua_State *L) {
   global_State *g = G(L);
   lu_mem work;
+#ifdef ANTON_HOST
+  host_preempt_point();
+#endif
   lua_assert(!g->gcstopem);  /* collector is not reentrant */
   g->gcstopem = 1;  /* no emergency collections while collecting */
   switch (g->gcstate) {

@@ -22,6 +22,7 @@
 #include "luaSchedule.h"
 #include "ContextState.h"
 #include "PresetContexts.h"
+#include "luaModulation.h"
 #include <algorithm>
 #include <vector>
 #include "luaExtension.h"
@@ -749,6 +750,8 @@ void schedule_onMidiMessage(MidiInput midiInput,
             || !midiInReaches(*context)) {
             continue;
         }
+        /* the note-triggered envelopes of the modulation engine */
+        modulation_onMidi(*context, channel, type, data1, data2);
 #ifdef ANTON_HOST
         if (!context->state->heldNotes.process(midiInput.getInterfaceType(),
                                                port,

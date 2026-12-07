@@ -450,7 +450,7 @@ int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *
  * "timing"}], every pipe the presets acquired; min, max and the range are what
  * has been seen (pipes declare no range; null before the first sample).
  * "timing" (API 9; null without two samples) is of the samples sent since the
- * previous anton_lanes call, before the lane_rate throttle: {"intervals",
+ * previous anton_lanes call that listed the lane, before the lane_rate throttle: {"intervals",
  * "meanMs","sdMs","maxMs"} between their arrivals (when the firmware sent
  * them, host clock), {"stampMeanMs","stampSdMs","stampMaxMs"} between their
  * own time stamps (a native modulation stamps each sample with its exact

@@ -562,7 +562,17 @@ static int llex (LexState *ls, SemInfo *seminfo) {
 }
 
 
+#ifdef ANTON_HOST
+/* the host's timer interrupts between two tokens of a long script (lgc.c) */
+void host_preempt_point (void);
+#endif
+
 void luaX_next (LexState *ls) {
+#ifdef ANTON_HOST
+  static unsigned int tokens = 0;
+  if ((++tokens & 63) == 0)
+    host_preempt_point();
+#endif
   ls->lastline = ls->linenumber;
   if (ls->lookahead.token != TK_EOS) {  /* is there a look-ahead token? */
     ls->t = ls->lookahead;  /* use this one */

@@ -225,6 +225,153 @@ int transport_isEnabled(lua_State *L)
     return (1);
 }
 
+uint64_t transport_micros64(bool inInterrupt)
+{
+    static uint32_t high = 0;
+    static uint32_t last = 0;
+    if (!inInterrupt) {
+        __disable_irq();
+    }
+    const uint32_t now = micros();
+    if (now < last) {
+        high++;
+    }
+    last = now;
+    const uint64_t wide = ((uint64_t)high << 32) | now;
+    if (!inInterrupt) {
+        __enable_irq();
+    }
+    return (wide);
+}
+
+namespace
+{
+    /* the tempo of the clock the context follows, 0 for none known */
+    float followedBpm(const PresetContext &context)
+    {
+        const TransportState &t = context.transport;
+        if ((hostBpm > 0)
+            && fromSource(t,
+                          MidiInput(static_cast<MidiInterface::Type>(hostInterface),
+                                    hostPort))) {
+            return (hostBpm);
+        }
+        if (t.pulseCount >= 2) {
+            const uint8_t count = t.pulseCount;
+            const uint8_t newest = (t.pulseNext + measuredPulses - 1) % measuredPulses;
+            const uint8_t oldest = (t.pulseNext + measuredPulses - count) % measuredPulses;
+            const uint32_t span = t.pulseTimes[newest] - t.pulseTimes[oldest];
+            if (span > 0) {
+                return ((float)(60000000.0 * (count - 1) / (24.0 * span)));
+            }
+        }
+        return (0);
+    }
+
+    double beatsWhileRolling(const TransportPosition &p, uint64_t us)
+    {
+        double fraction = 0;
+        if ((us > p.pulseUs) && (p.pulseLengthUs > 0)) {
+            fraction = (double)(us - p.pulseUs) / p.pulseLengthUs;
+            if (fraction > 1) {
+                fraction = 1;
+            }
+        }
+        return (((double)p.pulses + fraction) / 24.0);
+    }
+
+    /* the follower's position: the transport messages from the context's
+     * source (main loop) */
+    void followPosition(PresetContext &context,
+                        MidiMessage::Type type,
+                        MidiInput midiInput,
+                        int value)
+    {
+        TransportState &t = context.transport;
+        TransportPosition &p = t.position;
+        const bool clockMessage = (type == MidiMessage::Type::Clock)
+                                  || (type == MidiMessage::Type::Start)
+                                  || (type == MidiMessage::Type::Stop)
+                                  || (type == MidiMessage::Type::Continue);
+        if ((clockMessage && !fromSource(t, midiInput))
+            || (!clockMessage && (type != MidiMessage::Type::SongPosition))) {
+            return;
+        }
+        const uint64_t now = transport_micros64();
+        const float bpm = followedBpm(context);
+        __disable_irq();
+        if (bpm > 0) {
+            p.pulseLengthUs = 60000000.0f / (24.0f * bpm);
+        }
+        switch (type) {
+            case MidiMessage::Type::Clock:
+                if (p.rolling) {
+                    p.pulses++;
+                    p.pulseUs = now;
+                }
+                break;
+            case MidiMessage::Type::Start:
+                p.rolling = true;
+                p.pulses = 0;
+                p.pulseUs = now;
+                break;
+            case MidiMessage::Type::Continue:
+                p.rolling = true;
+                p.pulseUs = now;
+                break;
+            case MidiMessage::Type::Stop:
+                if (p.rolling) {
+                    p.stoppedBeats = beatsWhileRolling(p, now);
+                    p.stoppedUs = now;
+                }
+                p.rolling = false;
+                break;
+            case MidiMessage::Type::SongPosition:
+                p.pulses = (int64_t)value * 6;
+                p.pulseUs = now;
+                if (!p.rolling) {
+                    p.stoppedBeats = (double)p.pulses / 24.0;
+                    p.stoppedUs = now;
+                }
+                break;
+            default:
+                break;
+        }
+        __enable_irq();
+    }
+} // namespace
+
+double transport_beatsAt(const PresetContext &context,
+                         uint64_t us,
+                         bool *rolling,
+                         float *bpm,
+                         bool inInterrupt)
+{
+    const TransportPosition &p = context.transport.position;
+    if (!inInterrupt) {
+        __disable_irq();
+    }
+    const bool isRolling = p.rolling;
+    const float pulseLength = p.pulseLengthUs;
+    double beats;
+    if (isRolling) {
+        beats = beatsWhileRolling(p, us);
+    } else {
+        const double since = (us > p.stoppedUs) ? (double)(us - p.stoppedUs) : 0.0;
+        beats = p.stoppedBeats + since / (24.0 * pulseLength);
+    }
+    if (!inInterrupt) {
+        __enable_irq();
+    }
+    if (rolling) {
+        *rolling = isRolling;
+    }
+    if (bpm) {
+        *bpm = (pulseLength > 0) ? 60000000.0f / (24.0f * pulseLength) : 0;
+    }
+    return (beats);
+}
+
 /*
  * MIDI clock and transport in, for one context (the dispatcher,
  * MidiCallbacks.cpp, walks them): the pulses measured for getBpm(), and
@@ -243,6 +390,7 @@ void transport_onMidi(PresetContext &context,
     if (type == MidiMessage::Type::Clock) {
         transport_noteClock(context, midiInput);
     }
+    followPosition(context, type, midiInput, value);
     if (!L) {
         return;
     }
@@ -551,6 +699,11 @@ void transport_reset(PresetContext &context)
     t.clock.owed.clear();
     t.source.set = false;
     t.pulseCount = 0;
+    const uint64_t now = transport_micros64();
+    __disable_irq();
+    t.position = TransportPosition();
+    t.position.stoppedUs = now;
+    __enable_irq();
 }
 
 void transport_suspend(PresetContext &context)

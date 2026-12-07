@@ -301,6 +301,13 @@ void hostPreemptPoint(void)
     preempting = false;
 }
 
+/* for Lua's C (firmware-mk1/lib/lua: the collector's steps, the lexer's
+ * tokens), which runs long without an instruction for the count hook */
+extern "C" void host_preempt_point(void)
+{
+    hostPreemptPoint();
+}
+
 bool hostTimersPreempting(void)
 {
     return preempting;

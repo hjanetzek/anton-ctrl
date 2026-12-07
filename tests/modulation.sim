@@ -1,0 +1,245 @@
+# options: --load tests/fixtures/modulation/modtest.epr --slot 2 --load tests/fixtures/modulation/modtest.epr --slot 1
+# The modulation engine (luaModulation.cpp, docs/modulation.md): the API
+# and its errors, every generator against its formula (at given times and
+# at the samples' own stamps), sync to the transport the preset follows
+# (MIDI clock into Port 1: Start, clocks at two tempos, Song Position,
+# Stop), a parameter's MIDI out rate-limited and sent only on change, the
+# targets' kinds, two contexts with their own modulations, and a preset
+# switch ending them.
+expect log App initialisation completed
+wait 500
+# --- the module ---
+send ctrl F0 00 21 45 08 0D 'print("api=" .. type(modulation) .. "," .. modulation.RATE .. "," .. type(modulation.lfo) .. type(modulation.envelope) .. type(modulation.steps) .. "," .. tostring(lfo) .. "," .. tostring(lfo:isRunning()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ api=table,1000,functionfunctionfunction,Modulation lfo sine,true
+# the onReady LFO samples at 1 kHz
+send ctrl F0 00 21 45 08 0D 's0 = modulation.stats().samples t0 = schedule.now()' F7
+wait 500
+send ctrl F0 00 21 45 08 0D 'local n = modulation.stats().samples - s0 local ms = schedule.now() - t0 print("rate=" .. tostring(n >= ms * 0.9 and n <= ms * 1.1) .. "," .. modulation.stats().active)' F7
+expect ctrl F0 00 21 45 7F 00 ~ rate=true,1
+# --- the generators against their formulas ---
+send ctrl F0 00 21 45 08 0D 'local out = {} for _, c in ipairs({{"sine", 1, 0, 0.5, 1, 0, true}, {"sine", 3.7, 0.25, 0.5, 0.5, 0.1, false}, {"triangle", 2, 0, 0.5, 1, 0, true}, {"triangle", 1.3, 0.1, 0.2, 1, 0, true}, {"saw", 2.5, 0, 0.5, 1, 0, false}, {"ramp", 0.7, 0.5, 0.5, 2, -1, true}, {"square", 4, 0, 0.3, 1, 0, true}}) do local w, s = verify(table.unpack(c)) out[rawlen(out) + 1] = tostring(w < 1e-4 and s < 1e-4) end print("formulas=" .. table.concat(out, ","))' F7
+expect ctrl F0 00 21 45 7F 00 ~ formulas=true,true,true,true,true,true,true
+# the random shapes: deterministic per cycle (seeded), held within a cycle,
+# smooth meets the next cycle's value at the boundary
+send ctrl F0 00 21 45 08 0D 'local t0 = schedule.now() - 1000 local a = modulation.lfo{shape = "random", rate = 1, start = t0, seed = 7} local b = modulation.lfo{shape = "random", rate = 1, start = t0, seed = 7} local c = modulation.lfo{shape = "smooth", rate = 1, start = t0, seed = 7} local held = near(a:valueAt(t0 + 100), a:valueAt(t0 + 900)) local same = near(a:valueAt(t0 + 1500), b:valueAt(t0 + 1500)) local differs = not near(a:valueAt(t0 + 500), a:valueAt(t0 + 1500)) local meets = near(c:valueAt(t0 + 1000), a:valueAt(t0 + 1500), 1e-3) and near(c:valueAt(t0), a:valueAt(t0 + 500), 1e-3) local range = true for k = 0, 5000, 50 do local v = c:valueAt(t0 + k) range = range and v >= -1 and v <= 1 end a:stop() b:stop() c:stop() print("random=" .. tostring(held) .. tostring(same) .. tostring(differs) .. tostring(meets) .. tostring(range))' F7
+expect ctrl F0 00 21 45 7F 00 ~ random=truetruetruetruetrue
+# a table shape: its points, interpolated, cyclic
+send ctrl F0 00 21 45 08 0D 'local t0 = schedule.now() - 1000 local m = modulation.lfo{table = {0, 1, 0, -1}, rate = 1, start = t0} print("table=" .. string.format("%.3f,%.3f,%.3f,%.3f,%.3f", m:valueAt(t0), m:valueAt(t0 + 125), m:valueAt(t0 + 250), m:valueAt(t0 + 750), m:valueAt(t0 + 875)) .. "," .. m:get().shape) m:stop()' F7
+expect ctrl F0 00 21 45 7F 00 ~ table=0.000,0.500,1.000,-1.000,-0.500,table
+# steps: a value a step, glide into each from the one before
+send ctrl F0 00 21 45 08 0D 'local t0 = schedule.now() - 1000 local m = modulation.steps{values = {0.1, 0.5, 0.9}, rate = 10, start = t0, glide = 0.5} print("steps=" .. string.format("%.3f,%.3f,%.3f,%.3f,%.3f", m:valueAt(t0 + 75), m:valueAt(t0 + 125), m:valueAt(t0 + 175), m:valueAt(t0 + 275), m:valueAt(t0 + 325))) m:stop()' F7
+expect ctrl F0 00 21 45 7F 00 ~ steps=0.100,0.300,0.500,0.900,0.500
+# an envelope: attack, decay to sustain, release from where it was
+send ctrl F0 00 21 45 08 0D 'env = modulation.envelope{attack = 0.1, decay = 0.2, sustain = 0.5, release = 0.4} local before = env:value() env:trigger() envAt = schedule.now() print("env0=" .. string.format("%.2f", before))' F7
+expect ctrl F0 00 21 45 7F 00 ~ env0=0.00
+wait 600
+send ctrl F0 00 21 45 08 0D 'local t = envAt print("env1=" .. tostring(near(env:valueAt(t + 50), 0.5, 0.015)) .. tostring(near(env:valueAt(t + 101), 1, 0.015)) .. tostring(near(env:valueAt(t + 200), 0.75, 0.015)) .. string.format(",%.2f,%.2f", env:valueAt(t + 500), env:value())) env:release() relAt = schedule.now()' F7
+expect ctrl F0 00 21 45 7F 00 ~ env1=truetruetrue,0.50,0.50
+send ctrl F0 00 21 45 08 0D 'print("env2=" .. tostring(near(env:valueAt(relAt + 200), 0.25, 0.015)) .. string.format(",%.2f", env:valueAt(relAt + 500))) env:stop()' F7
+expect ctrl F0 00 21 45 7F 00 ~ env2=true,0.00
+# AD (no sustain): back to 0 after the decay; velocity scales the peak
+send ctrl F0 00 21 45 08 0D 'local e = modulation.envelope{attack = 0, decay = 0.1, velocity = true} e:trigger(0.5) local t = schedule.now() print("ad=" .. tostring(near(e:valueAt(t + 50), 0.25, 0.01)) .. string.format(",%.2f", e:valueAt(t + 200))) e:stop()' F7
+expect ctrl F0 00 21 45 7F 00 ~ ad=true,0.00
+# --- set: a new rate goes on from the phase it had (no jump) ---
+send ctrl F0 00 21 45 08 0D 'local m = modulation.lfo{shape = "saw", rate = 1, start = schedule.now() - 100} local t = schedule.now() local a = m:valueAt(t) m:set{rate = 5} local b = m:valueAt(t) local c = m:valueAt(t + 20) m:stop() print("set=" .. tostring(near(a, b, 0.03)) .. tostring(near(c - b, 0.2, 0.03)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ set=truetrue
+# --- the errors ---
+send ctrl F0 00 21 45 08 0D 'local function e(f, ...) local ok, m = pcall(f, ...) return ok and "ok" or (tostring(m):match("failed: ([^,(]*)") or "raised") end print("errors1=" .. table.concat({e(modulation.lfo, {shape = "wobble"}), e(modulation.lfo, {rate = 0}), e(modulation.lfo, {sync = "1/x"}), e(modulation.lfo, {target = {pipe = ""}}), e(modulation.lfo, {target = {control = 4}})}, "|"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ errors1=unknown shape "wobble"|rate 0 is out of range |sync: "1/4"|the pipe name must be 1-31 characters|a parameter of type 0 cannot be modulated 
+send ctrl F0 00 21 45 08 0D 'local function e(f, ...) local ok, m = pcall(f, ...) return ok and "ok" or (tostring(m):match("failed: ([^,(]*)") or "raised") end print("errors2=" .. table.concat({e(modulation.lfo, {target = {control = 99}}), e(modulation.steps, {}), e(modulation.lfo, {shape = "table"}), e(modulation.lfo, {table = {1}})}, "|"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ errors2=control 99 has no value "value"|steps need values={...} |shape "table" needs table={...}|table takes 2 to 256 numbers
+send ctrl F0 00 21 45 08 0D 'local function e(f, ...) local ok, m = pcall(f, ...) return ok and "ok" or (tostring(m):match("failed: ([^,(]*)") or "raised") end print("errors3=" .. table.concat({e(modulation.envelope, {note = 200}), e(modulation.lfo, {target = {{pipe = "a"}, {pipe = "b"}, {pipe = "c"}, {pipe = "d"}, {pipe = "e"}}}), e(modulation.lfo, {target = {fn = 5}}), e(modulation.lfo, {target = {device = 1, type = PT_CC7, number = 99}})}, "|"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ errors3=note must be 0-127 or true)|at most 4 targets|raised|no parameter device 1 type 1 number 99 in the preset
+# 16 a preset; set refuses targets; a stopped one answers false and nil
+send ctrl F0 00 21 45 08 0D 'local made = {} for i = 1, 20 do local ok, m = pcall(modulation.lfo, {rate = i}) if ok then made[rawlen(made) + 1] = m end end local n = rawlen(made) local ok = pcall(made[1].set, made[1], {target = {pipe = "x"}}) made[1]:stop() print("limits=" .. n .. "," .. tostring(ok) .. "," .. tostring(made[1]:set{rate = 2}) .. "," .. tostring(made[1]:value()) .. "," .. tostring(made[1]:stop()) .. "," .. tostring(made[1])) for _, m in ipairs(made) do m:stop() end' F7
+expect ctrl F0 00 21 45 7F 00 ~ limits=15,false,false,nil,false,Modulation (stopped)
+# --- sync: Start, 48 clocks (24 quick, 24 slow: a tempo change), Song Position, Stop ---
+send ctrl F0 00 21 45 08 0D 'beat = modulation.lfo{shape = "saw", sync = "1/4", bipolar = false} bar = modulation.lfo{shape = "saw", sync = "1 bar", bipolar = false, phase = 0.25} print("synced=" .. beat:get().sync .. "," .. bar:get().sync)' F7
+expect ctrl F0 00 21 45 7F 00 ~ synced=1.0,4.0
+send port1 FA
+wait 50
+send ctrl F0 00 21 45 08 0D 'local b, rolling = modulation.position() print("start=" .. tostring(b >= 0 and b <= 1 / 24 + 1e-6) .. "," .. tostring(rolling))' F7
+expect ctrl F0 00 21 45 7F 00 ~ start=true,true
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 30
+send port1 F8
+wait 200
+# 48 clocks: 2 beats (a pulse on at most, the clock having stopped): the
+# beat saw back at its start, the bar saw (phase 0.25) at 0.75
+send ctrl F0 00 21 45 08 0D 'local b = modulation.position() local now = schedule.now() print("locked=" .. tostring(b >= 2 and b <= 2 + 1 / 24 + 1e-6) .. "," .. tostring(near(beat:valueAt(now), b % 1, 1e-3)) .. "," .. tostring(beat:valueAt(now) <= 1 / 24 + 1e-3) .. "," .. tostring(near(bar:valueAt(now), (b / 4 + 0.25) % 1, 1e-3)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ locked=true,true,true,true
+# Song Position 10 (sixteenths): 2.5 beats
+send port1 F2 0A 00
+wait 50
+send ctrl F0 00 21 45 08 0D 'local b = modulation.position() print("spp=" .. tostring(b >= 2.5 and b <= 2.5 + 1 / 24 + 1e-6) .. "," .. tostring(near(beat:valueAt(schedule.now()), b % 1, 1e-3)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ spp=true,true
+# Stop: not rolling; the synced ones run on at the last tempo
+send port1 FC
+wait 50
+send ctrl F0 00 21 45 08 0D 'local b1, rolling, bpm = modulation.position() local t = schedule.now() stopAt = {b1, t, bpm} print("stop=" .. tostring(rolling) .. "," .. tostring(bpm > 20 and bpm < 400))' F7
+expect ctrl F0 00 21 45 7F 00 ~ stop=false,true
+wait 200
+send ctrl F0 00 21 45 08 0D 'local b2 = modulation.position() local t = schedule.now() local expect = stopAt[1] + (t - stopAt[2]) / 60000 * stopAt[3] print("free=" .. tostring(near(b2, expect, 0.02)) .. "," .. tostring(b2 > stopAt[1])) beat:stop() bar:stop()' F7
+expect ctrl F0 00 21 45 7F 00 ~ free=true,true
+# --- a parameter: its MIDI out on change, at most at its rate ---
+# a saw over CUTOFF's range at 2 Hz, mode set, 50 a second: about 50 CC 74
+# a second (each a new value), never two within 20 ms
+send ctrl F0 00 21 45 08 0D 'saw = modulation.lfo{shape = "saw", rate = 2, bipolar = false, target = {control = 1, mode = "set", rate = 50}}' F7
+wait 1000
+send ctrl F0 00 21 45 08 0D 'saw:stop() print("sawstats=" .. modulation.stats().coalesced)' F7
+expect count port1 40 60 B0 4A
+# nothing when the value does not change: depth 0
+send ctrl F0 00 21 45 08 0D 'still = modulation.lfo{depth = 0, target = {control = 1}}' F7
+wait 300
+expect count port1 0 1 B0 4A
+send ctrl F0 00 21 45 08 0D 'still:stop()' F7
+# modulate: around the stored value (CUTOFF 64): +-0.25 of the range
+send ctrl F0 00 21 45 08 0D 'around = modulation.lfo{shape = "square", rate = 4, depth = 0.25, target = {control = 1, rate = 1000}}' F7
+wait 400
+send ctrl F0 00 21 45 08 0D 'around:stop()' F7
+expect port1 B0 4A 60
+expect port1 B0 4A 20
+expect no port1 B0 4A 7F
+# 14 bit and NRPN: the whole message each time
+send ctrl F0 00 21 45 08 0D 'local m = modulation.lfo{shape = "square", rate = 2, depth = 0.5, bipolar = false, target = {{control = 2, mode = "set"}, {control = 3, mode = "set"}}} fine = m' F7
+wait 300
+send ctrl F0 00 21 45 08 0D 'fine:stop()' F7
+expect port1 B0 01 40
+expect port1 B0 21 00
+expect port1 B0 63 02
+expect port1 B0 62 2C
+expect port1 B0 06 40
+expect port1 B0 26 00
+# by message: device, type, number
+send ctrl F0 00 21 45 08 0D 'local m = modulation.lfo{shape = "square", rate = 2, depth = 0.5, bipolar = false, target = {device = 1, type = PT_CC7, number = 74, mode = "set"}} wait = m' F7
+wait 300
+send ctrl F0 00 21 45 08 0D 'wait:stop()' F7
+expect port1 B0 4A 40
+# a callback at its low rate, with the sample time
+send ctrl F0 00 21 45 08 0D 'calls = {} cb = modulation.lfo{rate = 1, target = {fn = function(v, t) calls[rawlen(calls) + 1] = t end, rate = 10}}' F7
+wait 1000
+send ctrl F0 00 21 45 08 0D 'cb:stop() local n = rawlen(calls) local gap = math.huge for i = 2, n do gap = math.min(gap, calls[i] - calls[i - 1]) end print("calls=" .. tostring(n >= 7 and n <= 12) .. "," .. tostring(gap >= 99))' F7
+expect ctrl F0 00 21 45 7F 00 ~ calls=true,true
+# a pipe target: the host gets every sample (its count in pipe list), the
+# preset itself (subscribed) at most 100 a second
+send ctrl F0 00 21 45 08 0D 'heard = 0 pipe.subscribe(1, 1, "modpipe", function(v) heard = heard + 1 end) pm = modulation.lfo{rate = 1, target = {pipe = "modpipe"}}' F7
+wait 1000
+send ctrl F0 00 21 45 08 0D 'pm:stop() print("heard=" .. tostring(heard >= 60 and heard <= 110))' F7
+expect ctrl F0 00 21 45 7F 00 ~ heard=true
+expect reply pipe list = pipe [0-9]+ modpipe sent (9[0-9]{2}|1[0-9]{3})
+# --- two contexts: slot 2 pinned (the fixture again), its own modulations ---
+pin 2
+expect log pin: slot 2 pinned: name='MOD TEST'
+wait 500
+lua 2 own2 = modulation.lfo{rate = 3, target = {pipe = "two"}}
+lua 2 print("s2=" .. modulation.stats().active)
+expect log lua: s2=2
+send ctrl F0 00 21 45 08 0D 'local s = modulation.stats() print("two=" .. s.active .. "," .. s.allActive)' F7
+expect ctrl F0 00 21 45 7F 00 ~ two=1,3
+expect reply lanes list = lane 1 2 two
+# the foreground reloaded: its modulations end with it (its onReady makes
+# its LFO again), slot 2's run on
+load tests/fixtures/modulation/modtest.epr 1
+expect log preset loaded: name='MOD TEST'
+wait 500
+send ctrl F0 00 21 45 08 0D 'local s = modulation.stats() print("after=" .. s.active .. "," .. s.allActive .. "," .. tostring(lfo:isRunning()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ after=1,3,true
+lua 2 print("s2b=" .. modulation.stats().active .. "," .. tostring(own2:isRunning()))
+expect log lua: s2b=2,true
+# unpinned, slot 2 is suspended: its modulations kept but not sampled
+unpin 2
+wait 300
+send ctrl F0 00 21 45 08 0D 's0 = modulation.stats().samples t0 = schedule.now()' F7
+wait 500
+send ctrl F0 00 21 45 08 0D 'local n = modulation.stats().samples - s0 local ms = schedule.now() - t0 print("suspended=" .. tostring(n >= ms * 0.9 and n <= ms * 1.1) .. "," .. modulation.stats().allActive)' F7
+expect ctrl F0 00 21 45 7F 00 ~ suspended=true,3

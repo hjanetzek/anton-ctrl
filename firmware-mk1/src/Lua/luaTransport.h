@@ -94,4 +94,21 @@ void transport_noteClock(PresetContext &context, MidiInput midiInput);
 void transport_setHostClock(float bpm, uint8_t interface, uint8_t port);
 /* MIDI clock and transport in, for one context */
 void transport_onMidi(PresetContext &context, MidiMessage::Type type, MidiInput midiInput, int value);
+/* micros() widened to 64 bits (wraps after 71 minutes otherwise); call it
+ * at least once every 71 minutes (the modulation engine does, every
+ * millisecond). Interrupts masked inside, unless @p inInterrupt (the
+ * interrupt itself, which the main loop cannot preempt). */
+uint64_t transport_micros64(bool inInterrupt = false);
+/* Where the context's transport is at @p us (micros64), in beats (quarter
+ * notes): while it rolls, the clocks counted since Start (or the Song
+ * Position) plus the time since the last one at the clock's tempo, at most
+ * one pulse on (a clock that stops holds it there); while stopped, where it
+ * stopped plus the time since at the last tempo. @p rolling and @p bpm
+ * (optional) say which and at what tempo. Interrupt-safe (reads what the
+ * main loop writes with interrupts masked). */
+double transport_beatsAt(const PresetContext &context,
+                         uint64_t us,
+                         bool *rolling,
+                         float *bpm,
+                         bool inInterrupt = false);
 

@@ -2047,7 +2047,8 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
              * came since), the lock let go */
             std::lock_guard<std::mutex> guard(rt->lanesLock);
             for (LaneEntry &lane : rt->lanes) {
-                if (lane.used) {
+                const int laneSlot = (lane.bank - 1) * 12 + (lane.bankSlot - 1);
+                if (lane.used && (slot < 0 || laneSlot == slot)) {
                     seen.push_back({ lane.bank, lane.bankSlot, lane.name, lane.samples, lane.min,
                                      lane.max, lane.timing });
                     lane.timing = LaneEntry::Timing();
@@ -2367,6 +2368,7 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                + ",\"largestOps\":" + std::to_string(rt->widgetLargestOps)
                + ",\"impure\":" + hostPaintPurityJson() + "}";
         out += ",\"luaWatchdog\":" + hostLuaWatchdogJson();
+        out += ",\"modulation\":" + hostModulationJson();
         std::vector<Source> sources;
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);

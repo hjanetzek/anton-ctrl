@@ -65,6 +65,26 @@ void pipe_listen(uint8_t bank,
                  std::function<void(float)> listener);
 void pipe_unlisten(const void *owner);
 
+/* --- a sender in the firmware itself (the modulation engine's pipe
+ * targets, luaModulation.cpp) --- */
+
+/** A pipe of @p context named @p name, as pipe.acquire makes it (the same
+ *  pipe for a name already acquired): its index in the table, and its
+ *  handle in @p handle; -1 when all 16 of the context's are in use. Main
+ *  loop. */
+int16_t pipe_acquireFor(PresetContext &context, const char *name, lua_Integer *handle);
+/** One sample on that pipe to the firmware's own listeners: the
+ *  subscribed functions' queues (they run from pipe_run) and the
+ *  performances' dataPipe references. false when the pipe is no longer
+ *  the one acquired (released, the handle reused). Main loop. */
+bool pipe_sampleLocal(PresetContext &context, int16_t index, lua_Integer handle, float value,
+                      uint32_t timeUs);
+/** One sample on that pipe out to the host (ANTON_HOST: hostPipeOut, the
+ *  library's lane table, the control port's watchers); nothing on the unit.
+ *  Safe from the timer interrupt: no allocation, no Lua. */
+bool pipe_sampleOut(PresetContext &context, int16_t index, lua_Integer handle, float value,
+                    uint32_t timeUs);
+
 /** Runs the subscribed functions for what has been queued (scheduler task). */
 void pipe_run(void);
 
