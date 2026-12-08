@@ -506,7 +506,7 @@ an.source_unload(0); an.read_log(); an.destroy()
   is M3's electra-state JSON of one source's preset; `anton_state_set` puts the state's
   foreground preset into that slot and leaves the other sources running.
 - **MIDI per source:** each source's JACK client carries only what its preset context sent
-  (midi_out as `jack_out` says, the port outputs as they are), and what comes in on its inputs
+  (midi_out and the port outputs as its port map says, below), and what comes in on its inputs
   reaches only that context, SysEx and the notes `schedule.whenNotes` sees held included (a long
   SysEx split over several JACK events is put together first; CTRL in is not read). SysEx
   for the firmware itself (`F0 00 21 45`) on Port 1 in or Port 2 in is dropped, with a log line
@@ -518,6 +518,26 @@ an.source_unload(0); an.read_log(); an.destroy()
   the same pattern step as the sources that started at a bar, on the same pulses); a timebase
   master whose tick stalls within the beat (stock zynseq) is interpolated from the frames
   (where in the beat a roll starts: from its `JackBBTFrameOffset` when it sets one).
+- **The port map (API 10; docs/port-map-plan.md):** `anton_source_ports(slot, json)` says per
+  source what each of the unit's outputs is - `midi1`, `midi2` (MIDI IO), `usbdev1`, `usbdev2`
+  (USB DEV), `usbhost1`, `usbhost2` (USB HOST), `ctrl` - and labels it (at most 10 characters):
+  `"to": "chain"` (into `midi_out`, merged), `"port"` (its own JACK port) or `null` (dropped,
+  counted in `anton_stats` `sources[].ports.dropped`); the input labels too. A preset device
+  sends on its port of every interface at once, so two interfaces of one port to the chain are
+  refused (`ANTON_EREFUSED`, the reason in `anton_last_error` and the log) unless `"merge":
+  true` (for a preset that addresses the interfaces one by one, as Key Zones). Without a map:
+  `jack_out`'s interface family on the port the preset's devices use, else `jack_out`'s port
+  (Acid Machine, its device on port 2, with `ANTON_PORT_DIN1`: `midi2` to the chain). The map
+  is the host's configuration: not in the state, kept across state restores and reloads of the
+  slot. Its own JACK port: M3's `MIDI 1 out`, `MIDI 2 out`, `Port 1 out`, `Port 2 out`, `CTRL out`
+  (kept: `midi_out` first, `Port 1 in` the first input), and, new, `usbhost1`, `usbhost2` (what
+  goes to USB HOST, nothing plugged in). The labels show where the firmware draws port names:
+  overlays whose items are the unit's port names ("Port 1"/"Port 2", "USB DEV 1", "MIDI IO 2",
+  "MIDI 1", "USB HOST 1", "CTRL", with "Off"/"All"/"ALL PORT 1" beside them; Acid Machine's PORT
+  list) in the page view, value events and on the screen; the USB host ports window and the
+  status bar; Lua's `midi.portName` and `midi.portRoute` (Anton extensions, LUA-API.md). Text a
+  script draws itself (Key Zones' destination table) keeps the unit's names. The standalone's
+  control port has `ports SLOT [JSON]` for the labels (tests/portmap.sim).
 - **Stalls:** `anton_stats` `firmware.longestStallMs` is the firmware thread's longest time
   without a chance for its MIDI interrupt (the other sources' clocks wait that long);
   `lastLoadBlockMs` the longest during the last load, unload or restore (2-10 ms for the presets

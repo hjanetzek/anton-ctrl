@@ -529,6 +529,25 @@ DrivenByMoss. The emulator side:
 
 ## Zynthian integration (`docs/zynthian-integration.md`)
 
+- [ ] **MIDI ports that mean something in zynthian** (`docs/port-map-plan.md`):
+  - [x] P1 (2026-12-08, API 10): `anton_source_ports` - per source each output (`midi1`,
+        `midi2`, `usbdev1`, `usbdev2`, `usbhost1`, `usbhost2`, `ctrl`) to the chain's
+        `midi_out`, its own JACK port or nowhere (counted), labels (10 characters); the doubling
+        check (`ANTON_EREFUSED` without `"merge": true`); the default from the preset's devices'
+        port on `jack_out`'s interface family; USB HOST JACK ports `usbhost1`, `usbhost2`; M3's
+        port names kept (aliases `CLIENT:<id>` where the server keeps them).
+  - [x] P2 (2026-12-08): the labels in overlays of the unit's port vocabulary (Acid Machine's
+        PORT list), the USB host ports window and the status bar, Lua's `midi.portName`,
+        `midi.portRoute`; the standalone's `ports SLOT [JSON]`.
+  - [ ] P3 (electra-engine): the "Outputs" options page per processor, stored with the
+        processor, sent after each load/restore; connections from `jackPort` for "port".
+  - [ ] P4 (electra-engine, after the owner's yes): the master chain (DrivenByMoss over the
+        USB gadget).
+  - [ ] Key Zones' zones need the mk2's router (`routerLua`, `router.*`), which the firmware
+        lacks: its notes are not split here at all (only its own Lua's sends work).
+  - [ ] USB HOST inputs as JACK ports (only outputs so far), if a preset wants input from a
+        "USB HOST" port in zynthian.
+
 - [ ] L0: static presets from LV2 metadata (`tools/lv2/lv2_to_anton.py`, being written; see
       `docs/lv2-to-anton.md`).
 - [ ] L1: a zynthian ctrldev driver (`zyngine/ctrldev/zynthian_ctrldev_electra_one.py` in the
