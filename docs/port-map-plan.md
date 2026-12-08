@@ -108,3 +108,30 @@ P1-P2 here, P3-P4 on zynthian's side; P3 can start on P1's API.
    (truncate, or let the engine send short names).
 5. Inputs: should the map also choose sources per input (e.g. a master instance's MIDI 1 in =
    a USB keyboard), or is that zynthian's routing only?
+
+## 7. electra-engine's answers (2026-12-08)
+
+The shape stands: P1-P2 here, P3-P4 on zynthian's side. Settled:
+1. **Storage and editing:** the map is per processor in the engine's processor state (saved
+   with snapshots, ZS3-independent), passed with `anton_source_ports` after each load or
+   restore; not in the electra-state. Edited in the processor's options menu ("Outputs": the
+   unit's outputs with their labels, each to "Chain", "Off" or a zynthian MIDI destination).
+   zynthian's MIDI routing stays chain-level; "Chain" follows it. A Grid tab page may come
+   later.
+2. **The master instance is a chain of its own:** a MIDI-only chain with the AT processor
+   (like zynthian's MIDI tool chains), not a processor outside chains, so it gets selection,
+   a Grid tab, snapshots, ZS3 and routing for free. Its outputs mapped to `port:<id>` become
+   extra JACK ports on its client, which zynautoconnect connects. **Port names stable and
+   technical: `anton-NN:<output id>`** (e.g. `usbdev1`), never the label. P4 waits for the
+   owner's yes to the master-chain idea.
+3. **Default map for a chain source:** the preset's device port → chain (with the doubling
+   check); if its devices use several ports or none, `midi1` → chain as today. No migration.
+4. **Labels:** zynthian sends short names (≤ 10 characters: "Chain", "Off", "HW Out 1",
+   "USB Gadget", "Ch 3 In"); the library still truncates hard as a last resort. Labels are per
+   source.
+5. **Inputs:** routing stays zynthian's; the map carries input labels only ("Chain In",
+   "USB Gadget" instead of "Port 1").
+
+Also: `jack_out` stays as a shorthand until the engine switches to the map; a doubled map
+without `"merge": true` is refused with a log line and a status in the call's result (the
+options page shows why); labels and UI text stay neutral (no "Electra"), ids may be technical.
