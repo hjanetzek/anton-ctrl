@@ -11,6 +11,7 @@
 #     WORKFLOW  nura-builds' workflow file that handles it (e.g. anton-ctrl-testing.yml)
 #     ARCHES    optional: "all" or a space separated list of aarch64 x86_64 armv7; without it
 #               the payload has no "arches" (client_payload is then {"ref": SHA})
+# A dispatch GitHub accepts but starts no run for is sent once more after 3 minutes.
 # Environment: BUILDS_REPO (default hjanetzek/nura-builds), TOKEN (fine-grained PAT on that
 # repository: Contents read and write for the
 # dispatch, Actions read to find and watch the run), GITHUB_SHA, GITHUB_STEP_SUMMARY (optional),
@@ -37,27 +38,43 @@ resp="$(mktemp)"
 payload='{"event_type":"'"$EVENT"'","client_payload":{"ref":"'"$GITHUB_SHA"'"'
 [ -z "$ARCHES" ] || payload="$payload"',"arches":"'"$ARCHES"'"'
 payload="$payload}}"
-code=$(curl -sS -o "$resp" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
-	-H "Accept: application/vnd.github+json" "https://api.github.com/repos/$NB/dispatches" \
-	-d "$payload")
-if [ "$code" != 204 ]; then
-	echo "::error::$NAME dispatch $EVENT: HTTP $code (the token needs Contents: read and write on $NB)"
-	cat "$resp"
-	exit 1
-fi
-echo "dispatched $EVENT for $GITHUB_SHA${ARCHES:+ ($ARCHES)}"
-
-# Its run: titled "<event> <sha>" (the builds repository's run-name)
 export GH_TOKEN="$TOKEN"
+
+dispatch() {
+	code=$(curl -sS -o "$resp" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
+		-H "Accept: application/vnd.github+json" "https://api.github.com/repos/$NB/dispatches" \
+		-d "$payload")
+	if [ "$code" != 204 ]; then
+		echo "::error::$NAME dispatch $EVENT: HTTP $code (the token needs Contents: read and write on $NB)"
+		cat "$resp"
+		exit 1
+	fi
+	echo "dispatched $EVENT for $GITHUB_SHA${ARCHES:+ ($ARCHES)}"
+}
+
+# Its run: titled "<event> <sha>" (the builds repository's run-name); polled every 10 s
+find_run() {
+	for i in $(seq "$1"); do
+		sleep 10
+		run=$(gh run list -R "$NB" --workflow "$WORKFLOW" --event repository_dispatch --created ">=$t0" \
+			--json databaseId,displayTitle \
+			--jq '[.[] | select(.displayTitle | contains("'"$GITHUB_SHA"'"))][0].databaseId // empty') || true
+		[ -z "$run" ] || return 0
+	done
+	return 1
+}
+
+# GitHub sometimes accepts a dispatch (204) and starts no run: when none shows up within
+# 3 minutes, dispatch once more (a duplicate is harmless: a release of a commit already
+# published is a no-op there, a newer testing dispatch cancels the older), then wait 6 more
 run=
-for i in $(seq 36); do
-	sleep 10
-	run=$(gh run list -R "$NB" --workflow "$WORKFLOW" --event repository_dispatch --created ">=$t0" \
-		--json databaseId,displayTitle \
-		--jq '[.[] | select(.displayTitle | contains("'"$GITHUB_SHA"'"))][0].databaseId // empty') || true
-	[ -z "$run" ] || break
-done
-[ -n "$run" ] || { echo "::error::no $NAME $EVENT run for $GITHUB_SHA found (the token needs Actions: read)"; exit 1; }
+dispatch
+if ! find_run 18; then
+	echo "::warning::no $NAME $EVENT run for $GITHUB_SHA after 3 minutes: dispatching again"
+	dispatch
+	find_run 36 || true
+fi
+[ -n "$run" ] || { echo "::error::no $NAME $EVENT run for $GITHUB_SHA found after two dispatches (the token needs Actions: read)"; exit 1; }
 url="https://github.com/$NB/actions/runs/$run"
 echo "$NAME $EVENT for $GITHUB_SHA: $url" | tee -a "$SUMMARY"
 if gh run watch "$run" -R "$NB" --exit-status --interval 30 > /dev/null; then
