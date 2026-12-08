@@ -21,7 +21,10 @@
  *     cc=NUMBER,VALUE (a control change on channel 1 into Port 1 in).
  *
  *   jacktest TARGET [--master BPM [--stall] [--bbt-offset] [--tempo-change FRAME:BPM]]
- *            [--seconds S] [--wait S] [--trace] [T:ACTION ...]
+ *            [--seconds S] [--wait S] [--trace] [--from PORT] [T:ACTION ...]
+ *
+ * --from PORT: read TARGET:PORT instead of TARGET:midi_out (the port map's
+ * tests: "usbhost1", "Port 2 out").
  *
  * --wait S: the target's ports may come up to S seconds later (a client
  * being made); connected as soon as they are there.
@@ -30,7 +33,9 @@
  * Output, one line each:
  *   rate RATE period FRAMES
  *   act ABSFRAME ACTION
- *   ev ABSFRAME TRANSPORTFRAME ROLLING HEX...
+ *   ev ABSFRAME TRANSPORTFRAME ROLLING HEX...         (the first 8 bytes)
+ *   sx ABSFRAME SIZE SUM      after an ev line of more than 8 bytes: its size and
+ *                             the sum of its bytes
  *   tp ABSFRAME STATE FRAME BBTVALID BAR BEAT TICK BPM   (--trace: each cycle)
  * Exit 2 when the ports cannot be found or connected, 3 without a server.
  */
@@ -59,6 +64,8 @@ struct Event {
     int rolling;
     int length;
     unsigned char bytes[8];
+    uint32_t size; /* the whole event's */
+    uint32_t sum;  /* its bytes' sum (an "sx" line for an event over 8 bytes) */
 };
 static struct Event events[MAXEV];
 static atomic_uint evHead, evTail;
@@ -162,6 +169,11 @@ static int process(jack_nframes_t nframes, void *arg)
         ev->rolling = rolling;
         ev->length = e.size < 8 ? (int)e.size : 8;
         memcpy(ev->bytes, e.buffer, ev->length);
+        ev->size = (uint32_t)e.size;
+        ev->sum = 0;
+        for (size_t k = 0; k < e.size; k++) {
+            ev->sum += e.buffer[k];
+        }
         atomic_store(&evHead, head + 1);
     }
 
@@ -213,6 +225,9 @@ static void drain(void)
             printf(" %02X", ev->bytes[i]);
         }
         printf("\n");
+        if (ev->size > 8) {
+            printf("sx %u %u %u\n", ev->frame, ev->size, ev->sum);
+        }
         atomic_fetch_add(&evTail, 1);
     }
     while (atomic_load(&tpTail) != atomic_load(&tpHead)) {
@@ -242,6 +257,7 @@ int main(int argc, char **argv)
     double seconds = 5;
     double waitFor = 0;
     int master = 0;
+    const char *fromPort = "midi_out";
     struct {
         double at;
         char action[64];
@@ -263,6 +279,8 @@ int main(int argc, char **argv)
             traceTransport = 1;
         } else if (strcmp(argv[i], "--wait") == 0 && i + 1 < argc) {
             waitFor = atof(argv[++i]);
+        } else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) {
+            fromPort = argv[++i];
         } else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
             seconds = atof(argv[++i]);
         } else if (steps < 64 && strchr(argv[i], ':')) {
@@ -311,7 +329,7 @@ int main(int argc, char **argv)
         return 2;
     }
     char from[256], to[256];
-    snprintf(from, sizeof from, "%s:midi_out", target);
+    snprintf(from, sizeof from, "%s:%s", target, fromPort);
     snprintf(to, sizeof to, "%s:Port 1 in", target);
     double waitStart = now();
     while (jack_connect(client, from, jack_port_name(in)) != 0) {

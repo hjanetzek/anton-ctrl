@@ -66,6 +66,14 @@
   runtimes): refused, the runtime alive; allowed by the test-only
   ANTON_TEST_POWER_COMMANDS=1, the reset in the middle of the load
   answers it ANTON_EDEAD at once (tests/fuzz found both);
+- the port map (API 10, docs/port-map-plan.md): the port map fixture
+  (tests/fixtures/portmap): the default from its device's port, a map's
+  routes (chain, port, null dropped and counted), the USB HOST ports, the
+  JACK ports' names and order, labels cut to 10 characters, overlays in the
+  unit's vocabulary relabelled (and one not), midi.portName/portRoute, a
+  doubled map refused, bad maps, the map across a state restore and a
+  reload; with data/, Acid Machine's default and PORT list, Key Zones' zone
+  on USB DEV 1 reaching midi_out with "merge" (--jack);
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
@@ -547,7 +555,7 @@ def test_send_lfo(an, work, lib, jack):
     if jack:
         ports = jack_ports("^%s:" % jackname)
         check(ports is not None and ports[0][:1] == ["%s:midi_out" % jackname]
-              and ports[1][:1] == ["%s:Port 1 in" % jackname] and len(ports[0]) == 6
+              and ports[1][:1] == ["%s:Port 1 in" % jackname] and len(ports[0]) == 8
               and len(ports[1]) == 5,
               "its ports, midi_out and Port 1 in first: %s" % (ports,))
 
@@ -690,6 +698,7 @@ class JackTest:
         rate = 48000
         events, acts = [], {}
         self.transport_events = []  # (transport frame, bytes)
+        self.sizes = []  # (size, sum of the bytes) of the events over 8 bytes
         for line in out.splitlines():
             parts = line.split()
             if parts[:1] == ["rate"]:
@@ -699,6 +708,8 @@ class JackTest:
                 self.transport_events.append((int(parts[2]), events[-1][2]))
             elif parts[:1] == ["act"]:
                 acts[parts[2]] = int(parts[1])
+            elif parts[:1] == ["sx"]:
+                self.sizes.append((int(parts[2]), int(parts[3])))
         self.rate = rate
         events = [(frame / rate, rolling, data) for frame, rolling, data in events]
         acts = {name: frame / rate for name, frame in acts.items()}
@@ -729,7 +740,7 @@ def test_two_sources(an, work, jack):
         for slot in (lfo, euclid):
             ports = jack_ports("^%s:" % names[slot])
             check(ports is not None and ports[0][:1] == ["%s:midi_out" % names[slot]]
-                  and ports[1][:1] == ["%s:Port 1 in" % names[slot]] and len(ports[0]) == 6
+                  and ports[1][:1] == ["%s:Port 1 in" % names[slot]] and len(ports[0]) == 8
                   and len(ports[1]) == 5, "%s's ports, M3's order" % names[slot])
 
     # page views and pages per slot
@@ -1918,7 +1929,7 @@ def test_dead(lib, work):
           "anton_read_log still reads, the cause in it")
     check(r["stats"] == z.ANTON_EDEAD and r["call"] == z.ANTON_EDEAD, "the calls: EDEAD")
     before = r["portsBefore"]
-    check(before and len(before[0]) == 12 and len(before[1]) == 10,
+    check(before and len(before[0]) == 16 and len(before[1]) == 10,
           "two clients' ports before: %s" % (before,))
     check(r["portsAfter"] == [[], []], "anton_destroy of the dead runtime closed both clients "
           "(in %.2f s): %s" % (r["destroySeconds"], r["portsAfter"]))
@@ -1992,6 +2003,285 @@ def test_no_python(lib, work, jack):
           "the loads and restores in the log (debug)")
 
 
+PORTMAP = HERE / "fixtures" / "portmap" / "portmap.epr"
+ACID = DATA / "Acid Machine v0.9.3.1.eproj"
+KEY_ZONES = DATA / "Key Zones.eproj"
+
+
+def items_of(view, control):
+    """[(value, label)] of a list control's items in a page view"""
+    for c in view["controls"]:
+        if c["id"] == control:
+            return [(i["value"], i["label"]) for i in c["values"][0].get("items", [])]
+    return None
+
+
+def ports_of(an, slot):
+    return next(s for s in an.stats()["sources"] if s["slot"] == slot)["ports"]
+
+
+def routes_of(ports):
+    return {k: v["to"] for k, v in ports["outputs"].items()}
+
+
+def probe_ports(an, slot, value):
+    """The fixture's PROBE: what midi.portName/portRoute say, {interface: [port 0, 1, 2]}"""
+    an.read_log()
+    an.set_value(slot, 5, value)
+    lines = []
+    wait_for(lambda: lines.extend(an.read_log()[0]) or sum("PORTS " in t for _, _, t in lines) >= 4, 3)
+    out = {}
+    for _, _, text in lines:
+        if "PORTS " in text:
+            words = text.split("PORTS ", 1)[1]
+            interface, rest = words.split(" ", 1)
+            out[interface] = [part.split("=", 1)[1] for part in rest.split("|") if "=" in part]
+    return out
+
+
+def test_port_map(an, work, jack):
+    """API 10: the port map (docs/port-map-plan.md P1, P2) on the port map
+    fixture (tests/fixtures/portmap): the default from its device's port,
+    a map's routes (chain, port, null: dropped and counted), the USB HOST
+    ports, labels (cut to 10 characters), the overlays in the unit's
+    vocabulary relabelled (one that is not: kept), midi.portName and
+    portRoute, a doubled map refused, the map across a state restore and a
+    reload, back to the default."""
+    print("-- the port map (API 10): the port map fixture in slot 40")
+    if jack and not build_jacktest():
+        check(False, "build/jacktest could not be built")
+        return
+    slot = 40
+    name = "an-ports" if jack else None
+    an.source_load(slot, PORTMAP, jackname=name, jack_out=z.ANTON_PORT_DIN1,
+                   timeout_ms=60000 * SLOW)
+    ports = ports_of(an, slot)
+    check(not ports["given"] and routes_of(ports) == {
+        "usbdev1": "port", "usbdev2": "port", "ctrl": "port", "midi1": "port", "midi2": "chain",
+        "usbhost1": "port", "usbhost2": "port"},
+          "the default map: its device's port 2 on jack_out's MIDI IO family, midi2 -> chain: %s"
+          % routes_of(ports))
+    if jack:
+        listed = jack_ports("^%s:" % name)
+        check(listed is not None and listed[0] == ["%s:%s" % (name, p) for p in (
+            "midi_out", "Port 1 out", "Port 2 out", "CTRL out", "MIDI 1 out", "MIDI 2 out",
+            "usbhost1", "usbhost2")] and listed[1] == ["%s:%s" % (name, p) for p in (
+                "Port 1 in", "Port 2 in", "CTRL in", "MIDI 1 in", "MIDI 2 in")],
+              "M3's ports in M3's order (midi_out and Port 1 in first), then usbhost1, usbhost2: "
+              "%s" % (listed,))
+        check(ports["outputs"]["usbhost1"]["jackPort"] == name + ":usbhost1"
+              and ports["outputs"]["midi1"]["jackPort"] == name + ":MIDI 1 out",
+              "stats name each output's JACK port: %s" % {
+                  k: v["jackPort"] for k, v in ports["outputs"].items()})
+    view = an.page_view(slot)
+    check(items_of(view, 2) == [(0, "Port 1"), (1, "Port 2"), (2, "Off")]
+          and items_of(view, 3)[0] == (0, "USB DEV 1"),
+          "no labels given: the overlays as the preset has them: %s" % items_of(view, 2))
+    probed = probe_ports(an, slot, 1)
+    check(probed == {"MIDI_IO": ["MIDI IO 1/port", "MIDI IO 2/chain", "nil/nil"],
+                     "USB_DEV": ["USB DEV 1/port", "USB DEV 2/port", "CTRL/port"],
+                     "USB_HOST": ["USB HOST 1/port", "USB HOST 2/port", "nil/nil"],
+                     "ALL": ["nil/nil", "nil/nil", "nil/nil"]},
+          "midi.portName/portRoute without a map: the unit's names, the default's routes: %s"
+          % probed)
+
+    the_map = {"outputs": {
+        "midi1": {"label": "HW Out 1", "to": "chain"},
+        "midi2": {"label": "Ch 3 In and more", "to": "port"},
+        "usbdev1": {"label": "USB Gadget", "to": "port"},
+        "usbdev2": {"to": None},
+        "usbhost1": {"label": "Pads"},
+        "usbhost2": {"label": "Synth", "to": "port:usbhost2"},
+        "ctrl": {"label": "Editor"}},
+        "inputs": {"midi1": {"label": "Keys"}, "midi2": {"label": "Ä" * 12}}}
+    readers = {}
+    if jack:
+        for port in ("midi_out", "usbhost1", "usbhost2", "Port 2 out", "MIDI 1 out"):
+            readers[port] = JackTest(name, "--from", port, seconds=4)
+        time.sleep(0.8 * SLOW)
+    an.source_ports(slot, the_map)
+    ports = ports_of(an, slot)
+    labels = {k: v["label"] for k, v in ports["outputs"].items()}
+    check(ports["given"] and routes_of(ports) == {
+        "usbdev1": "port", "usbdev2": None, "ctrl": "port", "midi1": "chain", "midi2": "port",
+        "usbhost1": "port", "usbhost2": "port"},
+          "the map's routes in force: %s" % routes_of(ports))
+    check(labels["midi2"] == "Ch 3 In an" and labels["midi1"] == "HW Out 1"
+          and ports["inputs"]["midi2"]["label"] == "Ä" * 10
+          and ports["inputs"]["midi1"]["label"] == "Keys" and labels["usbdev2"] is None,
+          "labels per source, cut to 10 characters (UTF-8 whole): %s, inputs %s"
+          % (labels, {k: v["label"] for k, v in ports["inputs"].items() if v["label"]}))
+    view = an.page_view(slot)
+    check(items_of(view, 2) == [(0, "HW Out 1"), (1, "Ch 3 In an"), (2, "Off")],
+          "PORT ('Port 1', 'Port 2', 'Off'): port 1's output to the chain, port 2's MIDI IO "
+          "(none of port 2 goes to the chain), 'Off' kept: %s" % items_of(view, 2))
+    check(items_of(view, 3) == [(0, "USB Gadget"), (1, "Ch 3 In an"), (2, "Editor"), (3, "Pads"),
+                                (4, "ALL PORT 1"), (5, "OFF")],
+          "DEST ('USB DEV 1', 'midi io 2', 'CTRL', 'USB HOST 1', 'ALL PORT 1', 'OFF'): "
+          "relabelled, 'ALL PORT 1' and 'OFF' kept: %s" % items_of(view, 3))
+    check(items_of(view, 4) == [(0, "Port 1"), (1, "Legato")],
+          "MIXED ('Port 1', 'Legato'): not the unit's vocabulary, kept: %s" % items_of(view, 4))
+    an.read_values()
+    an.set_value(slot, 2, 1)
+    events = collect_values(an, 2, lambda e: e[0] == slot and e[1] == 2)
+    text = [e[6] for e in events if e[0] == slot and e[1] == 2]
+    check(text[-1:] == ["Ch 3 In an"] and [e[3] for e in events if e[1] == 2][-1:] == [1],
+          "a PORT change: its value 1, its text the label: %s" % text)
+    probed = probe_ports(an, slot, 2)
+    check(probed == {"MIDI_IO": ["HW Out 1/chain", "Ch 3 In an/port", "nil/nil"],
+                     "USB_DEV": ["USB Gadget/port", "USB DEV 2/nil", "Editor/port"],
+                     "USB_HOST": ["Pads/port", "Synth/port", "nil/nil"],
+                     "ALL": ["nil/nil", "nil/nil", "nil/nil"]},
+          "midi.portName/portRoute: the labels (the unit's name without one), the routes: %s"
+          % probed)
+    dropped = ports["dropped"]
+    an.set_value(slot, 6, 99)  # SENDS: CC 20-25 on each output by name
+    an.set_value(slot, 1, 50)  # its device's CC 7: port 2 of every interface
+    time.sleep(0.3)
+    ports = ports_of(an, slot)
+    check(ports["dropped"] == dropped + 2,
+          "usbdev2 -> null: its CC 24 and CC 7 dropped, counted (%d -> %d)"
+          % (dropped, ports["dropped"]))
+    if jack:
+        got = {}
+        for port, reader in readers.items():
+            _, events, _, err = reader.result()
+            got[port] = [(d[1], d[2]) for _, _, d in events if len(d) == 3 and d[0] == 0xB0]
+        check(got["midi_out"] == [(20, 99)],
+              "midi_out: only midi1's CC 20 (the one output to the chain): %s" % got["midi_out"])
+        check(got["MIDI 1 out"] == [(20, 99)] and got["usbhost1"] == [(22, 99)]
+              and sorted(got["usbhost2"]) == [(7, 50), (25, 99)],
+              "the outputs' own ports: MIDI 1 out %s, usbhost1 %s, usbhost2 %s (the USB HOST "
+              "ports carry what goes to USB_HOST, nothing plugged in)"
+              % (got["MIDI 1 out"], got["usbhost1"], got["usbhost2"]))
+        check(got["Port 2 out"] == [], "Port 2 out (usbdev2 -> null): nothing: %s"
+              % got["Port 2 out"])
+
+    if jack:
+        # a long SysEx into USB DEV 1 in: the router's thru (USB DEV to USB
+        # HOST) hands it on in the USB driver's 128-byte pieces, which the
+        # USB HOST port's device takes whole (pieces not in threes)
+        reader = JackTest(name, "--from", "usbhost1", "0.8:longsysex=300,50", seconds=2.5)
+        _, events, _, err = reader.result()
+        expected = (0xF0 + 0x7D + sum(k % 128 for k in range(2, 299)) + 0xF7)
+        check(reader.sizes == [(300, expected)],
+              "a 300-byte SysEx into Port 1 in reaches usbhost1 whole (the router's thru): %s "
+              "(expected [(300, %d)]) %s" % (reader.sizes, expected, err[-200:]))
+
+    # refused maps: the map in force unchanged
+    an.read_log()
+    ok, text = expect_error(z.ANTON_EREFUSED, an.source_ports, slot,
+                            {"outputs": {"midi2": {"to": "chain"}, "usbhost2": {"to": "chain"}}})
+    log = [t for level, _, t in an.read_log()[0] if "port map is refused" in t]
+    check(ok and "merge" in text and log,
+          "midi2 and usbhost2 both to the chain without merge: EREFUSED, the reason (%s), a "
+          "log line (%s)" % (text, log[:1]))
+    for bad, why in (('{"outputs": {"midi3": {}}}', "an unknown output"),
+                     ('{"outputs": {"midi1": {"to": "elsewhere"}}}', "an unknown \"to\""),
+                     ('{"outputs": [', "not JSON"), ('{"output": {}}', "an unknown key"),
+                     ('{"merge": 1}', "merge not a boolean")):
+        ok, text = expect_error(z.ANTON_EINVAL, an.source_ports, slot, bad)
+        check(ok, "%s: EINVAL (%s)" % (why, text))
+    check(routes_of(ports_of(an, slot))["midi1"] == "chain"
+          and items_of(an.page_view(slot), 2)[0] == (0, "HW Out 1"),
+          "after the refusals the map in force is the one before")
+    an.source_ports(slot, {"outputs": {"midi2": {"to": "chain"}, "usbdev2": {"to": "chain"}},
+                           "merge": True})
+    check(routes_of(ports_of(an, slot))["usbdev2"] == "chain" and ports_of(an, slot)["merge"],
+          "the same with \"merge\": true: accepted")
+    check(items_of(an.page_view(slot), 2) == [(0, "Port 1"), (1, "Port 2"), (2, "Off")],
+          "a map without labels: the overlays' own labels back")
+
+    # the map is the host's: across a state restore and a reload of the slot
+    an.source_ports(slot, the_map)
+    saved = work / "portmap-state.json"
+    an.state_get(slot, saved)
+    check("HW Out 1" not in saved.read_text() and "usbhost1" not in saved.read_text(),
+          "not in the electra-state")
+    an.state_set(slot, saved, timeout_ms=60000 * SLOW)
+    check(ports_of(an, slot)["outputs"]["midi1"] == dict(
+        ports_of(an, slot)["outputs"]["midi1"], to="chain", label="HW Out 1")
+          and items_of(an.page_view(slot), 2)[0] == (0, "HW Out 1"),
+          "kept across anton_state_set: %s, PORT %s" % (
+              ports_of(an, slot)["outputs"]["midi1"], items_of(an.page_view(slot), 2)))
+    an.source_load(slot, PORTMAP, jackname=name, jack_out=z.ANTON_PORT_DIN1,
+                   timeout_ms=60000 * SLOW)
+    check(ports_of(an, slot)["given"] and routes_of(ports_of(an, slot))["usbdev2"] is None
+          and items_of(an.page_view(slot), 3)[0] == (0, "USB Gadget"),
+          "kept across a reload of the slot: DEST %s" % items_of(an.page_view(slot), 3))
+    an.source_ports(slot, None)
+    ports = ports_of(an, slot)
+    check(not ports["given"] and routes_of(ports)["midi2"] == "chain"
+          and routes_of(ports)["usbdev2"] == "port"
+          and items_of(an.page_view(slot), 2)[0] == (0, "Port 1"),
+          "None: back to the default: %s" % routes_of(ports))
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+    ok, text = expect_error(z.ANTON_ENOSOURCE, an.source_ports, slot, None)
+    check(ok, "no source: ENOSOURCE (%s)" % text)
+
+
+def test_port_map_presets(an, work, jack):
+    """The port map with the owner's presets (data/): Acid Machine's
+    default from its device's port 2 and its PORT list (overlay 10, "Port
+    1"/"Port 2") relabelled; Key Zones (a router preset addressing the
+    interfaces one by one) with zone 1 on USB DEV 1 mapped to the chain
+    ("merge": true): its PANIC's messages on midi_out."""
+    print("-- the port map with Acid Machine and Key Zones")
+    slot = 41
+    if ACID.exists():
+        an.source_load(slot, ACID, jackname="an-acid" if jack else None,
+                       jack_out=z.ANTON_PORT_DIN1, timeout_ms=60000 * SLOW)
+        ports = ports_of(an, slot)
+        check(not ports["given"] and routes_of(ports)["midi2"] == "chain"
+              and routes_of(ports)["midi1"] == "port",
+              "Acid Machine: its device on port 2, jack_out MIDI IO: midi2 -> chain by default: "
+              "%s" % routes_of(ports))
+        check(items_of(an.page_view(slot, 3), 113) == [(0, "Port 1"), (1, "Port 2")],
+              "its PORT list as the preset has it: %s" % items_of(an.page_view(slot, 3), 113))
+        an.source_ports(slot, {"outputs": {"midi2": {"label": "Bass", "to": "chain"},
+                                           "midi1": {"label": "HW Out 1", "to": "port"}}})
+        check(items_of(an.page_view(slot, 3), 113) == [(0, "HW Out 1"), (1, "Bass")],
+              "its PORT list (overlay 10) with the map's labels in the page view: %s"
+              % items_of(an.page_view(slot, 3), 113))
+        an.source_unload(slot, timeout_ms=30000 * SLOW)
+    if KEY_ZONES.exists() and jack:
+        # Key Zones addresses the interfaces one by one: its zones' notes go
+        # through the mk2's router (routerLua, not in this firmware), but its
+        # PANIC sends CC 123 and 120 on every channel of each live zone's
+        # destination from its own Lua, zone 1's being USB DEV 1
+        name = "an-zones"
+        an.source_load(slot, KEY_ZONES, jackname=name, jack_out=z.ANTON_PORT_DIN1,
+                       timeout_ms=60000 * SLOW)
+        check(routes_of(ports_of(an, slot))["midi1"] == "chain",
+              "Key Zones: its device on port 1: midi1 -> chain by default")
+        panic = next(c for p in an.pages(slot)["pages"]
+                     for c in an.page_view(slot, p["id"])["controls"] if c["name"] == "PANIC")
+
+        def panic_heard():
+            readers = {port: JackTest(name, "--from", port, seconds=2.5)
+                       for port in ("midi_out", "Port 1 out")}
+            time.sleep(0.8 * SLOW)
+            an.set_value(slot, panic["id"], 0)
+            an.set_value(slot, panic["id"], 1)
+            heard = {}
+            for port, reader in readers.items():
+                _, events, _, _ = reader.result()
+                heard[port] = [d for _, _, d in events if len(d) == 3 and d[0] & 0xF0 == 0xB0]
+            return heard
+        heard = panic_heard()
+        check(len(heard["Port 1 out"]) == 32 and heard["midi_out"] == [],
+              "by default zone 1's PANIC on USB DEV 1 reaches Port 1 out (%d CCs), not midi_out "
+              "(%d)" % (len(heard["Port 1 out"]), len(heard["midi_out"])))
+        an.source_ports(slot, {"outputs": {"midi1": {"label": "Chain", "to": "chain"},
+                                           "usbdev1": {"label": "Chain", "to": "chain"}},
+                               "merge": True})
+        heard = panic_heard()
+        check(len(heard["midi_out"]) == 32 and heard["midi_out"][:2] == [
+            bytes([0xB0, 123, 0]), bytes([0xB0, 120, 0])],
+              "usbdev1 -> chain (merge): zone 1's messages on USB DEV 1 reach midi_out: %d CCs "
+              "%s" % (len(heard["midi_out"]), [d.hex() for d in heard["midi_out"][:2]]))
+        an.source_unload(slot, timeout_ms=30000 * SLOW)
+
 def main():
     global SLOW
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -2063,6 +2353,10 @@ def main():
             test_purity(an, work, lib)
     if have_data and FIXTURE.exists():
         test_log_levels(an, work)
+    if PORTMAP.exists():
+        test_port_map(an, work, args.jack)
+    if ACID.exists() or KEY_ZONES.exists():
+        test_port_map_presets(an, work, args.jack)
     if have_data:
         test_no_python(lib, work, args.jack)
     test_power_commands(lib, work)

@@ -89,6 +89,7 @@
  *   quit           -> bye, and the program ends
  */
 #include "control.h"
+#include "portmap.h"
 #include "hostapi.h"
 #include "hosthires.h"
 #include "load.h"
@@ -126,7 +127,9 @@ static sockaddr_in vmidiTarget;
 
 void controlVmidiOut(int port, int cable, const uint8_t *message, size_t length)
 {
-    if (!vmidiLog || controlSocket < 0) {
+    /* the USB HOST ports as such (the library's JACK ports) are not the
+     * sockets' devices: not told */
+    if (!vmidiLog || controlSocket < 0 || port >= hostMidiHostOut1) {
         return;
     }
     std::string text = std::string("vmidi ") + hostMidiPortName(port);
@@ -971,6 +974,32 @@ static std::string handle(const char *command, const sockaddr_in &sender)
             return "error: lua: no preset of slot " + std::to_string(slot) + " in memory";
         }
         return "ok";
+    }
+    if (strcmp(word, "ports") == 0) {
+        /* the port map of the preset context of SLOT (1-72) as the
+         * library's anton_source_ports takes it (portmap.h): its labels in
+         * the overlays in the unit's port vocabulary, the firmware's
+         * windows and Lua's midi.portName/portRoute. The standalone's own
+         * JACK client keeps --jack-out. Without JSON: the default. Given
+         * again after a load of the slot */
+        int slot = 0, consumed = 0;
+        if (sscanf(command, "%*s %d %n", &slot, &consumed) < 1 || slot < 1 || slot > 72) {
+            return "error: ports SLOT [JSON]";
+        }
+        PortMap map;
+        std::string why;
+        if (parsePortMap(consumed ? command + consumed : "", &map, &why) != PortMapOk) {
+            return "error: ports: " + why;
+        }
+        int route[hostPortCount];
+        if (map.given) {
+            memcpy(route, map.route, sizeof route);
+        } else {
+            defaultPortRoutes(0, hostPresetDevicePorts(slot), route);
+        }
+        const HostPortMap given = hostPortMapOf(map, route);
+        hostSetPortMap(slot, &given);
+        return "ok " + describePortRoutes(route);
     }
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;

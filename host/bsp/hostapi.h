@@ -368,6 +368,12 @@ uint32_t hostStallWindowEnd(void);
  *        5, 6 the USB host sockets (midiDevice1, midiDevice2), with cables */
 static const int hostMidiPorts = 5; /* the device's own: 0-4 */
 static const int hostMidiHostPort1 = 5;
+/* 7, 8: the USB HOST interface's PORT_1 and PORT_2 as such, whatever is
+ * plugged in (a sink port of the host build only: what the firmware sends
+ * to USB_HOST port N, also with no device attached; MidiUsbHost.h
+ * forEachDeviceOn). The library's JACK clients carry them as "usbhost1",
+ * "usbhost2"; the standalone's ALSA layer ignores them. No cable. */
+static const int hostMidiHostOut1 = 7;
 typedef void (*HostMidiSink)(int port, int cable, const uint8_t *message, size_t length);
 /* while a sink has a message: the preset context it was sent for (the slot
  * 1-72, src/Midi/MidiOwner.h's tag), 0 for the firmware's own */
@@ -409,8 +415,63 @@ void hostMidiPoll(HostMidiSink sink);
  * USB device port's partly filled packet goes at most every millisecond
  * (the USB frame) */
 void hostMidiPollOutput(HostMidiSink sink);
-/* port1, port2, ctrl, din1, din2, host1, host2 */
+/* port1, port2, ctrl, din1, din2, host1, host2, usbhost1, usbhost2 */
 const char *hostMidiPortName(int port);
+/* the firmware's MidiUsbHost: the device standing for USB_HOST port (0,
+ * 1) itself (hostMidiHostOut1 + port), or nullptr */
+class MIDIDevice;
+MIDIDevice *hostUsbHostPortDevice(uint8_t port);
+
+/* --- the port map (host/bsp/hostports.cpp; libanton's anton_source_ports,
+ * docs/port-map-plan.md): what each of the unit's outputs is for a preset
+ * context (tag 1-72), its label, and the overlays in the unit's vocabulary
+ * relabelled from it. Firmware thread. ---
+ * The outputs, as the map's ids: 0 usbdev1, 1 usbdev2, 2 ctrl, 3 midi1,
+ * 4 midi2 (the sink's ports 0-4), 5 usbhost1, 6 usbhost2 (hostMidiHostOut1,
+ * + 1). The inputs use the same ids (labels only). */
+static const int hostPortCount = 7;
+enum { HostRouteOff = 0, HostRouteChain = 1, HostRoutePort = 2 };
+/* "usbdev1" ... for an output index 0-6 */
+const char *hostPortId(int index);
+/* the unit's name of an output index: "USB DEV 1", "CTRL", "MIDI IO 1",
+ * "USB HOST 1" */
+const char *hostPortUnitName(int index);
+/* the index of (interface MIDI_IO 0, USB_DEV 1, USB_HOST 2; port 0, 1, 2
+ * CTRL), -1 for none (CTRL is USB_DEV's only) */
+int hostPortIndex(int interface, int port);
+/* the sink's port of an index and back (-1 for none) */
+int hostPortSinkPort(int index);
+int hostPortOfSinkPort(int sinkPort);
+struct HostPortMap {
+    int route[hostPortCount];         /* HostRoute*: what the library does */
+    const char *output[hostPortCount]; /* the labels given, nullptr or "" none */
+    const char *input[hostPortCount];
+};
+/* the context's map: its routes and labels (copied), then its overlays
+ * relabelled (hostRelabelOverlays); map nullptr: none (every route a port
+ * of its own, no labels) */
+void hostSetPortMap(int tag, const HostPortMap *map);
+/* the label given for an output (output true) or input of tag's context,
+ * nullptr for none */
+const char *hostPortLabel(int tag, int index, bool output);
+/* the route of an output of tag's context (HostRoute*) */
+int hostPortRoute(int tag, int index);
+/* the label given to an output of the context on the firmware's screen
+ * (the firmware's own windows: the USB host ports, the status bar);
+ * nullptr for none */
+const char *hostScreenPortLabel(int index, bool output);
+/* the overlays of tag's context whose items are exactly port names of the
+ * unit ("Port 1", "USB DEV 2", "MIDI IO 1", "MIDI 2", "CTRL", ... with
+ * "Off", "All", "Any", "ALL PORT 1" ... beside them) shown with the map's
+ * labels (the items' own labels, values and the file unchanged); the
+ * relabelling of the others dropped. The labels it gave: how many items */
+int hostRelabelOverlays(int tag);
+/* firmware (ListDataItem::getLabel): the label shown for an item stored
+ * under handle instead of its own, nullptr for its own */
+const char *hostListLabelOverride(uint32_t handle);
+/* the ports the devices of the slot's (1-72) preset use: bit 0 port 1, bit
+ * 1 port 2, bit 2 CTRL; -1 for no preset */
+int hostPresetDevicePorts(int slot);
 /* the USB host sockets (slot 0, 1 = midiDevice1, midiDevice2), from any
  * thread: a device plugged in with its strings and ids, or out; MIDI from
  * one of its cables */

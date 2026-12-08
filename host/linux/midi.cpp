@@ -370,7 +370,7 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
         trace("out", port, cable, message, length, nullptr);
     }
 #ifdef HOST_WITH_ALSA
-    if (midiAlsa) {
+    if (midiAlsa && port < hostMidiHostOut1) {
         if (port >= hostMidiHostPort1) {
             alsaMidiSendUsbHost(port - hostMidiHostPort1, cable, message, length);
         } else {
@@ -381,6 +381,9 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
 #ifdef HOST_WITH_JACK
     if (midiJack && port < hostMidiHostPort1) {
         jackMidiSend(port, message, length);
+    } else if (midiJack && port >= hostMidiHostOut1) {
+        /* the USB HOST ports as such: the client's usbhost1, usbhost2 */
+        jackMidiSend(hostMidiPorts + port - hostMidiHostOut1, message, length);
     }
 #endif
     for (auto &entry : outputTaps) {

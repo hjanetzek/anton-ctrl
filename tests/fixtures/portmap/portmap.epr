@@ -1,0 +1,292 @@
+{
+ "version": 3,
+ "name": "PORT MAP",
+ "projectId": "anton-portmap",
+ "pages": [
+  {
+   "id": 1,
+   "name": "PORTS"
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "GENERIC",
+   "port": 2,
+   "channel": 1
+  }
+ ],
+ "overlays": [
+  {
+   "id": 1,
+   "items": [
+    {
+     "value": 0,
+     "label": "Port 1"
+    },
+    {
+     "value": 1,
+     "label": "Port 2"
+    },
+    {
+     "value": 2,
+     "label": "Off"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "items": [
+    {
+     "value": 0,
+     "label": "USB DEV 1"
+    },
+    {
+     "value": 1,
+     "label": "midi io 2"
+    },
+    {
+     "value": 2,
+     "label": "CTRL"
+    },
+    {
+     "value": 3,
+     "label": "USB HOST 1"
+    },
+    {
+     "value": 4,
+     "label": "ALL PORT 1"
+    },
+    {
+     "value": 5,
+     "label": "OFF"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "items": [
+    {
+     "value": 0,
+     "label": "Port 1"
+    },
+    {
+     "value": 1,
+     "label": "Legato"
+    }
+   ]
+  }
+ ],
+ "groups": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "fader",
+   "name": "CC",
+   "color": "529DEC",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 64,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 7,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "list",
+   "name": "PORT",
+   "color": "529DEC",
+   "bounds": [
+    190,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 2
+     },
+     "overlayId": 1
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "list",
+   "name": "DEST",
+   "color": "529DEC",
+   "bounds": [
+    360,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 3
+     },
+     "overlayId": 2
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "list",
+   "name": "MIXED",
+   "color": "529DEC",
+   "bounds": [
+    530,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 4
+     },
+     "overlayId": 3
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "fader",
+   "name": "PROBE",
+   "color": "529DEC",
+   "bounds": [
+    700,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 100
+     },
+     "function": "probe"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "fader",
+   "name": "SENDS",
+   "color": "529DEC",
+   "bounds": [
+    870,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 6,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 127
+     },
+     "function": "sendAll"
+    }
+   ]
+  }
+ ]
+}

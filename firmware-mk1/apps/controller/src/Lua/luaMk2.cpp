@@ -72,7 +72,7 @@ namespace
         lua_setfield(L, -2, "index");
         lua_pushinteger(L, item.getValue());
         lua_setfield(L, -2, "value");
-        lua_pushstring(L, item.isLabelEmpty() ? "" : item.getLabel());
+        lua_pushstring(L, item.isLabelEmpty() ? "" : item.getStoredLabel());
         lua_setfield(L, -2, "label");
         if (item.hasColour()) {
             lua_pushinteger(L, Colours565::toRGB888(item.getColour565()));
@@ -376,7 +376,7 @@ int overlay_getLabel(lua_State *L)
         lua_pushnil(L);
     } else {
         ListDataItem item = overlay->getByIndex(index);
-        lua_pushstring(L, item.isLabelEmpty() ? "" : item.getLabel());
+        lua_pushstring(L, item.isLabelEmpty() ? "" : item.getStoredLabel());
     }
     return (1);
 }

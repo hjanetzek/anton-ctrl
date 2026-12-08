@@ -202,7 +202,8 @@ target_compile_definitions(hostmemory_lib PRIVATE HOST_NO_ZERO_MALLOC=1 HOST_NO_
 set(HOST_PRESETFILES_SOURCES "${HOST}/linux/presetfiles.cpp" "${HOST}/linux/eproj.cpp"
 	"${HOST}/linux/pyjson.cpp")
 set(HOST_CORE_SOURCES "${HOST}/core/runtime.cpp" "${HOST}/linux/midi.cpp"
-	"${HOST}/linux/load.cpp" "${HOST}/linux/state.cpp" ${HOST_PRESETFILES_SOURCES})
+	"${HOST}/linux/load.cpp" "${HOST}/linux/state.cpp" "${HOST}/linux/portmap.cpp"
+	${HOST_PRESETFILES_SOURCES})
 set(HOST_CORE_JACK_SOURCES "${HOST}/linux/jackmidi.cpp")
 
 find_package(Threads REQUIRED)

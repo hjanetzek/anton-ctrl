@@ -13,6 +13,7 @@
 #   an.create("/zynthian/zynthian-my-data/anton") # one runtime per process
 #   an.source_load(0, "Send LFO.eproj", jackname="anton-01")
 #   an.source_load(1, "Euclidean 1.2.eproj", jackname="anton-02")  # up to 16
+#   an.source_ports(1, {"outputs": {"midi1": {"label": "Chain", "to": "chain"}}})
 #   an.read_lanes()  -> [(slot, name, value, seq)]
 #   an.page_view(0)  -> dict (01 52's document)
 #   an.widget_watch(1, 7)                # a Lua widget (L3): FRAME_READY events
@@ -32,7 +33,7 @@ import logging
 import json
 import os
 
-ANTON_API_VERSION = 9
+ANTON_API_VERSION = 10
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -245,6 +246,7 @@ class anton:
 			"anton_source_load": (i, [p, i, s, s, s, i, i]),
 			"anton_source_unload": (i, [p, i, i]),
 			"anton_source_foreground": (i, [p, i, i]),
+			"anton_source_ports": (i, [p, i, s, i]),
 			"anton_page_view": (i, [p, i, i, out, i]),
 			"anton_pages": (i, [p, i, out, i]),
 			"anton_set_value": (i, [p, i, i, s, ctypes.c_double, i]),
@@ -358,6 +360,20 @@ class anton:
 		"""The source on the firmware's screen (-1: none)."""
 		return self._check("anton_source_foreground", self.libanton.anton_source_foreground(
 			self.rt, slot, timeout_ms))
+
+	def source_ports(self, slot, map=None, timeout_ms=2000):
+		"""The port map of the source in slot (API 10; include/anton.h "The
+		port map"): map a dict (or its JSON text)
+		{"outputs": {"midi1": {"label": "Chain", "to": "chain"}, "usbdev1":
+		{"label": "Off", "to": None}, ...}, "inputs": {"midi1": {"label":
+		"Keys"}}, "merge": False}, ids midi1, midi2, usbdev1, usbdev2,
+		usbhost1, usbhost2, ctrl; "to" "chain", "port" or None. None: back
+		to the default. A refused map raises AntonError (EINVAL, EREFUSED for
+		two interfaces of one port to the chain without "merge"), its reason
+		in the message."""
+		text = map if isinstance(map, str) or map is None else json.dumps(map)
+		return self._check("anton_source_ports", self.libanton.anton_source_ports(
+			self.rt, slot, _bytes(text), timeout_ms))
 
 	# --- page views and input ---
 

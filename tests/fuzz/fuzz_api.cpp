@@ -196,7 +196,7 @@ void freeJson(int result, char *json)
 
 void call(anton_runtime *rt, FuzzedDataProvider &in)
 {
-    const int op = in.ConsumeIntegralInRange(0, 23);
+    const int op = in.ConsumeIntegralInRange(0, 24);
     const int slot = pickSlot(in);
     char *json = nullptr;
     bool none = false;
@@ -392,6 +392,36 @@ void call(anton_runtime *rt, FuzzedDataProvider &in)
             fuzz::check(anton_set_value(rt, modulationSlot, 7, "value",
                                         in.ConsumeIntegralInRange(0, 16383), pickTimeout(in)),
                         "anton_set_value");
+            break;
+        }
+        case 24: {
+            /* the port map (API 10): arbitrary JSON, or a map of the
+             * outputs' ids with labels and routes picked by the input (the
+             * overlays relabelled, the routes in force for the next
+             * messages), or none (the default) */
+            static const char *const ids[] = { "midi1",    "midi2",    "usbdev1", "usbdev2",
+                                               "usbhost1", "usbhost2", "ctrl",    "midi3" };
+            static const char *const routes[] = { "\"chain\"", "\"port\"", "null",
+                                                  "\"port:usbdev1\"", "1" };
+            std::string map;
+            const int kind = in.ConsumeIntegralInRange(0, 3);
+            if (kind == 0) {
+                map = in.ConsumeRandomLengthString(512);
+            } else if (kind == 1) {
+                map = "{\"merge\":" + std::string(in.ConsumeBool() ? "true" : "false")
+                      + ",\"outputs\":{";
+                const int n = in.ConsumeIntegralInRange(0, 8);
+                for (int i = 0; i < n; i++) {
+                    map += std::string(i ? "," : "") + "\"" + ids[in.ConsumeIntegralInRange(0, 7)]
+                           + "\":{\"label\":\"" + in.ConsumeRandomLengthString(24)
+                           + "\",\"to\":" + routes[in.ConsumeIntegralInRange(0, 4)] + "}";
+                }
+                map += "},\"inputs\":{\"midi1\":{\"label\":\"" + in.ConsumeRandomLengthString(16)
+                       + "\"}}}";
+            }
+            fuzz::check(anton_source_ports(rt, slot, kind == 3 ? nullptr : map.c_str(),
+                                           pickTimeout(in)),
+                        "anton_source_ports");
             break;
         }
     }

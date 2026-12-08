@@ -156,7 +156,8 @@ def main():
         check(ins[:1] == ["%s:Port 1 in" % name], "first input Port 1 in: %s" % ins[:1])
         check(sorted(outs) == sorted("%s:%s" % (name, p) for p in
                                      ("midi_out", "Port 1 out", "Port 2 out", "CTRL out",
-                                      "MIDI 1 out", "MIDI 2 out")), "outputs: %s" % outs)
+                                      "MIDI 1 out", "MIDI 2 out", "usbhost1", "usbhost2")),
+              "outputs (M3's, then the USB HOST ports, API 10): %s" % outs)
         check(sorted(ins) == sorted("%s:%s" % (name, p) for p in
                                     ("Port 1 in", "Port 2 in", "CTRL in", "MIDI 1 in",
                                      "MIDI 2 in")), "inputs: %s" % ins)
