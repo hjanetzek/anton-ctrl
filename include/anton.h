@@ -4,7 +4,20 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 8 (this version): API 7 under the name Anton (docs/rename-plan.md):
+ * API 10 (this version): the port map (anton_source_ports, "The port map"
+ * below; docs/port-map-plan.md P1-P2): per source, what each of the
+ * unit's outputs is (the chain's midi_out, a JACK port of its own, or
+ * dropped) and its label; the default from the preset's devices' port; the
+ * USB HOST interface's ports as JACK outputs (usbhost1, usbhost2); M3's
+ * outputs also by the map's ids (JACK aliases CLIENT:usbdev1 ...);
+ * anton_stats "sources"[]."ports"; the overlays in the unit's port
+ * vocabulary shown with the map's labels; Lua's midi.portName and
+ * midi.portRoute.
+ *
+ * API 9: the native modulation engine (anton_stats "modulation",
+ * anton_lanes "timing"; docs/modulation.md).
+ *
+ * API 8: API 7 under the name Anton (docs/rename-plan.md):
  * the prefix anton_/ANTON_ (was ze_/ZE_), the library libanton.so.1
  * (was libzynelectra.so), this header anton.h (was zynelectra.h); no call
  * or struct changed. A wrapper of API 7 fails on the version check.
@@ -70,6 +83,70 @@
  *   log line a second at most says so (anton_stats "midiIn" "sysexIgnored").
  *   On MIDI 1 in and MIDI 2 in it is a preset's SysEx like any other.
  *
+ * The port map (API 10; anton_source_ports)
+ *   The unit's outputs, as the map names them: midi1, midi2 (MIDI_IO, the
+ *   DIN jacks), usbdev1, usbdev2 (USB_DEV, the computer), usbhost1,
+ *   usbhost2 (USB_HOST, devices plugged into the unit), ctrl (USB_DEV's
+ *   PORT_CTRL). A preset's device is a port and a channel: the unit sends
+ *   its messages on that port of every interface at once (midi1, usbdev1
+ *   and usbhost1 for port 1); a script's midi.send* names one. Each output
+ *   goes, per source, to
+ *     "chain"  midi_out (the chain's MIDI, merged with the other outputs
+ *              that go there) and its own port;
+ *     "port"   its own JACK port only, which the host connects where it
+ *              wants;
+ *     null     nowhere: dropped, counted in anton_stats "sources"[].
+ *              "ports"."dropped".
+ *   Its own JACK port, by output: midi1 "MIDI 1 out", midi2 "MIDI 2 out",
+ *   usbdev1 "Port 1 out", usbdev2 "Port 2 out", ctrl "CTRL out" (M3's
+ *   names, kept: midi_out stays the first output and Port 1 in the first
+ *   input, zynthian's autoconnect; each also gets the alias CLIENT:ID,
+ *   e.g. "anton-03:midi1", where the server keeps aliases: jackd2 does and
+ *   finds a port by one, pipewire-jack 1.6 keeps none - connect by the
+ *   names), usbhost1
+ *   "usbhost1", usbhost2 "usbhost2" (new in API 10, after M3's ports; on the
+ *   unit USB_HOST output reaches only a device plugged in, here these ports
+ *   carry it whether or not one is). anton_stats "sources"[]."ports"
+ *   ."outputs"[ID]."jackPort" has each one's full name.
+ *   The default (no anton_source_ports, or after one with NULL): jack_out's
+ *   interface family (MIDI_IO for ANTON_PORT_DIN1/DIN2, USB_DEV for
+ *   ANTON_PORT_PORT1/PORT2) on the port the preset's devices use, when they
+ *   all use one, goes to the chain (Acid Machine's device on port 2 with
+ *   jack_out ANTON_PORT_DIN1: midi2); devices on both ports or none:
+ *   jack_out's port as before API 10 (midi1 for ANTON_PORT_DIN1);
+ *   ANTON_PORT_CTRL: ctrl; ANTON_JACK_OUT_MERGE: usbdev1, usbdev2, midi1 and
+ *   midi2 (M3's merge). Every other output to its own port. It follows the
+ *   devices (a script's device:setPort) within 100 ms. A map given wins
+ *   over jack_out until it is replaced.
+ *   The map is the host's configuration, not the preset's: not in the
+ *   electra-state; kept across anton_state_set and loads into the same slot
+ *   (anton_source_load) until replaced; gone with anton_source_unload.
+ *   Labels: per source, at most 10 characters (cut there, never inside a
+ *   UTF-8 sequence; control characters as spaces). The unit draws only
+ *   ASCII (other bytes as spaces), and the page view's JSON keeps only
+ *   7-bit text, as with any of a preset's texts. Shown
+ *     - in the overlays in the unit's port vocabulary: an overlay whose
+ *       items are all port names - "Port 1"/"Port 2", "USB DEV 1"/2,
+ *       "USB HOST 1"/2, "MIDI IO 1"/2, "MIDI 1"/"MIDI 2", "CTRL" (case and
+ *       spaces aside) - with "Off", "None", "All", "Any", "ALL PORT 1"
+ *       and the like beside them (kept), shows the labels on the screen,
+ *       in the page view's items, a value event's text and a widget's
+ *       list: "Port N" the label of port N's output that goes to the chain
+ *       (MIDI IO, then USB DEV, then USB HOST), else MIDI IO N's; an item
+ *       whose output has no label keeps its text. Values, the preset file
+ *       and the state are unchanged; a script reading the overlay
+ *       (overlay:getLabel) gets the preset's own text. Relabelled at each
+ *       load and map change, and when a script changes the overlays (an
+ *       ANTON_VIEW_CONTROLS_CHANGED follows a relabelling);
+ *     - in the firmware's own windows (the USB host ports, the status bar)
+ *       for the source on screen;
+ *     - to the preset's Lua: midi.portName(interface, port) (the label, else
+ *       the unit's name: "MIDI IO 1", "USB DEV 2", "USB HOST 1", "CTRL") and
+ *       midi.portRoute(interface, port) ("chain", "port" or nil): Anton
+ *       extensions (firmware-mk1/LUA-API.md).
+ *   Not from the host: text a script draws itself (Key Zones' destination
+ *   names are a table in its Lua) keeps the unit's names.
+ *
  * Transport (ANTON_TRANSPORT_JACK)
  *   One JACK transport follower for the runtime, run in one of the sources'
  *   clients (handed to another when that one goes): Start, Stop, Continue,
@@ -127,7 +204,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 9
+#define ANTON_API_VERSION 10
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -162,7 +239,8 @@ typedef struct anton_runtime anton_runtime;
                                    arriving on the inputs is dropped) */
 #define ANTON_TRANSPORT_MIDI 2     /* MIDI clock arriving on the inputs */
 
-/* the unit's MIDI ports, for clock_port and jack_out */
+/* the unit's MIDI ports, for clock_port and jack_out (the port map's
+ * usbdev1, usbdev2, ctrl, midi1, midi2) */
 #define ANTON_PORT_PORT1 0 /* USB device cable 1 (where presets send by default) */
 #define ANTON_PORT_PORT2 1
 #define ANTON_PORT_CTRL 2
@@ -258,22 +336,46 @@ void anton_free(void *p);
  * its JACK client made
  * (jackname, of exactly that name, registered before the preset starts;
  * ports as M3: midi_out, Port 1 in, Port 1 out, Port 2 in/out, CTRL in/out,
- * MIDI 1 in/out, MIDI 2 in/out; NULL for none), the slot's old preset ended
+ * MIDI 1 in/out, MIDI 2 in/out, then (API 10) usbhost1, usbhost2; NULL for
+ * none), the slot's old preset ended
  * and the new one loaded as a pinned context. Waits until it has run its
  * onReady (or timeout_ms). jack_out: what midi_out carries (ANTON_PORT_* or
- * ANTON_JACK_OUT_MERGE). Loading into the slot of a source replaces it (its
+ * ANTON_JACK_OUT_MERGE): the default port map's interface family and its
+ * fallback port ("The port map" above; a map given wins). Loading into the slot of a source replaces it (its
  * JACK client is made again when the name or jack_out changed); the other
  * sources run on. A failed load leaves no source in the slot. */
 int anton_source_load(anton_runtime *rt, int slot, const char *epr_path, const char *lua_path,
                    const char *jackname, int jack_out, int timeout_ms);
 /* The source ends (onExit; the notes it left sounding ended): its files
- * leave the card, then its JACK client closes. The others run on. */
+ * leave the card, then its JACK client closes (its port map goes too). The
+ * others run on. */
 int anton_source_unload(anton_runtime *rt, int slot, int timeout_ms);
 /* The source on the firmware's screen (slot; -1: none, an empty slot): it
  * gets onEnter, the one it replaces onLeave (both keep running). Only the
  * row and selection events and the screen's Lua (window.*, the pot touch
  * events) depend on it. */
 int anton_source_foreground(anton_runtime *rt, int slot, int timeout_ms);
+/* API 10: the port map of the source in slot ("The port map" above): json
+ *   {"outputs": {"<id>": {"label": "Chain", "to": "chain" | "port" | null},
+ *                ...},
+ *    "inputs":  {"<id>": {"label": "Keys"}, ...},
+ *    "merge": false}
+ * ids midi1, midi2, usbdev1, usbdev2, usbhost1, usbhost2, ctrl (inputs:
+ * labels only; zynthian routes the inputs). Every key is optional; an
+ * output not named, or without "to", goes to its own port ("port"; also
+ * "port:<its id>"), with no label. The call replaces the whole map; json
+ * NULL, "" or "null": back to the default. Refused, the map unchanged, with
+ * the reason in anton_last_error and a log line:
+ *   ANTON_EINVAL    not JSON, an unknown key, id or "to";
+ *   ANTON_EREFUSED  two outputs of one port number (midi1, usbdev1,
+ *                   usbhost1; or the 2s) both to the chain without "merge":
+ *                   true: a device sends on every interface of its port at
+ *                   once, the chain would hear it twice. "merge": true for
+ *                   a preset that addresses the interfaces one by one (Key
+ *                   Zones).
+ * ANTON_ENOSOURCE without a source. The routes apply from the next message
+ * on; the overlays are relabelled before the answer. */
+int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeout_ms);
 
 /* --- page views and input (docs/surface-link.md 6c: 02 52, 14 53-14 56) --- */
 
@@ -561,8 +663,13 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "total","byApi":{API:N},"byControl":[{"slot","control","api","count",
  * "where"}]}} ("Paint purity" below),
  * "sources":[{"slot","jackname","jackOut","loaded","foreground",
+ * "ports":{"given","merge","dropped","outputs":{ID:{"to","label",
+ * "jackPort"}},"inputs":{ID:{"label"}}},
  * "jack":{"running","shutDown","client","xruns","cycles","eventsIn",
- * "eventsOut","droppedIn","droppedOut"}}]}. "jack" is the runtime's: its
+ * "eventsOut","droppedIn","droppedOut"}}]}. "ports" (API 10): the port
+ * map in force ("given": the host's, else the default), "to" "chain",
+ * "port" or null, "dropped" the messages a null route dropped,
+ * "jackPort" the output's JACK port (null without a client). "jack" is the runtime's: its
  * clients and the transport follower ("client" the one that runs it);
  * each source's "jack" its own client's (absent without one).
  * The firmware thread's stalls (API 6): a stall is the time between two

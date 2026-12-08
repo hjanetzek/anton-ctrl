@@ -120,6 +120,11 @@ void midi_onMidiSysex(lua_State *L,
 
 int midi_at(lua_State *L);
 int midi_getPending(lua_State *L);
+#ifdef ANTON_HOST
+/* Anton extensions (LUA-API.md): the host's port map */
+int midi_portName(lua_State *L);
+int midi_portRoute(lua_State *L);
+#endif
 /** Sends the held messages that are due (millis()), from the timer
  *  interrupt (SystemTasks::timerMidiClock). */
 void midi_sendDue(uint32_t now);
@@ -158,6 +163,11 @@ static const luaL_Reg midi_functions[] = {
     /* the mk2's: sends held until a time (luaMidi.cpp) */
     { "at", midi_at },
     { "getPending", midi_getPending },
+#ifdef ANTON_HOST
+    /* Anton's: what the host made of the unit's outputs (luaMidi.cpp) */
+    { "portName", midi_portName },
+    { "portRoute", midi_portRoute },
+#endif
     { NULL, NULL }
 };
 

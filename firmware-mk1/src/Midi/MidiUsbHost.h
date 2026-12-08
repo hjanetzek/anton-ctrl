@@ -36,6 +36,13 @@
 extern USBDevice USBDevices[];
 extern USBHost usbHost;
 
+#ifdef ANTON_HOST
+/* the host build: a device standing for the USB HOST port itself, whatever
+ * is plugged in (host/bsp/hostmidi.cpp; the library's JACK ports usbhost1
+ * and usbhost2), nullptr for none */
+MIDIDevice *hostUsbHostPortDevice(uint8_t port);
+#endif
+
 class MidiUsbHost : public MidiBase
 {
 public:
@@ -60,6 +67,13 @@ public:
                 f(USBDevices[i].midiDevice);
             }
         }
+#ifdef ANTON_HOST
+        /* and to the port as such (the host's JACK port of USB HOST port
+         * N), plugged in or not */
+        if (MIDIDevice *device = hostUsbHostPortDevice(port)) {
+            f(device);
+        }
+#endif
     }
 
     MidiUsbHost() : activePort(0)

@@ -513,6 +513,35 @@ A handle that goes out of scope does not stop its modulation (as a timer keeps r
 the transport is stopped it runs on at the last tempo, and jumps to the transport's position at
 the next Start, Continue or Song Position.
 
+### `midi.portName`, `midi.portRoute` — `src/Lua/luaMidi.cpp`
+
+What the host made of the unit's MIDI outputs (the library's port map, `anton_source_ports`;
+docs/port-map-plan.md in the host build). A preset device sends on its port of every interface at
+once; in a host such as zynthian each output means something else (the chain's MIDI, a hardware
+port, nothing), and the host names it. Check before use: `if midi.portName then ... end`.
+
+| Function | |
+| --- | --- |
+| `portName(interface, port)` | the host's label for that output (at most 10 characters, e.g. `"Chain"`, `"HW Out 1"`), else the unit's name: `"MIDI IO 1"`, `"USB DEV 2"`, `"USB HOST 1"`, `"CTRL"`; `nil` where there is no output (`ALL_INTERFACES`, `PORT_CTRL` but on `USB_DEV`) |
+| `portRoute(interface, port)` | where its MIDI goes: `"chain"` (into the chain's MIDI), `"port"` (an output of its own the host connects where it wants) or `nil` (dropped, or no such output) |
+
+`interface` is `MIDI_IO`, `USB_DEV` or `USB_HOST`, `port` `PORT_1`, `PORT_2` or `PORT_CTRL`. The
+answer is the preset's own: each preset has its map. Neither changes anything (no paint purity
+check). A preset that names the outputs in its own text (a table in its script, such as Key
+Zones' destinations) keeps the unit's names unless it asks these; an overlay whose items are
+the unit's port names ("Port 1", "USB DEV 1", "MIDI IO 2", ...) is shown with the host's labels
+by the host itself, while Lua reading the overlay (`overlay:getItems`, `getLabel`) gets the
+preset's own text.
+
+```lua
+local function destinationName(interface, port, own)
+    if midi.portName then
+        return midi.portName(interface, port)
+    end
+    return own
+end
+```
+
 ## Objects
 
 ### `Control` — from `controls.get()`

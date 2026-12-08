@@ -165,7 +165,8 @@ int luaopen_midi(lua_State *L)
 
     for (const luaL_Reg *function = midi_functions; function->name; function++) {
         if (!strcmp(function->name, "sendSysex") || !strcmp(function->name, "flush")
-            || !strcmp(function->name, "at") || !strcmp(function->name, "getPending")) {
+            || !strcmp(function->name, "at") || !strcmp(function->name, "getPending")
+            || !strcmp(function->name, "portName") || !strcmp(function->name, "portRoute")) {
             continue;
         }
         lua_pushcfunction(L, function->func);
@@ -174,6 +175,70 @@ int luaopen_midi(lua_State *L)
     }
     return 1;
 }
+
+#ifdef ANTON_HOST
+/*
+ * midi.portName(interface, port), midi.portRoute(interface, port): Anton's
+ * (LUA-API.md "Anton extensions"). The host says per preset what each of
+ * the unit's outputs is (libanton's anton_source_ports,
+ * host/bsp/hostports.cpp): its label, and where its MIDI goes. portName:
+ * the host's label, else the unit's name ("MIDI IO 1", "USB DEV 2",
+ * "USB HOST 1", "CTRL"); portRoute: "chain" (into the chain's MIDI),
+ * "port" (an output of its own the host connects where it wants) or nil
+ * (dropped). nil for both where there is no output (ALL_INTERFACES, CTRL
+ * but on USB_DEV). Nothing changes: no paint purity check.
+ */
+const char *hostPortLabel(int tag, int index, bool output);
+int hostPortRoute(int tag, int index);
+int hostPortIndex(int interface, int port);
+const char *hostPortUnitName(int index);
+
+namespace
+{
+    int portIndexArg(lua_State *L)
+    {
+        lua_Integer interface = luaL_checkinteger(L, 1);
+        lua_Integer port = luaL_checkinteger(L, 2);
+        if ((interface < 0) || (interface > 3) || (port < 0) || (port > 2)) {
+            return (-1);
+        }
+        return (hostPortIndex((int)interface, (int)port));
+    }
+} // namespace
+
+int midi_portName(lua_State *L)
+{
+    int index = portIndexArg(L);
+    if (index < 0) {
+        lua_pushnil(L);
+        return (1);
+    }
+    const char *label = hostPortLabel(contextTag(ctx(L)), index, true);
+    lua_pushstring(L, label ? label : hostPortUnitName(index));
+    return (1);
+}
+
+int midi_portRoute(lua_State *L)
+{
+    int index = portIndexArg(L);
+    if (index < 0) {
+        lua_pushnil(L);
+        return (1);
+    }
+    switch (hostPortRoute(contextTag(ctx(L)), index)) {
+        case 1:
+            lua_pushstring(L, "chain");
+            break;
+        case 2:
+            lua_pushstring(L, "port");
+            break;
+        default:
+            lua_pushnil(L);
+            break;
+    }
+    return (1);
+}
+#endif
 
 int midi_at(lua_State *L)
 {

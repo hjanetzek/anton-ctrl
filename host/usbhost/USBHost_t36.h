@@ -479,7 +479,9 @@ public:
      * packets with hostReceive() (from any thread) and takes the packets
      * the firmware sent with hostTakeTransmitted(). */
     bool hostReceive(uint32_t packet);
-    size_t hostTakeTransmitted(uint32_t *packets, size_t maxPackets);
+    /* owners (when not null): each packet's preset context (MidiOwner.h
+     * midiOwnerTag when it was written) */
+    size_t hostTakeTransmitted(uint32_t *packets, size_t maxPackets, uint8_t *owners = nullptr);
 
 protected:
     void init();
@@ -503,6 +505,10 @@ private:
     uint16_t rx_head;
     uint16_t rx_tail;
     uint32_t tx_queue[TX_QUEUE_SIZE];
+    uint8_t tx_owner[TX_QUEUE_SIZE];
+    /* a partial SysEx's bytes not yet a packet (send_sysex_buffer_partial) */
+    uint8_t sysex_out[3];
+    uint8_t sysex_out_len;
     uint16_t tx_head;
     uint16_t tx_tail;
     uint8_t msg_cable;

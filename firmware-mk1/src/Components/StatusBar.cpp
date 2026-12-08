@@ -32,10 +32,34 @@ StatusBar::~StatusBar()
 {
 }
 
+#ifdef ANTON_HOST
+/* the host's port map (host/bsp/hostports.cpp): the label the host gave an
+ * output or input of the preset on screen, nullptr for none */
+const char *hostScreenPortLabel(int index, bool output);
+
+namespace
+{
+    /* "MIDI 1 OUT" as the host names MIDI IO port index's output or input
+     * ("HW Out 1 OUT"), else as it is */
+    const char *portText(char *buffer, size_t size, int index, bool output, const char *own)
+    {
+        const char *label = hostScreenPortLabel(index, output);
+        if (!label) {
+            return (own);
+        }
+        snprintf(buffer, size, "%s %s", label, output ? "OUT" : "IN");
+        return (buffer);
+    }
+} // namespace
+#endif
+
 void StatusBar::paint(Graphics &g)
 {
     const char *label =
         (USBDevices[0].product[0] != '\0') ? USBDevices[0].product : "USB HOST";
+#ifdef ANTON_HOST
+    char text[32];
+#endif
 
     if (repaintUsbDevIo == true) {
         statusBarItem(g, 8, 5, "USB DEVICE", usbDevIo);
@@ -48,22 +72,46 @@ void StatusBar::paint(Graphics &g)
     }
 
     if (repaintMidi1Out == true) {
-        statusBarItem(g, 344, 5, "MIDI 1 OUT", midi1Out);
+        statusBarItem(g, 344, 5,
+#ifdef ANTON_HOST
+                      portText(text, sizeof(text), 3, true, "MIDI 1 OUT"),
+#else
+                      "MIDI 1 OUT",
+#endif
+                      midi1Out);
         repaintMidi1Out = false;
     }
 
     if (repaintMidi1In == true) {
-        statusBarItem(g, 512, 5, "MIDI 1 IN", midi1In);
+        statusBarItem(g, 512, 5,
+#ifdef ANTON_HOST
+                      portText(text, sizeof(text), 3, false, "MIDI 1 IN"),
+#else
+                      "MIDI 1 IN",
+#endif
+                      midi1In);
         repaintMidi1In = false;
     }
 
     if (repaintMidi2Out == true) {
-        statusBarItem(g, 680, 5, "MIDI 2 OUT", midi2Out);
+        statusBarItem(g, 680, 5,
+#ifdef ANTON_HOST
+                      portText(text, sizeof(text), 4, true, "MIDI 2 OUT"),
+#else
+                      "MIDI 2 OUT",
+#endif
+                      midi2Out);
         repaintMidi2Out = false;
     }
 
     if (repaintMidi2In == true) {
-        statusBarItem(g, 848, 5, "MIDI 2 IN", midi2In);
+        statusBarItem(g, 848, 5,
+#ifdef ANTON_HOST
+                      portText(text, sizeof(text), 4, false, "MIDI 2 IN"),
+#else
+                      "MIDI 2 IN",
+#endif
+                      midi2In);
         repaintMidi2In = false;
     }
 }

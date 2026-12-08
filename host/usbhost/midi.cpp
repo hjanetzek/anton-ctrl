@@ -67,6 +67,7 @@ void MIDIDevice::init ()
 	tx_head = 0;
 	tx_tail = 0;
 	msg_sysex_len = 0;
+	sysex_out_len = 0;
 }
 
 bool MIDIDevice::hostReceive (uint32_t packet)
@@ -86,7 +87,7 @@ bool MIDIDevice::hostReceive (uint32_t packet)
 	return (true);
 }
 
-size_t MIDIDevice::hostTakeTransmitted (uint32_t *packets, size_t maxPackets)
+size_t MIDIDevice::hostTakeTransmitted (uint32_t *packets, size_t maxPackets, uint8_t *owners)
 {
 	std::lock_guard<std::mutex> guard (queueLock);
 	size_t n = 0;
@@ -96,10 +97,18 @@ size_t MIDIDevice::hostTakeTransmitted (uint32_t *packets, size_t maxPackets)
 		{
 			tx_tail = 0;
 		}
+		if (owners)
+		{
+			owners[n] = tx_owner[tx_tail];
+		}
 		packets[n++] = tx_queue[tx_tail];
 	}
 	return (n);
 }
+
+/* the preset context the bytes being written now are sent for (MidiOwner.h,
+ * host/bsp/hostmidi.cpp) */
+extern "C" uint8_t hostMidiOwnerTag (void);
 
 /* nothing is sent while no device is attached, as on the unit */
 void MIDIDevice::write_packed (uint32_t data)
@@ -119,41 +128,56 @@ void MIDIDevice::write_packed (uint32_t data)
 		return;		// full: dropped
 	}
 	tx_queue[head] = data;
+	tx_owner[head] = hostMidiOwnerTag ();
 	tx_head = head;
 }
 
+/* A SysEx in pieces (sendSysExPartial: the router's thru hands on the USB
+ * driver's 128-byte pieces) need not come in threes: the bytes left over are
+ * kept for the next piece (the library's loop stepped over the end of a piece
+ * that was not, reading past it - reached once a device always stands for a
+ * USB HOST port, hostUsbHostPortDevice). */
 void MIDIDevice::send_sysex_buffer_partial (const uint8_t *data, uint32_t length, uint8_t cable)
 {
 	cable = (cable & 0x0F) << 4;
-	while (length > 0)
+	for (uint32_t i = 0; i < length; i++)
 	{
-		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
-		data += 3;
-		length -= 3;
+		sysex_out[sysex_out_len++] = data[i];
+		if (sysex_out_len == 3)
+		{
+			write_packed (0x04 | cable | (sysex_out[0] << 8) | (sysex_out[1] << 16)
+				      | ((uint32_t)sysex_out[2] << 24));
+			sysex_out_len = 0;
+		}
 	}
 }
 
 void MIDIDevice::send_sysex_buffer_has_term (const uint8_t *data, uint32_t length, uint8_t cable)
 {
 	cable = (cable & 0x0F) << 4;
-	while (length > 3)
+	/* what an earlier piece left, then this one */
+	const uint32_t kept = sysex_out_len;
+	const uint32_t total = kept + length;
+	auto at = [&] (uint32_t k) -> uint32_t { return k < kept ? sysex_out[k] : data[k - kept]; };
+	uint32_t k = 0;
+	while (total - k > 3)
 	{
-		write_packed (0x04 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
-		data += 3;
-		length -= 3;
+		write_packed (0x04 | cable | (at (k) << 8) | (at (k + 1) << 16) | (at (k + 2) << 24));
+		k += 3;
 	}
-	if (length == 3)
+	if (total - k == 3)
 	{
-		write_packed (0x07 | cable | (data[0] << 8) | (data[1] << 16) | ((uint32_t)data[2] << 24));
+		write_packed (0x07 | cable | (at (k) << 8) | (at (k + 1) << 16) | (at (k + 2) << 24));
 	}
-	else if (length == 2)
+	else if (total - k == 2)
 	{
-		write_packed (0x06 | cable | (data[0] << 8) | (data[1] << 16));
+		write_packed (0x06 | cable | (at (k) << 8) | (at (k + 1) << 16));
 	}
-	else if (length == 1)
+	else if (total - k == 1)
 	{
-		write_packed (0x05 | cable | (data[0] << 8));
+		write_packed (0x05 | cable | (at (k) << 8));
 	}
+	sysex_out_len = 0;
 }
 
 void MIDIDevice::send_sysex_add_term_bytes (const uint8_t *data, uint32_t length, uint8_t cable)

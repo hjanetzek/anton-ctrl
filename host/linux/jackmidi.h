@@ -21,6 +21,12 @@
  *   Port 1 out  output: USB device cable 1
  *   Port 2 in, Port 2 out, CTRL in, CTRL out, MIDI 1 in, MIDI 1 out,
  *   MIDI 2 in, MIDI 2 out
+ *   usbhost1, usbhost2  outputs: what the firmware sends to the USB HOST
+ *               interface's PORT_1, PORT_2 (hostMidiHostOut1), plugged in or
+ *               not (API 10, after M3's ports so their order stays)
+ * M3's five outputs get the aliases CLIENT:usbdev1, usbdev2, ctrl, midi1,
+ * midi2 (the port map's ids, docs/port-map-plan.md) where the server keeps
+ * aliases (jackd2; pipewire-jack 1.6 keeps none).
  *
  * Timing: what comes in is handed to the firmware one JACK period after the
  * cycle it arrived in, at its frame's offset (a thread per client waits for
@@ -83,10 +89,13 @@ public:
     bool start(const JackMidiOptions &options);
     /* the client closed, its thread joined; it may be started again */
     void stop(void);
-    /* a complete message the firmware sent on a board port (0-4),
-     * firmware thread: to that port's output and, as jack_out says, to
-     * midi_out */
+    /* a complete message the firmware sent on a board port (0-4) or a
+     * USB HOST port (5, 6), firmware thread: to that port's output and, as
+     * jack_out says, to midi_out */
     void send(int port, const uint8_t *message, size_t length);
+    /* the same as the library's port map says: to the port's own output
+     * (own), to midi_out (chain), both or neither */
+    void sendRouted(int port, const uint8_t *message, size_t length, bool own, bool chain);
     bool running(void) const;
     /* "" before the start */
     std::string name(void) const;
@@ -100,6 +109,10 @@ public:
 private:
     Impl *impl;
 };
+
+/* the JACK name of output port 0-6 (without the client's): "Port 1 out" ...
+ * "MIDI 2 out", "usbhost1", "usbhost2"; "" for none */
+const char *jackMidiOutputName(int port);
 
 /* --- the process's transport follower --- */
 

@@ -15,6 +15,11 @@
  *            midiDevice2 (USBHost_t36 MIDIDevice, host/usbhost). A device is
  *            attached with a name and USB ids; its cables are the ports of
  *            the ALSA client or virtual device behind it.
+ *   7, 8     out only: the USB HOST interface's PORT_1 and PORT_2 as such
+ *            (hostMidiHostOut1): what the firmware sends there whether a
+ *            device is plugged in or not, through a device of its own that
+ *            MidiUsbHost::forEachDeviceOn adds (hostUsbHostPortDevice);
+ *            the library's JACK ports usbhost1 and usbhost2.
  *
  * hostMidiIn() may be called from any thread; hostMidiPoll() runs on the
  * firmware thread and hands complete outgoing messages to the sink.
@@ -215,6 +220,25 @@ static MIDIDevice *const hostDevices[2] = { &midiDevice1, &midiDevice2 };
 static Packetizer hostPacketizers[2][16];
 static Assembler hostAssemblers[2][16];
 
+/* the USB HOST ports as such (7, 8): always attached, never read */
+static MIDIDevice portDevice1((USBHost *)nullptr);
+static MIDIDevice portDevice2((USBHost *)nullptr);
+static MIDIDevice *portDevices[2] = { nullptr, nullptr }; /* once attached */
+static Assembler portAssemblers[2];
+
+MIDIDevice *hostUsbHostPortDevice(uint8_t port)
+{
+    if (port > 1) {
+        return nullptr;
+    }
+    if (!portDevices[port]) {
+        MIDIDevice *device = port ? &portDevice2 : &portDevice1;
+        device->hostSetConnected(true, "", port ? "USB HOST 2" : "USB HOST 1");
+        portDevices[port] = device;
+    }
+    return portDevices[port];
+}
+
 struct Attachment {
     int slot;
     bool attach;
@@ -342,6 +366,25 @@ void hostMidiPollOutput(HostMidiSink sink)
             }
         }
     }
+    for (int port = 0; port < 2; port++) {
+        if (!portDevices[port]) {
+            continue;
+        }
+        uint32_t packets[256];
+        uint8_t owners[256];
+        size_t n;
+        while ((n = portDevices[port]->hostTakeTransmitted(packets, 256, owners)) > 0) {
+            for (size_t i = 0; i < n; i++) {
+                uint32_t p = packets[i];
+                uint8_t b[3] = { (uint8_t)(p >> 8), (uint8_t)(p >> 16), (uint8_t)(p >> 24) };
+                int count = countOf(p & 0x0F);
+                for (int j = 0; j < count; j++) {
+                    assemble(portAssemblers[port], b[j], hostMidiHostOut1 + port, sink, 0,
+                             owners[i]);
+                }
+            }
+        }
+    }
 
     /* the USB start of frame: the Teensy's USB interrupt sends a partly
      * filled MIDI packet every millisecond (usb_dev.c) */
@@ -381,7 +424,7 @@ void hostMidiPollOutput(HostMidiSink sink)
 
 const char *hostMidiPortName(int port)
 {
-    static const char *const names[] = { "port1", "port2", "ctrl", "din1", "din2", "host1",
-                                         "host2" };
-    return port >= 0 && port < 7 ? names[port] : "?";
+    static const char *const names[] = { "port1", "port2", "ctrl",     "din1",    "din2",
+                                         "host1", "host2", "usbhost1", "usbhost2" };
+    return port >= 0 && port < 9 ? names[port] : "?";
 }

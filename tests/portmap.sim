@@ -1,0 +1,33 @@
+# The port map's labels on the screen (API 10, docs/port-map-plan.md P2):
+# the port map fixture in slot 1, its overlays in the unit's port vocabulary
+# drawn with the labels the control port's "ports" gives (the library's
+# anton_source_ports JSON); MIXED ("Port 1", "Legato") is not the unit's
+# vocabulary and keeps its text; Lua's midi.portName and portRoute.
+# card: tests/fixtures/portmap/portmap.epr
+expect log App initialisation completed
+# no map given: the unit's names, every output to its own port
+lua 1 probe(nil, 0)
+expect log PORTS MIDI_IO 0=MIDI IO 1/port\|1=MIDI IO 2/port\|2=nil/nil
+expect screenshot portmap-default
+expect reply ports 1 {"outputs": {"midi1": {"label": "HW Out 1", "to": "chain"}, "midi2": {"label": "Ch 3 In", "to": "port"}, "usbdev1": {"label": "USB Gadget"}, "usbhost1": {"label": "Pads"}, "ctrl": {"label": "Editor"}}} = ^ok midi1 -> chain$
+wait 300
+# PORT shows "HW Out 1" (Port 1: midi1 goes to the chain), DEST "USB Gadget"
+# (USB DEV 1), MIXED still "Port 1"
+expect screenshot portmap-labels
+# a list turned: the next item's label (PORT: "Ch 3 In", port 2's MIDI IO)
+pot 2 16
+wait 300
+expect screenshot portmap-turned
+# what Lua is told
+lua 1 probe(nil, 0)
+expect log PORTS MIDI_IO 0=HW Out 1/chain\|1=Ch 3 In/port\|2=nil/nil
+expect log PORTS USB_DEV 0=USB Gadget/port\|1=USB DEV 2/port\|2=Editor/port
+expect log PORTS USB_HOST 0=Pads/port\|1=USB HOST 2/port\|2=nil/nil
+# a refused map: the labels stay
+expect reply ports 1 {"outputs": {"midi1": {"to": "chain"}, "usbdev1": {"to": "chain"}}} = ^error: ports: midi1 and usbdev1 both to the chain
+expect screenshot portmap-turned
+# back to the default (the standalone's --jack-out is Port 1: USB DEV on
+# the device's port 2): the preset's own labels
+expect reply ports 1 = ^ok usbdev2 -> chain$
+wait 300
+expect screenshot portmap-default-turned

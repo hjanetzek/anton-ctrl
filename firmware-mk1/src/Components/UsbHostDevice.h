@@ -29,6 +29,12 @@
 
 #include "Component.h"
 
+#ifdef ANTON_HOST
+/* the host's port map (host/bsp/hostports.cpp): the label the host gave an
+ * output of the preset on screen, nullptr for none */
+const char *hostScreenPortLabel(int index, bool output);
+#endif
+
 enum class uiState { ENABLED, SELECTED, DISABLED };
 
 class UsbHostDevice : public Component
@@ -127,15 +133,27 @@ public:
                         uiState state,
                         uint8_t port)
     {
+        const char *port1 = "PORT 1";
+        const char *port2 = "PORT 2";
+#ifdef ANTON_HOST
+        /* the host's names for USB HOST port 1 and 2 (anton_source_ports:
+         * usbhost1, usbhost2), the preset on screen's */
+        if (const char *label = hostScreenPortLabel(5, true)) {
+            port1 = label;
+        }
+        if (const char *label = hostScreenPortLabel(6, true)) {
+            port2 = label;
+        }
+#endif
         usbDevicePort(g,
                       x,
                       y,
-                      "PORT 1",
+                      port1,
                       (port == 0) ? uiState::SELECTED : uiState::ENABLED);
         usbDevicePort(g,
                       x + 120,
                       y,
-                      "PORT 2",
+                      port2,
                       (port == 1) ? uiState::SELECTED : uiState::ENABLED);
         usbDevicePort(g,
                       x + 240,

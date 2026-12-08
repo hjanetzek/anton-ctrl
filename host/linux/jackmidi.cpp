@@ -180,8 +180,16 @@ private:
     std::atomic<size_t> readIndex{ 0 };
 };
 
-const int boardPorts = hostMidiPorts; /* 0-4 */
+const int boardPorts = hostMidiPorts; /* 0-4: the inputs, and the first outputs */
 const char *const portStems[boardPorts] = { "Port 1", "Port 2", "CTRL", "MIDI 1", "MIDI 2" };
+/* the outputs: the board's five, then the USB HOST ports as such (5, 6) */
+const int outPorts = boardPorts + 2;
+const char *const outNames[outPorts] = { "Port 1 out", "Port 2 out", "CTRL out", "MIDI 1 out",
+                                         "MIDI 2 out", "usbhost1",   "usbhost2" };
+/* the port map's ids (docs/port-map-plan.md): each output's alias
+ * CLIENT:ID, the name of the two new ones */
+const char *const outIds[outPorts] = { "usbdev1", "usbdev2", "ctrl", "midi1",
+                                       "midi2",   "usbhost1", "usbhost2" };
 
 /* the events of one cycle, sorted by time before they go into the ring */
 struct CycleEvent {
@@ -204,10 +212,10 @@ struct JackMidiClient::Impl {
     std::string clientName;
     jack_port_t *mergedOut = nullptr;
     jack_port_t *inPorts[boardPorts] = {};
-    jack_port_t *outPorts[boardPorts] = {};
+    jack_port_t *outPortsOf[outPorts] = {};
 
-    Ring *inRing = nullptr;              /* process thread -> delivery thread */
-    Ring *outRings[boardPorts + 1] = {}; /* firmware thread -> process thread; [5] merged */
+    Ring *inRing = nullptr;            /* process thread -> delivery thread */
+    Ring *outRings[outPorts + 1] = {}; /* firmware thread -> process thread; [7] merged */
     sem_t inReady;
     std::atomic<bool> stopping{ false };
     std::atomic<bool> shutDown{ false };
@@ -579,8 +587,8 @@ int process(jack_nframes_t nframes, void *arg)
     }
 
     /* out: what the firmware sent, a period later at its frame */
-    for (int p = 0; p <= boardPorts; p++) {
-        jack_port_t *port = p < boardPorts ? self->outPorts[p] : self->mergedOut;
+    for (int p = 0; p <= outPorts; p++) {
+        jack_port_t *port = p < outPorts ? self->outPortsOf[p] : self->mergedOut;
         void *buffer = jack_port_get_buffer(port, nframes);
         jack_midi_clear_buffer(buffer);
         Ring &ring = *self->outRings[p];
@@ -752,7 +760,7 @@ bool JackMidiClient::start(const JackMidiOptions &requested)
     self->clientName = jack_get_client_name(self->client);
 
     self->inRing = new Ring(1 << 20);
-    for (int p = 0; p <= boardPorts; p++) {
+    for (int p = 0; p <= outPorts; p++) {
         /* CTRL carries the SysEx API's replies: room for a large one */
         self->outRings[p] = new Ring(p == 2 ? (1 << 20) : (1 << 16));
     }
@@ -764,15 +772,33 @@ bool JackMidiClient::start(const JackMidiOptions &requested)
         jack_port_register(self->client, "midi_out", JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
     for (int p = 0; p < boardPorts; p++) {
         std::string in = std::string(portStems[p]) + " in";
-        std::string out = std::string(portStems[p]) + " out";
         self->inPorts[p] =
             jack_port_register(self->client, in.c_str(), JACK_DEFAULT_MIDI_TYPE, JackPortIsInput, 0);
-        self->outPorts[p] = jack_port_register(self->client, out.c_str(), JACK_DEFAULT_MIDI_TYPE,
-                                               JackPortIsOutput, 0);
+        self->outPortsOf[p] = jack_port_register(self->client, outNames[p],
+                                                 JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
+    }
+    /* after M3's ports, so their order stays: the USB HOST ports, named by
+     * the port map's ids */
+    for (int p = boardPorts; p < outPorts; p++) {
+        self->outPortsOf[p] = jack_port_register(self->client, outNames[p],
+                                                 JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
     }
     bool ok = self->mergedOut != nullptr;
     for (int p = 0; p < boardPorts; p++) {
-        ok = ok && self->inPorts[p] && self->outPorts[p];
+        ok = ok && self->inPorts[p];
+    }
+    for (int p = 0; p < outPorts; p++) {
+        ok = ok && self->outPortsOf[p];
+    }
+    if (ok) {
+        /* M3's outputs also answer to the port map's technical names
+         * (CLIENT:usbdev1 ...), as aliases, where the server keeps them
+         * (jackd2 finds a port by an alias; pipewire-jack 1.6 keeps none).
+         * A server that refuses them changes nothing */
+        for (int p = 0; p < boardPorts; p++) {
+            const std::string alias = self->clientName + ":" + outIds[p];
+            jack_port_set_alias(self->outPortsOf[p], alias.c_str());
+        }
     }
     if (!ok) {
         hostLogf("host: JACK: cannot register the ports");
@@ -816,7 +842,7 @@ bool JackMidiClient::start(const JackMidiOptions &requested)
         return false;
     }
     hostLogf("host: JACK client \"%s\" (%u Hz, %u frames): midi_out (%s), %s in/out, %s in/out, "
-             "%s in/out, %s in/out, %s in/out; transport %s%s",
+             "%s in/out, %s in/out, %s in/out, usbhost1, usbhost2; transport %s%s",
              self->clientName.c_str(), jack_get_sample_rate(self->client),
              jack_get_buffer_size(self->client),
              self->options.mainOut < 0 ? "merged" : portStems[self->options.mainOut], portStems[0],
@@ -874,22 +900,35 @@ void JackMidiClient::stop(void)
 
 void JackMidiClient::send(int port, const uint8_t *message, size_t length)
 {
+    /* midi_out: one port's, or the music's merged (not the SysEx API, not
+     * the USB HOST ports) */
+    const bool main = impl->options.mainOut < 0 ? (port != 2 && port < boardPorts)
+                                                : port == impl->options.mainOut;
+    sendRouted(port, message, length, true, main);
+}
+
+void JackMidiClient::sendRouted(int port, const uint8_t *message, size_t length, bool own,
+                                bool chain)
+{
     Impl *self = impl;
-    if (!self->client || port < 0 || port >= boardPorts || length == 0 || length > 0xFFFFFF) {
+    if (!self->client || port < 0 || port >= outPorts || length == 0 || length > 0xFFFFFF) {
         return;
     }
     RecordHeader header = {};
     header.timeUs = monotonicMicros();
     header.length = (uint32_t)length;
     header.port = (uint8_t)port;
-    if (!self->outRings[port]->write(header, message)) {
+    if (own && !self->outRings[port]->write(header, message)) {
         self->droppedOut++;
     }
-    /* midi_out: one port's, or the music's merged (not the SysEx API) */
-    const bool main = self->options.mainOut < 0 ? port != 2 : port == self->options.mainOut;
-    if (main && !self->outRings[boardPorts]->write(header, message)) {
+    if (chain && !self->outRings[outPorts]->write(header, message)) {
         self->droppedOut++;
     }
+}
+
+const char *jackMidiOutputName(int port)
+{
+    return port >= 0 && port < outPorts ? outNames[port] : "";
 }
 
 bool JackMidiClient::running(void) const

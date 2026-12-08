@@ -34,6 +34,12 @@
 #include "Bitmap.h"
 #include "Base64.h"
 
+#ifdef ANTON_HOST
+/* the host's port map (host/bsp/hostports.cpp): the label shown for the
+ * item stored under handle instead of its own, nullptr for its own */
+const char *hostListLabelOverride(uint32_t handle);
+#endif
+
 class ListDataItem
 {
 public:
@@ -83,6 +89,23 @@ public:
      */
     const char *getLabel(void) const
     {
+#ifdef ANTON_HOST
+        /* an overlay in the unit's port vocabulary shows the host's labels
+         * (anton_source_ports); the record keeps the preset's own */
+        if (const char *shown = hostListLabelOverride(address)) {
+            copyString(buffer, shown, maxLabelLength);
+            return (buffer);
+        }
+#endif
+        return (getStoredLabel());
+    }
+
+    /**
+     * @brief The item's label as the preset gave it. The same as getLabel()
+     * but on the host build, where a host may show another one (above).
+     */
+    const char *getStoredLabel(void) const
+    {
         Record record;
 
         readRecord(record);
@@ -121,6 +144,11 @@ public:
 
         readRecord(record);
         copyString(buffer, record.label, maxLabelLength);
+#ifdef ANTON_HOST
+        if (const char *shown = hostListLabelOverride(address)) {
+            copyString(buffer, shown, maxLabelLength);
+        }
+#endif
 
         bitmap = bitmapIsEmpty ? Bitmap() : Bitmap(record.bitmapAddress);
 

@@ -55,6 +55,7 @@
 #include "midi.h"
 #include "runtime.h"
 #include "state.h"
+#include "portmap.h"
 #ifdef HOST_WITH_JACK
 #include "jackmidi.h"
 #endif
@@ -95,6 +96,9 @@ class JackMidiClient
 {
 public:
     void send(int, const uint8_t *, size_t)
+    {
+    }
+    void sendRouted(int, const uint8_t *, size_t, bool, bool)
     {
     }
 };
@@ -300,6 +304,15 @@ typedef std::pair<int, int> WidgetKey; /* slot 0-71, control */
 struct SlotState {
     bool source = false;
     JackMidiClient *jack = nullptr;
+    /* the port map: the host's, the routes in force (the host's or the
+     * default from jackOut and the devices' ports), the outputs dropped by
+     * a null route */
+    PortMap map;
+    int jackOut = ANTON_PORT_PORT1;
+    int devicePorts = -2; /* hostPresetDevicePorts when the default was made */
+    int route[hostPortCount] = { HostRoutePort, HostRoutePort, HostRoutePort, HostRoutePort,
+                                 HostRoutePort, HostRoutePort, HostRoutePort };
+    uint64_t mapDropped = 0;
     /* the view events polled */
     uint32_t structureHash = 0;
     uint32_t viewHash = 0;
@@ -701,6 +714,43 @@ void dropWidgets(anton_runtime *rt, int slot)
     }
 }
 
+/* --- the port map (anton_source_ports; docs/port-map-plan.md) --- */
+
+/* firmware thread: the slot's routes made (the host's map, else the
+ * default) and handed to the firmware's side with the labels (Lua's
+ * midi.portName/portRoute, the overlays relabelled) */
+void applyPortMap(anton_runtime *rt, int slot)
+{
+    SlotState &state = rt->slots[slot];
+    int route[hostPortCount];
+    if (state.map.given) {
+        memcpy(route, state.map.route, sizeof route);
+    } else {
+        state.devicePorts = hostPresetDevicePorts(slot + 1);
+        defaultPortRoutes(state.jackOut, state.devicePorts, route);
+    }
+    memcpy(state.route, route, sizeof route);
+    const HostPortMap map = hostPortMapOf(state.map, route);
+    hostSetPortMap(slot + 1, &map);
+}
+
+/* firmware thread, ten times a second: a default map follows the preset's
+ * devices (a script's device:setPort, Acid Machine's PORT list) */
+void refreshDefaultMap(anton_runtime *rt, int slot)
+{
+    SlotState &state = rt->slots[slot];
+    if (state.map.given) {
+        return;
+    }
+    const int ports = hostPresetDevicePorts(slot + 1);
+    if (ports == state.devicePorts || ports < 0) {
+        return;
+    }
+    applyPortMap(rt, slot);
+    hostLogf("host: slot %d: the default port map follows its devices (ports 0x%x): %s", slot,
+             (unsigned)ports, describePortRoutes(state.route).c_str());
+}
+
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
 {
     anton_runtime *rt = current;
@@ -712,11 +762,21 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
     const int shown = hostShownSlot();
 
     /* the music and the events to the JACK client of the source that sent
-     * them; the firmware's own to the screen's source */
-    if (port < hostMidiPorts) {
+     * them, as its port map routes them (its own port, midi_out, nowhere);
+     * the firmware's own to the screen's source */
+    const int output = hostPortOfSinkPort(port);
+    if (output >= 0) {
         const int to = owner ? owner : shown;
-        if (to >= 1 && to <= 72 && rt->slots[to - 1].jack) {
-            rt->slots[to - 1].jack->send(port, message, length);
+        if (to >= 1 && to <= 72) {
+            SlotState &state = rt->slots[to - 1];
+            const int route = state.route[output];
+            if (route == HostRouteOff) {
+                if (state.source) {
+                    state.mapDropped++;
+                }
+            } else if (state.jack) {
+                state.jack->sendRouted(output, message, length, true, route == HostRouteChain);
+            }
         }
     }
 
@@ -781,8 +841,14 @@ void pollViews(anton_runtime *rt)
         if (!state.source) {
             continue;
         }
-        const uint32_t structure = hostStructureHash(slot + 1);
+        refreshDefaultMap(rt, slot);
+        uint32_t structure = hostStructureHash(slot + 1);
         if (structure != state.structureHash) {
+            /* overlays made or changed (a script's overlays.create, a
+             * load): those in the unit's port vocabulary relabelled */
+            if (hostRelabelOverlays(slot + 1) > 0) {
+                structure = hostStructureHash(slot + 1);
+            }
             state.structureHash = structure;
             if (structure) {
                 pushView(rt, slot, ANTON_VIEW_CONTROLS_CHANGED, 0, 0);
@@ -1185,6 +1251,7 @@ void forgetSource(anton_runtime *rt, int slot)
     setJackClient(rt, slot, "", 0);
 #endif
     rt->slots[slot] = SlotState();
+    hostSetPortMap(slot + 1, nullptr);
     dropWidgets(rt, slot);
     {
         std::lock_guard<std::mutex> guard(rt->sourceLock);
@@ -1605,6 +1672,11 @@ ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_
             source->jackOut = jack_out;
         }
         rt->slots[slot].source = true;
+        /* the default map from jack_out (the devices' port once loaded); a
+         * map the host gave stays */
+        rt->slots[slot].jackOut = jack_out;
+        rt->slots[slot].devicePorts = -2;
+        applyPortMap(rt, slot);
 #ifdef HOST_WITH_JACK
         std::string jack = setJackClient(rt, slot, name, jack_out);
         if (!jack.empty()) {
@@ -1634,6 +1706,8 @@ ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_
         }
         int result = loaded(self, rt);
         if (result == ANTON_OK) {
+            /* the default from its devices now, the overlays relabelled */
+            applyPortMap(rt, self.slot);
             std::lock_guard<std::mutex> guard(rt->sourceLock);
             if (Source *source = findSource(rt, self.slot)) {
                 source->loaded = true;
@@ -1731,6 +1805,36 @@ ANTON_EXPORT int anton_source_foreground(anton_runtime *rt, int slot, int timeou
         }
         return pending;
     };
+    return submit(rt, c, timeout_ms);
+}
+
+/* --- the port map (API 10) --- */
+
+ANTON_EXPORT int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeout_ms)
+{
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    PortMap map;
+    std::string why;
+    const PortMapResult parsed = parsePortMap(json, &map, &why);
+    if (parsed != PortMapOk) {
+        hostLogf("host: slot %d: the port map is refused: %s", slot, why.c_str());
+        return fail(parsed == PortMapDoubled ? ANTON_EREFUSED : ANTON_EINVAL, why);
+    }
+    CommandPtr c = command([rt, slot, map](Command &self) {
+        SlotState &state = rt->slots[slot];
+        if (!state.source) {
+            return self.failWith(ANTON_ENOSOURCE, "no source in slot " + std::to_string(slot));
+        }
+        state.map = map;
+        state.devicePorts = -2;
+        applyPortMap(rt, slot);
+        hostLogf("host: slot %d: port map %s: %s%s", slot, map.given ? "set" : "the default",
+                 describePortRoutes(state.route).c_str(), map.merge ? " (merge)" : "");
+        return ANTON_OK;
+    });
     return submit(rt, c, timeout_ms);
 }
 
@@ -2267,6 +2371,9 @@ ANTON_EXPORT int anton_state_set(anton_runtime *rt, int slot, const char *path, 
         if (monotonicMillis() - self.phaseMs < 150) {
             return pending;
         }
+        /* the port map (the host's stays; the default from the devices),
+         * the overlays relabelled */
+        applyPortMap(rt, self.slot);
         std::lock_guard<std::mutex> guard(rt->sourceLock);
         if (Source *source = findSource(rt, self.slot)) {
             source->loaded = true;
@@ -2391,6 +2498,37 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                    + ",\"loaded\":" + (source.loaded ? "true" : "false")
                    + ",\"foreground\":"
                    + (rt->foregroundSlot == source.slot + 1 ? "true" : "false");
+            {
+                /* the port map (API 10) */
+                const SlotState &state = rt->slots[source.slot];
+                const std::string client = source.jackname;
+                out += ",\"ports\":{\"given\":" + std::string(state.map.given ? "true" : "false")
+                       + ",\"merge\":" + (state.map.merge ? "true" : "false")
+                       + ",\"dropped\":" + std::to_string(state.mapDropped) + ",\"outputs\":{";
+                for (int i = 0; i < hostPortCount; i++) {
+                    out += std::string(i ? "," : "") + "\"" + hostPortId(i) + "\":{\"to\":"
+                           + (state.route[i] == HostRouteOff
+                                  ? std::string("null")
+                                  : "\"" + std::string(portRouteName(state.route[i])) + "\"")
+                           + ",\"label\":"
+                           + (state.map.output[i].empty() ? std::string("null")
+                                                          : jsonText(state.map.output[i]));
+#ifdef HOST_WITH_JACK
+                    out += ",\"jackPort\":"
+                           + (client.empty() ? std::string("null")
+                                             : jsonText(client + ":" + jackMidiOutputName(i)));
+#endif
+                    out += "}";
+                }
+                out += "},\"inputs\":{";
+                for (int i = 0; i < hostPortCount; i++) {
+                    out += std::string(i ? "," : "") + "\"" + hostPortId(i) + "\":{\"label\":"
+                           + (state.map.input[i].empty() ? std::string("null")
+                                                         : jsonText(state.map.input[i]))
+                           + "}";
+                }
+                out += "}}";
+            }
 #ifdef HOST_WITH_JACK
             if (const JackMidiClient *client = rt->slots[source.slot].jack) {
                 const JackMidiStats jack = client->stats();
