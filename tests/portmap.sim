@@ -15,7 +15,11 @@ wait 300
 # (USB DEV 1), MIXED still "Port 1"
 expect screenshot portmap-labels
 # a list turned: the next item's label (PORT: "Ch 3 In", port 2's MIDI IO)
+# touched, turned and let go explicitly: the touched control's underline then
+# never shows (a bare turn left it to timing: on CI the screenshot had none)
+potTouch 2 1
 pot 2 16
+potTouch 2 0
 wait 300
 expect screenshot portmap-turned
 # what Lua is told
