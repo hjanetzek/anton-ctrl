@@ -450,7 +450,9 @@ class anton:
 		return [(e.level, e.time_ms, _text(e.text)) for e in self._log[:n]], bool(overflow.value)
 
 	def lanes(self, slot=-1, timeout_ms=2000):
-		"""[{"slot", "bank", "bankSlot", "name", "samples", "min", "max", "range"}]"""
+		"""[{"slot", "bank", "bankSlot", "name", "samples", "min", "max", "range",
+		"declared", "timing"}]: "range" the declared one ("0..1", "-1..1") from the
+		start where the sender declared it (a modulation), else what has been seen"""
 		return self._json("anton_lanes", self.libanton.anton_lanes, self.rt, slot, timeout_ms)
 
 	# --- state ---

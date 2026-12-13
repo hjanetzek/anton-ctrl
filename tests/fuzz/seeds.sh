@@ -5,8 +5,9 @@
 #
 # into BUILD/corpus/TARGET/ (staging, load, midi, sysexapi, api, display) and
 # BUILD/dict/TARGET.dict, from:
-#   - the presets in data/ (.epr, .eproj; a link to the presets, when there)
-#     and the test fixtures (.epr with their .lua);
+#   - the presets in data/ (.epr, .eproj; a link to the presets, when there),
+#     the shipped ones in presets/ (.eproj) and the test fixtures (.epr with
+#     their .lua);
 #   - the states anton_state_get writes for the presets fuzz_api loads, and the
 #     display lists their widgets record (fuzz_api with FUZZ_SEED_DIR);
 #   - MIDI and Electra SysEx made here (notes, controllers, running status,
@@ -43,7 +44,8 @@ def put(target, data):
 presets = sorted(glob.glob(os.path.join(repo, "data", "*.epr"))
                  + glob.glob(os.path.join(repo, "tests", "fixtures", "*", "*.epr"))
                  + glob.glob(os.path.join(repo, "tests", "fuzz", "presets", "*.epr")))
-projects = sorted(glob.glob(os.path.join(repo, "data", "*.eproj")))
+projects = sorted(glob.glob(os.path.join(repo, "data", "*.eproj"))
+                  + glob.glob(os.path.join(repo, "presets", "*", "*.eproj")))
 for path in presets:
     data = open(path, "rb").read()
     lua = path[:-4] + ".lua"

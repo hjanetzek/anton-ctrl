@@ -4,8 +4,8 @@ state (host/linux/presetfiles.cpp, through build/presetfiles) compared byte
 for byte with what the Python tools write (tools/load_preset.py with
 tools/eproj_convert.py, tools/state_tool.py restore):
 
-- loads: every .epr and .eproj in data/ (or $ANTON_DATA) and in
-  tests/fixtures, each into a fresh card and into one with a stale script
+- loads: every .epr and .eproj in data/ (or $ANTON_DATA), in
+  tests/fixtures and in presets/ (the shipped ones), each into a fresh card and into one with a stale script
   and an EEPROM in the slot; an explicit --lua, a script with CRLF and CR
   line ends and a BOM; synthetic projects for the converter's corners (the
   older format with stale bounds, the mini layout, hand-placed bounds,
@@ -136,7 +136,7 @@ def compare(label, pair, python_command, cpp_command, expect_ok=None):
 
 def presets():
     found = []
-    for base in (DATA, HERE / "fixtures"):
+    for base in (DATA, HERE / "fixtures", REPO / "presets"):
         if not base.exists():
             continue
         base = base.resolve()

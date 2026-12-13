@@ -140,6 +140,10 @@ def test_two_sources(an, log, jack):
     stats = modulation_stats(an)
     check(stats["active"] == 2 and stats["rate"] == 1000,
           "anton_stats modulation: 2 active at 1000 Hz: %s" % stats)
+    # the range the modulation declares (reported whatever has been seen)
+    first = lane(an, 3)
+    check(first is not None and first["range"] == "0..1" and first["declared"] == "0..1",
+          "the declared range: %s" % str(first and (first["range"], first["declared"])))
     for slot in (3, 7):
         lane(an, slot)  # the timing from now
     t0 = time.time()
@@ -153,8 +157,9 @@ def test_two_sources(an, log, jack):
     for slot in (3, 7):
         entry = lane(an, slot)
         timing = entry and entry["timing"]
-        check(entry is not None and entry["range"] == "0..1",
-              "slot %d's lane lfo, its own slot, range 0..1: %s" % (slot, entry and entry["range"]))
+        check(entry is not None and entry["range"] == "0..1" and entry["declared"] == "0..1",
+              "slot %d's lane lfo, its own slot, range 0..1 (declared by the modulation): %s"
+              % (slot, entry and (entry["range"], entry["declared"])))
         rate = timing["intervals"] / span if timing else 0
         # on the grid: each stamp a whole number of ms after the last (one
         # when no tick was missed; a sanitizer's build may miss a few)

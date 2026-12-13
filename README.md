@@ -82,7 +82,9 @@ perf report -i /tmp/perf.data --children --sort symbol
 `cmake --install build --prefix /usr` installs `lib/libanton.so.1` (with the dev symlink,
 `include/anton.h` and `lib/pkgconfig/anton.pc`), the AntonWidget QML module in
 `ANTON_QML_DIR/AntonWidget` (default `lib/zynthian/qml`, where zynthian looks) and, with
-`HIRES`, `bin/anton`. `packaging/arch/PKGBUILD` is the Arch spec arch-builds builds from
+`HIRES`, `bin/anton`, and the presets shipped with it (`presets/`, a bank folder each, to
+`share/anton/presets`: the modulation presets in `Automation/`, presets/README.md).
+`packaging/arch/PKGBUILD` is the Arch spec arch-builds builds from
 (x86_64, aarch64). `packaging/alpine/APKBUILD` is the Alpine packaging spec nura-builds
 builds the `anton-ctrl` and `anton-ctrl-dev` packages from (aarch64, x86_64, armv7).
 
@@ -398,8 +400,10 @@ NAME has `%XX` for a space, a control character or `%`, VALUE is `%.9g`. Each pi
 sample is sent at most RATE times a second, only when a new one came since (Send LFO sends 50 a
 second: 50 datagrams a second at the default rate, 20 at RATE 20).
 
-**Lane ranges.** VALUE is the raw float the script passed to `pipe.send`; pipes declare no
-range. `lanes list` reports what has been seen: `min X max Y` (since the pipe's first sample,
+**Lane ranges.** VALUE is the raw float the script passed to `pipe.send`. A pipe the
+modulation engine drives has the range the modulation declares (its output's: `0..1` or
+`-1..1`, docs/modulation.md), reported from the start (`lanes list`: `range R`; anton_lanes:
+`range` and `declared`). A plain pipe declares none: `lanes list` reports what has been seen: `min X max Y` (since the pipe's first sample,
 whether subscribed or not) and `range 0..1` when every value so far fits 0..1, `range -1..1`
 when they fit -1..1, `range raw` otherwise, `range unknown` before the first sample. It is an
 observation: right after a start an LFO has not swung through its cycle yet (read it again
@@ -573,7 +577,10 @@ an.source_unload(0); an.read_log(); an.destroy()
   (the lanes: every sample, `lane_rate` still throttles the table), a parameter's MIDI out
   (only on change, at most 200 a second by default) or a Lua function at a low rate; synced
   ones follow the JACK transport phase-locked. `anton_stats` `modulation`; `anton_lanes`
-  `timing` (the samples' intervals and stamps since the last call, before the throttle). The
+  `timing` (the samples' intervals and stamps since the last call, before the throttle) and
+  `declared` (the range a modulation declares for its lane, the lane's `range` from the
+  start). Five modulation presets ship with the library (`presets/Automation`: Basic LFO,
+  Dual LFO, Envelope, Steps, Random; presets/README.md). The
   timer interrupts (the clock, MIDI in, the engine) preempt a preset's Lua, its collector and
   its parse, as on the unit.
 - **No python3, no child processes:** a load's and a state restore's files are checked and
@@ -647,6 +654,7 @@ tests/jack_test.py                  # the JACK MIDI client and JACK transport (n
 tests/anton_test.py                 # libanton.so through its Python wrapper (above)
 tests/modulation_test.py --jack     # the modulation engine through the library (docs/modulation.md)
 tests/modulation_bench.py --jack    # a modulation's lane and CC: rate, jitter, steps (Lua vs engine)
+tests/presets_test.py --jack        # the shipped modulation presets (presets/README.md) through the library
 tests/fuzz_replay.sh                # the fuzz harnesses' regression inputs (docs/fuzzing.md)
 tests/presetfiles_test.sh           # the core's preset and state files against the Python
                                     # tools', byte for byte (every preset in data/; build/presetfiles)

@@ -151,7 +151,9 @@ namespace
         float decay = 0.3f;
         float sustain = -1;
         float release = 0.3f;
-        bool velocity = false;
+        /* how much the trigger's velocity scales the peak: 0 none, 1 the
+         * whole of it (velocity = true) */
+        float velocity = 0;
     };
 
     struct Modulation {
@@ -251,8 +253,16 @@ namespace
                 return (1.0f - 2.0f * f);
             case Shape::square:
                 return ((f < w) ? 1.0f : -1.0f);
-            case Shape::sampleHold:
-                return (hashUnit(m.p.seed, (int64_t)whole));
+            case Shape::sampleHold: {
+                const float b = hashUnit(m.p.seed, (int64_t)whole);
+                /* glide: the first part of each cycle eased (a half cosine)
+                 * from the value before */
+                if ((m.p.glide > 0) && (f < m.p.glide)) {
+                    const float a = hashUnit(m.p.seed, (int64_t)whole - 1);
+                    return (a + (b - a) * (1.0f - cosf(f / m.p.glide * 3.14159265359f)) * 0.5f);
+                }
+                return (b);
+            }
             case Shape::smoothRandom: {
                 const float a = hashUnit(m.p.seed, (int64_t)whole);
                 const float b = hashUnit(m.p.seed, (int64_t)whole + 1);
@@ -751,7 +761,59 @@ namespace
             if (optNumber(L, index, "release", v, 0, 600)) {
                 p.release = (float)v;
             }
-            optBoolean(L, index, "velocity", p.velocity);
+            lua_getfield(L, index, "velocity");
+            if (lua_isboolean(L, -1)) {
+                p.velocity = lua_toboolean(L, -1) ? 1.0f : 0.0f;
+            } else if (!lua_isnil(L, -1)) {
+                const lua_Number amount = luaL_checknumber(L, -1);
+                luaL_argcheck(L, (amount >= 0) && (amount <= 1), 1, "failed: velocity out of range (0-1)");
+                p.velocity = (float)amount;
+            }
+            lua_pop(L, 1);
+        }
+    }
+
+    /* the range of the modulation's output declared on its pipes (the host's
+     * lanes report it from the start): the generator's own range (an LFO's
+     * and an envelope's by bipolar, the steps' from their values) through
+     * offset + depth, as the smallest of the generator's range (0..1 for a
+     * unipolar one), -1..1, or none when it fits neither */
+    PipeRange outputRange(const Modulation &m)
+    {
+        float lo = m.p.bipolar ? -1.0f : 0.0f;
+        float hi = 1.0f;
+        bool unipolar = !m.p.bipolar;
+        if (m.kind == Kind::steps) {
+            unipolar = true;
+            lo = hi = 0;
+            for (uint16_t i = 0; m.points && (i < m.count); i++) {
+                lo = (i == 0) ? m.points[i] : std::min(lo, m.points[i]);
+                hi = (i == 0) ? m.points[i] : std::max(hi, m.points[i]);
+            }
+        }
+        float a = m.p.offset + m.p.depth * lo;
+        float b = m.p.offset + m.p.depth * hi;
+        if (a > b) {
+            std::swap(a, b);
+        }
+        constexpr float slack = 1e-6f;
+        if (unipolar && (a >= -slack) && (b <= 1.0f + slack)) {
+            return (PipeRange::unipolar);
+        }
+        if ((a >= -1.0f - slack) && (b <= 1.0f + slack)) {
+            return (PipeRange::bipolar);
+        }
+        return (PipeRange::none);
+    }
+
+    void declareRanges(Modulation &m)
+    {
+        const PipeRange range = outputRange(m);
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            const Target &t = m.targets[i];
+            if (t.kind == TargetKind::pipe) {
+                pipe_declareRange(*m.owner, t.pipeIndex, t.pipeHandle, range);
+            }
         }
     }
 
@@ -972,7 +1034,7 @@ namespace
         m.triggerUs = now;
         m.triggered = true;
         m.released = false;
-        m.peak = m.p.velocity ? velocity : 1.0f;
+        m.peak = 1.0f - m.p.velocity + m.p.velocity * velocity;
         __enable_irq();
     }
 
@@ -1106,6 +1168,7 @@ namespace
         __disable_irq();
         m = scratch;
         __enable_irq();
+        declareRanges(m);
         pushHandle(L, (uint8_t)slot, m.id);
         return (1);
     }
@@ -1235,6 +1298,7 @@ namespace
         }
         __enable_irq();
         free(old);
+        declareRanges(*m);
         lua_pushboolean(L, 1);
         return (1);
     }

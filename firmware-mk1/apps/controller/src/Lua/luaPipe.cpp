@@ -78,6 +78,9 @@ namespace
         lua_Integer handle;
         char name[MaxName + 1];
         uint32_t sent;
+        /* the range its sender declared (pipe_declareRange): the host's
+         * lanes report it from the start */
+        PipeRange declared;
     };
 
     struct Subscription {
@@ -273,6 +276,7 @@ namespace
                 pipe.handle = lastHandle;
                 strcpy(pipe.name, name);
                 pipe.sent = 0;
+                pipe.declared = PipeRange::none;
                 lua_pushinteger(L, pipe.handle);
                 return (1);
             }
@@ -435,6 +439,7 @@ int16_t pipe_acquireFor(PresetContext &context, const char *name, lua_Integer *h
             strncpy(pipe.name, name, MaxName);
             pipe.name[MaxName] = '\0';
             pipe.sent = 0;
+            pipe.declared = PipeRange::none;
             pipe.used = true;
             *handle = pipe.handle;
             return ((int16_t)i);
@@ -489,6 +494,17 @@ bool pipe_sampleOut(PresetContext &context, int16_t index, lua_Integer handle, f
     (void)timeUs;
     return (false);
 #endif
+}
+
+bool pipe_declareRange(PresetContext &context, int16_t index, lua_Integer handle,
+                       PipeRange range)
+{
+    Pipe *pipe = pipeAt(context, index, handle);
+    if (!pipe) {
+        return (false);
+    }
+    pipe->declared = range;
+    return (true);
 }
 
 void pipe_listen(uint8_t bank,
@@ -660,14 +676,18 @@ size_t pipe_describeAll(char *buffer, size_t size)
             }
         }
         escaped[e] = '\0';
+        const char *declared = (pipe.declared == PipeRange::unipolar) ? " declared 0..1"
+                               : (pipe.declared == PipeRange::bipolar) ? " declared -1..1"
+                                                                       : "";
         int n = snprintf(buffer + used,
                          size - used,
-                         "%slane %u %u %s sent %lu",
+                         "%slane %u %u %s sent %lu%s",
                          used ? "\n" : "",
                          bankOf(*pipe.owner),
                          slotOf(*pipe.owner),
                          escaped,
-                         (unsigned long)pipe.sent);
+                         (unsigned long)pipe.sent,
+                         declared);
         if ((n < 0) || ((size_t)n >= size - used)) {
             break;
         }

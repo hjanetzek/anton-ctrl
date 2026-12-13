@@ -85,7 +85,13 @@ clock), and jumps to the position at the next Start, Continue or Song Position.
 - `{pipe = "name"}`: a pipe of the context (as `pipe.acquire`): every sample (1 kHz) to the
   host's lanes (anton_lanes, anton_read_lanes; `lane_rate` still throttles what the table
   publishes, 1-2000 a second, default 200), the firmware's own subscribers at most 100 a second.
-  zynthian's lane bindings see it as any lane, with no change on its side.
+  zynthian's lane bindings see it as any lane, with no change on its side. The modulation
+  declares its output's range on the pipe (`pipe_declareRange`, at its making and on each
+  `set`): the generator's range (an LFO's or an envelope's by `bipolar`, the steps' 0..1 when
+  their values are) through `offset + depth`, as `0..1` or `-1..1` where it stays within them,
+  none where it does not. anton_lanes reports it as the lane's `range` (and `declared`) from
+  the start, before any sample, and `lanes list` on the control port; without a declaration
+  the range is what has been seen.
 - `{control = id [, value = "value"]}` or `{device = d, type = PT_*, number = n}`: a preset
   parameter's MIDI out, as `parameterMap.modulate` (the mk2's: "the modulated value is sent, but
   it is not saved in the Parameter Map or processed by Lua callbacks or value formatters"):
@@ -153,7 +159,8 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
 
 - `tests/modulation.sim` (tests/run.sh): the module, every LFO shape against its formula at given
   times and at the samples' own stamps, the random shapes (seeded, held, smooth meeting the next),
-  a table shape, steps with glide, an envelope (ADSR, release from where it was, AD, velocity),
+  a table shape, steps with glide, the random shape with glide, an envelope (ADSR, release
+  from where it was, AD, velocity, a velocity amount), the ranges declared on the pipes,
   `set` without a jump, the errors and limits; sync to MIDI clock (Start, 48 clocks at two
   tempos: still on the beat, Song Position, Stop running on at the tempo); a parameter's MIDI out
   (50 a second at most, nothing when unchanged, around the base, 14 bit and NRPN whole, by

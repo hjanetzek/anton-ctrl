@@ -477,17 +477,17 @@ Options (each optional):
 | `depth`, `offset` | the output is `offset + depth * generator` | 1, 0 |
 | `bipolar` | LFO: -1..1 (`false`: 0..1); envelope: 0..1 (`true`: -1..1) | LFO `true`, envelope `false` |
 | `seed` | the random shapes' sequence (the same seed, the same values) | 1 |
-| `glide` | steps: the part of a step spent gliding from the previous value (0-1) | 0 |
+| `glide` | steps: the part of a step spent gliding from the previous value (0-1); the `"random"` LFO shape: the part of a cycle eased (a half cosine) from the value before, 0 sample and hold, 1 always moving | 0 |
 | `attack`, `decay`, `sustain`, `release` | envelope, seconds and a level 0-1; without `sustain` it is AD (back to 0 after the decay) | 0.01, 0.3, none, 0.3 |
 | `note`, `channel` | envelope: triggered by a note on of the preset's MIDI in (`true`: any note, or a number), released by its note off; `channel` 1-16 (any by default) | |
-| `velocity` | envelope: the trigger's velocity scales the peak | `false` |
+| `velocity` | envelope: the trigger's velocity scales the peak; a number 0-1 is how much (the peak `1 - v + v * velocity`; `true` is 1) | `false` |
 | `target` | one target table or a list of up to four (below) | none |
 
 Targets:
 
 | Target | |
 | --- | --- |
-| `{ pipe = name }` | a data pipe of the preset (as `pipe.acquire`): every sample to the host (the library's lanes), to the firmware's own subscribers at most 100 a second |
+| `{ pipe = name }` | a data pipe of the preset (as `pipe.acquire`): every sample to the host (the library's lanes), to the firmware's own subscribers at most 100 a second. The modulation declares its output's range on the pipe (the host's lanes report it from the start): `0..1` (an LFO with `bipolar = false`, an envelope, steps of values 0-1) or `-1..1`, as far as `offset + depth` keeps it within; none when it does not |
 | `{ control = id [, value = valueId] }` | the control value's parameter, as `parameterMap.modulate`: its MIDI out sends `base + value * (max - min)`, the base being its stored value, without storing it (no callbacks, no formatters); sent only when the MIDI value changes, at most `rate` times a second (default 200 on the host, 100 on the unit, up to 1000). `mode = "set"`: `min + value * (max - min)` |
 | `{ device = id, type = PT_*, number = n }` | the same, by parameter. CC 7/14 bit, NRPN, RPN, pitch bend and aftertouch only |
 | `{ fn = function(value, time) ... end [, rate = 20] }` | a Lua function with the latest sample and its time (`schedule.now()` clock), at most `rate` times a second (0.1-100), from the main loop |

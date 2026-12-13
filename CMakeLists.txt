@@ -390,7 +390,7 @@ endif()
 
 # --- install (packaging/alpine/APKBUILD; nura-builds packages it): the library
 # and its header and pkg-config file, the AntonWidget module where zynthian
-# looks for it, and the emulator when it has its window (HIRES).
+# looks for it, the emulator when it has its window (HIRES), and the presets.
 include(GNUInstallDirs)
 set(ANTON_QML_DIR "${CMAKE_INSTALL_LIBDIR}/zynthian/qml" CACHE STRING
 	"where the AntonWidget QML module is installed (AntonWidget/ under it)")
@@ -414,3 +414,8 @@ endif()
 if(TARGET anton AND HIRES)
 	install(TARGETS anton RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT emulator)
 endif()
+# the presets shipped with it (presets/README.md), their bank folders kept:
+# /usr/share/anton/presets/Automation/*.eproj, for zynthian's preset browser
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/presets/"
+	DESTINATION "${CMAKE_INSTALL_DATADIR}/anton/presets" COMPONENT runtime
+	FILES_MATCHING PATTERN "*.eproj" PATTERN "*.epr" PATTERN "*.lua")

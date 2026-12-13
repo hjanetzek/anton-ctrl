@@ -2179,6 +2179,16 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                 continue;
             }
             const std::string name = unescapeName(escaped);
+            /* the range the sender declared (the modulation engine's
+             * output: "declared 0..1" or "-1..1" after the count) */
+            std::string declared;
+            const size_t at = line.find(" declared ");
+            if (at != std::string::npos) {
+                declared = line.substr(at + 10);
+                if (declared != "0..1" && declared != "-1..1") {
+                    declared.clear();
+                }
+            }
             uint64_t samples = 0;
             float min = 0, max = 0;
             LaneEntry::Timing timing;
@@ -2208,7 +2218,8 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                              + ",\"stampMaxMs\":" + jsonNumber((float)(timing.stampLongest / 1000))
                              + ",\"maxStep\":" + jsonNumber(timing.maxStep) + "}";
             }
-            const char *range = samples == 0                 ? "unknown"
+            const char *range = !declared.empty()            ? declared.c_str()
+                                : samples == 0               ? "unknown"
                                 : (min >= 0 && max <= 1)     ? "0..1"
                                 : (min >= -1 && max <= 1)    ? "-1..1"
                                                              : "raw";
@@ -2218,7 +2229,9 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                    + ",\"samples\":" + std::to_string(samples)
                    + ",\"min\":" + (samples ? jsonNumber(min) : "null")
                    + ",\"max\":" + (samples ? jsonNumber(max) : "null") + ",\"range\":\""
-                   + range + "\",\"timing\":" + timingJson + "}";
+                   + range + "\",\"declared\":"
+                   + (declared.empty() ? std::string("null") : "\"" + declared + "\"")
+                   + ",\"timing\":" + timingJson + "}";
         }
         out += "]";
         std::lock_guard<std::mutex> guard(self.lock);
