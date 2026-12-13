@@ -1,0 +1,50 @@
+# The modulation presets shipped with Anton (presets/Automation; their
+# library test is tests/presets_test.py): each loaded from its .eproj into
+# slot 1, its lane made and its MIDI CC output silent until asked; then the
+# timer and the modulations stopped and the scope repainted, so the scope
+# shows the preview of what the controls make (the live trace moves with
+# the clock): the reference screens.
+expect log App initialisation completed
+wait 300
+load presets/Automation/Basic_LFO.eproj 1
+expect log preset loaded: name='Basic LFO'
+wait 500
+expect reply lanes list = lane 1 1 LFO sent [0-9]+ .*range -1\.\.1
+# Send CC off: no CC 1 out (the hidden CC control sends nothing at the load)
+expect no port1 B0 01
+lua 1 timer.disable() modulation.stopAll() controls.get(40):repaint()
+wait 300
+expect screenshot presets-basic-lfo
+# Send CC on: the twin of the LFO sends CC 1 on the device's channel
+lua 1 timer.enable() parameterMap.set(1, PT_VIRTUAL, 10, 1)
+wait 300
+expect port1 B0 01
+load presets/Automation/Dual_LFO.eproj 1
+expect log preset loaded: name='Dual LFO'
+wait 500
+expect reply lanes list = lane 1 1 LFO%201 sent [0-9]+ .*range -1\.\.1
+expect reply lanes list = lane 1 1 LFO%202 sent [0-9]+ .*range -1\.\.1
+lua 1 timer.disable() modulation.stopAll() controls.get(40):repaint()
+wait 300
+expect screenshot presets-dual-lfo
+load presets/Automation/Envelope.eproj 1
+expect log preset loaded: name='Envelope'
+wait 500
+expect reply lanes list = lane 1 1 Env sent [0-9]+ .*range 0\.\.1
+lua 1 timer.disable() modulation.stopAll() controls.get(40):repaint()
+wait 300
+expect screenshot presets-envelope
+load presets/Automation/Steps.eproj 1
+expect log preset loaded: name='Steps'
+wait 500
+expect reply lanes list = lane 1 1 Steps sent [0-9]+ .*range 0\.\.1
+lua 1 timer.disable() modulation.stopAll() controls.get(40):repaint()
+wait 300
+expect screenshot presets-steps
+load presets/Automation/Random.eproj 1
+expect log preset loaded: name='Random'
+wait 500
+expect reply lanes list = lane 1 1 Random sent [0-9]+ .*range -1\.\.1
+lua 1 timer.disable() modulation.stopAll() controls.get(40):repaint()
+wait 300
+expect screenshot presets-random
