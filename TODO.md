@@ -352,6 +352,17 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         1000/s on the lane, 200/s on the CC, gaps up to 8 ms during loads (CARTESIAN's C++
         parse and teardown).
         Lua-defined shapes: a table (`table=`, interpolated), no per-sample Lua.
+  - [x] **Shipped modulation presets** (2026-12-13; presets/README.md): `presets/Automation`
+        Basic LFO, Dual LFO, Envelope, Steps, Random, one page each with a live scope (a Lua
+        widget), an optional MIDI CC output, "Needs Anton" on a unit; installed to
+        `share/anton/presets`; made by `tools/make_presets.py` from `tools/presets/*.lua`. The
+        engine declares a pipe target's range (anton_lanes `declared`, the lane's range from
+        the start); an envelope's velocity amount; glide for the random shape.
+        `tests/presets_test.py` (CI arch, `--jack`), `tests/presets.sim` (the screens).
+        Open: a legato mode for the envelope (the engine retriggers on every note); the scope
+        is dimmed on the unit's own screen outside control set 1 (rows 3-6), as any control
+        there; whether zynthian's grid leaves the hidden `CC Out` controls out (they are
+        `visible: false` and take no knob on the firmware's page).
   - [ ] **Timestamped lanes:** every sample with its time (the engine's grid stamps) to the
         library, not only the latest at `lane_rate`, so zynthian can place them in its own
         time base (anton_read_lanes' successor or a second ring).
