@@ -73,6 +73,14 @@ void pipe_unlisten(const void *owner);
  *  handle in @p handle; -1 when all 16 of the context's are in use. Main
  *  loop. */
 int16_t pipe_acquireFor(PresetContext &context, const char *name, lua_Integer *handle);
+/** The range a pipe's sender declares for its samples (the modulation
+ *  engine: its output's range), so the host's lanes report it from the
+ *  start rather than what they have seen. */
+enum class PipeRange : uint8_t { none, unipolar /* 0..1 */, bipolar /* -1..1 */ };
+/** Declares that pipe's range (none: back to what is seen); false when the
+ *  pipe is no longer the one acquired. Main loop. */
+bool pipe_declareRange(PresetContext &context, int16_t index, lua_Integer handle,
+                       PipeRange range);
 /** One sample on that pipe to the firmware's own listeners: the
  *  subscribed functions' queues (they run from pipe_run) and the
  *  performances' dataPipe references. false when the pipe is no longer
@@ -105,6 +113,7 @@ void pipe_fromOutside(uint8_t bank,
 /** What there is, as text (the host's "pipe list"): one line each. */
 size_t pipe_describe(char *buffer, size_t size);
 /** Every pipe a preset in memory (any context, not only the one on screen)
- *  has acquired, a line each: "lane BANK SLOT NAME sent N" (NAME with %XX
- *  for a space, a control character or %); the host's "lanes list". */
+ *  has acquired, a line each: "lane BANK SLOT NAME sent N [declared R]"
+ *  (NAME with %XX for a space, a control character or %; R 0..1 or -1..1,
+ *  pipe_declareRange); the host's "lanes list". */
 size_t pipe_describeAll(char *buffer, size_t size);

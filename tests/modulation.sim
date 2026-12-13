@@ -40,6 +40,13 @@ expect ctrl F0 00 21 45 7F 00 ~ env2=true,0.00
 # AD (no sustain): back to 0 after the decay; velocity scales the peak
 send ctrl F0 00 21 45 08 0D 'local e = modulation.envelope{attack = 0, decay = 0.1, velocity = true} e:trigger(0.5) local t = schedule.now() print("ad=" .. tostring(near(e:valueAt(t + 50), 0.25, 0.01)) .. string.format(",%.2f", e:valueAt(t + 200))) e:stop()' F7
 expect ctrl F0 00 21 45 7F 00 ~ ad=true,0.00
+# a velocity amount: the peak 1 - v + v * velocity (0.5 of it at velocity 0: 0.5)
+send ctrl F0 00 21 45 08 0D 'local e = modulation.envelope{attack = 0, decay = 0.1, velocity = 0.5} e:trigger(0) local t = schedule.now() local f = function() return pcall(modulation.envelope, {velocity = 2}) end print("velamount=" .. tostring(near(e:valueAt(t + 50), 0.25, 0.01)) .. "," .. tostring((f()))) e:stop()' F7
+expect ctrl F0 00 21 45 7F 00 ~ velamount=true,false
+# the random shape with glide: eased from the cycle before over that part of
+# the cycle (half way: the mean of the two), then held
+send ctrl F0 00 21 45 08 0D 'local t0 = schedule.now() - 3000 local a = modulation.lfo{shape = "random", rate = 1, start = t0, seed = 3} local g = modulation.lfo{shape = "random", rate = 1, start = t0, seed = 3, glide = 0.5} local mid = near(g:valueAt(t0 + 1250), (a:valueAt(t0 + 500) + a:valueAt(t0 + 1500)) / 2, 1e-3) local from = near(g:valueAt(t0 + 1000), a:valueAt(t0 + 500), 1e-3) local held = near(g:valueAt(t0 + 1600), a:valueAt(t0 + 1600), 1e-6) a:stop() g:stop() print("glide=" .. tostring(mid) .. tostring(from) .. tostring(held))' F7
+expect ctrl F0 00 21 45 7F 00 ~ glide=truetruetrue
 # --- set: a new rate goes on from the phase it had (no jump) ---
 send ctrl F0 00 21 45 08 0D 'local m = modulation.lfo{shape = "saw", rate = 1, start = schedule.now() - 100} local t = schedule.now() local a = m:valueAt(t) m:set{rate = 5} local b = m:valueAt(t) local c = m:valueAt(t + 20) m:stop() print("set=" .. tostring(near(a, b, 0.03)) .. tostring(near(c - b, 0.2, 0.03)))' F7
 expect ctrl F0 00 21 45 7F 00 ~ set=truetrue
@@ -217,6 +224,20 @@ wait 1000
 send ctrl F0 00 21 45 08 0D 'pm:stop() print("heard=" .. tostring(heard >= 60 and heard <= 110))' F7
 expect ctrl F0 00 21 45 7F 00 ~ heard=true
 expect reply pipe list = pipe [0-9]+ modpipe sent (9[0-9]{2}|1[0-9]{3})
+# the range a modulation declares on its pipe, in lanes list from the
+# start: bipolar, unipolar, an offset past 0..1 (-1..1), past both (none:
+# what is seen), steps by their values; m:set declares again
+send ctrl F0 00 21 45 08 0D 'r1 = modulation.lfo{rate = 1, target = {pipe = "rbi"}} r2 = modulation.lfo{rate = 1, bipolar = false, target = {pipe = "runi"}} r3 = modulation.lfo{rate = 1, bipolar = false, offset = -0.5, target = {pipe = "rmid"}} r4 = modulation.lfo{rate = 1, depth = 2, target = {pipe = "rraw"}} r5 = modulation.steps{values = {0, 0.5, 1}, target = {pipe = "rsteps"}} r6 = modulation.envelope{target = {pipe = "renv"}}' F7
+expect reply lanes list = lane 1 1 rbi sent [0-9]+ min \S+ max \S+ range -1\.\.1
+expect reply lanes list = lane 1 1 runi sent [0-9]+ min \S+ max \S+ range 0\.\.1
+expect reply lanes list = lane 1 1 rmid sent [0-9]+ min \S+ max \S+ range -1\.\.1
+expect reply lanes list = lane 1 1 rraw sent [0-9]+ min \S+ max \S+ range raw
+expect reply lanes list = lane 1 1 rsteps sent [0-9]+ min \S+ max \S+ range 0\.\.1
+expect reply lanes list = lane 1 1 renv sent [0-9]+ min \S+ max \S+ range 0\.\.1
+send ctrl F0 00 21 45 08 0D 'r2:set{bipolar = true} r1:set{depth = 0.5, offset = 0.5}' F7
+expect reply lanes list = lane 1 1 runi sent [0-9]+ min \S+ max \S+ range -1\.\.1
+expect reply lanes list = lane 1 1 rbi sent [0-9]+ min \S+ max \S+ range -1\.\.1
+send ctrl F0 00 21 45 08 0D 'for _, m in ipairs({r1, r2, r3, r4, r5, r6}) do m:stop() end' F7
 # --- two contexts: slot 2 pinned (the fixture again), its own modulations ---
 pin 2
 expect log pin: slot 2 pinned: name='MOD TEST'

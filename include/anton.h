@@ -12,7 +12,8 @@
  * outputs also by the map's ids (JACK aliases CLIENT:usbdev1 ...);
  * anton_stats "sources"[]."ports"; the overlays in the unit's port
  * vocabulary shown with the map's labels; Lua's midi.portName and
- * midi.portRoute.
+ * midi.portRoute. Also: anton_lanes "declared", the range a modulation
+ * declares for its lane, reported from the start.
  *
  * API 9: the native modulation engine (anton_stats "modulation",
  * anton_lanes "timing"; docs/modulation.md).
@@ -549,8 +550,11 @@ typedef struct {
 int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *overflow);
 /* the lanes of slot (-1: all) as JSON (anton_free): [{"slot","bank","bankSlot",
  * "name","samples","min","max","range":"0..1"|"-1..1"|"raw"|"unknown",
- * "timing"}], every pipe the presets acquired; min, max and the range are what
- * has been seen (pipes declare no range; null before the first sample).
+ * "declared","timing"}], every pipe the presets acquired; min and max are what
+ * has been seen (null before the first sample). "declared" (API 10, null when
+ * none): the range the sender declared, "0..1" or "-1..1" (a native
+ * modulation's pipe target: its output's range, docs/modulation.md); the
+ * range is the declared one from the start, else what has been seen.
  * "timing" (API 9; null without two samples) is of the samples sent since the
  * previous anton_lanes call that listed the lane, before the lane_rate throttle: {"intervals",
  * "meanMs","sdMs","maxMs"} between their arrivals (when the firmware sent

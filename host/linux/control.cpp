@@ -67,7 +67,8 @@
  *   lanes list     -> every data pipe the presets in memory acquired, a line
  *                     each, "lane BANK SLOT NAME sent N min X max Y range R"
  *                     (the values seen so far; R 0..1 or -1..1 when they fit,
- *                     else raw; "range unknown" before any), and the subscriber
+ *                     else raw; "range unknown" before any; the range a
+ *                     modulation declares for its pipe from the start), and the subscriber
  *                     ("subscriber HOST:PORT rate R datagrams N"); "none"
  *   lanes subscribe [HOST:]PORT [RATE] -> the lane tap: each pipe's latest
  *                     sample pushed to HOST:PORT (default 127.0.0.1) as a
@@ -318,7 +319,8 @@ static void laneObserve(uint8_t bank, uint8_t slot, const char *escaped, float v
 }
 
 /* "lane B S NAME sent N" + " min X max Y range 0..1|-1..1|raw", or
- * " range unknown" before the first sample */
+ * " range unknown" before the first sample; a range the sender declared
+ * (the modulation engine's "declared R") is the range from the start */
 static std::string withRanges(const std::string &lines)
 {
     std::string out;
@@ -331,16 +333,22 @@ static std::string withRanges(const std::string &lines)
         std::string line = lines.substr(start, end - start);
         unsigned bank = 0, slot = 0;
         char name[128] = "";
-        std::string extra = " range unknown";
         if (sscanf(line.c_str(), "lane %u %u %127s", &bank, &slot, name) == 3) {
+            std::string declared;
+            const size_t at = line.find(" declared ");
+            if (at != std::string::npos) {
+                declared = line.substr(at + 10);
+                line.erase(at);
+            }
+            std::string extra = " range " + (declared.empty() ? std::string("unknown") : declared);
             for (const LaneRange &r : laneRanges) {
                 if (r.used && r.bank == bank && r.slot == slot && strcmp(r.name, name) == 0) {
-                    const char *range = (r.min >= 0 && r.max <= 1)    ? "0..1"
-                                        : (r.min >= -1 && r.max <= 1) ? "-1..1"
-                                                                      : "raw";
+                    const char *seen = (r.min >= 0 && r.max <= 1)    ? "0..1"
+                                       : (r.min >= -1 && r.max <= 1) ? "-1..1"
+                                                                     : "raw";
                     char text[96];
                     snprintf(text, sizeof text, " min %.6g max %.6g range %s", (double)r.min,
-                             (double)r.max, range);
+                             (double)r.max, declared.empty() ? seen : declared.c_str());
                     extra = text;
                 }
             }
