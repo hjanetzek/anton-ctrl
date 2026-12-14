@@ -1,6 +1,15 @@
-local SCOPE = 40
 local STEPS, LENGTH, DIV, GLIDE = 16, 17, 18, 19
-local CC, CC_NUM, CC_CH, CC_OUT, CC_DEVICE = 20, 21, 22, 23, 2
+local CC, CC_NUM, CC_CH, CC_DEVICE = 20, 21, 22, 2
+
+-- the controls of each layout: the mk2's one page; the Mini's four (Steps
+-- 1-8, Steps 9-16, Pattern, MIDI CC), its buttons from 300 (Prev, Next), a
+-- push on Send CC turning it on or off
+local ID = layoutIds{
+    mk2 = { probe = 40, scopes = { 40 }, cc = 23 },
+    mini = { probe = 240, scopes = { 240 }, cc = 223, buttons = 300, pages = 4,
+             toggles = { [220] = CC } },
+}
+local CC_OUT = ID.cc
 
 -- the step lengths offered, shortest first, in beats (quarter notes)
 local STEP_DIVISIONS = {
@@ -50,7 +59,7 @@ end
 -- the scope: a bar a step, the one playing lit (the transport's position,
 -- as the engine reads it), the lane's value on it
 
-local scope = nil
+local scopes = {}
 
 local function paintScope(c)
     if not modulation then
@@ -90,17 +99,25 @@ local function paintScope(c)
 end
 
 function timer.onTick()
-    scope:repaint()
+    for _, s in ipairs(scopes) do
+        s:repaint()
+    end
 end
 
 function preset.onReady()
-    scope = controls.get(SCOPE)
-    scope:setPaintCallback(paintScope)
+    for _, id in ipairs(ID.scopes) do
+        local s = controls.get(id)
+        s:setPaintCallback(paintScope)
+        scopes[#scopes + 1] = s
+    end
     if not modulation then
         info.setText("Needs Anton")
         return
     end
     ready = true
+    if ID.mini then
+        startMiniLayout(ID)
+    end
     update()
     timer.setPeriod(40)
     timer.enable()

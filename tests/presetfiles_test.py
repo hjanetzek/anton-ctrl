@@ -11,8 +11,9 @@ tools/eproj_convert.py, tools/state_tool.py restore):
   older format with stale bounds, the mini layout, hand-placed bounds,
   shared lists, upper-cased names, page numbers as text, floats; the
   Mini's: explicit pots, vspan, context buttons, the older format's Mini
-  projects); each project with both layouts also as --layout mk2 and mini,
-  the synthetic ones with every --layout;
+  projects); each project with both layouts also as --layout mk2 and mini
+  (Euclidean, HARP, CARTESIAN with data/; the shipped presets, each of them
+  dual), the synthetic ones with every --layout;
 - states: for every preset a state as "state get" writes it (the preset
   file's own text as "epr", or as a string; Lua, data, performance and
   values; files removed by null), into a slot (--slot) and as a whole
@@ -191,6 +192,12 @@ def test_loads(tool, work, files):
         if epr.exists():
             yield preset, epr
     print("   %d of %d presets: identical cards" % (identical, len(files)))
+
+
+# the shipped presets (presets/, tools/make_presets.py) with an mk2 and a
+# Mini layout
+DUAL_SHIPPED = {"Step_Seq", "Euclid_Drums", "Basic_LFO", "Dual_LFO", "Envelope", "Steps",
+                "Random"}
 
 
 def dual_layouts(preset):
@@ -610,6 +617,11 @@ def main():
     files = presets()
     if not any(str(f).startswith(str(DATA.resolve())) for f in files):
         print("note: no presets in %s (the fixtures only)" % DATA)
+    shipped = {f.stem for f in files if REPO / "presets" in f.parents}
+    dual = {f.stem for f in files if REPO / "presets" in f.parents and dual_layouts(f)}
+    check(DUAL_SHIPPED <= shipped and DUAL_SHIPPED <= dual,
+          "the shipped presets with both layouts (--layout mk2 and mini each below): %s of %s"
+          % (sorted(dual), sorted(shipped)))
     staged = list(test_loads(tool, work, files))
     test_load_corners(tool, work)
     test_states(tool, work, staged)

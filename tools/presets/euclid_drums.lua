@@ -1,7 +1,16 @@
-local WIDGET = 40
--- voice v (1-4): its controls from (v - 1) * 6: Hits, Steps, Rotate, Note, Vel, Prob
+-- voice v (1-4): its parameters from (v - 1) * 6: Hits, Steps, Rotate, Note, Vel, Prob
 local HITS, STEPS, ROTATE, NOTE, VEL, PROB = 1, 2, 3, 4, 5, 6
 local DIV, SWING, CHANNEL, SEED, MUTE = 25, 26, 27, 28, 28 -- Mute v: 28 + v
+
+-- the controls of each layout: the mk2's (Rhythm, Setup: one widget); the
+-- Mini's (a voice a page: its knobs 200 + its parameters, its ring
+-- 240 + v; Setup: the four rings), four buttons a page from 300 (Mute on a
+-- voice's page, Prev, Next)
+local ID = layoutIds{
+    mk2 = { probe = 40, widgets = { 40 } },
+    mini = { probe = 245, widgets = { 241, 242, 243, 244, 245 }, knobs = 200, rings = 240,
+             buttons = 300, pages = 5 },
+}
 
 local VOICES = { "Kick", "Snare", "Hat", "Perc" }
 local COLORS = { 0xF45C51, 0xF49500, 0x03A598, 0xC44795 }
@@ -68,6 +77,12 @@ local function paintRings(c)
         needsAnton(c)
         return
     end
+    -- a voice's ring on the Mini: that voice in its colours, the others dark
+    local focus = nil
+    if ID.mini then
+        focus = c:getId() - ID.rings
+        focus = (focus >= 1 and focus <= 4) and focus or nil
+    end
     local w, h = frame(c, false)
     local isRolling = rolling()
     local radius = floor(min(w / 8, h / 2) - 18)
@@ -76,6 +91,9 @@ local function paintRings(c)
         local cx, cy = floor(w * (2 * v - 1) / 8), floor(h / 2) + 6
         local muted = param(MUTE + v) > 0
         local color = muted and DIMMED or COLORS[v]
+        if focus and focus ~= v then
+            color = GRID
+        end
         graphics.setColor(GRID)
         graphics.drawCircle(cx, cy, radius)
         local current = nil
@@ -99,17 +117,42 @@ local function paintRings(c)
                 graphics.fillCircle(x, y, 2)
             end
         end
-        graphics.setColor(color)
-        graphics.print(cx - radius, cy - 14, VOICES[v], 2 * radius, ALIGN_CENTER)
-        graphics.setColor(WHITE)
-        graphics.print(cx - radius, cy + 2, format("%d/%d %s", min(param(control(v, HITS)), n), n,
-                                                  noteName(param(control(v, NOTE)))),
-                       2 * radius, ALIGN_CENTER)
+        -- the names and counts: every voice's, a voice's ring only its own
+        if not focus or focus == v then
+            graphics.setColor(color)
+            graphics.print(cx - radius, cy - 14, VOICES[v], 2 * radius, ALIGN_CENTER)
+            graphics.setColor(WHITE)
+            graphics.print(cx - radius, cy + 2, format("%d/%d %s", min(param(control(v, HITS)), n),
+                                                      n, noteName(param(control(v, NOTE)))),
+                           2 * radius, ALIGN_CENTER)
+        end
     end
 end
 
+-- the Mini: a push on any of a voice's knobs mutes it or lets it play
+-- again, as its page's Mute button (pressed or pushed)
+local function toggleMute(v)
+    setParam(MUTE + v, param(MUTE + v) > 0 and 0 or 1)
+end
+
+local function startMini()
+    for v = 1, 4 do
+        local function mute()
+            toggleMute(v)
+        end
+        for which = HITS, PROB do
+            onPush(ID.knobs + control(v, which), mute)
+        end
+        onPush(ID.buttons + 4 * (v - 1), mute)
+    end
+    pageButtons(ID.buttons, ID.pages)
+end
+
 function preset.onReady()
-    if startSequencer(WIDGET, paintRings) then
+    if startSequencer(ID.widgets, paintRings) then
+        if ID.mini then
+            startMini()
+        end
         update()
     end
 end

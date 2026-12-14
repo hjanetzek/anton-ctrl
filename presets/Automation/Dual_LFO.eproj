@@ -5,7 +5,7 @@
  "id": "anton-dual-lfo",
  "name": "Dual LFO",
  "description": "Two independent LFOs on the lanes \"LFO 1\" and \"LFO 2\" (-1..1), each with the controls of Basic LFO and its own MIDI CC output.",
- "lua": "-- Dual LFO: one of the modulation presets shipped with Anton\n-- (presets/Automation, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- Two independent LFOs on the lanes \"LFO 1\" and \"LFO 2\" (-1..1), each with the\n-- controls of Basic LFO and its own MIDI CC output.\n--\n-- Needs Anton's modulation engine (the `modulation` module); on a unit\n-- without it the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [6] = -100, [8] = 1, [12] = 1, [26] = -100, [28] = 1, [32] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- An LFO of the bank (Basic LFO, Dual LFO, Random): its controls by id\n-- (cfg.ids; a missing one takes the default), its lane (cfg.lane), its\n-- colour, the hidden control and device of its MIDI CC output.\n\nlocal SHAPES = { \"sine\", \"triangle\", \"saw\", \"ramp\", \"square\", \"random\", \"smooth\" }\n\nlocal function newLfo(cfg)\n    return { cfg = cfg, main = nil, twin = nil, route = nil, options = nil, retrig = false }\nend\n\nlocal function beatsOf(division)\n    for _, d in ipairs(DIVISIONS) do\n        if d[1] == division then\n            return d[2]\n        end\n    end\n    return 1\nend\n\nlocal function lfoOptions(l)\n    local ids = l.cfg.ids\n    local o = {}\n    o.shape = ids.shape and SHAPES[param(ids.shape) + 1] or l.cfg.shape or \"sine\"\n    o.rate = rateHz(param(ids.rate))\n    o.sync = (param(ids.sync) > 0) and DIVISIONS[param(ids.div) + 1][1] or false\n    local offset = ids.offset and param(ids.offset) / 100 or 0\n    -- DEPTH is the share of the room the offset leaves: the lane stays in -1..1\n    o.offset = offset\n    o.depth = param(ids.depth) / 100 * (1 - abs(offset))\n    o.phase = ids.phase and param(ids.phase) / 360 or 0\n    o.width = ids.width and param(ids.width) / 100 or 0.5\n    o.glide = ids.smooth and param(ids.smooth) / 100 or 0\n    o.seed = ids.seed and param(ids.seed) or 1\n    return o\nend\n\nlocal function with(options, extra)\n    local t = {}\n    for k, v in pairs(options) do\n        t[k] = v\n    end\n    for k, v in pairs(extra) do\n        t[k] = v\n    end\n    return t\nend\n\nlocal function lfoUpdate(l)\n    local ids = l.cfg.ids\n    local o = lfoOptions(l)\n    l.options = o\n    l.retrig = ids.retrig ~= nil and param(ids.retrig) == 1\n    local cc = param(ids.cc) > 0\n    local route = cc and (param(ids.ccNum) .. \"/\" .. param(ids.ccCh)) or \"off\"\n    if route ~= l.route or not running(l.main) then\n        -- made again, the lane and its twin from one start: they run in step\n        stopModulation(l.main)\n        stopModulation(l.twin)\n        l.twin = nil\n        local start = schedule.now()\n        l.main = modulation.lfo(with(o, { start = start, target = { pipe = l.cfg.lane } }))\n        if cc then\n            setCcRoute(l.cfg.ccControl, l.cfg.ccDevice, param(ids.ccNum), param(ids.ccCh))\n            l.twin = modulation.lfo(with(unipolarTwin(o), {\n                start = start, target = { control = l.cfg.ccControl, mode = \"set\" } }))\n        end\n        l.route = route\n    else\n        l.main:set(o)\n        if l.twin then\n            l.twin:set(unipolarTwin(o))\n        end\n    end\nend\n\nlocal function lfoRetrigger(l)\n    if l.retrig and running(l.main) then\n        l.main:trigger()\n        if running(l.twin) then\n            l.twin:trigger()\n        end\n    end\nend\n\n-- the scope: the lane over its last two cycles (the random shapes eight)\n-- while it runs, else as many of what the controls make (from the same formulas; the random\n-- shapes an example of their kind)\n\nlocal function lfoHz(o)\n    if o.sync then\n        local _, _, bpm = modulation.position()\n        return (bpm and bpm > 0 and bpm or 120) / 60 / beatsOf(o.sync)\n    end\n    return o.rate\nend\n\n-- a value -1..1 for each cycle k (an example of the random shapes: not\n-- the engine's own sequence)\nlocal function pseudo(seed, k)\n    local x = (k * 1103515245 + seed * 12345 + 1) & 0x7FFFFFFF\n    x = ((x ~ (x >> 13)) * 1274126177) & 0x7FFFFFFF\n    x = x ~ (x >> 16)\n    return (x % 2001) / 1000 - 1\nend\n\nlocal function ease(a, b, x)\n    return a + (b - a) * (1 - math.cos(x * math.pi)) / 2\nend\n\nlocal function shapeAt(o, p)\n    local k = floor(p)\n    local f = p - k\n    local w = clamp(o.width, 0.01, 0.99)\n    local s = o.shape\n    local g\n    if s == \"sine\" then\n        g = math.sin(f * 2 * math.pi)\n    elseif s == \"triangle\" then\n        g = (f < w) and (-1 + 2 * f / w) or (1 - 2 * (f - w) / (1 - w))\n    elseif s == \"saw\" then\n        g = 2 * f - 1\n    elseif s == \"ramp\" then\n        g = 1 - 2 * f\n    elseif s == \"square\" then\n        g = (f < w) and 1 or -1\n    elseif s == \"smooth\" then\n        g = ease(pseudo(o.seed, k), pseudo(o.seed, k + 1), f)\n    else\n        g = pseudo(o.seed, k)\n        if o.glide > 0 and f < o.glide then\n            g = ease(pseudo(o.seed, k - 1), g, f / o.glide)\n        end\n    end\n    return o.offset + o.depth * g\nend\n\nlocal function lfoLabel(l)\n    local o = l.options\n    if not o then\n        return l.cfg.name\n    end\n    local rate = o.sync or (o.rate < 10 and format(\"%.2f Hz\", o.rate) or format(\"%.1f Hz\", o.rate))\n    return l.cfg.name .. \"  \" .. rate\nend\n\nlocal function lfoDraw(l, w, h, now, labelX, align)\n    local o = l.options\n    graphics.setColor(l.cfg.color)\n    if o then\n        local cycles = (o.shape == \"random\" or o.shape == \"smooth\") and 8 or 2\n        if running(l.main) then\n            trace(l.main, 2, 2, w - 4, h - 4, true, clamp(cycles * 1000 / lfoHz(o), 250, 10000), now)\n        else\n            local n = floor((w - 4) / 3)\n            polyline(2, 2, w - 4, h - 4, n, true, function(i)\n                return shapeAt(o, i / n * cycles + o.phase)\n            end)\n        end\n    end\n    graphics.print(labelX, 6, lfoLabel(l), floor(w / 2) - 12, align)\nend\n\nlocal SCOPE = 40\nlocal LFOS = {\n    newLfo{ name = \"LFO 1\", lane = \"LFO 1\", color = BLUE, ccControl = 13, ccDevice = 2,\n            ids = { shape = 1, rate = 2, sync = 3, div = 4, depth = 5, offset = 6, phase = 7,\n                    width = 8, retrig = 9, cc = 10, ccNum = 11, ccCh = 12 } },\n    newLfo{ name = \"LFO 2\", lane = \"LFO 2\", color = ORANGE, ccControl = 33, ccDevice = 3,\n            ids = { shape = 21, rate = 22, sync = 23, div = 24, depth = 25, offset = 26,\n                    phase = 27, width = 28, retrig = 29, cc = 30, ccNum = 31, ccCh = 32 } },\n}\n\n\n-- the controls' value functions: everything read again and handed to the\n-- engine (a modulation made again only when its MIDI CC output changed)\nfunction onParam(valueObject, value)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoUpdate(l)\n        end\n    end\nend\n\n-- RETRIG Note: each note on starts a free-running cycle again\nfunction midi.onNoteOn(midiInput, channel, note, velocity)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoRetrigger(l)\n        end\n    end\nend\n\nlocal scope = nil\n\nlocal function paintScope(c)\n    if not modulation then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, true)\n    local now = schedule.now()\n    for i, l in ipairs(LFOS) do\n        if i == 1 then\n            lfoDraw(l, w, h, now, 8, ALIGN_LEFT)\n        else\n            lfoDraw(l, w, h, now, floor(w / 2) + 4, ALIGN_RIGHT)\n        end\n    end\nend\n\nfunction timer.onTick()\n    scope:repaint()\nend\n\nfunction preset.onReady()\n    scope = controls.get(SCOPE)\n    scope:setPaintCallback(paintScope)\n    if not modulation then\n        info.setText(\"Needs Anton\")\n        return\n    end\n    ready = true\n    for _, l in ipairs(LFOS) do\n        lfoUpdate(l)\n    end\n    timer.setPeriod(40)\n    timer.enable()\nend\n",
+ "lua": "-- Dual LFO: one of the modulation presets shipped with Anton\n-- (presets/Automation, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- Two independent LFOs on the lanes \"LFO 1\" and \"LFO 2\" (-1..1), each with the\n-- controls of Basic LFO and its own MIDI CC output.\n--\n-- Needs Anton's modulation engine (the `modulation` module); on a unit\n-- without it the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [6] = -100, [8] = 1, [12] = 1, [26] = -100, [28] = 1, [32] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- The two layouts of a preset: the project carries the mk2's (6 x 6 a page)\n-- and the Mini's (4 x 2 a page, four context buttons under it), each with\n-- control ids of its own; the parameters are the same in both, so param()\n-- reads either. The script picks the ids of the layout loaded by which of\n-- its controls exist. A state saved under one layout is that layout's (it\n-- carries the converted preset): it does not carry over into the other.\n\nlocal function controlExists(id)\n    return (pcall(controls.get, id))\nend\n\n-- layouts: { mk2 = { probe = ID, ... }, mini = { probe = ID, ... } }, each\n-- probe a control only that layout has; the table of the layout loaded,\n-- with mini = true for the Mini's\nlocal function layoutIds(layouts)\n    if controlExists(layouts.mk2.probe) then\n        return layouts.mk2\n    end\n    layouts.mini.mini = true\n    return layouts.mini\nend\n\n-- a value set by the script (as shown: LOW taken off); its value function\n-- runs as for a knob's change\nlocal function setParam(id, value)\n    parameterMap.set(DEV, PT_VIRTUAL, id, value - (LOW[id] or 0))\nend\n\n-- a push on a control's knob (the Mini's push encoders, its context\n-- buttons): fn(control) when pushed, not when let go\nlocal function onPush(id, fn)\n    controls.get(id):setSwitchCallback(function(c, event)\n        if ready and event.type == 1 then\n            fn(c)\n        end\n    end)\nend\n\n-- the context buttons: a pad each (a momentary parameter shared by the\n-- pages' buttons of a kind), pressed as a pad (onButton) or pushed. A\n-- change of the parameter calls onButton once for each of its pads: only\n-- the first acts\nlocal buttonActions = {}\nlocal buttonDown = {}\n\nfunction onButton(valueObject, value)\n    local number = valueObject:getMessage():getParameterNumber()\n    local down = value > 0\n    if buttonDown[number] == down then\n        return\n    end\n    buttonDown[number] = down\n    if ready and down and buttonActions[number] then\n        buttonActions[number]()\n    end\nend\n\nlocal function contextButton(ids, parameter, action)\n    buttonActions[parameter] = action\n    for _, id in ipairs(ids) do\n        onPush(id, action)\n    end\nend\n\n-- the ids of a button on each of count pages (four a page from first)\nlocal function buttonIds(first, count, column)\n    local ids = {}\n    for page = 1, count do\n        ids[page] = first + 4 * (page - 1) + column\n    end\n    return ids\nend\n\n-- Prev and Next (buttons 3 and 4 of every page): the page before or after\n-- the one shown, round\nlocal PREV, NEXT = 126, 127\n\nlocal function pageButtons(first, count)\n    local function turn(delta)\n        local page = pages.getActive():getId()\n        pages.display((page - 1 + delta) % count + 1)\n    end\n    contextButton(buttonIds(first, count, 2), PREV, function()\n        turn(-1)\n    end)\n    contextButton(buttonIds(first, count, 3), NEXT, function()\n        turn(1)\n    end)\nend\n\n-- a push on a toggle's knob (a pad in the grid, e.g. Sync, Send CC): it on\n-- or off; toggles { [control id] = its parameter }\nlocal function pushToggles(toggles)\n    for id, parameter in pairs(toggles) do\n        onPush(id, function()\n            setParam(parameter, param(parameter) > 0 and 0 or 1)\n        end)\n    end\nend\n\n-- what every Mini layout has: the pages turned, the toggles pushed\nlocal function startMiniLayout(ids)\n    if ids.toggles then\n        pushToggles(ids.toggles)\n    end\n    pageButtons(ids.buttons, ids.pages)\nend\n\n-- An LFO of the bank (Basic LFO, Dual LFO, Random): its controls by id\n-- (cfg.ids; a missing one takes the default), its lane (cfg.lane), its\n-- colour, the hidden control and device of its MIDI CC output.\n\nlocal SHAPES = { \"sine\", \"triangle\", \"saw\", \"ramp\", \"square\", \"random\", \"smooth\" }\n\nlocal function newLfo(cfg)\n    return { cfg = cfg, main = nil, twin = nil, route = nil, options = nil, retrig = false }\nend\n\nlocal function beatsOf(division)\n    for _, d in ipairs(DIVISIONS) do\n        if d[1] == division then\n            return d[2]\n        end\n    end\n    return 1\nend\n\nlocal function lfoOptions(l)\n    local ids = l.cfg.ids\n    local o = {}\n    o.shape = ids.shape and SHAPES[param(ids.shape) + 1] or l.cfg.shape or \"sine\"\n    o.rate = rateHz(param(ids.rate))\n    o.sync = (param(ids.sync) > 0) and DIVISIONS[param(ids.div) + 1][1] or false\n    local offset = ids.offset and param(ids.offset) / 100 or 0\n    -- DEPTH is the share of the room the offset leaves: the lane stays in -1..1\n    o.offset = offset\n    o.depth = param(ids.depth) / 100 * (1 - abs(offset))\n    o.phase = ids.phase and param(ids.phase) / 360 or 0\n    o.width = ids.width and param(ids.width) / 100 or 0.5\n    o.glide = ids.smooth and param(ids.smooth) / 100 or 0\n    o.seed = ids.seed and param(ids.seed) or 1\n    return o\nend\n\nlocal function with(options, extra)\n    local t = {}\n    for k, v in pairs(options) do\n        t[k] = v\n    end\n    for k, v in pairs(extra) do\n        t[k] = v\n    end\n    return t\nend\n\nlocal function lfoUpdate(l)\n    local ids = l.cfg.ids\n    local o = lfoOptions(l)\n    l.options = o\n    l.retrig = ids.retrig ~= nil and param(ids.retrig) == 1\n    local cc = param(ids.cc) > 0\n    local route = cc and (param(ids.ccNum) .. \"/\" .. param(ids.ccCh)) or \"off\"\n    if route ~= l.route or not running(l.main) then\n        -- made again, the lane and its twin from one start: they run in step\n        stopModulation(l.main)\n        stopModulation(l.twin)\n        l.twin = nil\n        local start = schedule.now()\n        l.main = modulation.lfo(with(o, { start = start, target = { pipe = l.cfg.lane } }))\n        if cc then\n            setCcRoute(l.cfg.ccControl, l.cfg.ccDevice, param(ids.ccNum), param(ids.ccCh))\n            l.twin = modulation.lfo(with(unipolarTwin(o), {\n                start = start, target = { control = l.cfg.ccControl, mode = \"set\" } }))\n        end\n        l.route = route\n    else\n        l.main:set(o)\n        if l.twin then\n            l.twin:set(unipolarTwin(o))\n        end\n    end\nend\n\nlocal function lfoRetrigger(l)\n    if l.retrig and running(l.main) then\n        l.main:trigger()\n        if running(l.twin) then\n            l.twin:trigger()\n        end\n    end\nend\n\n-- the scope: the lane over its last two cycles (the random shapes eight)\n-- while it runs, else as many of what the controls make (from the same formulas; the random\n-- shapes an example of their kind)\n\nlocal function lfoHz(o)\n    if o.sync then\n        local _, _, bpm = modulation.position()\n        return (bpm and bpm > 0 and bpm or 120) / 60 / beatsOf(o.sync)\n    end\n    return o.rate\nend\n\n-- a value -1..1 for each cycle k (an example of the random shapes: not\n-- the engine's own sequence)\nlocal function pseudo(seed, k)\n    local x = (k * 1103515245 + seed * 12345 + 1) & 0x7FFFFFFF\n    x = ((x ~ (x >> 13)) * 1274126177) & 0x7FFFFFFF\n    x = x ~ (x >> 16)\n    return (x % 2001) / 1000 - 1\nend\n\nlocal function ease(a, b, x)\n    return a + (b - a) * (1 - math.cos(x * math.pi)) / 2\nend\n\nlocal function shapeAt(o, p)\n    local k = floor(p)\n    local f = p - k\n    local w = clamp(o.width, 0.01, 0.99)\n    local s = o.shape\n    local g\n    if s == \"sine\" then\n        g = math.sin(f * 2 * math.pi)\n    elseif s == \"triangle\" then\n        g = (f < w) and (-1 + 2 * f / w) or (1 - 2 * (f - w) / (1 - w))\n    elseif s == \"saw\" then\n        g = 2 * f - 1\n    elseif s == \"ramp\" then\n        g = 1 - 2 * f\n    elseif s == \"square\" then\n        g = (f < w) and 1 or -1\n    elseif s == \"smooth\" then\n        g = ease(pseudo(o.seed, k), pseudo(o.seed, k + 1), f)\n    else\n        g = pseudo(o.seed, k)\n        if o.glide > 0 and f < o.glide then\n            g = ease(pseudo(o.seed, k - 1), g, f / o.glide)\n        end\n    end\n    return o.offset + o.depth * g\nend\n\nlocal function lfoLabel(l)\n    local o = l.options\n    if not o then\n        return l.cfg.name\n    end\n    local rate = o.sync or (o.rate < 10 and format(\"%.2f Hz\", o.rate) or format(\"%.1f Hz\", o.rate))\n    return l.cfg.name .. \"  \" .. rate\nend\n\nlocal function lfoDraw(l, w, h, now, labelX, align)\n    local o = l.options\n    graphics.setColor(l.cfg.color)\n    if o then\n        local cycles = (o.shape == \"random\" or o.shape == \"smooth\") and 8 or 2\n        if running(l.main) then\n            trace(l.main, 2, 2, w - 4, h - 4, true, clamp(cycles * 1000 / lfoHz(o), 250, 10000), now)\n        else\n            local n = floor((w - 4) / 3)\n            polyline(2, 2, w - 4, h - 4, n, true, function(i)\n                return shapeAt(o, i / n * cycles + o.phase)\n            end)\n        end\n    end\n    graphics.print(labelX, 6, lfoLabel(l), floor(w / 2) - 12, align)\nend\n\n-- the controls of each layout: the mk2's one page; the Mini's four (LFO 1,\n-- LFO 1 More, LFO 2, LFO 2 More: a scope on each LFO's first), its buttons\n-- from 300 (Prev, Next), a push on Sync or Send CC turning it on or off\nlocal ID = layoutIds{\n    mk2 = { probe = 40, scopes = { 40 }, cc = { 13, 33 } },\n    mini = { probe = 240, scopes = { 240, 241 }, cc = { 213, 233 }, buttons = 300, pages = 4,\n             toggles = { [203] = 3, [210] = 10, [223] = 23, [230] = 30 } },\n}\nlocal LFOS = {\n    newLfo{ name = \"LFO 1\", lane = \"LFO 1\", color = BLUE, ccControl = ID.cc[1], ccDevice = 2,\n            ids = { shape = 1, rate = 2, sync = 3, div = 4, depth = 5, offset = 6, phase = 7,\n                    width = 8, retrig = 9, cc = 10, ccNum = 11, ccCh = 12 } },\n    newLfo{ name = \"LFO 2\", lane = \"LFO 2\", color = ORANGE, ccControl = ID.cc[2], ccDevice = 3,\n            ids = { shape = 21, rate = 22, sync = 23, div = 24, depth = 25, offset = 26,\n                    phase = 27, width = 28, retrig = 29, cc = 30, ccNum = 31, ccCh = 32 } },\n}\n\n\n-- the controls' value functions: everything read again and handed to the\n-- engine (a modulation made again only when its MIDI CC output changed)\nfunction onParam(valueObject, value)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoUpdate(l)\n        end\n    end\nend\n\n-- RETRIG Note: each note on starts a free-running cycle again\nfunction midi.onNoteOn(midiInput, channel, note, velocity)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoRetrigger(l)\n        end\n    end\nend\n\nlocal scopes = {} -- the mk2's one, the Mini's on its pages\n\nlocal function paintScope(c)\n    if not modulation then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, true)\n    local now = schedule.now()\n    for i, l in ipairs(LFOS) do\n        if i == 1 then\n            lfoDraw(l, w, h, now, 8, ALIGN_LEFT)\n        else\n            lfoDraw(l, w, h, now, floor(w / 2) + 4, ALIGN_RIGHT)\n        end\n    end\nend\n\nfunction timer.onTick()\n    for _, s in ipairs(scopes) do\n        s:repaint()\n    end\nend\n\nfunction preset.onReady()\n    for _, id in ipairs(ID.scopes) do\n        local s = controls.get(id)\n        s:setPaintCallback(paintScope)\n        scopes[#scopes + 1] = s\n    end\n    if not modulation then\n        info.setText(\"Needs Anton\")\n        return\n    end\n    ready = true\n    if ID.mini then\n        startMiniLayout(ID)\n    end\n    for _, l in ipairs(LFOS) do\n        lfoUpdate(l)\n    end\n    timer.setPeriod(40)\n    timer.enable()\nend\n",
  "routerLua": "",
  "devices": [
   {
@@ -971,6 +971,1158 @@
    "color": "FFFFFF",
    "span": 6,
    "id": "609c1089-3fc5-58f4-9509-ccc24b9076ed"
+  },
+  {
+   "reference": 201,
+   "type": "list",
+   "name": "Shape",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 6,
+     "defaultValue": 0,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 6
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Sine"
+      },
+      {
+       "value": 1,
+       "label": "Triangle"
+      },
+      {
+       "value": 2,
+       "label": "Saw"
+      },
+      {
+       "value": 3,
+       "label": "Ramp"
+      },
+      {
+       "value": 4,
+       "label": "Square"
+      },
+      {
+       "value": 5,
+       "label": "Random"
+      },
+      {
+       "value": 6,
+       "label": "Smooth"
+      }
+     ]
+    }
+   ],
+   "id": "0edfaa48-798a-5c08-a91d-8bd2d3e8e95b",
+   "deviceId": 1
+  },
+  {
+   "reference": 202,
+   "type": "fader",
+   "name": "Rate",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1000,
+     "defaultValue": 566,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 1000
+     },
+     "formatter": "fmtRate",
+     "function": "onParam"
+    }
+   ],
+   "id": "91d820ef-a7e2-57de-8f21-85f18dce07fe",
+   "deviceId": 1
+  },
+  {
+   "reference": 203,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Sync",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 3,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "1a938b49-802e-5d53-9f95-602779bb4c2a",
+   "deviceId": 1
+  },
+  {
+   "reference": 204,
+   "type": "list",
+   "name": "Division",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 14,
+     "defaultValue": 7,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 14
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "4 bars"
+      },
+      {
+       "value": 1,
+       "label": "2 bars"
+      },
+      {
+       "value": 2,
+       "label": "1 bar"
+      },
+      {
+       "value": 3,
+       "label": "1/2."
+      },
+      {
+       "value": 4,
+       "label": "1/2"
+      },
+      {
+       "value": 5,
+       "label": "1/2T"
+      },
+      {
+       "value": 6,
+       "label": "1/4."
+      },
+      {
+       "value": 7,
+       "label": "1/4"
+      },
+      {
+       "value": 8,
+       "label": "1/4T"
+      },
+      {
+       "value": 9,
+       "label": "1/8."
+      },
+      {
+       "value": 10,
+       "label": "1/8"
+      },
+      {
+       "value": 11,
+       "label": "1/8T"
+      },
+      {
+       "value": 12,
+       "label": "1/16."
+      },
+      {
+       "value": 13,
+       "label": "1/16"
+      },
+      {
+       "value": 14,
+       "label": "1/16T"
+      }
+     ]
+    }
+   ],
+   "id": "8e886401-7699-548f-9d6b-3073290b4531",
+   "deviceId": 1
+  },
+  {
+   "reference": 205,
+   "type": "fader",
+   "name": "Depth",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "e752f4f9-bccc-5c7e-bbcc-1f46113a6497",
+   "deviceId": 1
+  },
+  {
+   "reference": 206,
+   "type": "fader",
+   "name": "Offset",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": -100,
+     "max": 100,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 200
+     },
+     "formatter": "fmtSigned",
+     "function": "onParam"
+    }
+   ],
+   "id": "55821339-4493-592e-8605-ab3d2c32aac2",
+   "deviceId": 1
+  },
+  {
+   "reference": 207,
+   "type": "fader",
+   "name": "Phase",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 359,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 7,
+      "min": 0,
+      "max": 359
+     },
+     "formatter": "fmtDegrees",
+     "function": "onParam"
+    }
+   ],
+   "id": "b2f5a7c2-ca91-58ec-8da5-b618661acf76",
+   "deviceId": 1
+  },
+  {
+   "reference": 208,
+   "type": "fader",
+   "name": "Width",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 99,
+     "defaultValue": 50,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 8,
+      "min": 0,
+      "max": 98
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "47db2dc6-a542-5b7a-bb0e-8a2c3ba1147f",
+   "deviceId": 1
+  },
+  {
+   "reference": 209,
+   "type": "list",
+   "name": "Retrig",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1,
+     "defaultValue": 0,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 9,
+      "min": 0,
+      "max": 1
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Free"
+      },
+      {
+       "value": 1,
+       "label": "Note"
+      }
+     ]
+    }
+   ],
+   "id": "4b1513c6-9f21-57c4-9bc6-b711b0bb9c23",
+   "deviceId": 1
+  },
+  {
+   "reference": 210,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Send CC",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 10,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "6282e6f2-24f8-5fa3-a394-5de27b4816ae",
+   "deviceId": 1
+  },
+  {
+   "reference": 211,
+   "type": "fader",
+   "name": "CC Num",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "d0e3648a-98af-5146-a6dd-326b8ec24842",
+   "deviceId": 1
+  },
+  {
+   "reference": 212,
+   "type": "fader",
+   "name": "CC Ch",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 12,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "578f2007-2861-54d3-b405-8b8577af4f07",
+   "deviceId": 1
+  },
+  {
+   "reference": 213,
+   "type": "fader",
+   "name": "CC Out",
+   "color": "FFFFFF",
+   "visible": false,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "cc7",
+      "deviceId": 2,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "475ff6c6-e6ae-51fe-b50f-4ea89cb15c08",
+   "deviceId": 1
+  },
+  {
+   "reference": 221,
+   "type": "list",
+   "name": "Shape",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 6,
+     "defaultValue": 1,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 6
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Sine"
+      },
+      {
+       "value": 1,
+       "label": "Triangle"
+      },
+      {
+       "value": 2,
+       "label": "Saw"
+      },
+      {
+       "value": 3,
+       "label": "Ramp"
+      },
+      {
+       "value": 4,
+       "label": "Square"
+      },
+      {
+       "value": 5,
+       "label": "Random"
+      },
+      {
+       "value": 6,
+       "label": "Smooth"
+      }
+     ]
+    }
+   ],
+   "id": "356629ea-ac9a-52a9-a6bc-32c1f7e04b79",
+   "deviceId": 1
+  },
+  {
+   "reference": 222,
+   "type": "fader",
+   "name": "Rate",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1000,
+     "defaultValue": 466,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 1000
+     },
+     "formatter": "fmtRate",
+     "function": "onParam"
+    }
+   ],
+   "id": "4e9a1e6e-bb8b-502e-916d-36f9bbd6e982",
+   "deviceId": 1
+  },
+  {
+   "reference": 223,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Sync",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 23,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "d0e61c71-4218-5747-8ebf-939e9af57199",
+   "deviceId": 1
+  },
+  {
+   "reference": 224,
+   "type": "list",
+   "name": "Division",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 14,
+     "defaultValue": 7,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 24,
+      "min": 0,
+      "max": 14
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "4 bars"
+      },
+      {
+       "value": 1,
+       "label": "2 bars"
+      },
+      {
+       "value": 2,
+       "label": "1 bar"
+      },
+      {
+       "value": 3,
+       "label": "1/2."
+      },
+      {
+       "value": 4,
+       "label": "1/2"
+      },
+      {
+       "value": 5,
+       "label": "1/2T"
+      },
+      {
+       "value": 6,
+       "label": "1/4."
+      },
+      {
+       "value": 7,
+       "label": "1/4"
+      },
+      {
+       "value": 8,
+       "label": "1/4T"
+      },
+      {
+       "value": 9,
+       "label": "1/8."
+      },
+      {
+       "value": 10,
+       "label": "1/8"
+      },
+      {
+       "value": 11,
+       "label": "1/8T"
+      },
+      {
+       "value": 12,
+       "label": "1/16."
+      },
+      {
+       "value": 13,
+       "label": "1/16"
+      },
+      {
+       "value": 14,
+       "label": "1/16T"
+      }
+     ]
+    }
+   ],
+   "id": "f6ad9736-9cc1-56ca-92ef-d6ded8f03ad9",
+   "deviceId": 1
+  },
+  {
+   "reference": 225,
+   "type": "fader",
+   "name": "Depth",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 25,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "63ffefb4-2796-5eee-8d4c-3f174c6c330d",
+   "deviceId": 1
+  },
+  {
+   "reference": 226,
+   "type": "fader",
+   "name": "Offset",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": -100,
+     "max": 100,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 26,
+      "min": 0,
+      "max": 200
+     },
+     "formatter": "fmtSigned",
+     "function": "onParam"
+    }
+   ],
+   "id": "5757ff20-3958-5d63-87bf-2b0a9ea57d7f",
+   "deviceId": 1
+  },
+  {
+   "reference": 227,
+   "type": "fader",
+   "name": "Phase",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 359,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 27,
+      "min": 0,
+      "max": 359
+     },
+     "formatter": "fmtDegrees",
+     "function": "onParam"
+    }
+   ],
+   "id": "f18e127e-d9c5-5697-ab31-37f0aab034f5",
+   "deviceId": 1
+  },
+  {
+   "reference": 228,
+   "type": "fader",
+   "name": "Width",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 99,
+     "defaultValue": 50,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 28,
+      "min": 0,
+      "max": 98
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "27b746fb-b155-5b39-aa9f-72a2cef77122",
+   "deviceId": 1
+  },
+  {
+   "reference": 229,
+   "type": "list",
+   "name": "Retrig",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1,
+     "defaultValue": 0,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 29,
+      "min": 0,
+      "max": 1
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Free"
+      },
+      {
+       "value": 1,
+       "label": "Note"
+      }
+     ]
+    }
+   ],
+   "id": "691821c3-3119-5e40-abb8-7435dd44aa83",
+   "deviceId": 1
+  },
+  {
+   "reference": 230,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Send CC",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 30,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "02b7e2b6-e9ea-52aa-8840-a6604c7e7773",
+   "deviceId": 1
+  },
+  {
+   "reference": 231,
+   "type": "fader",
+   "name": "CC Num",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 74,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 31,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "63f89e99-a0f0-5cbc-8b46-2d1c1a8d9df9",
+   "deviceId": 1
+  },
+  {
+   "reference": 232,
+   "type": "fader",
+   "name": "CC Ch",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 32,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "7b0fc04c-83f8-53b2-8ee0-12fdfb1305a7",
+   "deviceId": 1
+  },
+  {
+   "reference": 233,
+   "type": "fader",
+   "name": "CC Out",
+   "color": "FFFFFF",
+   "visible": false,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "cc7",
+      "deviceId": 3,
+      "parameterNumber": 74,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "d842dabf-faa8-5c92-82a9-d2f66b596932",
+   "deviceId": 1
+  },
+  {
+   "reference": 240,
+   "type": "custom",
+   "name": "Scope",
+   "color": "529DEC",
+   "visible": true,
+   "span": 2,
+   "vspan": 0,
+   "id": "f5f9d801-53c1-5771-8ae6-172521707a2a",
+   "deviceId": 1
+  },
+  {
+   "reference": 241,
+   "type": "custom",
+   "name": "Scope",
+   "color": "F49500",
+   "visible": true,
+   "span": 2,
+   "vspan": 0,
+   "id": "f9a885e3-3e6c-5718-862e-9cd5b59c1d52",
+   "deviceId": 1
+  },
+  {
+   "reference": 250,
+   "type": "label",
+   "name": "LFO 1",
+   "color": "529DEC",
+   "span": 4,
+   "id": "19f4fa50-2666-5c92-8cee-0a9d89d9ce43"
+  },
+  {
+   "reference": 251,
+   "type": "label",
+   "name": "Level",
+   "color": "529DEC",
+   "span": 2,
+   "id": "cfd81228-c7bf-501e-a538-3167f9ee00e2"
+  },
+  {
+   "reference": 252,
+   "type": "label",
+   "name": "Scope",
+   "color": "529DEC",
+   "span": 2,
+   "id": "f73efbd2-9ee1-59ee-a1e0-36fbbfeeee40"
+  },
+  {
+   "reference": 253,
+   "type": "label",
+   "name": "Shape",
+   "color": "529DEC",
+   "span": 3,
+   "id": "81fa2b86-74ed-53c3-8163-4a6d171b746d"
+  },
+  {
+   "reference": 254,
+   "type": "label",
+   "name": "MIDI CC",
+   "color": "FFFFFF",
+   "span": 3,
+   "id": "0521c582-5c1a-5eb8-9948-8fb782d201b7"
+  },
+  {
+   "reference": 260,
+   "type": "label",
+   "name": "LFO 2",
+   "color": "F49500",
+   "span": 4,
+   "id": "375ae3f6-192e-5c11-b921-1bc2187983b7"
+  },
+  {
+   "reference": 261,
+   "type": "label",
+   "name": "Level",
+   "color": "F49500",
+   "span": 2,
+   "id": "cde4d050-4c7e-5778-b677-d358695a78cf"
+  },
+  {
+   "reference": 262,
+   "type": "label",
+   "name": "Scope",
+   "color": "F49500",
+   "span": 2,
+   "id": "863daf03-2188-5f22-bc71-0189848ce7e0"
+  },
+  {
+   "reference": 263,
+   "type": "label",
+   "name": "Shape",
+   "color": "F49500",
+   "span": 3,
+   "id": "5dbb0317-3583-53ca-bf49-ea4d4b2aac66"
+  },
+  {
+   "reference": 264,
+   "type": "label",
+   "name": "MIDI CC",
+   "color": "FFFFFF",
+   "span": 3,
+   "id": "4f72860b-93f2-5723-8276-a4356b9e5ffb"
+  },
+  {
+   "reference": 302,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "4c1115a3-595c-5a5b-a145-25a99c456e89",
+   "deviceId": 1
+  },
+  {
+   "reference": 303,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "ab8c2a36-2f8d-52ee-9a01-34d7b41e3b25",
+   "deviceId": 1
+  },
+  {
+   "reference": 306,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "e3740987-e487-50a2-9c2a-4e056105d728",
+   "deviceId": 1
+  },
+  {
+   "reference": 307,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "437923cd-08c6-54cc-b5e6-af8bdf2ffb82",
+   "deviceId": 1
+  },
+  {
+   "reference": 310,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "6ec50ec1-5d3e-5304-8716-6dd20ffa840c",
+   "deviceId": 1
+  },
+  {
+   "reference": 311,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "3c59d5e1-0542-5d48-a757-4f95a390ff17",
+   "deviceId": 1
+  },
+  {
+   "reference": 314,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "6867c5fe-07c3-51a7-96ff-6fc5c6463fcc",
+   "deviceId": 1
+  },
+  {
+   "reference": 315,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "9bab50dd-3c12-557f-b325-6545845ff4c7",
+   "deviceId": 1
   }
  ],
  "categories": [],
@@ -1309,6 +2461,445 @@
     "1": {
      "id": "1",
      "name": "Dual LFO"
+    }
+   }
+  },
+  {
+   "id": "mini-4x2",
+   "targetDevice": "mini",
+   "name": "4x2",
+   "slots": [
+    {
+     "id": 0,
+     "tile": {
+      "id": "50f27bbe-98de-575b-8194-20cb33e06c85",
+      "slotId": 0,
+      "type": "ref",
+      "tileId": "19f4fa50-2666-5c92-8cee-0a9d89d9ce43"
+     }
+    },
+    {
+     "id": 4,
+     "tile": {
+      "id": "34f8a3bb-e9b1-5d36-92be-6aed7cbae735",
+      "slotId": 4,
+      "type": "ref",
+      "tileId": "0edfaa48-798a-5c08-a91d-8bd2d3e8e95b"
+     }
+    },
+    {
+     "id": 5,
+     "tile": {
+      "id": "55a59933-15ff-594c-8e7f-7d1c29700365",
+      "slotId": 5,
+      "type": "ref",
+      "tileId": "91d820ef-a7e2-57de-8f21-85f18dce07fe"
+     }
+    },
+    {
+     "id": 6,
+     "tile": {
+      "id": "8ba4a4be-c2d9-5b54-874c-c2052939e69f",
+      "slotId": 6,
+      "type": "ref",
+      "tileId": "1a938b49-802e-5d53-9f95-602779bb4c2a"
+     }
+    },
+    {
+     "id": 7,
+     "tile": {
+      "id": "529e4c36-cf46-536b-8a0d-489483383a60",
+      "slotId": 7,
+      "type": "ref",
+      "tileId": "8e886401-7699-548f-9d6b-3073290b4531"
+     }
+    },
+    {
+     "id": 8,
+     "tile": {
+      "id": "74146981-f759-51f4-95b8-9d731c46d42b",
+      "slotId": 8,
+      "type": "ref",
+      "tileId": "cfd81228-c7bf-501e-a538-3167f9ee00e2"
+     }
+    },
+    {
+     "id": 10,
+     "tile": {
+      "id": "055095ca-cc14-530f-a192-bd1e27c1537e",
+      "slotId": 10,
+      "type": "ref",
+      "tileId": "f73efbd2-9ee1-59ee-a1e0-36fbbfeeee40"
+     }
+    },
+    {
+     "id": 12,
+     "tile": {
+      "id": "15523b00-d4fe-5d7f-a18c-e6bbef388d6d",
+      "slotId": 12,
+      "type": "ref",
+      "tileId": "e752f4f9-bccc-5c7e-bbcc-1f46113a6497"
+     }
+    },
+    {
+     "id": 13,
+     "tile": {
+      "id": "5a6c26b5-2cef-546c-ab79-a6e8534c6dee",
+      "slotId": 13,
+      "type": "ref",
+      "tileId": "55821339-4493-592e-8605-ab3d2c32aac2"
+     }
+    },
+    {
+     "id": 14,
+     "tile": {
+      "id": "b369f804-d82d-58d8-a263-60103080f1a0",
+      "slotId": 14,
+      "type": "ref",
+      "tileId": "f5f9d801-53c1-5771-8ae6-172521707a2a"
+     }
+    },
+    {
+     "id": 22,
+     "tile": {
+      "id": "17343ba5-8bd3-5aa7-9475-3e6de06c86e7",
+      "slotId": 22,
+      "type": "ref",
+      "tileId": "4c1115a3-595c-5a5b-a145-25a99c456e89"
+     }
+    },
+    {
+     "id": 23,
+     "tile": {
+      "id": "3cbf2b15-b6f8-5f50-8723-a9f55c5f631d",
+      "slotId": 23,
+      "type": "ref",
+      "tileId": "ab8c2a36-2f8d-52ee-9a01-34d7b41e3b25"
+     }
+    },
+    {
+     "id": 24,
+     "tile": {
+      "id": "e554beda-96af-5709-81ee-6c74356a8be8",
+      "slotId": 24,
+      "type": "ref",
+      "tileId": "81fa2b86-74ed-53c3-8163-4a6d171b746d"
+     }
+    },
+    {
+     "id": 28,
+     "tile": {
+      "id": "8c00f824-d244-53c7-8fb3-128e46f7df93",
+      "slotId": 28,
+      "type": "ref",
+      "tileId": "b2f5a7c2-ca91-58ec-8da5-b618661acf76"
+     }
+    },
+    {
+     "id": 29,
+     "tile": {
+      "id": "2cd64c52-6c56-5985-9861-abc5f6efc066",
+      "slotId": 29,
+      "type": "ref",
+      "tileId": "47db2dc6-a542-5b7a-bb0e-8a2c3ba1147f"
+     }
+    },
+    {
+     "id": 30,
+     "tile": {
+      "id": "fe5bad00-564b-54cb-8095-5b0203b96037",
+      "slotId": 30,
+      "type": "ref",
+      "tileId": "4b1513c6-9f21-57c4-9bc6-b711b0bb9c23"
+     }
+    },
+    {
+     "id": 31,
+     "tile": {
+      "id": "7c80ff14-1a76-5e91-90d7-21f82af4ee4c",
+      "slotId": 31,
+      "type": "ref",
+      "tileId": "475ff6c6-e6ae-51fe-b50f-4ea89cb15c08"
+     }
+    },
+    {
+     "id": 32,
+     "tile": {
+      "id": "1bfdfc56-2e9c-5a32-9ae2-6ef6948ba1d8",
+      "slotId": 32,
+      "type": "ref",
+      "tileId": "0521c582-5c1a-5eb8-9948-8fb782d201b7"
+     }
+    },
+    {
+     "id": 36,
+     "tile": {
+      "id": "4454bf3e-d12a-5970-a649-bf753fce3e2f",
+      "slotId": 36,
+      "type": "ref",
+      "tileId": "6282e6f2-24f8-5fa3-a394-5de27b4816ae"
+     }
+    },
+    {
+     "id": 37,
+     "tile": {
+      "id": "3e4a0992-c97b-55b1-b9e9-2ecd1a86f2fc",
+      "slotId": 37,
+      "type": "ref",
+      "tileId": "d0e3648a-98af-5146-a6dd-326b8ec24842"
+     }
+    },
+    {
+     "id": 38,
+     "tile": {
+      "id": "1d994a4f-17b9-5411-bf20-48ffb83a9760",
+      "slotId": 38,
+      "type": "ref",
+      "tileId": "578f2007-2861-54d3-b405-8b8577af4f07"
+     }
+    },
+    {
+     "id": 46,
+     "tile": {
+      "id": "9e04460b-21a5-59d2-9496-909f1e4463de",
+      "slotId": 46,
+      "type": "ref",
+      "tileId": "e3740987-e487-50a2-9c2a-4e056105d728"
+     }
+    },
+    {
+     "id": 47,
+     "tile": {
+      "id": "66f00bb7-f629-5af5-87fb-47d12f47dc0b",
+      "slotId": 47,
+      "type": "ref",
+      "tileId": "437923cd-08c6-54cc-b5e6-af8bdf2ffb82"
+     }
+    },
+    {
+     "id": 48,
+     "tile": {
+      "id": "053fd3d7-2a05-5912-a523-950b9730f149",
+      "slotId": 48,
+      "type": "ref",
+      "tileId": "375ae3f6-192e-5c11-b921-1bc2187983b7"
+     }
+    },
+    {
+     "id": 52,
+     "tile": {
+      "id": "98267ac1-a148-5a2e-82b9-5bcd14510958",
+      "slotId": 52,
+      "type": "ref",
+      "tileId": "356629ea-ac9a-52a9-a6bc-32c1f7e04b79"
+     }
+    },
+    {
+     "id": 53,
+     "tile": {
+      "id": "96e89e68-1736-5bd3-a90b-5bb2d88f85d3",
+      "slotId": 53,
+      "type": "ref",
+      "tileId": "4e9a1e6e-bb8b-502e-916d-36f9bbd6e982"
+     }
+    },
+    {
+     "id": 54,
+     "tile": {
+      "id": "928bf5ac-ece8-5466-95fb-01c4f3b2776f",
+      "slotId": 54,
+      "type": "ref",
+      "tileId": "d0e61c71-4218-5747-8ebf-939e9af57199"
+     }
+    },
+    {
+     "id": 55,
+     "tile": {
+      "id": "6db1af0b-e065-5ce0-92fd-9cb66f44b0ae",
+      "slotId": 55,
+      "type": "ref",
+      "tileId": "f6ad9736-9cc1-56ca-92ef-d6ded8f03ad9"
+     }
+    },
+    {
+     "id": 56,
+     "tile": {
+      "id": "eecca269-6aef-54eb-a765-d1a6776a73c8",
+      "slotId": 56,
+      "type": "ref",
+      "tileId": "cde4d050-4c7e-5778-b677-d358695a78cf"
+     }
+    },
+    {
+     "id": 58,
+     "tile": {
+      "id": "b19bd597-90af-5574-9557-f5684f782612",
+      "slotId": 58,
+      "type": "ref",
+      "tileId": "863daf03-2188-5f22-bc71-0189848ce7e0"
+     }
+    },
+    {
+     "id": 60,
+     "tile": {
+      "id": "b5de106f-68b3-5d76-b025-80032e1b0ee8",
+      "slotId": 60,
+      "type": "ref",
+      "tileId": "63ffefb4-2796-5eee-8d4c-3f174c6c330d"
+     }
+    },
+    {
+     "id": 61,
+     "tile": {
+      "id": "03f60bcb-694f-52cf-91a4-32d28bd037fb",
+      "slotId": 61,
+      "type": "ref",
+      "tileId": "5757ff20-3958-5d63-87bf-2b0a9ea57d7f"
+     }
+    },
+    {
+     "id": 62,
+     "tile": {
+      "id": "fb65bdc9-af21-51cd-8c73-746298d89f82",
+      "slotId": 62,
+      "type": "ref",
+      "tileId": "f9a885e3-3e6c-5718-862e-9cd5b59c1d52"
+     }
+    },
+    {
+     "id": 70,
+     "tile": {
+      "id": "289342ce-a28b-5377-948f-084c97ba36c0",
+      "slotId": 70,
+      "type": "ref",
+      "tileId": "6ec50ec1-5d3e-5304-8716-6dd20ffa840c"
+     }
+    },
+    {
+     "id": 71,
+     "tile": {
+      "id": "8f869cce-ee4b-5174-a8f6-c6c81d492e8d",
+      "slotId": 71,
+      "type": "ref",
+      "tileId": "3c59d5e1-0542-5d48-a757-4f95a390ff17"
+     }
+    },
+    {
+     "id": 72,
+     "tile": {
+      "id": "f7158c7c-21a1-596b-bfbf-ef0420968ff2",
+      "slotId": 72,
+      "type": "ref",
+      "tileId": "5dbb0317-3583-53ca-bf49-ea4d4b2aac66"
+     }
+    },
+    {
+     "id": 76,
+     "tile": {
+      "id": "324c1a0c-82b2-5b31-a4e8-5ec90beabc66",
+      "slotId": 76,
+      "type": "ref",
+      "tileId": "f18e127e-d9c5-5697-ab31-37f0aab034f5"
+     }
+    },
+    {
+     "id": 77,
+     "tile": {
+      "id": "06f51b8e-2b3a-5a9e-a058-27807d92458a",
+      "slotId": 77,
+      "type": "ref",
+      "tileId": "27b746fb-b155-5b39-aa9f-72a2cef77122"
+     }
+    },
+    {
+     "id": 78,
+     "tile": {
+      "id": "57577b20-b7bb-5092-b0fd-4307d64563fe",
+      "slotId": 78,
+      "type": "ref",
+      "tileId": "691821c3-3119-5e40-abb8-7435dd44aa83"
+     }
+    },
+    {
+     "id": 79,
+     "tile": {
+      "id": "2ec3fcd7-0ec9-57fd-9509-55b86099f5ad",
+      "slotId": 79,
+      "type": "ref",
+      "tileId": "d842dabf-faa8-5c92-82a9-d2f66b596932"
+     }
+    },
+    {
+     "id": 80,
+     "tile": {
+      "id": "3e1ebfa2-8006-5049-b237-cfa03179be1d",
+      "slotId": 80,
+      "type": "ref",
+      "tileId": "4f72860b-93f2-5723-8276-a4356b9e5ffb"
+     }
+    },
+    {
+     "id": 84,
+     "tile": {
+      "id": "fab7b6ac-6531-550a-b382-dabe6e26304a",
+      "slotId": 84,
+      "type": "ref",
+      "tileId": "02b7e2b6-e9ea-52aa-8840-a6604c7e7773"
+     }
+    },
+    {
+     "id": 85,
+     "tile": {
+      "id": "91ffc8eb-bea4-5cea-9f11-b54c398f467d",
+      "slotId": 85,
+      "type": "ref",
+      "tileId": "63f89e99-a0f0-5cbc-8b46-2d1c1a8d9df9"
+     }
+    },
+    {
+     "id": 86,
+     "tile": {
+      "id": "87dcd647-94ae-5780-9b7e-4c2ce93f5cd4",
+      "slotId": 86,
+      "type": "ref",
+      "tileId": "7b0fc04c-83f8-53b2-8ee0-12fdfb1305a7"
+     }
+    },
+    {
+     "id": 94,
+     "tile": {
+      "id": "551b81cc-d639-5d81-a9c7-bd936eaf3d23",
+      "slotId": 94,
+      "type": "ref",
+      "tileId": "6867c5fe-07c3-51a7-96ff-6fc5c6463fcc"
+     }
+    },
+    {
+     "id": 95,
+     "tile": {
+      "id": "a0fcaa33-2a5f-5f5e-9168-1d06442ae2a8",
+      "slotId": 95,
+      "type": "ref",
+      "tileId": "9bab50dd-3c12-557f-b325-6545845ff4c7"
+     }
+    }
+   ],
+   "pages": {
+    "1": {
+     "id": "1",
+     "name": "LFO 1"
+    },
+    "2": {
+     "id": "2",
+     "name": "LFO 1 More"
+    },
+    "3": {
+     "id": "3",
+     "name": "LFO 2"
+    },
+    "4": {
+     "id": "4",
+     "name": "LFO 2 More"
     }
    }
   }

@@ -28,14 +28,15 @@ local function rolling()
     return isRolling
 end
 
--- the widget repainted when the transport starts or stops (a step's
--- repaint comes from the patterns' onStep)
-local widget = nil
+-- the widgets (one in the mk2's layout, one or more on the Mini's pages),
+-- repainted when the transport starts or stops (a step's repaint comes
+-- from the patterns' onStep)
+local widgets = {}
 local wasRolling = false
 
 local function repaintWidget()
-    if widget then
-        widget:repaint()
+    for _, w in ipairs(widgets) do
+        w:repaint()
     end
 end
 
@@ -52,9 +53,12 @@ function pages.onChange(newPage, oldPage)
     repaintWidget()
 end
 
-local function startSequencer(widgetId, paint)
-    widget = controls.get(widgetId)
-    widget:setPaintCallback(paint)
+local function startSequencer(widgetIds, paint)
+    for _, id in ipairs(widgetIds) do
+        local w = controls.get(id)
+        w:setPaintCallback(paint)
+        widgets[#widgets + 1] = w
+    end
     events.subscribe(PAGES)
     if not modulation or not modulation.pattern then
         info.setText("Needs Anton")

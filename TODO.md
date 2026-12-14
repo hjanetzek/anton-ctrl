@@ -171,6 +171,14 @@ presets are all mk2 by now.
       `anton_source_layout`); the page view in the Mini's 4 x 2 grid with its context buttons;
       the hardware knobs mapped (upper row knobs 1-4, lower 7-10, buttons 5, 6, 11, 12, which
       only switch).
+- [x] Mini layouts of the shipped presets (Step Seq, Euclid Drums, Basic LFO, Dual LFO,
+      Envelope, Steps, Random; presets/README.md "The Mini layouts"): 4 x 2 pages, knob pushes
+      (a step on or off, a voice muted, a toggle), context buttons (Random, Clear, Mute,
+      Trigger, Prev, Next), the Lua's ids per layout; their page views recorded
+      (`tests/fixtures/presets-pages`, the mk2's unchanged), Mini screens.
+- [ ] A control's empty `"inputs": []` makes the firmware's `Preset::parseInputs` parse one
+      input from the `]` (`deserializeJson() failed: NoMemory` logged, an empty input kept);
+      the generated presets avoid it (a hidden control's knob is none anyway).
 - [ ] Mini presets on Anton's own screen: still the scaled placement (the mk2 grid's fonts
       and spacing); MENU and CONTEXT have no counterpart; zynthian: a native 4 x 2 Grid per
       Mini source, its knobs and context buttons, tiling Mini pages on 8 x 8 controllers

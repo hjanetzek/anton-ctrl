@@ -18,7 +18,7 @@ function midi.onNoteOn(midiInput, channel, note, velocity)
     end
 end
 
-local scope = nil
+local scopes = {} -- the mk2's one, the Mini's on its pages
 
 local function paintScope(c)
     if not modulation then
@@ -37,17 +37,25 @@ local function paintScope(c)
 end
 
 function timer.onTick()
-    scope:repaint()
+    for _, s in ipairs(scopes) do
+        s:repaint()
+    end
 end
 
 function preset.onReady()
-    scope = controls.get(SCOPE)
-    scope:setPaintCallback(paintScope)
+    for _, id in ipairs(ID.scopes) do
+        local s = controls.get(id)
+        s:setPaintCallback(paintScope)
+        scopes[#scopes + 1] = s
+    end
     if not modulation then
         info.setText("Needs Anton")
         return
     end
     ready = true
+    if ID.mini then
+        startMiniLayout(ID)
+    end
     for _, l in ipairs(LFOS) do
         lfoUpdate(l)
     end

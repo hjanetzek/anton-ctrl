@@ -4,7 +4,9 @@
 note patterns; presets/README.md) made from their sources: the layouts
 here, the Lua in tools/presets/ (common.lua, lfo.lua, sequencer.lua and each
 preset's own), written as editor projects (.eproj, schemaVersion 3, an mk2
-layout of one page or more) with the Lua inside.
+layout of one page or more and, where a preset has one, an Electra One Mini
+layout: 4 x 2 a page and four context buttons, control ids of its own, the
+same parameters) with the Lua inside.
 
     tools/make_presets.py            write presets/*/*.eproj
     tools/make_presets.py --check    exit 1 when a written file is not what
@@ -38,9 +40,10 @@ STEP_DIVISIONS = ["1/32", "1/16T", "1/16", "1/16.", "1/8T", "1/8", "1/8.", "1/4T
                   "1/2", "1 bar"]
 
 
-def fader(ref, name, color, lo, hi, default, formatter=None, function="onParam"):
+def fader(ref, name, color, lo, hi, default, formatter=None, function="onParam", param=None):
     value = {"id": "value", "min": lo, "max": hi, "defaultValue": default,
-             "message": {"type": "virtual", "deviceId": 1, "parameterNumber": ref, "min": 0,
+             "message": {"type": "virtual", "deviceId": 1,
+                         "parameterNumber": ref if param is None else param, "min": 0,
                          "max": hi - lo}}
     if formatter:
         value["formatter"] = formatter
@@ -50,19 +53,21 @@ def fader(ref, name, color, lo, hi, default, formatter=None, function="onParam")
             "values": [value], "low": lo}
 
 
-def choice(ref, name, color, items, default, function="onParam"):
+def choice(ref, name, color, items, default, function="onParam", param=None):
     value = {"id": "value", "min": 0, "max": len(items) - 1, "defaultValue": default,
              "function": function,
-             "message": {"type": "virtual", "deviceId": 1, "parameterNumber": ref, "min": 0,
+             "message": {"type": "virtual", "deviceId": 1,
+                         "parameterNumber": ref if param is None else param, "min": 0,
                          "max": len(items) - 1},
              "textValues": [{"value": i, "label": label} for i, label in enumerate(items)]}
     return {"reference": ref, "type": "list", "name": name, "color": color, "visible": True,
             "values": [value]}
 
 
-def pad(ref, name, color, mode="toggle", function="onParam", on=False):
+def pad(ref, name, color, mode="toggle", function="onParam", on=False, param=None):
     value = {"id": "value", "defaultValue": "on" if on else "off", "function": function,
-             "message": {"type": "virtual", "deviceId": 1, "parameterNumber": ref, "offValue": 0,
+             "message": {"type": "virtual", "deviceId": 1,
+                         "parameterNumber": ref if param is None else param, "offValue": 0,
                          "onValue": 1}}
     return {"reference": ref, "type": "pad", "mode": mode, "name": name, "color": color,
             "visible": True, "values": [value]}
@@ -84,6 +89,51 @@ def cc_out(ref, device, number):
 
 def label(ref, name, color, span):
     return {"reference": ref, "type": "label", "name": name, "color": color, "span": span}
+
+
+def again(tile, ref, name=None, **changes):
+    """a tile of the mk2 layout again for the Mini's (its own reference, the
+    same parameter: the script reads the value either way)"""
+    tile = json.loads(json.dumps(tile))
+    tile["reference"] = ref
+    if name is not None:
+        tile["name"] = name
+    tile.update(changes)
+    return tile
+
+
+def store(ref, name, values):
+    """a hidden Custom control that only holds values (the Mini's: a value
+    with no control of its own on a page, e.g. a step's on, kept in the
+    preset and its state); values: (id, parameter, lo, hi, default)"""
+    return {"reference": ref, "type": "custom", "name": name, "color": WHITE, "visible": False,
+            "values": [{"id": vid, "min": lo, "max": hi, "defaultValue": default,
+                        "function": "onParam",
+                        "message": {"type": "virtual", "deviceId": 1, "parameterNumber": number,
+                                    "min": 0, "max": hi - lo}}
+                       for vid, number, lo, hi, default in values]}
+
+
+def button(ref, name, color, param, mode="momentary", function="onButton"):
+    """a pad on one of the Mini's context buttons: pressed as any pad (its
+    value function), pushed (the script's switch callback)"""
+    return pad(ref, name, color, mode=mode, function=function, param=param)
+
+
+def mini_buttons(first, pages, left, right=None):
+    """each page's context buttons: left (one or two tiles' makers, taking
+    the page) and Prev, Next; references from first, four a page"""
+    out = []
+    for page in range(1, pages + 1):
+        ref = first + 4 * (page - 1)
+        for column, make in enumerate(left):
+            if make is not None:
+                tile = make(page, ref + column)
+                if tile is not None:
+                    out.append((page, "button", column, tile))
+        out.append((page, "button", 2, button(ref + 2, "Prev", WHITE, PREV)))
+        out.append((page, "button", 3, button(ref + 3, "Next", WHITE, NEXT)))
+    return out
 
 
 def midi_cc(first, color, number):
@@ -110,6 +160,27 @@ def lfo_controls(base, color, cc_number, shape=0, rate=566):
     ]
 
 
+def lfo_mini(mk2, base, page, color, name, scope_ref):
+    """an LFO's two Mini pages from page: Shape, Rate, Sync, Division; Depth,
+    Offset and a scope over two cells; then Phase, Width, Retrig (its CC
+    output's hidden control beside them); Send CC, CC Num, CC Ch"""
+    grid = [(page, k // 4, k % 4, again(mk2[base + k + 1], 200 + base + k + 1))
+            for k in range(6)]
+    grid.append((page, 1, 2, scope(scope_ref, color, 2, 0)))
+    grid += [(page + 1, 0, k, again(mk2[base + 7 + k], 207 + base + k)) for k in range(3)]
+    grid.append((page + 1, 0, 3, again(mk2[base + 13], 213 + base)))
+    grid += [(page + 1, 1, k, again(mk2[base + 10 + k], 210 + base + k)) for k in range(3)]
+    return grid
+
+
+def lfo_mini_labels(page, color, name, first):
+    return [(page, 0, 0, label(first, name, color, 4)),
+            (page, 1, 0, label(first + 1, "Level", color, 2)),
+            (page, 1, 2, label(first + 2, "Scope", color, 2)),
+            (page + 1, 0, 0, label(first + 3, "Shape", color, 3)),
+            (page + 1, 1, 0, label(first + 4, "MIDI CC", WHITE, 3))]
+
+
 # each preset: name, page name, description, Lua sources, devices, and its
 # rows: (row, column, tile) for controls, labels in the band above a row
 def basic_lfo():
@@ -120,12 +191,16 @@ def basic_lfo():
               (1, 0, label(52, "Shape", BLUE, 3)), (1, 3, label(53, "MIDI CC", WHITE, 3)),
               (2, 0, label(54, "Scope", BLUE, 6))]
     return {
-        "name": "Basic LFO", "page": "LFO", "sources": ["lfo.lua", "basic_lfo.lua", "lfo_main.lua"],
+        "name": "Basic LFO", "page": "LFO", "sources": ["mini.lua", "lfo.lua", "basic_lfo.lua", "lfo_main.lua"],
         "description": "An LFO on the lane \"LFO\" (-1..1): seven shapes, a rate in Hz or synced "
                        "to the transport, depth, offset, phase, pulse width, a restart on each "
                        "note, and an optional MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": {"pages": ["LFO", "More"],
+                 "grid": lfo_mini(tiles_of(grid), 0, 1, BLUE, "LFO", 240)
+                 + mini_buttons(300, 2, []),
+                 "labels": lfo_mini_labels(1, BLUE, "LFO", 250)},
     }
 
 
@@ -143,11 +218,17 @@ def dual_lfo():
               (4, 0, label(58, "Scope", WHITE, 6))]
     return {
         "name": "Dual LFO", "page": "Dual LFO",
-        "sources": ["lfo.lua", "dual_lfo.lua", "lfo_main.lua"],
+        "sources": ["mini.lua", "lfo.lua", "dual_lfo.lua", "lfo_main.lua"],
         "description": "Two independent LFOs on the lanes \"LFO 1\" and \"LFO 2\" (-1..1), each "
                        "with the controls of Basic LFO and its own MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out 1", 1), ("CC Out 2", 1)],
         "grid": grid, "labels": labels,
+        "mini": {"pages": ["LFO 1", "LFO 1 More", "LFO 2", "LFO 2 More"],
+                 "grid": lfo_mini(tiles_of(grid), 0, 1, BLUE, "LFO 1", 240)
+                 + lfo_mini(tiles_of(grid), 20, 3, ORANGE, "LFO 2", 241)
+                 + mini_buttons(300, 4, []),
+                 "labels": lfo_mini_labels(1, BLUE, "LFO 1", 250)
+                 + lfo_mini_labels(3, ORANGE, "LFO 2", 260)},
     }
 
 
@@ -168,14 +249,32 @@ def envelope():
               (1, 0, label(52, "Manual", GREEN, 1)), (1, 1, label(55, "Notes", GREEN, 1)),
               (1, 3, label(53, "MIDI CC", WHITE, 3)), (2, 0, label(54, "Scope", GREEN, 6))]
     return {
-        "name": "Envelope", "page": "Envelope", "sources": ["envelope.lua"],
+        "name": "Envelope", "page": "Envelope", "sources": ["mini.lua", "envelope.lua"],
         "description": "An ADSR envelope on the lane \"Env\" (0..1), triggered by the notes "
                        "into the preset (any channel or one), with a velocity amount, legato (no "
                        "new attack while a note is held), a manual trigger and an optional MIDI "
                        "CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": envelope_mini(tiles_of(grid)),
     }
+
+
+def envelope_mini(mk2):
+    """the Mini's two pages: Attack, Decay, Sustain, Release and the scope
+    across the row; Velocity, Channel, Legato (the CC output's hidden
+    control beside them), Send CC, CC Num, CC Ch; the button Trigger (held:
+    the attack to the sustain, let go: the release), Prev, Next"""
+    grid = [(1, 0, k, again(mk2[k + 1], 201 + k)) for k in range(4)]
+    grid.append((1, 1, 0, scope(240, GREEN, 4, 0)))
+    grid += [(2, 0, 0, again(mk2[5], 205)), (2, 0, 1, again(mk2[6], 206)),
+             (2, 0, 2, again(mk2[11], 211)), (2, 0, 3, again(mk2[13], 213))]
+    grid += [(2, 1, k, again(mk2[8 + k], 208 + k)) for k in range(3)]
+    grid += mini_buttons(300, 2, [lambda page, ref: button(ref, "Trigger", GREEN, 7,
+                                                           function="onTrigger")])
+    labels = [(1, 0, 0, label(250, "ADSR", GREEN, 4)), (1, 1, 0, label(251, "Scope", GREEN, 4)),
+              (2, 0, 0, label(252, "Notes", GREEN, 3)), (2, 1, 0, label(253, "MIDI CC", WHITE, 3))]
+    return {"pages": ["Envelope", "Notes"], "grid": grid, "labels": labels}
 
 
 STEP_DEFAULTS = [100, 25, 50, 0, 75, 25, 50, 0, 100, 50, 75, 25, 50, 0, 75, 25]
@@ -194,13 +293,32 @@ def steps():
     labels = [(0, 0, label(50, "Steps", PURPLE, 6)), (3, 0, label(51, "Pattern", PURPLE, 3)),
               (3, 3, label(52, "MIDI CC", WHITE, 3)), (4, 0, label(53, "Scope", PURPLE, 6))]
     return {
-        "name": "Steps", "page": "Steps", "sources": ["steps.lua"],
+        "name": "Steps", "page": "Steps", "sources": ["mini.lua", "steps.lua"],
         "description": "A step sequence of up to 16 steps on the lane \"Steps\" (0..1), synced "
                        "to the transport, with its length, the step's division, glide and an "
                        "optional MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": steps_mini(tiles_of(grid)),
     }
+
+
+def steps_mini(mk2):
+    """the Mini's four pages: Steps 1-8, Steps 9-16, Pattern (Length,
+    Division, Glide, the CC output's hidden control; the scope across the
+    row), MIDI CC (Send CC, CC Num, CC Ch); the buttons Prev, Next"""
+    grid = []
+    for i in range(16):
+        page, k = divmod(i, 8)
+        grid.append((1 + page, k // 4, k % 4, again(mk2[i + 1], 201 + i)))
+    grid += [(3, 0, k, again(mk2[17 + k], 217 + k)) for k in range(3)]
+    grid += [(3, 0, 3, again(mk2[23], 223)), (3, 1, 0, scope(240, PURPLE, 4, 0))]
+    grid += [(4, 0, k, again(mk2[20 + k], 220 + k)) for k in range(3)]
+    grid += mini_buttons(300, 4, [])
+    labels = [(3, 0, 0, label(250, "Pattern", PURPLE, 3)), (3, 1, 0, label(251, "Scope", PURPLE, 4)),
+              (4, 0, 0, label(252, "MIDI CC", WHITE, 3))]
+    return {"pages": ["Steps 1-8", "Steps 9-16", "Pattern", "MIDI CC"], "grid": grid,
+            "labels": labels}
 
 
 def random_preset():
@@ -221,18 +339,45 @@ def random_preset():
               (1, 0, label(52, "Sequence", RED, 2)), (1, 3, label(53, "MIDI CC", WHITE, 3)),
               (2, 0, label(54, "Scope", RED, 6))]
     return {
-        "name": "Random", "page": "Random", "sources": ["lfo.lua", "random.lua", "lfo_main.lua"],
+        "name": "Random", "page": "Random", "sources": ["mini.lua", "lfo.lua", "random.lua", "lfo_main.lua"],
         "description": "Random values on the lane \"Random\" (-1..1): sample and hold, smoothed "
                        "as far as asked, free or synced, a seed (the same seed, the same "
                        "sequence), a restart on each note, and an optional MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": random_mini(tiles_of(grid)),
     }
+
+
+def random_mini(mk2):
+    """the Mini's two pages: Rate, Sync, Division, Smooth; Depth, Offset and
+    the scope over two cells; Seed, Retrig (the CC output's hidden control
+    beside them), Send CC, CC Num, CC Ch; the buttons Prev, Next"""
+    grid = [(1, k // 4, k % 4, again(mk2[k + 1], 201 + k)) for k in range(6)]
+    grid.append((1, 1, 2, scope(240, RED, 2, 0)))
+    grid += [(2, 0, 0, again(mk2[7], 207)), (2, 0, 1, again(mk2[8], 208)),
+             (2, 0, 3, again(mk2[13], 213))]
+    grid += [(2, 1, k, again(mk2[10 + k], 210 + k)) for k in range(3)]
+    grid += mini_buttons(300, 2, [])
+    labels = [(1, 0, 0, label(250, "Random", RED, 4)), (1, 1, 0, label(251, "Level", RED, 2)),
+              (1, 1, 2, label(252, "Scope", RED, 2)), (2, 0, 0, label(253, "Sequence", RED, 2)),
+              (2, 1, 0, label(254, "MIDI CC", WHITE, 3))]
+    return {"pages": ["Random", "More"], "grid": grid, "labels": labels}
 
 
 # --- the Sequencer bank: note patterns played by the engine ---
 
 SEQ_DIVISIONS = ["1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"]
+
+# the Mini layouts' own parameters: the step selected (Step Seq's Chance
+# page) and its probability and ratchets; the context buttons (momentary)
+STEP_SEL, PROB_SEL, RATCH_SEL = 110, 111, 112
+RANDOM, CLEAR, PREV, NEXT = 120, 121, 126, 127
+DARK = "5A5A5A"
+
+
+def tiles_of(grid):
+    return {entry[2]["reference"]: entry[2] for entry in grid}
 SEQ_NOTES = [36, 36, 48, 36, 39, 36, 43, 46, 36, 36, 48, 36, 41, 39, 43, 34]
 SEQ_OFF = (4, 12)
 SEQ_HALF = (8, 16)
@@ -271,14 +416,56 @@ def step_seq():
               (3, 0, label(108, "Ratchets", GREEN, 6), 3)]
     return {
         "name": "Step Seq", "pages": ["Notes", "Velocity", "Chance"],
-        "sources": ["sequencer.lua", "step_seq.lua"],
+        "sources": ["mini.lua", "sequencer.lua", "step_seq.lua"],
         "description": "A 16-step note sequencer played by Anton's engine on the transport's "
                        "steps: each step's note, velocity, on, probability and ratchets; the "
                        "pattern's length, division (1/4 to 1/32, triplets), swing, transpose, "
                        "gate, channel and a seed for the probabilities.",
         "devices": [("Controls", 1), ("Notes", 1)],
         "grid": grid, "labels": labels, "header": SEQUENCER_HEADER,
+        "mini": step_seq_mini(tiles_of(grid)),
     }
+
+
+def step_seq_mini(mk2):
+    """the Mini's six pages: the notes and the velocities eight a page (a
+    push on a knob turns its step on or off), Chance (the widget, the step
+    selected and its probability and ratchets, the seed), Setup; the
+    buttons Random, Clear, Prev, Next. The steps' on (the mk2's pads),
+    probabilities and ratchets are the values of three hidden controls"""
+    grid = []
+    for i in range(16):
+        page, k = divmod(i, 8)
+        row, column = divmod(k, 4)
+        grid.append((1 + page, row, column, again(mk2[i + 1], 201 + i)))
+        grid.append((3 + page, row, column, again(mk2[17 + i], 217 + i)))
+    grid += [(5, 0, 0, scope(290, BLUE, 4, 0, "Steps")),
+             (5, 1, 0, fader(288, "Step", GREEN, 1, 16, 1, function="onSelect", param=STEP_SEL)),
+             (5, 1, 1, fader(289, "Prob", GREEN, 0, 100, 100, "fmtPercent", "onSelected",
+                             param=PROB_SEL)),
+             (5, 1, 2, fader(293, "Ratch", GREEN, 1, 4, 1, function="onSelected",
+                             param=RATCH_SEL)),
+             (5, 1, 3, again(mk2[87], 287))]
+    # the values with no knob of their own: hidden, under the widget and on
+    # Setup's empty cell
+    grid += [(5, 0, 1, store(291, "Probability", [("prob%d" % (i + 1), 49 + i, 0, 100,
+                                                     mk2[49 + i]["values"][0]["defaultValue"])
+                                                    for i in range(16)])),
+             (5, 0, 2, store(292, "Ratchets", [("ratch%d" % (i + 1), 65 + i, 1, 4,
+                                                 mk2[65 + i]["values"][0]["defaultValue"])
+                                                for i in range(16)]))]
+    for c, ref in enumerate((81, 82, 83, 84, 85, 86)):
+        grid.append((6, c // 4, c % 4, again(mk2[ref], 200 + ref)))
+    grid.append((6, 1, 2, store(294, "On", [("on%d" % (i + 1), 33 + i, 0, 1,
+                                              0 if (i + 1) in SEQ_OFF else 1)
+                                             for i in range(16)])))
+    grid += mini_buttons(300, 6, [lambda page, ref: button(ref, "Random", WHITE, RANDOM),
+                                  lambda page, ref: button(ref, "Clear", WHITE, CLEAR)])
+    labels = [(5, 0, 0, label(400, "Steps", BLUE, 4)), (5, 1, 0, label(401, "Step", GREEN, 3)),
+              (5, 1, 3, label(402, "Random", GREEN, 1)), (6, 0, 0, label(403, "Pattern", BLUE, 4)),
+              (6, 1, 0, label(404, "Play", BLUE, 2))]
+    return {"pages": ["Notes 1-8", "Notes 9-16", "Vel 1-8", "Vel 9-16", "Chance", "Setup"],
+            "grid": grid, "labels": labels}
 
 
 # kick, snare, hat, perc: hits, steps, rotate, note, velocity, probability
@@ -307,14 +494,42 @@ def euclid_drums():
                (1, 0, label(56, "Mute", WHITE, 4), 2)]
     return {
         "name": "Euclid Drums", "pages": ["Rhythm", "Setup"],
-        "sources": ["sequencer.lua", "euclid_drums.lua"],
+        "sources": ["mini.lua", "sequencer.lua", "euclid_drums.lua"],
         "description": "Four Euclidean drum voices (kick, snare, hat, perc) played by Anton's "
                        "engine on the transport's steps: each voice's hits spread evenly over "
                        "its steps, rotated, with its note, velocity and probability; the "
                        "division, swing, channel, a seed and a mute for each voice.",
         "devices": [("Controls", 1), ("Notes", 1)],
         "grid": grid, "labels": labels, "header": SEQUENCER_HEADER,
+        "mini": euclid_drums_mini(tiles_of(grid)),
     }
+
+
+def euclid_drums_mini(mk2):
+    """the Mini's five pages: a voice a page (Hits, Steps, Rotate, Note; Vel,
+    Prob and its ring; a push on a knob mutes the voice, as its Mute
+    button), Setup (Division, Swing, Channel, Seed; the four rings); the
+    buttons Mute (a voice's page), Prev, Next"""
+    grid, labels = [], []
+    for v, (name, color, _) in enumerate(DRUM_VOICES):
+        base = v * 6
+        for k in range(6):
+            grid.append((1 + v, k // 4, k % 4, again(mk2[base + k + 1], 200 + base + k + 1)))
+        ring = scope(241 + v, color, 2, 0, "Ring")
+        grid.append((1 + v, 1, 2, ring))
+        labels.append((1 + v, 0, 0, label(250 + v, name, color, 4)))
+    for c, ref in enumerate((25, 26, 27, 28)):
+        grid.append((5, 0, c, again(mk2[ref], 200 + ref)))
+    grid.append((5, 1, 0, scope(245, WHITE, 4, 0, "Rings")))
+    labels += [(5, 0, 0, label(254, "Pattern", WHITE, 4)), (5, 1, 0, label(255, "Rings", WHITE, 4))]
+
+    def mute(page, ref):
+        if page > 4:
+            return None
+        name, color, _ = DRUM_VOICES[page - 1]
+        return button(ref, "Mute", color, 28 + page, mode="toggle", function="onParam")
+    grid += mini_buttons(300, 5, [mute])
+    return {"pages": [v[0] for v in DRUM_VOICES] + ["Setup"], "grid": grid, "labels": labels}
 
 
 PRESETS = [("Automation", "Basic_LFO", basic_lfo), ("Automation", "Dual_LFO", dual_lfo),
@@ -350,7 +565,13 @@ HEADER = """-- {name}: one of the modulation presets shipped with Anton
 
 
 def lua_for(spec, tiles):
-    low = {t["reference"]: t["low"] for t in tiles if t.get("low")}
+    # the parameters whose range does not start at 0, either layout's
+    low = {}
+    for tile in tiles:
+        for value in tile.get("values", []):
+            message = value.get("message", {})
+            if message.get("type") == "virtual" and value.get("min"):
+                low[message["parameterNumber"]] = value["min"]
     description = "\n".join("-- " + line for line in textwrap.wrap(spec["description"], 76))
     parts = [spec.get("header", HEADER).format(name=spec["name"], description=description),
              "local LOW = { " + ", ".join("[%d] = %d" % kv for kv in sorted(low.items()))
@@ -360,29 +581,68 @@ def lua_for(spec, tiles):
     return "\n".join(parts)
 
 
+def mk2_slot(entry, kind):
+    """(row, column, tile[, page]): 72 slot ids a page, a band of labels
+    above each row"""
+    row, column, tile = entry[:3]
+    page = entry[3] if len(entry) > 3 else 1
+    band = 2 * row + (1 if kind == "control" else 0)
+    return (page - 1) * 72 + band * 6 + column, tile
+
+
+def mini_slot(entry, kind):
+    """(page, row, column, tile), row 0 or 1, or "button" (a context
+    button); a label's row the band above it (2: above the buttons): 24 slot
+    ids a page in 6 bands of 4"""
+    page, row, column, tile = entry
+    if row == "button":
+        band = 5
+    else:
+        band = 2 * row + (1 if kind == "control" else 0)
+    return (page - 1) * 24 + band * 4 + column, tile
+
+
 def project(key, spec):
     def tile_id(ref):
         return str(uuid.uuid5(NAMESPACE, "%s/%d" % (key, ref)))
 
-    tiles, slots = [], []
-    for kind, entries in (("control", spec["grid"]), ("label", spec["labels"])):
-        for entry in entries:
-            # (row, column, tile[, page]): 72 slot ids a page
-            row, column, tile = entry[:3]
-            page = entry[3] if len(entry) > 3 else 1
-            tile = dict(tile)
-            tile.pop("low", None)
-            tile["id"] = tile_id(tile["reference"])
-            if tile.get("type") != "label":
-                tile["deviceId"] = 1
-            tiles.append(tile)
-            band = 2 * row + (1 if kind == "control" else 0)
-            slot = (page - 1) * 72 + band * 6 + column
-            slots.append({"id": slot, "tile": {"id": tile_id(1000 + tile["reference"]),
-                                               "slotId": slot, "type": "ref",
-                                               "tileId": tile["id"]}})
-    every = [entry[2] for entry in spec["grid"]]
-    pages = spec.get("pages", [spec.get("page")])
+    tiles = []
+
+    def slots_of(grid, labels, place):
+        slots = []
+        for kind, entries in (("control", grid), ("label", labels)):
+            for entry in entries:
+                slot, tile = place(entry, kind)
+                tile = dict(tile)
+                tile.pop("low", None)
+                tile["id"] = tile_id(tile["reference"])
+                if tile.get("type") != "label":
+                    tile["deviceId"] = 1
+                tiles.append(tile)
+                slots.append({"id": slot, "tile": {"id": tile_id(1000 + tile["reference"]),
+                                                   "slotId": slot, "type": "ref",
+                                                   "tileId": tile["id"]}})
+        return sorted(slots, key=lambda s: s["id"])
+
+    def pages_of(names):
+        return {str(i + 1): {"id": str(i + 1), "name": name} for i, name in enumerate(names)}
+
+    layouts = [{
+        "id": "mk2-6x6", "targetDevice": "mk2", "name": "6x6",
+        "slots": slots_of(spec["grid"], spec["labels"], mk2_slot),
+        "pages": pages_of(spec.get("pages", [spec.get("page")])),
+    }]
+    mini = spec.get("mini")
+    if mini:
+        layouts.append({
+            "id": "mini-4x2", "targetDevice": "mini", "name": "4x2",
+            "slots": slots_of(mini["grid"], mini["labels"], mini_slot),
+            "pages": pages_of(mini["pages"]),
+        })
+    refs = [t["reference"] for t in tiles]
+    if len(refs) != len(set(refs)):
+        raise SystemExit("%s: a reference used twice: %s"
+                         % (key, sorted(r for r in set(refs) if refs.count(r) > 1)))
     devices = [{"id": i + 1, "name": name, "port": port, "channel": 1,
                 "instrumentId": "generic-controls"}
                for i, (name, port) in enumerate(spec["devices"])]
@@ -393,17 +653,12 @@ def project(key, spec):
         "id": "anton-" + key.lower().replace("_", "-"),
         "name": spec["name"],
         "description": spec["description"],
-        "lua": lua_for(spec, every),
+        "lua": lua_for(spec, tiles),
         "routerLua": "",
         "devices": devices,
         "tiles": sorted(tiles, key=lambda t: t["reference"]),
         "categories": [],
-        "layouts": [{
-            "id": "mk2-6x6", "targetDevice": "mk2", "name": "6x6",
-            "slots": sorted(slots, key=lambda s: s["id"]),
-            "pages": {str(i + 1): {"id": str(i + 1), "name": name}
-                      for i, name in enumerate(pages)},
-        }],
+        "layouts": layouts,
         "firstPageId": 1,
     }
 
