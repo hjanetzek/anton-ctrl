@@ -1,0 +1,127 @@
+# Plan: native sequencing (patterns in the engine, sample-accurate output, clips for zynseq)
+
+Status: plan (2026-12-14), nothing built. Asked by the owner after the question "do sequencers
+have to go through Lua?" Three parts: patterns played by the native engine (S1), MIDI out with
+frame offsets from the JACK callback (S2), and a pattern dumped into a zynthian sequencer clip
+(S3, as a first step towards zynseq playing Anton's patterns).
+
+## 1. Today
+
+- **Sequencer presets are Lua.** The firmware hands the transport's clock to the script
+  (`transport.onClock`, timers); the script decides each step and sends its notes.
+  - *Direct:* Acid Machine sends in its clock callback (`midi.sendNoteOn`), so every note waits
+    for Lua: the main loop's jitter (0.2-0.6 ms measured) and stalls during other presets'
+    loads (up to about 8 ms, `docs/modulation.md`).
+  - *Scheduled:* Euclidean (`midi.at` 8 times, `schedule.*` 41) and Cartesian schedule
+    messages ahead with `midi.at`; the output timer sends them at their time. Lua is off the
+    timing path, still in the deciding path.
+- **The native modulation engine** (API 9, `docs/modulation.md`) already plays step sequences
+  synced to the transport at 1 kHz, but as control values (lanes, CC), not notes.
+- **Output timing:** messages leave through the firmware's output queue and the JACK client's
+  process callback without frame offsets, so a message lands at the start of the next period.
+- **zynseq** (zynthian's sequencer) plays patterns from its own JACK callback with frame
+  offsets (1920 ticks per beat; `docs/port-map-plan.md`'s sources and the zynseq analysis of
+  2026-12-07). The owner's eka "roll" MIDI tool (zynthian-widgets-eka `plugins/roll`) already
+  exports a captured loop into a zynseq pattern through `libseq` (`selectPattern`,
+  `clearPattern`, `setStepsPerBeat`, `setBeatsInPattern`, `addNote(step, note, velocity,
+  duration, offset)`, `addControl`, `addPattern(scene, phrase, channel, …)`): the reference for
+  S3's zynthian side.
+
+## 2. S1: patterns in the engine (notes without Lua per step)
+
+A pattern object in the `modulation` module (an Anton extension), played by the engine from the
+same 1 kHz path as the LFOs, phase-locked to the transport (the join and stalled-tick handling
+come with it).
+
+```lua
+local p = modulation.pattern{
+    steps = 16, division = "1/16", swing = 0.0,       -- length, step, swing
+    channel = 1, device = 1,                          -- or target = { device=, port= }
+    notes = { {step=1, note=36, vel=110, gate=0.5}, … }, -- or per-step tables below
+    -- per step: note, velocity, gate (fraction of a step), probability (0..1), ratchet (1-4),
+    -- offset (micro timing, -0.5..0.5 step), tie
+    transpose = 0, octave = 0, mute = false,
+}
+p:set{ step = 5, note = 43, probability = 0.6 }      -- edit one step
+p:fill(modulation.euclid{ hits = 5, steps = 16, rotate = 2 }) -- generators
+p:stop(); p:start(); p:position()                    -- position for the scope
+```
+- **Generators:** `modulation.euclid{hits, steps, rotate}`, `random{density, seed}`,
+  `arp{notes, mode, octaves}` (held notes from the source's input), all returning step data, so
+  a preset's Lua only (re)fills patterns when a control changes.
+- **Probability, ratchets, micro timing** are drawn per step in the engine (seeded, so a
+  pattern is reproducible), the "probabilities are a big thing" direction.
+- **Notes off:** gates end in the engine; a stop, an unload or a transport stop sends the
+  pattern's note-offs (no hanging notes); `midi.at`'s held messages are reused where they fit.
+- **Per context:** patterns belong to their source, are torn down with it, and send through its
+  owner tag (its JACK client, the port map).
+- **State:** patterns are built by the preset's script at load from its control values, like
+  modulations: not in the electra-state.
+- **Lua callbacks at a low rate** for the UI (the playing step) and an `onStep` hook at most per
+  step for presets that want to react (still off the timing path).
+- **Presets:** an Anton version of a step sequencer and a Euclidean drummer in
+  `presets/Sequencer/` (zynthian's MIDI Tool → Sequencer category), using S1; they replace
+  nothing third-party.
+
+## 3. S2: sample-accurate MIDI out from the JACK callback
+
+- Every outgoing message gets a **time**: the engine's patterns and modulations stamp the exact
+  time of their event, `midi.at` its scheduled time, and anything sent "now" the current time.
+- The library's JACK process callback renders the queue for the period: each message at its
+  frame (`jack_midi_event_reserve(buffer, frame, …)`), as zynseq does; late ones at frame 0.
+  The firmware's own output timer stays for the unit's ports (DIN, USB) and the standalone.
+- **Lookahead:** the engine computes events a little ahead (e.g. 2 periods or 10 ms) into a
+  lock-free ring the JACK thread reads, so the firmware thread's load stalls don't reach the
+  output.
+- **Resolution:** 14-bit CC pairs and NRPN for modulations whose target takes them (the engine's
+  parameter targets already know their message type), coalesced per parameter per period.
+- **Routing caution** (the zynseq analysis): a zynthian MIDI-learn binding on the same CC diverts
+  it to Python, and zynseq's router input copies everything into Python's UI ring; Anton's
+  outputs go to the chain through its own ports (the port map), which avoids both.
+- **Measure:** `tests/modulation_bench.py` and a note-timing variant: onsets against the frame
+  grid (target: within the period's frame, ≤ 1 sample of the scheduled time), idle and during
+  another preset's load.
+
+## 4. S3: a pattern dumped into a zynseq clip
+
+A first step towards zynseq playing Anton's patterns: one action exports what a source plays
+into a zynseq pattern (a "clip" in the chain's sequencer cell), as the eka roll does.
+
+- **Anton side, two sources of events:**
+  - *S1 patterns* export exactly: `anton_pattern_export(rt, slot, pattern, char **json)` →
+    `{"stepsPerBeat", "beats", "notes": [{"step", "note", "velocity", "duration", "offset"}],
+    "controls": [{"step", "cc", "from", "to"}]}` in zynseq's own terms (steps, fractional
+    offset, duration in steps).
+  - *Any preset* (Lua sequencers too: Euclidean, Cartesian, Acid Machine) by **capture**:
+    `anton_capture(rt, slot, bars, timeout_ms)` records the source's MIDI out (the port map's
+    chain outputs) for N bars from the next bar line, with the transport rolling, and returns
+    the events as ticks relative to the bar (the same JSON). Probability and random presets
+    give one realisation, which is what a clip is.
+- **zynthian side (electra-engine):** an "Export to sequencer" action on an AT processor: pick
+  the bars, run the capture (or the pattern export), write the pattern with `libseq` like eka
+  roll's `_write_pattern` (the chain's cell, a free pattern number, `setStepsPerBeat` from the
+  pattern, notes with their offsets, CCs as `addControl` segments), assign it to the cell if
+  free. Optionally mute the source afterwards, so zynseq plays it instead.
+- **Later (S4, not planned yet):** a live link where edits in the preset rewrite the zynseq
+  pattern, so zynseq is the player and the preset its UI; decided after S3 is used.
+
+## 5. Steps
+
+| Step | What | Where | Done when |
+| --- | --- | --- | --- |
+| S1 | `modulation.pattern`, generators (euclid, random, arp), probability/ratchet/micro timing, note-offs, teardown; two Sequencer presets | here (firmware, presets) | a 16-step pattern plays in time without Lua per step (onsets on the transport grid within 1 ms on the firmware's output timer, also during a load); tests and screenshots |
+| S2 | timestamped output, the JACK callback rendering with frame offsets, lookahead ring, 14-bit/NRPN for modulations | here (library) | note onsets within one sample of their scheduled frame on JACK; bench before/after |
+| S3a | `anton_pattern_export`, `anton_capture` (API +1) | here (library) | Euclidean captured for 2 bars gives its pattern; an S1 pattern exports exactly |
+| S3b | "Export to sequencer" in zynthian, writing a zynseq pattern | zynthian-ui (electra-engine) | the exported pattern plays from zynseq in time with the transport |
+
+S1 and S3a's capture are independent; S2 improves S1 and everything else; S3b needs S3a.
+
+## 6. Open points
+
+1. Pattern length and resolution limits (steps, divisions, swing) for S1, and whether
+   per-step CCs ("parameter locks") belong in S1 or later.
+2. The export's resolution: zynseq's steps per beat (1-24) against a pattern's division and
+   micro timing (fractional offsets carry it; the roll snaps offsets < 0.03 step).
+3. Capture's handling of notes crossing the loop end and of sustained notes at the start.
+4. Whether S4 (zynseq as the player) replaces S1 in zynthian or both stay (Anton everywhere,
+   zynseq inside zynthian).
