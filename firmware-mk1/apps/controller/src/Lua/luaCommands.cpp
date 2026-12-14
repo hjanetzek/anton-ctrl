@@ -29,8 +29,34 @@
 #include "CommandManager.h"
 #include "System.h"
 #include "luaPaint.h"
+#include "luaContext.h"
 
 CommandManager *luaCommandManager = nullptr;
+
+namespace
+{
+    /* The commands that act on the preset's own page and control set: a
+     * script's acts on its own preset, on the screen or not (a preset in
+     * the background keeps a page of its own, BackgroundDelegate). The
+     * others are the instrument's. */
+    bool isPresetsOwn(UiCommand::Type command)
+    {
+        switch (command) {
+            case UiCommand::Type::SwitchPage:
+            case UiCommand::Type::SwitchPageNext:
+            case UiCommand::Type::SwitchPagePrev:
+            case UiCommand::Type::SwitchControlSet:
+            case UiCommand::Type::SwitchControlSet1:
+            case UiCommand::Type::SwitchControlSet2:
+            case UiCommand::Type::SwitchControlSet3:
+            case UiCommand::Type::SwitchControlSetNext:
+            case UiCommand::Type::SwitchControlSetPrev:
+                return (true);
+            default:
+                return (false);
+        }
+    }
+} // namespace
 
 int luaopen_commands(lua_State *L)
 {
@@ -67,6 +93,14 @@ int commands_run(lua_State *L)
 
     if (!luaCommandManager) {
         return (luaL_error(L, "run: commands are not available"));
+    }
+
+    MainDelegate *own = ctx(L).delegate;
+
+    if (own && isPresetsOwn(command)) {
+        CommandManager manager(*own);
+        lua_pushboolean(L, manager.run(command, (int16_t)parameter));
+        return (1);
     }
 
     lua_pushboolean(L, luaCommandManager->run(command, (int16_t)parameter));

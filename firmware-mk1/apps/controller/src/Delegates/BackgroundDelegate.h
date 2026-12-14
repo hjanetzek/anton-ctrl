@@ -78,14 +78,9 @@ public:
     void reboot(void) override
     {
     }
-    bool switchPageNext(void) override
-    {
-        return (false);
-    }
-    bool switchPagePrev(void) override
-    {
-        return (false);
-    }
+    /* the page it would show next (as MainWindow's: a shown page) */
+    bool switchPageNext(void) override;
+    bool switchPagePrev(void) override;
     void openDetail(uint16_t controlId) override
     {
     }

@@ -28,6 +28,10 @@
  *                     (--panel compact: pot, potTouch and potSwitch 1-6 are
  *                     the encoders of the active row; rawpot, rawpotTouch
  *                     and rawpotSwitch the firmware's knobs 1-12)
+ *   switchControl SLOT CONTROL POT 0|1 -> push or release knob POT (1-12, one
+ *                     of the control's inputs) of control CONTROL of the
+ *                     preset in SLOT (1-72) to its setSwitchCallback, on
+ *                     any page, on screen or not (anton_switch_control)
  *   row            -> the compact panel's active row, "row N" (1-6)
  *   button NAME [down|up] -> leftTop, leftMiddle, leftBottom, rightTop,
  *                     rightMiddle, rightBottom (or 1-6), row1-row6 (the
@@ -880,6 +884,26 @@ static std::string handle(const char *command, const sockaddr_in &sender)
             return "error: potSwitch: no preset, or knob " + std::to_string(n) + " is no pot";
         }
         return "ok";
+    }
+    if (strcmp(word, "switchControl") == 0) {
+        int slot, control, pot, on;
+        if (sscanf(command, "%*s %d %d %d %d", &slot, &control, &pot, &on) != 4 || slot < 1
+            || slot > 72 || control < 1 || control > 16383 || pot < 1 || pot > 12) {
+            return "error: switchControl SLOT CONTROL POT 0|1 (SLOT 1-72, POT 1-12)";
+        }
+        switch (hostWidgetSwitch(slot, control, pot - 1, on != 0)) {
+            case 0:
+                return "ok";
+            case -1:
+                return "error: switchControl: no control " + std::to_string(control)
+                       + " in slot " + std::to_string(slot);
+            case -3:
+                return "error: switchControl: pot " + std::to_string(pot)
+                       + " is not one of control " + std::to_string(control) + "'s inputs";
+            default:
+                return "error: switchControl: control " + std::to_string(control)
+                       + " has no switch callback";
+        }
     }
     if (strcmp(word, "row") == 0) {
         /* the compact panel's active row, 1-6 */

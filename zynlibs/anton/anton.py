@@ -35,7 +35,7 @@ import logging
 import json
 import os
 
-ANTON_API_VERSION = 11
+ANTON_API_VERSION = 12
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -258,6 +258,7 @@ class anton:
 			"anton_turn_pot": (i, [p, i, i, i, i, i]),
 			"anton_touch_pot": (i, [p, i, i, i, i]),
 			"anton_switch_pot": (i, [p, i, i, i, i]),
+			"anton_switch_control": (i, [p, i, i, i, i, i]),
 			"anton_set_active_value": (i, [p, i, i, s, i]),
 			"anton_step_active_value": (i, [p, i, i, i, i]),
 			"anton_read_values": (i, [p, ctypes.POINTER(anton_value_event), i, ctypes.POINTER(i)]),
@@ -526,6 +527,15 @@ class anton:
 		scales its knob (an encoder detent: 3 ANTON_POT_TURN steps)."""
 		return self._check("anton_pot_control", self.libanton.anton_pot_control(
 			self.rt, slot, control, pot, event, delta, timeout_ms))
+
+	def switch_control(self, slot, control, pot, down, timeout_ms=1000):
+		"""Knob pot (1-12, one of the control's inputs; a Mini preset's
+		context button 9-12) pushed (down True) or let go, to that control's
+		setSwitchCallback on any page (switch_pot reaches the current page's
+		only); ANTON_EINVAL when the pot is not one of its inputs,
+		ANTON_EREFUSED without such a control or switch callback (API 12)."""
+		return self._check("anton_switch_control", self.libanton.anton_switch_control(
+			self.rt, slot, control, pot, 1 if down else 0, timeout_ms))
 
 	# --- statistics ---
 
