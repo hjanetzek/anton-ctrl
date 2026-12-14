@@ -142,3 +142,67 @@ S1 and S3a's capture are independent; S2 improves S1 and everything else; S3b ne
 - **Folded into S1:** All Notes Off / All Sound Off (CC 120, 123-127) clear the engine's held
   notes (legato envelopes, arpeggiators); background sources get their `pages.onChange` /
   `events.onPageChange` callbacks (sequencer presets repaint on page changes).
+
+## 8. S1b: step details (touch on the step widget, a detail overlay)
+
+Asked by the owner (2026-12-14): quick access to a step's note parameters from the step widget,
+rendered on top of the page like the unit's own detail views (the envelope's section picker on
+a long press is the model).
+
+**Today (S1 as merged):** Step Seq's widget only draws (a column per step, the playing step lit);
+steps are edited on the Notes, Velocity and Chance pages, a control per step. The Lua API has no
+way to open an overlay: the firmware's detail windows (envelope, fader, list) belong to the
+built-in controls only.
+
+**Interaction (the widget):**
+- **Default, no detail showing:** a **short press** on a step toggles it on/off.
+- **A long press** on a step opens **detail mode** with that step selected: the detail overlay
+  shows its parameters.
+- **While the detail shows:** a short press on a step selects it instead (the selection
+  replaced); with the overlay's **Multi** toggle on, a short press adds or removes the step, so
+  several steps are edited at once. The widget marks the selected steps.
+- **Closing** the detail (its Close button, a tap outside it, the host's back button) returns to
+  the default: short presses toggle again.
+
+**The detail overlay:**
+- Controls: Note, Velocity, Gate, Probability, Ratchet (1-4), Micro timing, Tie, plus Multi and
+  Close. Ordinary controls with value functions, so formatters, knobs and zynthian's native
+  cells all apply.
+- Several steps selected: a control shows their shared value or "mixed"; a change sets the value
+  on every selected step (absolute). Relative edits (each step moved by the same amount, for
+  velocity and micro timing) may come later.
+- Edits go into the pattern at once (`p:set{step=…}`); a sounding note that an edit removes gets
+  its note-off (S1's guarantee).
+
+**What the firmware and library need (an Anton extension):**
+- **A detail page:** a page a preset marks as a detail page (hidden from page navigation), and
+  `pages.showDetail(pageId)` / `pages.closeDetail()` to show it on top of the current page, as a
+  framed panel over the dimmed page like the unit's detail windows. One at a time per source;
+  a page switch, an unload or a restore closes it.
+- **A long press as an event:** a touch event `LONG` for Custom controls (a new
+  `ANTON_TOUCH_LONG` for `anton_touch_control`), so every host decides the hold time itself and
+  scripts get one event instead of timing DOWN/UP; Anton's own window sends it after a hold
+  (e.g. 500 ms). A Mini push held on a control could map to the same event later.
+- **The page view and events:** the page view reports `"overlay": {"page": id, "bounds": …}`
+  while a detail shows; a view event when it opens or closes; `anton_page_view(slot, detailPage)`
+  gives the overlay's controls. Knobs and the host's encoders go to the overlay's controls while
+  it is open.
+
+**zynthian (electra-engine):** draws the overlay on top of the Grid page (its controls as native
+cells in a panel), moves the encoders to it while open, sends `ANTON_TOUCH_LONG` for its own long
+press on a widget cell, and closes it with the back button (`pages.closeDetail` through a call or
+the overlay's Close).
+
+**Steps:**
+
+| Step | What | Where |
+| --- | --- | --- |
+| S1b-1 | detail pages, `pages.showDetail`/`closeDetail`, `ANTON_TOUCH_LONG`, page view `overlay` and events, the overlay drawn in Anton's window | here (firmware, library) |
+| S1b-2 | Step Seq reworked: short press on/off, long press into detail mode, selection and Multi, the detail page | here (presets) |
+| S1b-3 | the overlay in zynthian's Grid, encoders, long press, back | zynthian-ui |
+
+**Separate, for built-in envelopes:** zynthian draws a single-cell envelope (WAVE's `adsr`/`ar`)
+as an envelope with its active section lit; the encoder turns the active section, a push or long
+press opens a section picker that calls `anton_set_active_value` (or steps with
+`anton_step_active_value`). Today such a cell shows only the active value, the other sections
+are unreachable from zynthian.
