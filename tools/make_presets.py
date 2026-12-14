@@ -159,17 +159,19 @@ def envelope():
         (0, 4, fader(5, "Velocity", GREEN, 0, 100, 0, "fmtPercent")),
         (0, 5, choice(6, "Channel", GREEN, ["Any"] + [str(c) for c in range(1, 17)], 0)),
         (1, 0, pad(7, "Trigger", GREEN, mode="momentary", function="onTrigger")),
+        (1, 1, pad(11, "Legato", GREEN)),
     ]
     grid += [(1, 3 + i, t) for i, t in enumerate(midi_cc(8, WHITE, 74))]
     grid += [(2, 0, scope(40, GREEN, 6, 3)), (5, 5, cc_out(13, 2, 74))]
     labels = [(0, 0, label(50, "ADSR", GREEN, 4)), (0, 4, label(51, "Notes", GREEN, 2)),
-              (1, 0, label(52, "Manual", GREEN, 1)), (1, 3, label(53, "MIDI CC", WHITE, 3)),
-              (2, 0, label(54, "Scope", GREEN, 6))]
+              (1, 0, label(52, "Manual", GREEN, 1)), (1, 1, label(55, "Notes", GREEN, 1)),
+              (1, 3, label(53, "MIDI CC", WHITE, 3)), (2, 0, label(54, "Scope", GREEN, 6))]
     return {
         "name": "Envelope", "page": "Envelope", "sources": ["envelope.lua"],
         "description": "An ADSR envelope on the lane \"Env\" (0..1), triggered by the notes "
-                       "into the preset (any channel or one), with a velocity amount, a manual "
-                       "trigger and an optional MIDI CC output.",
+                       "into the preset (any channel or one), with a velocity amount, legato (no "
+                       "new attack while a note is held), a manual trigger and an optional MIDI "
+                       "CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
     }

@@ -1,6 +1,7 @@
 local SCOPE = 40
 local ATTACK, DECAY, SUSTAIN, RELEASE, VELO, CHAN, TRIG = 1, 2, 3, 4, 5, 6, 7
 local CC, CC_NUM, CC_CH, CC_OUT, CC_DEVICE = 8, 9, 10, 13, 2
+local LEGATO = 11
 
 local env = nil -- the modulation: the lane, and the CC (0..1 as the lane) when on
 local made = nil -- the channel and the CC route it was made for
@@ -9,7 +10,7 @@ local options = nil
 local function envOptions()
     return { attack = seconds(param(ATTACK)), decay = seconds(param(DECAY)),
              sustain = param(SUSTAIN) / 100, release = seconds(param(RELEASE)),
-             velocity = param(VELO) / 100 }
+             velocity = param(VELO) / 100, legato = param(LEGATO) > 0 }
 end
 
 local function update()

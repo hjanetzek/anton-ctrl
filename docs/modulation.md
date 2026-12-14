@@ -106,6 +106,17 @@ clock), and jumps to the position at the next Start, Continue or Song Position.
   second, default 20), from the main loop, with the latest sample and its time on the
   `schedule.now()` clock; under the watchdog like every call into Lua.
 
+**Envelopes from notes.** `note = true` (or a note number, `channel` 1-16) triggers an envelope
+from the context's MIDI in (`modulation_onMidi`, from `schedule_onMidiMessage` for the contexts the
+message reaches): a note on starts the attack from where the level is (velocity scaling the peak
+as asked), the note off of the note that last triggered it starts the release; a Note On of
+velocity 0 is a note off. Each envelope keeps the note numbers held that match its filter (a bit
+each: a number held on two channels counts once). With `legato = true` a note on while another is
+held does not start a new attack (the envelope goes on in its attack, decay or sustain, at the
+first note's velocity) and only the last held note's note off releases it; a note after all were
+let go, or after `:release()`, starts it again. `legato` can be changed with `set` while notes are
+held (they are kept either way). `:trigger()` and `:release()` ignore the notes.
+
 **Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
 `stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,
 `valueAt`, `get`, `isRunning`, `position`, `stats` are pure.
@@ -160,8 +171,9 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
 - `tests/modulation.sim` (tests/run.sh): the module, every LFO shape against its formula at given
   times and at the samples' own stamps, the random shapes (seeded, held, smooth meeting the next),
   a table shape, steps with glide, the random shape with glide, an envelope (ADSR, release
-  from where it was, AD, velocity, a velocity amount), the ranges declared on the pipes,
-  `set` without a jump, the errors and limits; sync to MIDI clock (Start, 48 clocks at two
+  from where it was, AD, velocity, a velocity amount), envelopes from notes legato or not
+  (overlapping notes, `set{legato = true}`, a Note On of velocity 0, the channel filter), the
+  ranges declared on the pipes, `set` without a jump, the errors and limits; sync to MIDI clock (Start, 48 clocks at two
   tempos: still on the beat, Song Position, Stop running on at the tempo); a parameter's MIDI out
   (50 a second at most, nothing when unchanged, around the base, 14 bit and NRPN whole, by
   message); a callback at its rate; a pipe's samples to the host and to a subscriber; two contexts
