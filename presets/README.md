@@ -1,6 +1,7 @@
 # The presets shipped with Anton
 
-Presets for Anton's modulation engine, installed with the library to
+Presets for Anton's modulation engine (Automation: modulation sources; Sequencer: note
+patterns), installed with the library to
 `/usr/share/anton/presets` (`${CMAKE_INSTALL_DATADIR}/anton/presets`, a bank folder each),
 where zynthian's preset browser lists them for the Anton engine (shown with `_` as a space).
 Each is one editor project (`.eproj`, an mk2 layout) with its Lua inside.
@@ -9,7 +10,8 @@ They are made by `tools/make_presets.py` from `tools/presets/*.lua` (the scripts
 layouts in the tool: edit those and run the tool; `tests/presets_test.py` fails when a file
 here is not what they make. The tests: `tests/presets_test.py [--jack]` (through the library)
 and `tests/presets.sim` (`tests/run.sh`: the reference screens
-`tests/fixtures/screens/presets-*.png`).
+`tests/fixtures/screens/presets-*.png`). The bank folders are named after zynthian's MIDI Tool
+categories (Automation, Sequencer).
 
 Licence: GPL-3.0-only (the GNU General Public License, version 3), as the rest of Anton.
 
@@ -55,3 +57,31 @@ Notes:
   the modulation drives; for the LFOs a twin modulation sends the lane's -1..1 as 0..1 of the
   controller. Turning Send CC on or changing CC Num or CC Ch makes the modulation again, from
   the start of its cycle (a free-running LFO's phase jumps once).
+
+## Sequencer
+
+Note sequencers: the notes come from the modulation engine's **patterns** (docs/patterns.md:
+played from its interrupt on the transport's steps, no Lua per step, every note's off
+guaranteed); the script only changes a pattern when a control changes, and draws its widget.
+They play while the transport the preset follows rolls (zynthian's JACK transport, MIDI clock
+into the preset), phase-locked to it: step 1 on the bar. The notes go out on the device
+`Notes` (port 1) on the Channel set. A **widget** (a Lua widget, a Custom control across the
+page) shows the steps and, while the transport rolls, the one playing (repainted by the
+pattern's `onStep`, and when the transport starts or stops or the page is shown again). On a
+unit (no `modulation.pattern`) a preset shows "Needs Anton" and does nothing else.
+
+| Preset | Pages | Controls |
+| --- | --- | --- |
+| Step Seq | Notes, Velocity, Chance | sixteen steps: each its note (Notes), velocity and on pad (Velocity), probability and ratchets (1-4, Chance); Length (1-16), Division (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), Swing, Transpose (±24), Gate, Channel (Notes); Seed for the probabilities (Chance) |
+| Euclid Drums | Rhythm, Setup | four voices (Kick 36, Snare 38, Hat 42, Perc 39 by default), a row each: Hits, Steps (1-32), Rotate, Note, Vel, Prob; Division, Swing, Channel (10), Seed and a mute a voice (Setup) |
+
+Notes:
+
+- **Step Seq**: a step with its pad off, or velocity 0, is a rest; a velocity of 100 and up is
+  drawn bright. The bars are the notes' heights, their solid part the probability, ticks above
+  them the ratchets. A step's change ends only that step's sounding note.
+- **Euclid Drums**: each voice is a pattern of its own length (polymeters: a voice of 8 steps
+  against one of 16), its hits spread evenly over its steps (Bjorklund: 4 of 16 on the beats, 7
+  of 16 `x..x.x.x..x.x.x.`) and rotated to the right; probability per voice, drawn by the seed
+  (the same seed plays the same at the same place). The rings: a voice each, its steps from the
+  top clockwise, the hits in its colour (dark when muted), the step playing white.

@@ -1,0 +1,1307 @@
+{
+ "schemaVersion": 3,
+ "presetVersion": 3,
+ "targetDevice": "mk2",
+ "id": "anton-euclid-drums",
+ "name": "Euclid Drums",
+ "description": "Four Euclidean drum voices (kick, snare, hat, perc) played by Anton's engine on the transport's steps: each voice's hits spread evenly over its steps, rotated, with its note, velocity and probability; the division, swing, channel, a seed and a mute for each voice.",
+ "lua": "-- Euclid Drums: one of the Sequencer presets shipped with Anton\n-- (presets/Sequencer, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- Four Euclidean drum voices (kick, snare, hat, perc) played by Anton's engine\n-- on the transport's steps: each voice's hits spread evenly over its steps,\n-- rotated, with its note, velocity and probability; the division, swing,\n-- channel, a seed and a mute for each voice.\n--\n-- Needs Anton's modulation engine (its note patterns); on a unit without it\n-- the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [2] = 1, [5] = 1, [8] = 1, [11] = 1, [14] = 1, [17] = 1, [20] = 1, [23] = 1, [27] = 1, [28] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- What the Sequencer presets share: the notes come from Anton's engine (a\n-- pattern of the `modulation` module plays them on the transport's steps,\n-- no Lua per step); this script makes the patterns, changes them when a\n-- control changes and draws the widget.\n\nlocal NOTES = DEV + 1 -- the device the notes go out on (port 1, its channel set by Channel)\n\nlocal NOTE_NAMES = { \"C\", \"C#\", \"D\", \"D#\", \"E\", \"F\", \"F#\", \"G\", \"G#\", \"A\", \"A#\", \"B\" }\n\nlocal function noteName(n)\n    return NOTE_NAMES[n % 12 + 1] .. tostring(floor(n / 12) - 1)\nend\n\nfunction fmtNote(valueObject, value)\n    return noteName(value)\nend\n\nfunction fmtOnOff(valueObject, value)\n    return value > 0 and \"On\" or \"Off\"\nend\n\n-- the step lengths offered, longest first\nlocal SEQ_DIVISIONS = { \"1/4\", \"1/8\", \"1/8T\", \"1/16\", \"1/16T\", \"1/32\" }\n\n-- whether the transport the preset follows rolls (the engine's view)\nlocal function rolling()\n    local _, isRolling = modulation.position()\n    return isRolling\nend\n\n-- the widget repainted when the transport starts or stops (a step's\n-- repaint comes from the patterns' onStep)\nlocal widget = nil\nlocal wasRolling = false\n\nlocal function repaintWidget()\n    if widget then\n        widget:repaint()\n    end\nend\n\nfunction timer.onTick()\n    local now = modulation ~= nil and rolling()\n    if now ~= wasRolling then\n        wasRolling = now\n        repaintWidget()\n    end\nend\n\n-- a page shown again, on screen or in the background: drawn anew\nfunction pages.onChange(newPage, oldPage)\n    repaintWidget()\nend\n\nlocal function startSequencer(widgetId, paint)\n    widget = controls.get(widgetId)\n    widget:setPaintCallback(paint)\n    events.subscribe(PAGES)\n    if not modulation or not modulation.pattern then\n        info.setText(\"Needs Anton\")\n        return false\n    end\n    ready = true\n    timer.setPeriod(100)\n    timer.enable()\n    return true\nend\n\nlocal WIDGET = 40\n-- voice v (1-4): its controls from (v - 1) * 6: Hits, Steps, Rotate, Note, Vel, Prob\nlocal HITS, STEPS, ROTATE, NOTE, VEL, PROB = 1, 2, 3, 4, 5, 6\nlocal DIV, SWING, CHANNEL, SEED, MUTE = 25, 26, 27, 28, 28 -- Mute v: 28 + v\n\nlocal VOICES = { \"Kick\", \"Snare\", \"Hat\", \"Perc\" }\nlocal COLORS = { 0xF45C51, 0xF49500, 0x03A598, 0xC44795 }\n\nlocal voices = {} -- each voice's pattern and its hits (true or false a step)\n\nlocal function control(v, which)\n    return (v - 1) * 6 + which\nend\n\nlocal function voiceSteps(v)\n    local steps = param(control(v, STEPS))\n    local hits = min(param(control(v, HITS)), steps)\n    local list = modulation.euclid{ hits = hits, steps = steps,\n                                    rotate = param(control(v, ROTATE)) % steps,\n                                    note = param(control(v, NOTE)),\n                                    velocity = param(control(v, VEL)), gate = 0.5 }\n    local prob = param(control(v, PROB)) / 100\n    local shape = {}\n    for i, s in ipairs(list) do\n        if s then\n            s.probability = prob\n        end\n        shape[i] = s and true or false\n    end\n    return list, shape\nend\n\nlocal function update()\n    local common = { division = SEQ_DIVISIONS[param(DIV) + 1], swing = param(SWING) / 100,\n                     device = NOTES, channel = param(CHANNEL) }\n    for v = 1, 4 do\n        local list, shape = voiceSteps(v)\n        local options = { steps = list, mute = param(MUTE + v) > 0,\n                          seed = param(SEED) * 4 + v }\n        for k, x in pairs(common) do\n            options[k] = x\n        end\n        local voice = voices[v]\n        if voice == nil then\n            -- the first voice repaints the widget at each step\n            options.onStep = (v == 1) and repaintWidget or nil\n            voices[v] = { pattern = modulation.pattern(options), shape = shape }\n        else\n            voice.pattern:set(options)\n            voice.shape = shape\n        end\n    end\n    repaintWidget()\nend\n\nfunction onParam(valueObject, value)\n    if ready then\n        update()\n    end\nend\n\n-- the widget: a ring a voice, its steps round it from the top clockwise,\n-- the hits in its colour (dark when muted), the step playing white (only\n-- while the transport rolls)\n\nlocal function paintRings(c)\n    if not modulation or not modulation.pattern then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, false)\n    local isRolling = rolling()\n    local radius = floor(min(w / 8, h / 2) - 18)\n    for v = 1, 4 do\n        local voice = voices[v]\n        local cx, cy = floor(w * (2 * v - 1) / 8), floor(h / 2) + 6\n        local muted = param(MUTE + v) > 0\n        local color = muted and DIMMED or COLORS[v]\n        graphics.setColor(GRID)\n        graphics.drawCircle(cx, cy, radius)\n        local current = nil\n        if voice and isRolling then\n            current = voice.pattern:position()\n        end\n        local shape = voice and voice.shape or {}\n        local n = #shape\n        for i = 1, n do\n            local a = (i - 1) / n * 2 * math.pi\n            local x = floor(cx + math.sin(a) * radius + 0.5)\n            local y = floor(cy - math.cos(a) * radius + 0.5)\n            if i == current then\n                graphics.setColor(WHITE)\n                graphics.fillCircle(x, y, 6)\n            elseif shape[i] then\n                graphics.setColor(color)\n                graphics.fillCircle(x, y, 5)\n            else\n                graphics.setColor(DIMMED)\n                graphics.fillCircle(x, y, 2)\n            end\n        end\n        graphics.setColor(color)\n        graphics.print(cx - radius, cy - 14, VOICES[v], 2 * radius, ALIGN_CENTER)\n        graphics.setColor(WHITE)\n        graphics.print(cx - radius, cy + 2, format(\"%d/%d %s\", min(param(control(v, HITS)), n), n,\n                                                  noteName(param(control(v, NOTE)))),\n                       2 * radius, ALIGN_CENTER)\n    end\nend\n\nfunction preset.onReady()\n    if startSequencer(WIDGET, paintRings) then\n        update()\n    end\nend\n",
+ "routerLua": "",
+ "devices": [
+  {
+   "id": 1,
+   "name": "Controls",
+   "port": 1,
+   "channel": 1,
+   "instrumentId": "generic-controls"
+  },
+  {
+   "id": 2,
+   "name": "Notes",
+   "port": 1,
+   "channel": 1,
+   "instrumentId": "generic-controls"
+  }
+ ],
+ "tiles": [
+  {
+   "reference": 1,
+   "type": "fader",
+   "name": "Hits",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 32,
+     "defaultValue": 4,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 32
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "a04ba2c0-aba6-5006-b0d6-8497f2490d64",
+   "deviceId": 1
+  },
+  {
+   "reference": 2,
+   "type": "fader",
+   "name": "Steps",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 32,
+     "defaultValue": 16,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "abb79895-3dee-5115-bdd7-30209e9c7f12",
+   "deviceId": 1
+  },
+  {
+   "reference": 3,
+   "type": "fader",
+   "name": "Rotate",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 31,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "aecb1cd9-f4cb-54f6-88c4-834248df67fc",
+   "deviceId": 1
+  },
+  {
+   "reference": 4,
+   "type": "fader",
+   "name": "Note",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "e9f280c0-deb6-5bc6-b162-240cb6a7dd34",
+   "deviceId": 1
+  },
+  {
+   "reference": 5,
+   "type": "fader",
+   "name": "Vel",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 127,
+     "defaultValue": 110,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 126
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "993d4812-edb5-5352-b994-724804fc3f53",
+   "deviceId": 1
+  },
+  {
+   "reference": 6,
+   "type": "fader",
+   "name": "Prob",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "1c9e12bb-5fb9-5b11-9ada-04f35a864454",
+   "deviceId": 1
+  },
+  {
+   "reference": 7,
+   "type": "fader",
+   "name": "Hits",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 32,
+     "defaultValue": 2,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 7,
+      "min": 0,
+      "max": 32
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "4e1a70bf-1fc9-5715-b02d-88258c5b3d57",
+   "deviceId": 1
+  },
+  {
+   "reference": 8,
+   "type": "fader",
+   "name": "Steps",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 32,
+     "defaultValue": 16,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 8,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "8fce1a28-266e-5ec7-9e6e-8714cff298f5",
+   "deviceId": 1
+  },
+  {
+   "reference": 9,
+   "type": "fader",
+   "name": "Rotate",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 31,
+     "defaultValue": 4,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 9,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "b3a510d2-057b-57f1-bb1c-101cb2af1704",
+   "deviceId": 1
+  },
+  {
+   "reference": 10,
+   "type": "fader",
+   "name": "Note",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 38,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 10,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "aec2d317-645f-542c-9138-caf2fd8927b4",
+   "deviceId": 1
+  },
+  {
+   "reference": 11,
+   "type": "fader",
+   "name": "Vel",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 126
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "33dc1489-ac8d-5d2a-9c43-20b62c1bdf75",
+   "deviceId": 1
+  },
+  {
+   "reference": 12,
+   "type": "fader",
+   "name": "Prob",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 12,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "2ec31fe4-56cc-52e2-8c87-5240b62119b8",
+   "deviceId": 1
+  },
+  {
+   "reference": 13,
+   "type": "fader",
+   "name": "Hits",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 32,
+     "defaultValue": 7,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 13,
+      "min": 0,
+      "max": 32
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "aea7c627-9b80-5592-8f98-b468ea8e5e3f",
+   "deviceId": 1
+  },
+  {
+   "reference": 14,
+   "type": "fader",
+   "name": "Steps",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 32,
+     "defaultValue": 16,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 14,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "08999a57-1bc6-5294-9d32-cb93ba661c1d",
+   "deviceId": 1
+  },
+  {
+   "reference": 15,
+   "type": "fader",
+   "name": "Rotate",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 31,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 15,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "08fb4106-e867-5ef7-b0ec-feaa9fbcf68f",
+   "deviceId": 1
+  },
+  {
+   "reference": 16,
+   "type": "fader",
+   "name": "Note",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 42,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 16,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "00d0935c-d05d-5f87-a93e-089983efd06d",
+   "deviceId": 1
+  },
+  {
+   "reference": 17,
+   "type": "fader",
+   "name": "Vel",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 127,
+     "defaultValue": 80,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 17,
+      "min": 0,
+      "max": 126
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "138bbfd7-db5f-5d18-a59c-f0adbe9c2bff",
+   "deviceId": 1
+  },
+  {
+   "reference": 18,
+   "type": "fader",
+   "name": "Prob",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 90,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 18,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "d6385414-f127-557a-ba8d-350ce9f7479b",
+   "deviceId": 1
+  },
+  {
+   "reference": 19,
+   "type": "fader",
+   "name": "Hits",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 32,
+     "defaultValue": 3,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 19,
+      "min": 0,
+      "max": 32
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "7a9d9726-2e96-5d7a-95fa-baaf80aa45b3",
+   "deviceId": 1
+  },
+  {
+   "reference": 20,
+   "type": "fader",
+   "name": "Steps",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 32,
+     "defaultValue": 8,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 20,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "a0291a17-01f6-5493-948d-f0d1a86cc8ea",
+   "deviceId": 1
+  },
+  {
+   "reference": 21,
+   "type": "fader",
+   "name": "Rotate",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 31,
+     "defaultValue": 2,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 31
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "730b5342-8c96-5113-95c3-5a283c53e81a",
+   "deviceId": 1
+  },
+  {
+   "reference": 22,
+   "type": "fader",
+   "name": "Note",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 39,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "8368dbbb-6ba3-5588-be47-b4e99e2728ea",
+   "deviceId": 1
+  },
+  {
+   "reference": 23,
+   "type": "fader",
+   "name": "Vel",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 127,
+     "defaultValue": 90,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 23,
+      "min": 0,
+      "max": 126
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "902ef572-653c-51b9-82d2-e4ec8e02c385",
+   "deviceId": 1
+  },
+  {
+   "reference": 24,
+   "type": "fader",
+   "name": "Prob",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 75,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 24,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "1522909d-17e1-5838-ab5f-d3b46243e053",
+   "deviceId": 1
+  },
+  {
+   "reference": 25,
+   "type": "list",
+   "name": "Division",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 5,
+     "defaultValue": 3,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 25,
+      "min": 0,
+      "max": 5
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "1/4"
+      },
+      {
+       "value": 1,
+       "label": "1/8"
+      },
+      {
+       "value": 2,
+       "label": "1/8T"
+      },
+      {
+       "value": 3,
+       "label": "1/16"
+      },
+      {
+       "value": 4,
+       "label": "1/16T"
+      },
+      {
+       "value": 5,
+       "label": "1/32"
+      }
+     ]
+    }
+   ],
+   "id": "a732bad2-9a3d-566e-8402-ed050c985f3f",
+   "deviceId": 1
+  },
+  {
+   "reference": 26,
+   "type": "fader",
+   "name": "Swing",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 75,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 26,
+      "min": 0,
+      "max": 75
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "bbdf9c30-bdbd-5d1f-b39c-29524a44c8bd",
+   "deviceId": 1
+  },
+  {
+   "reference": 27,
+   "type": "fader",
+   "name": "Channel",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 10,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 27,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "f4943920-2803-50c2-a17a-717cbff2c592",
+   "deviceId": 1
+  },
+  {
+   "reference": 28,
+   "type": "fader",
+   "name": "Seed",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 999,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 28,
+      "min": 0,
+      "max": 998
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "79879ab9-acca-5967-ade8-0d922a7c2b66",
+   "deviceId": 1
+  },
+  {
+   "reference": 29,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Mute Kick",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 29,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "245ea0c4-d665-5df6-ac89-346945204632",
+   "deviceId": 1
+  },
+  {
+   "reference": 30,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Mute Snare",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 30,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "1d4fff59-e4c2-5f92-9950-3403771b2e37",
+   "deviceId": 1
+  },
+  {
+   "reference": 31,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Mute Hat",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 31,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "27084f11-7c3a-5e09-847e-f467505f8aec",
+   "deviceId": 1
+  },
+  {
+   "reference": 32,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Mute Perc",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 32,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "cc0e559d-245c-5dbf-861b-f6d247370062",
+   "deviceId": 1
+  },
+  {
+   "reference": 40,
+   "type": "custom",
+   "name": "Rings",
+   "color": "FFFFFF",
+   "visible": true,
+   "span": 6,
+   "vspan": 1,
+   "id": "f3edb5ba-349c-505f-bc6a-a3c96cd75476",
+   "deviceId": 1
+  },
+  {
+   "reference": 50,
+   "type": "label",
+   "name": "Kick",
+   "color": "F45C51",
+   "span": 6,
+   "id": "b8cf8c45-d8cc-5060-b6a3-c43e292afc39"
+  },
+  {
+   "reference": 51,
+   "type": "label",
+   "name": "Snare",
+   "color": "F49500",
+   "span": 6,
+   "id": "cccb46f5-3bff-5400-9d64-817618f8a2e6"
+  },
+  {
+   "reference": 52,
+   "type": "label",
+   "name": "Hat",
+   "color": "03A598",
+   "span": 6,
+   "id": "04db7df7-8ed0-5405-9706-833e6aeb6e25"
+  },
+  {
+   "reference": 53,
+   "type": "label",
+   "name": "Perc",
+   "color": "C44795",
+   "span": 6,
+   "id": "8574f16b-a326-546e-befa-35c797ebfeb6"
+  },
+  {
+   "reference": 54,
+   "type": "label",
+   "name": "Rings",
+   "color": "FFFFFF",
+   "span": 6,
+   "id": "a3de4aa1-33a1-56f3-af03-f926f5528d52"
+  },
+  {
+   "reference": 55,
+   "type": "label",
+   "name": "Pattern",
+   "color": "FFFFFF",
+   "span": 4,
+   "id": "55a21e57-1d4d-56e4-a092-3a96aa1eb9e2"
+  },
+  {
+   "reference": 56,
+   "type": "label",
+   "name": "Mute",
+   "color": "FFFFFF",
+   "span": 4,
+   "id": "164eb2e6-67a7-5750-a68b-98d5b4eb93b3"
+  }
+ ],
+ "categories": [],
+ "layouts": [
+  {
+   "id": "mk2-6x6",
+   "targetDevice": "mk2",
+   "name": "6x6",
+   "slots": [
+    {
+     "id": 0,
+     "tile": {
+      "id": "9a11af59-69ab-5ae5-8c36-345139bbfe6c",
+      "slotId": 0,
+      "type": "ref",
+      "tileId": "b8cf8c45-d8cc-5060-b6a3-c43e292afc39"
+     }
+    },
+    {
+     "id": 6,
+     "tile": {
+      "id": "d81ccfc1-5d89-5edb-9030-1e72be2b7732",
+      "slotId": 6,
+      "type": "ref",
+      "tileId": "a04ba2c0-aba6-5006-b0d6-8497f2490d64"
+     }
+    },
+    {
+     "id": 7,
+     "tile": {
+      "id": "de724f28-4ecf-5d9e-b4f5-b1e6cc8e8439",
+      "slotId": 7,
+      "type": "ref",
+      "tileId": "abb79895-3dee-5115-bdd7-30209e9c7f12"
+     }
+    },
+    {
+     "id": 8,
+     "tile": {
+      "id": "2e5a1108-06a4-50a4-b0fd-4a61496da227",
+      "slotId": 8,
+      "type": "ref",
+      "tileId": "aecb1cd9-f4cb-54f6-88c4-834248df67fc"
+     }
+    },
+    {
+     "id": 9,
+     "tile": {
+      "id": "b7a58874-ffe5-5666-8908-a7735a09c2b1",
+      "slotId": 9,
+      "type": "ref",
+      "tileId": "e9f280c0-deb6-5bc6-b162-240cb6a7dd34"
+     }
+    },
+    {
+     "id": 10,
+     "tile": {
+      "id": "cc768c66-2a3a-53fa-89f5-36a003a06eaf",
+      "slotId": 10,
+      "type": "ref",
+      "tileId": "993d4812-edb5-5352-b994-724804fc3f53"
+     }
+    },
+    {
+     "id": 11,
+     "tile": {
+      "id": "dd10143c-5326-555c-a05b-a19d1d312274",
+      "slotId": 11,
+      "type": "ref",
+      "tileId": "1c9e12bb-5fb9-5b11-9ada-04f35a864454"
+     }
+    },
+    {
+     "id": 12,
+     "tile": {
+      "id": "5381f864-8551-59a8-ba2e-fea04d43aff6",
+      "slotId": 12,
+      "type": "ref",
+      "tileId": "cccb46f5-3bff-5400-9d64-817618f8a2e6"
+     }
+    },
+    {
+     "id": 18,
+     "tile": {
+      "id": "95852aee-8ae1-5171-9939-c4cbc05e2386",
+      "slotId": 18,
+      "type": "ref",
+      "tileId": "4e1a70bf-1fc9-5715-b02d-88258c5b3d57"
+     }
+    },
+    {
+     "id": 19,
+     "tile": {
+      "id": "608de45f-e3ce-5feb-87a3-5e69be753375",
+      "slotId": 19,
+      "type": "ref",
+      "tileId": "8fce1a28-266e-5ec7-9e6e-8714cff298f5"
+     }
+    },
+    {
+     "id": 20,
+     "tile": {
+      "id": "8b4633fb-27eb-55c0-834c-b26467924e95",
+      "slotId": 20,
+      "type": "ref",
+      "tileId": "b3a510d2-057b-57f1-bb1c-101cb2af1704"
+     }
+    },
+    {
+     "id": 21,
+     "tile": {
+      "id": "0f4f2629-042c-5118-8381-3cba38d52f02",
+      "slotId": 21,
+      "type": "ref",
+      "tileId": "aec2d317-645f-542c-9138-caf2fd8927b4"
+     }
+    },
+    {
+     "id": 22,
+     "tile": {
+      "id": "cf7575fe-4191-5a73-bafe-cece8cb77a24",
+      "slotId": 22,
+      "type": "ref",
+      "tileId": "33dc1489-ac8d-5d2a-9c43-20b62c1bdf75"
+     }
+    },
+    {
+     "id": 23,
+     "tile": {
+      "id": "d4436f4e-03cb-5953-8e28-1ea40175dd11",
+      "slotId": 23,
+      "type": "ref",
+      "tileId": "2ec31fe4-56cc-52e2-8c87-5240b62119b8"
+     }
+    },
+    {
+     "id": 24,
+     "tile": {
+      "id": "df8eb29a-0aec-5e6e-8067-9600b6b60cfe",
+      "slotId": 24,
+      "type": "ref",
+      "tileId": "04db7df7-8ed0-5405-9706-833e6aeb6e25"
+     }
+    },
+    {
+     "id": 30,
+     "tile": {
+      "id": "fa071546-53ab-5213-8d27-fabbb84ad716",
+      "slotId": 30,
+      "type": "ref",
+      "tileId": "aea7c627-9b80-5592-8f98-b468ea8e5e3f"
+     }
+    },
+    {
+     "id": 31,
+     "tile": {
+      "id": "52d7ec02-25e5-59b8-8144-95ce6fe81d56",
+      "slotId": 31,
+      "type": "ref",
+      "tileId": "08999a57-1bc6-5294-9d32-cb93ba661c1d"
+     }
+    },
+    {
+     "id": 32,
+     "tile": {
+      "id": "d1059d6e-1190-5e3c-bd1a-84c9f05ea3dc",
+      "slotId": 32,
+      "type": "ref",
+      "tileId": "08fb4106-e867-5ef7-b0ec-feaa9fbcf68f"
+     }
+    },
+    {
+     "id": 33,
+     "tile": {
+      "id": "dd97ac47-98b3-548c-895c-dd40ee345d79",
+      "slotId": 33,
+      "type": "ref",
+      "tileId": "00d0935c-d05d-5f87-a93e-089983efd06d"
+     }
+    },
+    {
+     "id": 34,
+     "tile": {
+      "id": "2db556e2-061d-5240-94d2-6c3994e9cfc1",
+      "slotId": 34,
+      "type": "ref",
+      "tileId": "138bbfd7-db5f-5d18-a59c-f0adbe9c2bff"
+     }
+    },
+    {
+     "id": 35,
+     "tile": {
+      "id": "bdffafba-e267-58bc-8757-6458bfa2ec13",
+      "slotId": 35,
+      "type": "ref",
+      "tileId": "d6385414-f127-557a-ba8d-350ce9f7479b"
+     }
+    },
+    {
+     "id": 36,
+     "tile": {
+      "id": "4ad7cbcc-f24d-51fe-a153-3147df7c41f9",
+      "slotId": 36,
+      "type": "ref",
+      "tileId": "8574f16b-a326-546e-befa-35c797ebfeb6"
+     }
+    },
+    {
+     "id": 42,
+     "tile": {
+      "id": "2d6fe74d-3ea4-5dc8-a72b-438fe15312e6",
+      "slotId": 42,
+      "type": "ref",
+      "tileId": "7a9d9726-2e96-5d7a-95fa-baaf80aa45b3"
+     }
+    },
+    {
+     "id": 43,
+     "tile": {
+      "id": "21d91169-fbd8-5b87-8b9c-305636d59e47",
+      "slotId": 43,
+      "type": "ref",
+      "tileId": "a0291a17-01f6-5493-948d-f0d1a86cc8ea"
+     }
+    },
+    {
+     "id": 44,
+     "tile": {
+      "id": "823c088f-31cc-57a7-8e7a-8948dd6cfc35",
+      "slotId": 44,
+      "type": "ref",
+      "tileId": "730b5342-8c96-5113-95c3-5a283c53e81a"
+     }
+    },
+    {
+     "id": 45,
+     "tile": {
+      "id": "2a40a5ce-5197-506c-8d25-76b18030eaac",
+      "slotId": 45,
+      "type": "ref",
+      "tileId": "8368dbbb-6ba3-5588-be47-b4e99e2728ea"
+     }
+    },
+    {
+     "id": 46,
+     "tile": {
+      "id": "01d3793d-b846-5299-86e8-aa6edc34b43e",
+      "slotId": 46,
+      "type": "ref",
+      "tileId": "902ef572-653c-51b9-82d2-e4ec8e02c385"
+     }
+    },
+    {
+     "id": 47,
+     "tile": {
+      "id": "487584fd-0cc4-5210-a613-2126b8bf2762",
+      "slotId": 47,
+      "type": "ref",
+      "tileId": "1522909d-17e1-5838-ab5f-d3b46243e053"
+     }
+    },
+    {
+     "id": 48,
+     "tile": {
+      "id": "ecfb33a1-a85e-58e1-8ce9-391c88ab3f34",
+      "slotId": 48,
+      "type": "ref",
+      "tileId": "a3de4aa1-33a1-56f3-af03-f926f5528d52"
+     }
+    },
+    {
+     "id": 54,
+     "tile": {
+      "id": "8399d3cb-72c9-560f-a4b8-e0267e4b6591",
+      "slotId": 54,
+      "type": "ref",
+      "tileId": "f3edb5ba-349c-505f-bc6a-a3c96cd75476"
+     }
+    },
+    {
+     "id": 72,
+     "tile": {
+      "id": "f3fc0edc-21a6-5af7-8256-9ee3a898d28d",
+      "slotId": 72,
+      "type": "ref",
+      "tileId": "55a21e57-1d4d-56e4-a092-3a96aa1eb9e2"
+     }
+    },
+    {
+     "id": 78,
+     "tile": {
+      "id": "a64c2799-bc50-5261-b690-50c61f7fb4ca",
+      "slotId": 78,
+      "type": "ref",
+      "tileId": "a732bad2-9a3d-566e-8402-ed050c985f3f"
+     }
+    },
+    {
+     "id": 79,
+     "tile": {
+      "id": "7a1618fc-f1ea-5c82-a11a-e1ef363354d3",
+      "slotId": 79,
+      "type": "ref",
+      "tileId": "bbdf9c30-bdbd-5d1f-b39c-29524a44c8bd"
+     }
+    },
+    {
+     "id": 80,
+     "tile": {
+      "id": "5d10f7e7-f181-51fa-b1a2-6b5f4eec0ac8",
+      "slotId": 80,
+      "type": "ref",
+      "tileId": "f4943920-2803-50c2-a17a-717cbff2c592"
+     }
+    },
+    {
+     "id": 81,
+     "tile": {
+      "id": "57255c8a-b813-5c9e-8450-c584fab794a7",
+      "slotId": 81,
+      "type": "ref",
+      "tileId": "79879ab9-acca-5967-ade8-0d922a7c2b66"
+     }
+    },
+    {
+     "id": 84,
+     "tile": {
+      "id": "1e7fbe5f-111d-5f64-8a89-0ae0ebd1ad00",
+      "slotId": 84,
+      "type": "ref",
+      "tileId": "164eb2e6-67a7-5750-a68b-98d5b4eb93b3"
+     }
+    },
+    {
+     "id": 90,
+     "tile": {
+      "id": "a4a419ae-e4aa-5d4f-9481-03aa21f80014",
+      "slotId": 90,
+      "type": "ref",
+      "tileId": "245ea0c4-d665-5df6-ac89-346945204632"
+     }
+    },
+    {
+     "id": 91,
+     "tile": {
+      "id": "b8f19d46-4c16-538c-8b9d-c7a5e8e1c754",
+      "slotId": 91,
+      "type": "ref",
+      "tileId": "1d4fff59-e4c2-5f92-9950-3403771b2e37"
+     }
+    },
+    {
+     "id": 92,
+     "tile": {
+      "id": "23201624-2a53-555e-87ee-27357419f62f",
+      "slotId": 92,
+      "type": "ref",
+      "tileId": "27084f11-7c3a-5e09-847e-f467505f8aec"
+     }
+    },
+    {
+     "id": 93,
+     "tile": {
+      "id": "0966a2ff-d8f0-554f-9d3f-bc959b2399f7",
+      "slotId": 93,
+      "type": "ref",
+      "tileId": "cc0e559d-245c-5dbf-861b-f6d247370062"
+     }
+    }
+   ],
+   "pages": {
+    "1": {
+     "id": "1",
+     "name": "Rhythm"
+    },
+    "2": {
+     "id": "2",
+     "name": "Setup"
+    }
+   }
+  }
+ ],
+ "firstPageId": 1
+}
