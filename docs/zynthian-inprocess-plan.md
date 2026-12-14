@@ -1434,3 +1434,72 @@ under TSan; under TSan with `--jack` the join's two "both play channel 1" checks
 (and two more of the join's) do on the base commit (b227892) under TSan here; `engine_test.py`,
 `lv2_test.py`, `widget_test.py`, `jack_test.py`, `presetfiles_test.py` (3196 checks),
 `tests/fuzz_replay.sh` (the api target's new input) and `tools/rename_gate.py` pass.
+
+## 20. Timestamped lanes (2026-12-14)
+
+Branch `tslanes`. `ANTON_API_VERSION` 13 (the S1 branch may bump too: renumber at the merge).
+The reference is include/anton.h ("Timestamped lanes").
+
+**What it is:** `anton_read_lane_samples(rt, samples, max, &overflow)` hands out every sample
+of every lane (data pipe) with its time, not only the latest value per lane at `lane_rate`
+(`anton_read_lanes`, unchanged beside it). Each `anton_lane_stamped`: `seq` (the ring's
+count, consecutive; a gap is samples not handed out), `time_us`, `lane_id`, `slot`, `value`
+(the raw float), `jack_frames` with `flags & ANTON_LANE_JACK_FRAMES`, `name[64]`.
+`anton_lanes` gains `id` (the lane's `lane_id`, null before its first sample; 1, 2, ... in
+the order lanes appear, never given again in the runtime: a reloaded source's lanes get new
+ids). Python: `an.read_lane_samples()` → `([LaneSample(slot, lane_id, name, time_us,
+jack_frames|None, value, seq)], overflowed)`, draining the ring.
+
+**Ring** (host/core/lanering.h): one for all lanes, 8192 samples (8 lanes at 1 kHz for a
+second; a 100 ms read interval has ten times the room). The producer is the library's pipe
+tap on the firmware thread (pipe.send; the engine's pipe target from its 1 kHz tick in the
+timer interrupt): wait-free, no lock, no allocation; it writes the next slot whatever the
+reader has read. Each slot is a seqlock of atomics (its number written last), so a slot
+overwritten while it is read counts as lost, never torn (TSan clean). The readers are
+serialised by a lock of their own. Overflow: the reader skips to the newest 8192, the flag is
+set, `seq` jumps by the number lost; `anton_stats` `rings.lanes.samples` {pushed, queued,
+lost, capacity}. The lane's id comes from the existing lane table (taken under its lock, as
+before, by the tap); the sample goes into the ring after the lock is let go.
+
+**Time base:** `time_us` is CLOCK_MONOTONIC in microseconds (Python `time.monotonic_ns() //
+1000`), the sender's own stamp: a native modulation's sample the exact time on the engine's
+1 ms grid it was computed for (consecutive samples exactly 1000 apart; a tick the engine
+missed during a stall leaves a whole-ms gap, `anton_stats` `modulation.missed`), a script's
+`pipe.send` the time of the call. The firmware's stamps are `micros()` (32 bits, from the
+host's first look at the monotonic clock); the tap learns the offset (the smallest difference
+of paired readings, exact) and unwraps. On Linux JACK's clock (`jack_get_time`, jackd2 and
+pipewire-jack) is CLOCK_MONOTONIC as well, so zynthian's own client can pass `time_us` to
+`jack_time_to_frames`; the library also does it at the read with one of its running clients
+(`jack_frames`, a `jack_nframes_t` that wraps at 2^32). A sample's offset into a process
+cycle is `jack_frames - jack_last_frame_time(client)`.
+
+**Teardown:** the samples of a lane gone (its source unloaded, another preset loaded or a
+state restored into its slot) are dropped at the read, also those not yet read; the lane
+table's entry goes as before.
+
+**What zynthian does with it (its modulation manager, electra-engine's area):** read
+`read_lane_samples()` on its tick (every 10-100 ms; at 100 ms and 8 engine lanes the ring is
+a tenth full), group by `lane_id` (the mapping to name and range from `lanes()`, refreshed when
+an unknown id turns up), keep per lane the last two samples, and apply each target with a ramp
+between samples placed by `time_us` (or `jack_frames` for LV2 control ports per block) instead
+of stepping to the latest value at its tick; on `overflowed` or a `seq` gap restart the ramp
+at the newest sample. `ModulationSource.push` from `read_lanes()` keeps working meanwhile.
+
+**Tests** (x86): `tests/modulation_test.py` new checks: both sources' 1 kHz LFOs read in bursts
+every 100 ms for 2 s, every sample there (the ring's seq consecutive), in order, each stamp
+1 ms after the last, each value the 2 Hz sine at its stamp (least-squares phase, largest
+difference about 2e-7), `time_us` on CLOCK_MONOTONIC, the latest-value table's samples among
+them, the lanes' ids apart; the ring overflowing when not read (8192 kept, the oldest lost,
+`seq` after the gap); a Lua LFO's `pipe.send` samples (lualfo, 10 ms apart, each the script's
+sine at its stamp within about 1e-3: its phase is of schedule.now(), whole ms); an unloaded source's samples gone, also those queued, a new
+id when it is loaded again; with `--jack` every sample with its frame time, equal to
+`jack_time_to_frames(time_us)` of the test's own client within a frame, and JACK's clock
+CLOCK_MONOTONIC. `tests/modulation_bench.py` reads the ring every 100 ms during each window.
+
+**Measured** (`tests/modulation_bench.py --jack`, 5 s windows, the ring read every 100 ms; x86):
+the engine LFO's samples complete on the 1 ms grid idle and with screen switches (100.00%,
+none off the grid, each value the sine at its stamp within 0.1 us of time), 96.5% during
+another source's loads (the ticks the engine itself missed while the firmware thread was held;
+the ring lost none); a Lua LFO's (10 ms timer) samples all there, each value the sine at its
+stamp within 70 us idle, 640 us during loads (its phase from schedule.now(), whole ms); Send
+LFO's 50 a second all there. No overflow at a 100 ms read interval.

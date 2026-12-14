@@ -51,6 +51,7 @@
 #include "anton.h"
 
 #include "hostapi.h"
+#include "lanering.h"
 #include "load.h"
 #include "midi.h"
 #include "runtime.h"
@@ -246,6 +247,9 @@ typedef std::shared_ptr<Command> CommandPtr;
 
 struct LaneEntry {
     bool used = false;
+    /* the lane's id in the timestamped samples (anton_read_lane_samples):
+     * 1, 2, ... in the order lanes appear, never used again in the runtime */
+    uint32_t id = 0;
     uint8_t bank = 0, bankSlot = 0;
     char name[64] = "";
     float latest = 0;
@@ -374,6 +378,15 @@ struct anton_runtime {
     LaneEntry lanes[maxLanes];
     bool lanesOverflow = false;
     uint64_t lanesOverflows = 0;
+    uint32_t lastLaneId = 0; /* lanesLock */
+
+    /* the timestamped samples (anton_read_lane_samples): the ring's
+     * producer is the pipe tap (firmware thread, lock-free), its consumer
+     * the caller holding samplesReadLock */
+    LaneSampleRing laneSamples;
+    LaneClock laneClock; /* the pipe tap's */
+    std::mutex samplesReadLock;
+    std::atomic<bool> samplesNoLane{ false }; /* a sample of a 65th lane, not kept */
 
     /* the firmware thread's */
     SlotState slots[72];
@@ -465,6 +478,9 @@ void noteLaneTiming(LaneEntry &lane, float value, uint32_t stampUs, uint64_t now
     lane.lastStampUs = stampUs;
 }
 
+uint32_t laneOf(anton_runtime *rt, uint8_t bank, uint8_t bankSlot, const char *name, float value,
+                uint32_t stampUs, uint64_t nowUs);
+
 void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint32_t stampUs)
 {
     anton_runtime *rt = current;
@@ -472,6 +488,20 @@ void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint
         return;
     }
     const uint64_t nowUs = monotonicMicros();
+    /* the sample with its time to the ring, outside the lock (the lane's id
+     * is taken under it) */
+    const uint32_t id = laneOf(rt, bank, bankSlot, name, value, stampUs, nowUs);
+    if (id) {
+        rt->laneSamples.push(id, value, rt->laneClock.monotonicOf(stampUs));
+    } else {
+        rt->samplesNoLane = true;
+    }
+}
+
+/* the sample into the lane table: its lane's id, 0 when the table is full */
+uint32_t laneOf(anton_runtime *rt, uint8_t bank, uint8_t bankSlot, const char *name, float value,
+                uint32_t stampUs, uint64_t nowUs)
+{
     std::lock_guard<std::mutex> guard(rt->lanesLock);
     LaneEntry *free = nullptr;
     for (LaneEntry &lane : rt->lanes) {
@@ -483,7 +513,7 @@ void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint
             lane.min = value < lane.min ? value : lane.min;
             lane.max = value > lane.max ? value : lane.max;
             lane.samples++;
-            return;
+            return lane.id;
         }
         if (!lane.used && !free) {
             free = &lane;
@@ -494,7 +524,7 @@ void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint
             rt->lanesOverflows++;
         }
         rt->lanesOverflow = true;
-        return;
+        return 0;
     }
     *free = LaneEntry();
     free->used = true;
@@ -506,6 +536,8 @@ void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint
     free->samples = 1;
     free->lastArrivalUs = nowUs;
     free->lastStampUs = stampUs;
+    free->id = ++rt->lastLaneId;
+    return free->id;
 }
 
 /* the fresh samples published, at most laneRate times a second */
@@ -2206,6 +2238,89 @@ ANTON_EXPORT int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, i
     return deadWhenDrained(rt, n);
 }
 
+/* --- the timestamped lane samples (API 13; host/core/lanering.h): every
+ * sample of every lane from the ring, oldest first, with its lane's slot,
+ * id and name; the samples of a lane gone (its source unloaded or
+ * replaced) are left out. The JACK frames are the times mapped through a
+ * running JACK client of the runtime's at the read. --- */
+
+ANTON_EXPORT int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *samples, int max,
+                                         int *overflow)
+{
+    if (!rt || rt != current.load() || (!samples && max > 0) || max < 0) {
+        return fail(ANTON_EINVAL, "anton_read_lane_samples: a runtime and room");
+    }
+    std::lock_guard<std::mutex> reading(rt->samplesReadLock);
+    int n = 0;
+    bool lost = false;
+    LaneRingSample batch[256];
+    while (n < max) {
+        uint64_t skipped = 0;
+        const size_t got =
+            rt->laneSamples.read(batch, std::min((size_t)(max - n), sizeof batch / sizeof *batch),
+                                 &skipped);
+        lost = lost || skipped > 0;
+        if (got == 0) {
+            break;
+        }
+        /* the lanes they belong to: registered before their samples were
+         * pushed, so one not in the table now has gone */
+        std::lock_guard<std::mutex> guard(rt->lanesLock);
+        const LaneEntry *last = nullptr;
+        for (size_t i = 0; i < got; i++) {
+            const LaneRingSample &in = batch[i];
+            if (!last || last->id != in.laneId) {
+                last = nullptr;
+                for (const LaneEntry &lane : rt->lanes) {
+                    if (lane.used && lane.id == in.laneId) {
+                        last = &lane;
+                        break;
+                    }
+                }
+            }
+            if (!last) {
+                continue;
+            }
+            anton_lane_stamped &out = samples[n++];
+            out.seq = in.seq;
+            out.time_us = in.timeUs;
+            out.lane_id = in.laneId;
+            out.slot = (last->bank - 1) * 12 + (last->bankSlot - 1);
+            out.value = in.value;
+            out.jack_frames = 0;
+            out.flags = 0;
+            out.reserved = 0;
+            copyText(out.name, sizeof out.name, last->name);
+        }
+    }
+#ifdef HOST_WITH_JACK
+    if (n > 0) {
+        uint64_t times[256];
+        uint32_t frames[256];
+        for (int at = 0; at < n; at += 256) {
+            const int count = std::min(256, n - at);
+            for (int i = 0; i < count; i++) {
+                times[i] = samples[at + i].time_us;
+            }
+            if (!jackMidiFramesAt(times, frames, (size_t)count)) {
+                break;
+            }
+            for (int i = 0; i < count; i++) {
+                samples[at + i].jack_frames = frames[i];
+                samples[at + i].flags |= ANTON_LANE_JACK_FRAMES;
+            }
+        }
+    }
+#endif
+    if (rt->samplesNoLane.exchange(false)) {
+        lost = true;
+    }
+    if (overflow) {
+        *overflow = lost ? 1 : 0;
+    }
+    return deadWhenDrained(rt, n);
+}
+
 namespace
 {
 
@@ -2265,6 +2380,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
          * lane table has seen of it */
         const std::string lines = hostDescribeLanes();
         struct Seen {
+            uint32_t id;
             unsigned bank, bankSlot;
             std::string name;
             uint64_t samples;
@@ -2279,7 +2395,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
             for (LaneEntry &lane : rt->lanes) {
                 const int laneSlot = (lane.bank - 1) * 12 + (lane.bankSlot - 1);
                 if (lane.used && (slot < 0 || laneSlot == slot)) {
-                    seen.push_back({ lane.bank, lane.bankSlot, lane.name, lane.samples, lane.min,
+                    seen.push_back({ lane.id, lane.bank, lane.bankSlot, lane.name, lane.samples, lane.min,
                                      lane.max, lane.timing });
                     lane.timing = LaneEntry::Timing();
                 }
@@ -2316,11 +2432,13 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                 }
             }
             uint64_t samples = 0;
+            uint32_t id = 0;
             float min = 0, max = 0;
             LaneEntry::Timing timing;
             for (const Seen &lane : seen) {
                 if (lane.bank == bank && lane.bankSlot == bankSlot
                     && name.compare(0, sizeof(LaneEntry::name) - 1, lane.name) == 0) {
+                    id = lane.id;
                     samples = lane.samples;
                     min = lane.min;
                     max = lane.max;
@@ -2352,6 +2470,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
             out += (out.size() > 1 ? "," : "");
             out += "{\"slot\":" + std::to_string(laneSlot) + ",\"bank\":" + std::to_string(bank)
                    + ",\"bankSlot\":" + std::to_string(bankSlot) + ",\"name\":" + jsonText(name)
+                   + ",\"id\":" + (id ? std::to_string(id) : std::string("null"))
                    + ",\"samples\":" + std::to_string(samples)
                    + ",\"min\":" + (samples ? jsonNumber(min) : "null")
                    + ",\"max\":" + (samples ? jsonNumber(max) : "null") + ",\"range\":\""
@@ -2570,7 +2689,15 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                 count += lane.used ? 1 : 0;
             }
             out += ",\"lanes\":{\"count\":" + std::to_string(count)
-                   + ",\"overflows\":" + std::to_string(rt->lanesOverflows) + "}}";
+                   + ",\"overflows\":" + std::to_string(rt->lanesOverflows);
+        }
+        {
+            /* the timestamped samples' ring (API 13) */
+            std::lock_guard<std::mutex> guard(rt->samplesReadLock);
+            out += ",\"samples\":{\"pushed\":" + std::to_string(rt->laneSamples.pushed())
+                   + ",\"queued\":" + std::to_string(rt->laneSamples.queued())
+                   + ",\"lost\":" + std::to_string(rt->laneSamples.lostSoFar())
+                   + ",\"capacity\":" + std::to_string(LaneSampleRing::Capacity) + "}}}";
         }
         uint64_t taken = 0, dropped = 0, sysexTaken = 0, sysexDropped = 0;
         hostMidiTaggedStats(&taken, &dropped);

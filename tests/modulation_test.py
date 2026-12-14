@@ -8,6 +8,17 @@ API's errors are tests/modulation.sim's):
   their slots, each at the engine's 1 kHz before the throttle (anton_lanes
   "timing", every interval 1 ms by its stamp), published at the higher
   lane_rate (1000 here), anton_stats "modulation";
+- timestamped lanes (anton_read_lane_samples, API 13): both sources'
+  LFOs read in bursts every 100 ms: every sample there, in order, each
+  stamp 1 ms after the last on the engine's grid, each value the sine at
+  its stamp (the phase fitted, the shape and rate the fixture's), the
+  latest-value table's samples among them, the two lanes' ids apart; the
+  ring overflowing when not read (the oldest lost, the gap in seq); a Lua
+  LFO's pipe.send samples (tests/fixtures/modulation/lualfo) with the time
+  of the send; an unloaded source's samples gone, also those not yet read,
+  its lane's id not used again; with --jack, the JACK frame times of the
+  samples those of a client of the test's own (jack_time_to_frames) and
+  on CLOCK_MONOTONIC as JACK's clock is;
 - teardown with the context: a state restore (the script makes its own
   again: still one per source), an unload (its lane and its modulations
   gone, the other source's running on), a reload;
@@ -45,6 +56,7 @@ sys.path.insert(0, str(REPO / "zynlibs" / "anton"))
 import anton as z  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "modulation" / "modtest.epr"
+LUALFO = HERE / "fixtures" / "modulation" / "lualfo.epr"
 JACKTEST = REPO / "build" / "jacktest"
 CMD = 6  # the fixture's command control
 failures = []
@@ -177,6 +189,220 @@ def test_two_sources(an, log, jack):
     command(an, 3, 1)
     line = log.wait("MOD stats")
     check(line is not None and "active=1 all=2" in line, "the script sees its own: %s" % line)
+
+
+def sine_fit(samples, rate):
+    """the phase of a unipolar sine of rate (Hz) through the samples (least
+    squares: 2v - 1 = a sin + b cos, whatever their spacing) and the largest
+    difference of a sample from it"""
+    t0 = samples[0].time_us
+    ss = sc = cc = ys = yc = 0.0
+    for s in samples:
+        w = 2 * math.pi * rate * (s.time_us - t0) / 1e6
+        sn, cs, y = math.sin(w), math.cos(w), 2 * s.value - 1
+        ss, sc, cc, ys, yc = ss + sn * sn, sc + sn * cs, cc + cs * cs, ys + y * sn, yc + y * cs
+    det = ss * cc - sc * sc
+    a, b = (ys * cc - yc * sc) / det, (yc * ss - ys * sc) / det
+    phase = math.atan2(b, a)
+    worst = 0.0
+    for s in samples:
+        w = 2 * math.pi * rate * (s.time_us - t0) / 1e6
+        worst = max(worst, abs(s.value - (math.sin(w + phase) + 1) / 2))
+    return phase, worst
+
+
+def read_bursts(an, seconds, interval=0.1):
+    """the timestamped samples read every interval for seconds"""
+    got, overflowed = [], False
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        time.sleep(interval)
+        samples, over = an.read_lane_samples()
+        got += samples
+        overflowed = overflowed or over
+    return got, overflowed
+
+
+def test_samples(an, jack):
+    print("-- timestamped lanes: both sources' LFOs read in bursts every 100 ms")
+    an.read_lane_samples()
+    missed0 = modulation_stats(an)["missed"]
+    latest = []
+    got, overflowed = [], False
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        time.sleep(0.1)
+        latest += an.read_lanes()[0]
+        samples, over = an.read_lane_samples()
+        got += samples
+        overflowed = overflowed or over
+    missed = modulation_stats(an)["missed"] - missed0
+    check(not overflowed and got, "%d samples in 2 s, no overflow" % len(got))
+    seqs = [s.seq for s in got]
+    check(all(b == a + 1 for a, b in zip(seqs, seqs[1:])),
+          "the ring's seq consecutive over both lanes (every sample handed out once, in order)")
+    ids = {}
+    for slot in (3, 7):
+        mine = [s for s in got if s.slot == slot and s.name == "lfo"]
+        entry = lane(an, slot)
+        ids[slot] = entry and entry["id"]
+        check(mine and entry is not None and all(s.lane_id == entry["id"] for s in mine),
+              "slot %d: its samples carry its lane's id (anton_lanes \"id\" %s)"
+              % (slot, entry and entry["id"]))
+        if not mine:
+            continue
+        gaps = [b.time_us - a.time_us for a, b in zip(mine, mine[1:])]
+        # a tick the engine missed (a stall; it counts them, anton_stats
+        # "modulation" "missed") leaves a whole number of ms: every sample
+        # the engine made is there
+        absent = sum(g // 1000 - 1 for g in gaps if g > 0)
+        check(len(mine) >= 1900 / SLOW and all(g > 0 and g % 1000 == 0 for g in gaps)
+              and absent <= missed and missed <= 20 * SLOW * SLOW,
+              "slot %d: %d samples in order, each stamp a whole ms after the last, 1 ms but "
+              "for the ticks the engine missed (%d absent, %d missed)"
+              % (slot, len(mine), absent, missed))
+        _, worst_all = sine_fit(mine, 2.0)
+        check(worst_all < 1e-5,
+              "slot %d: every value the 2 Hz unipolar sine at its stamp (largest difference "
+              "%.2g)" % (slot, worst_all))
+        now = time.monotonic_ns() // 1000
+        check(0 < now - mine[-1].time_us < 300000 * SLOW,
+              "slot %d: time_us on CLOCK_MONOTONIC (the last %.1f ms before the read's end)"
+              % (slot, (now - mine[-1].time_us) / 1000))
+        values = {s.value for s in mine}
+        published = [v for sl, n, v, _ in latest if sl == slot and n == "lfo"]
+        inside = sum(1 for v in published if v in values)
+        check(published and inside >= len(published) - 2,
+              "slot %d: the latest-value table's samples among them (%d of %d)"
+              % (slot, inside, len(published)))
+    check(ids.get(3) and ids.get(7) and ids[3] != ids[7], "the two lanes' ids apart: %s" % ids)
+    if jack:
+        test_samples_jack(an, got)
+    return ids
+
+
+def jack_probe():
+    """a JACK client of the test's own (ctypes): jack_get_time,
+    jack_time_to_frames, the sample rate"""
+    import ctypes
+    import ctypes.util
+    lib = ctypes.CDLL(ctypes.util.find_library("jack") or "libjack.so.0")
+    lib.jack_client_open.restype = ctypes.c_void_p
+    lib.jack_client_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p]
+    lib.jack_get_time.restype = ctypes.c_uint64
+    lib.jack_time_to_frames.restype = ctypes.c_uint32
+    lib.jack_time_to_frames.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+    lib.jack_get_sample_rate.restype = ctypes.c_uint32
+    lib.jack_get_sample_rate.argtypes = [ctypes.c_void_p]
+    lib.jack_activate.argtypes = [ctypes.c_void_p]
+    lib.jack_client_close.argtypes = [ctypes.c_void_p]
+    client = lib.jack_client_open(b"anton-mt-probe", 1, None)  # JackNoStartServer
+    if client:
+        lib.jack_activate(client)
+    return lib, client
+
+
+def test_samples_jack(an, got):
+    print("-- timestamped lanes: the JACK frame times")
+    lib, client = jack_probe()
+    if not check(bool(client), "a JACK client of the test's own"):
+        return
+    try:
+        time.sleep(0.2)
+        mono = time.monotonic_ns() // 1000
+        jack_now = lib.jack_get_time()
+        check(abs(int(jack_now) - mono) < 1000,
+              "JACK's clock is CLOCK_MONOTONIC (%d us apart)" % (int(jack_now) - mono))
+        rate = lib.jack_get_sample_rate(client)
+        recent, _ = read_bursts(an, 0.3)
+        framed = [s for s in recent if s.jack_frames is not None]
+        check(recent and len(framed) == len(recent),
+              "every sample with its JACK frame time (%d of %d)" % (len(framed), len(recent)))
+        if not framed:
+            return
+        worst = max(abs(((s.jack_frames - lib.jack_time_to_frames(client, s.time_us)) + 2**31)
+                        % 2**32 - 2**31) for s in framed)
+        check(worst <= 2, "the frame times those of jack_time_to_frames(time_us) of the test's "
+              "client (within %d frames)" % worst)
+        first = framed[0]
+        slope = max(abs(((s.jack_frames - first.jack_frames) % 2**32)
+                        - (s.time_us - first.time_us) * rate / 1e6) for s in framed)
+        check(slope <= 2, "the frame times consistent with time_us at %d Hz (within %.1f "
+              "frames)" % (rate, slope))
+    finally:
+        lib.jack_client_close(client)
+
+
+def test_sample_overflow(an):
+    print("-- timestamped lanes: the ring overflowing when not read")
+    drained, _ = read_bursts(an, 0.1, 0.05)
+    last = drained[-1].seq if drained else -1
+    before = an.stats()["rings"]["lanes"]["samples"]
+    capacity = before["capacity"]
+    deadline = time.time() + 30 * SLOW
+    while time.time() < deadline:
+        time.sleep(0.25)
+        if an.stats()["rings"]["lanes"]["samples"]["pushed"] - before["pushed"] > capacity + 1000:
+            break
+    pushed = an.stats()["rings"]["lanes"]["samples"]["pushed"] - before["pushed"]
+    samples, overflowed = an.read_lane_samples()
+    after = an.stats()["rings"]["lanes"]["samples"]
+    lost = after["lost"] - before["lost"]
+    seqs = [s.seq for s in samples]
+    # (the samples that came while it was read are read too)
+    check(overflowed and len(samples) >= capacity - 50 and lost >= pushed - capacity - 50
+          and samples and samples[-1].seq - last == len(samples) + lost,
+          "not read for %d samples: overflowed, %d read (the ring holds %d), %d lost (the "
+          "oldest), every one since the last read either" % (pushed, len(samples), capacity, lost))
+    check(samples and seqs[0] == last + 1 + lost
+          and all(b == a + 1 for a, b in zip(seqs, seqs[1:])),
+          "the newest kept, in order: the first seq %d after the last read (%d) and the gap of "
+          "the lost" % (seqs[0] if seqs else -1, last))
+    samples, overflowed = read_bursts(an, 0.3)
+    check(samples and not overflowed, "read again: no overflow (%d samples)" % len(samples))
+
+
+def test_lua_samples(an, jack):
+    print("-- timestamped lanes: a Lua LFO's pipe.send samples (lualfo, slot 9)")
+    an.source_load(9, LUALFO, jackname="anton-mt-9" if jack else None, timeout_ms=60000 * SLOW)
+    an.read_lane_samples()
+    got, _ = read_bursts(an, 1.6)
+    now = time.monotonic_ns() // 1000
+    mine = [s for s in got if s.slot == 9 and s.name == "lfo"]
+    gaps = [(b.time_us - a.time_us) / 1000 for a, b in zip(mine, mine[1:])]
+    check(len(mine) >= 120 / SLOW and all(g > 0 for g in gaps)
+          and abs(sum(gaps) / max(1, len(gaps)) - 10) < 1.0 * SLOW,
+          "%d samples, in order, about 10 ms apart by their stamps (mean %.2f ms)"
+          % (len(mine), sum(gaps) / max(1, len(gaps))))
+    if mine:
+        _, worst_all = sine_fit(mine, 1.0)
+        # the script's phase from schedule.now() (whole ms), the stamp
+        # micros() at the send: up to 1 ms apart, 2 pi / 2 * 1 ms of a 1 Hz sine
+        check(worst_all < 0.006 * SLOW,
+              "each value the script's 1 Hz sine at its stamp, the time of the send (largest "
+              "difference %.4f)" % worst_all)
+        check(all(s.time_us < now for s in mine), "no stamp after the read")
+    an.source_unload(9, timeout_ms=30000 * SLOW)
+
+
+def test_samples_teardown(an, jack, ids):
+    print("-- timestamped lanes: an unloaded source's samples gone, its id not used again")
+    an.read_lane_samples()
+    time.sleep(0.3)  # slot 7's samples queued, not read
+    an.source_unload(7, timeout_ms=30000 * SLOW)
+    time.sleep(0.2)
+    samples, _ = an.read_lane_samples()
+    check(samples and not [s for s in samples if s.slot == 7]
+          and all(s.slot == 3 for s in samples),
+          "after slot 7's unload: none of its samples, also of those queued before (%d of "
+          "slot 3's)" % len(samples))
+    an.source_load(7, FIXTURE, jackname="anton-mt-7" if jack else None, timeout_ms=60000 * SLOW)
+    time.sleep(0.3)
+    samples, _ = an.read_lane_samples()
+    seven = {s.lane_id for s in samples if s.slot == 7}
+    entry = lane(an, 7)
+    check(entry is not None and seven == {entry["id"]} and entry["id"] not in ids.values(),
+          "slot 7 loaded again: its lane a new id (%s, was %s)" % (seven, ids.get(7)))
 
 
 def test_teardown(an, log, work, jack):
@@ -378,6 +604,10 @@ def main():
               transport=z.ANTON_TRANSPORT_JACK if args.jack else z.ANTON_TRANSPORT_MIDI)
     log = Log(an)
     test_two_sources(an, log, args.jack)
+    ids = test_samples(an, args.jack)
+    test_sample_overflow(an)
+    test_lua_samples(an, args.jack)
+    test_samples_teardown(an, args.jack, ids)
     test_teardown(an, log, work, args.jack)
     painted, made, counted = test_purity(an, log, "warned")
     check(painted is not None and "made=true" in painted and made is not None

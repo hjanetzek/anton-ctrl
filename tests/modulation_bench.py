@@ -9,6 +9,14 @@ For each LFO preset, each condition, a window of --seconds:
   throttle; lane_rate 2000 here): samples a second, the interval between
   arrivals (mean, sd, max), between the samples' own stamps, the largest
   step;
+- the timestamped samples (anton_read_lane_samples, API 13), read every
+  100 ms as zynthian's tick would: samples a second, the completeness (on
+  the engine's 1 ms grid: the samples there of those its stamps span; the
+  ring's own losses, its overflow), the stamps' spacing (sd, max) and
+  their accuracy: off the 1 ms grid (the engine), and the largest
+  difference of a value from the LFO's 1 Hz sine at its stamp (the phase
+  fitted) as a time error (us; a script's sine is of schedule.now(), whole
+  milliseconds, its stamp the time of pipe.send);
 - with --jack, the 14-bit CC 1 on the source's midi_out, recorded by
   build/jacktest with JACK frame times: messages a second, the interval
   (mean, sd, 99th percentile, max) and the step in 14-bit units (mean, max).
@@ -135,6 +143,67 @@ class Disturbance(threading.Thread):
                 time.sleep(0.1)
 
 
+class SampleReader(threading.Thread):
+    """the timestamped samples of slot's lane, read every 100 ms"""
+
+    def __init__(self, an, slot):
+        super().__init__(daemon=True)
+        self.an, self.slot = an, slot
+        self.stop = threading.Event()
+        self.samples, self.overflows, self.reads = [], 0, 0
+
+    def run(self):
+        self.an.read_lane_samples()
+        while not self.stop.wait(0.1):
+            samples, overflowed = self.an.read_lane_samples()
+            self.reads += 1
+            self.overflows += 1 if overflowed else 0
+            self.samples += [x for x in samples
+                             if x.slot == self.slot and x.name in ("lfo", "output")]
+
+
+def sine_error_us(samples, rate):
+    """the largest difference of a unipolar sine of rate (Hz) fitted through
+    the samples (least squares) from a sample, as a time error in us (at
+    the sine's steepest)"""
+    t0 = samples[0].time_us
+    ss = sc = cc = ys = yc = 0.0
+    for x in samples:
+        w = 2 * math.pi * rate * (x.time_us - t0) / 1e6
+        sn, cs, y = math.sin(w), math.cos(w), 2 * x.value - 1
+        ss, sc, cc, ys, yc = ss + sn * sn, sc + sn * cs, cc + cs * cs, ys + y * sn, yc + y * cs
+    det = ss * cc - sc * sc
+    if det == 0:
+        return None
+    a, b = (ys * cc - yc * sc) / det, (yc * ss - ys * sc) / det
+    phase = math.atan2(b, a)
+    worst = max(abs(x.value - (math.sin(2 * math.pi * rate * (x.time_us - t0) / 1e6 + phase) + 1) / 2)
+                for x in samples)
+    return worst / (math.pi * rate) * 1e6
+
+
+def ring_figures(reader, seconds, preset_name):
+    samples = reader.samples
+    if len(samples) < 3:
+        return None
+    intervals = [(b.time_us - a.time_us) / 1000 for a, b in zip(samples, samples[1:])]
+    seqs = [x.seq for x in samples]
+    figures = {
+        "rate": len(samples) / seconds,
+        "interval": stats(intervals),
+        "overflows": reader.overflows,
+        "inOrder": all(b > a for a, b in zip(seqs, seqs[1:]))
+        and all(i > 0 for i in intervals),
+    }
+    if preset_name == "engine":
+        span = (samples[-1].time_us - samples[0].time_us) // 1000 + 1
+        figures["complete"] = len(samples) / span
+        figures["offGridUs"] = max(abs((x.time_us - samples[0].time_us) % 1000) for x in samples)
+    if preset_name in ("engine", "lua"):
+        figures["sineErrorUs"] = sine_error_us(samples, 1.0)
+    return figures
+
+
 def lane_timing(an, slot):
     for lane in an.lanes(slot):
         if lane["name"] == "lfo" or lane["name"] == "output":
@@ -151,8 +220,13 @@ def measure(an, preset_name, condition, seconds, jack):
     time.sleep(0.5)
     lane_timing(an, 0)  # the timing starts now
     recorder = record_midi(seconds + 1.0) if jack else None
+    reader = SampleReader(an, 0)
+    reader.start()
     time.sleep(seconds)
     lane = lane_timing(an, 0)
+    reader.stop.set()
+    reader.join(timeout=10)
+    result["ring"] = ring_figures(reader, seconds, preset_name)
     disturbance.stop.set()
     disturbance.join(timeout=60)
     result["disturbances"] = disturbance.count
@@ -206,6 +280,15 @@ def report_line(r):
             lane["rate"], lane["sdMs"], lane["maxMs"], lane["stampSdMs"], lane["maxStep"])
     else:
         text += "  lane -"
+    ring = r.get("ring")
+    if ring:
+        text += "\n                  ring %6.1f/s interval sd %5.2f max %6.2f ms%s%s%s%s" % (
+            ring["rate"], ring["interval"]["sd"], ring["interval"]["max"],
+            " complete %.2f%%" % (100 * ring["complete"]) if "complete" in ring else "",
+            " off-grid %d us" % ring["offGridUs"] if "offGridUs" in ring else "",
+            " sine-at-stamp %.1f us" % ring["sineErrorUs"] if ring.get("sineErrorUs") is not None
+            else "",
+            " overflows %d%s" % (ring["overflows"], "" if ring["inOrder"] else " OUT OF ORDER"))
     midi = r.get("midi")
     if midi:
         text += " | CC14 %6.1f/s interval sd %5.2f p99 %6.2f max %6.2f ms step mean %5.1f max %4d" % (

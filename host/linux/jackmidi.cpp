@@ -1089,3 +1089,22 @@ JackMidiStats jackMidiStats(void)
 {
     return standalone().stats();
 }
+
+bool jackMidiFramesAt(const uint64_t *monotonicUs, uint32_t *frames, size_t count)
+{
+    std::lock_guard<std::mutex> guard(registryLock);
+    for (JackMidiClient::Impl *self : registry) {
+        if (!self->client || self->shutDown) {
+            continue;
+        }
+        /* jack_get_time is CLOCK_MONOTONIC with jackd2 and pipewire-jack;
+         * the offset taken anyway, as process() does */
+        const int64_t offset = (int64_t)monotonicMicros() - (int64_t)jack_get_time();
+        for (size_t i = 0; i < count; i++) {
+            frames[i] = jack_time_to_frames(self->client,
+                                            (jack_time_t)((int64_t)monotonicUs[i] - offset));
+        }
+        return true;
+    }
+    return false;
+}

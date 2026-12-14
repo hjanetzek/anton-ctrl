@@ -4,7 +4,15 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 12 (this version): anton_switch_control, a knob push to a control by
+ * API 13 (this version): timestamped lanes, anton_read_lane_samples: every
+ * sample of every lane (data pipe) with its time (CLOCK_MONOTONIC us, the
+ * sender's own stamp: a native modulation's exact 1 ms grid) and, when a
+ * JACK client runs, its JACK frame time, from one ring for all lanes
+ * (8192 samples; the oldest dropped when it is not read); anton_lanes
+ * "id", each sample's lane_id; anton_stats "rings" "lanes" "samples".
+ * anton_read_lanes (the latest value per lane) is unchanged.
+ *
+ * API 12: anton_switch_control, a knob push to a control by
  * its id on any page (anton_switch_pot reaches the current page's only);
  * ANTON_VIEW_PAGE_SWITCHED's semantics pinned down (see the view events):
  * exactly one per change of a source's current page, whoever made it (a
@@ -224,7 +232,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 12
+#define ANTON_API_VERSION 13
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -624,8 +632,64 @@ int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *
  * "meanMs","sdMs","maxMs"} between their arrivals (when the firmware sent
  * them, host clock), {"stampMeanMs","stampSdMs","stampMaxMs"} between their
  * own time stamps (a native modulation stamps each sample with its exact
- * time on the engine's grid), "maxStep" the largest change between two */
+ * time on the engine's grid), "maxStep" the largest change between two.
+ * "id" (API 13; null before the lane's first sample): the lane's id in the
+ * timestamped samples (anton_read_lane_samples), 1, 2, ... in the order
+ * the lanes appear, never given to another lane in the runtime (a source
+ * loaded again gets new ids for its lanes) */
 int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
+
+/* Timestamped lanes (API 13): every sample a data pipe carries, with its
+ * time, not only the latest (anton_read_lanes keeps working beside it,
+ * lane_rate throttles only that table).
+ *
+ * One ring for all lanes of all sources, 8192 samples (8 lanes at 1 kHz
+ * for a second: a 100 ms read interval has ten times the room). Filled on
+ * the firmware thread as each sample is sent (pipe.send; a native
+ * modulation's pipe target, from the 1 kHz tick in the timer interrupt):
+ * the producer is lock-free and never blocks on a reader. A reader that
+ * falls more than 8192 samples behind loses the oldest: *overflow is set
+ * and the seq numbers jump (the number lost is the gap). *overflow is
+ * also set when a sample of a lane the table had no room for (a 65th)
+ * was not kept. Read from one thread or several (the reads are
+ * serialised: each sample is handed out once).
+ *
+ * time_us: CLOCK_MONOTONIC in microseconds (clock_gettime; Python's
+ * time.monotonic_ns() // 1000), the sender's stamp: a native modulation's
+ * sample the exact time on the engine's 1 ms grid it was computed for
+ * (consecutive samples of a lane exactly 1000 apart, unless the engine
+ * missed a tick: anton_stats "modulation" "missed"), a script's
+ * pipe.send the time of the call. On Linux JACK's own clock (jack_get_time,
+ * jackd2 and pipewire-jack) is CLOCK_MONOTONIC too, so time_us can be
+ * handed to jack_time_to_frames by the host's own client.
+ * jack_frames (flags & ANTON_LANE_JACK_FRAMES): time_us as a JACK frame
+ * time (jack_time_to_frames of one of the runtime's running JACK clients,
+ * mapped at the read; wraps at 2^32 as jack_nframes_t does); none without
+ * a JACK client. A sample's frame minus the jack_last_frame_time() of a
+ * process cycle is its offset into that cycle (negative: in the past).
+ *
+ * seq: the sample's number in the ring (all lanes), consecutive; a gap
+ * means samples not handed out (overflow, or a lane gone). lane_id and
+ * name: the lane's (anton_lanes "id" maps it to the range); slot: the
+ * sender's. The samples of a lane gone (its source unloaded, or another
+ * preset loaded or a state restored into its slot) are dropped from the
+ * ring, also those not yet read. Values are the raw floats sent
+ * (anton_lanes "range"). */
+#define ANTON_LANE_JACK_FRAMES 1 /* anton_lane_stamped.flags: jack_frames is set */
+typedef struct {
+    uint64_t seq;
+    uint64_t time_us;     /* CLOCK_MONOTONIC, us */
+    uint32_t lane_id;     /* anton_lanes "id" */
+    int32_t slot;
+    float value;
+    uint32_t jack_frames; /* with ANTON_LANE_JACK_FRAMES */
+    int32_t flags;        /* ANTON_LANE_* */
+    int32_t reserved;
+    char name[64];
+} anton_lane_stamped;
+/* up to max samples, oldest first: the number read (0: none waiting) */
+int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *samples, int max,
+                            int *overflow);
 
 /* view events: what the page views of the source in slot show has
  * changed. The source on screen's come from the window (7E 60-7E 62) at
@@ -750,7 +814,8 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
 /* JSON (anton_free): {"api","version","firmware":{"running","passes",
  * "longestPassUs","load","shownSlot","longestStallMs","lastLoadBlockMs",
  * "longestLoadBlockMs","loadsMeasured"},"rings":{"values":{"queued",
- * "overflows"},"view":{...},"log":{...},"lanes":{"count","overflows"}},
+ * "overflows"},"view":{...},"log":{...},"lanes":{"count","overflows","samples":{"pushed",
+ * "queued","lost","capacity"} (API 13: the timestamped samples' ring)}},
  * "midiIn":{"tagged","dropped","sysex","sysexDropped","sysexIgnored"},
  * "jack":{"running","clients","xruns",
  * "following","client","bpm","rolling","quarter","pulses","starts","stops",
