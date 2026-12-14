@@ -37,6 +37,11 @@
   step on; Euclid Drums' four voices on channel 10, each hit on its
   Euclidean step (kick E(4,16), snare E(2,16) rotated 4, hat E(7,16), perc
   E(3,8) rotated 2), on the grid; a transpose turned moves the notes.
+- the Mini layouts of the Automation bank: their pages, scopes and hidden CC
+  outputs, the same lanes declared and running, controls turned by their
+  Mini ids, pushes on the toggles (Sync, Send CC, Legato), Envelope's
+  Trigger pushed and pressed, the pages turned; with --jack Steps' CC
+  output pushed on, synced; the scopes recorded, no impure call;
 - the Mini layouts (anton_source_layout "mini") of the Sequencer bank:
   their pages (the 4 x 2 grid on each, at most eight shown controls on pots
   1-8, Prev and Next on the context buttons), the same patterns (with
@@ -91,6 +96,7 @@ EXPECT = [
      ["Rate", "Sync", "Division", "Smooth", "Depth", "Offset", "Seed", "Retrig", "Send CC"]),
 ]
 RANGES = {"-1..1": (-1.0, 1.0), "0..1": (0.0, 1.0)}
+STEP_DEFAULTS = [100, 25, 50, 0, 75, 25, 50, 0, 100, 50, 75, 25, 50, 0, 75, 25]
 
 
 def check(condition, message):
@@ -771,6 +777,130 @@ def test_sequencer_mini(an, jack, log, work):
     check(not errors, "no error lines in the log: %s" % errors[:3])
 
 
+# the Automation bank's Mini layouts: slot, file, pages, toggles pushed
+# (control, its pot), the scopes
+MINI_AUTOMATION = [
+    (12, "Basic_LFO", ["LFO", "More"], [(203, 3), (210, 5)], [240]),
+    (13, "Dual_LFO", ["LFO 1", "LFO 1 More", "LFO 2", "LFO 2 More"],
+     [(203, 3), (210, 5), (223, 3), (230, 5)], [240, 241]),
+    (14, "Envelope", ["Envelope", "Notes"], [(211, 3), (208, 5)], [240]),
+    (15, "Steps", ["Steps 1-8", "Steps 9-16", "Pattern", "MIDI CC"], [(220, 1)], [240]),
+    (16, "Random", ["Random", "More"], [(202, 2), (210, 5)], [240]),
+]
+STEPS_MINI_JACK = "anton-pt-stepsm"
+
+
+def test_automation_mini(an, jack, log):
+    print("-- the Automation bank's Mini layouts (anton_source_layout \"mini\")")
+    expect = {key: lanes for _, key, lanes, _, _ in EXPECT}
+    for slot, key, pages, toggles, scopes in MINI_AUTOMATION:
+        an.source_layout(slot, "mini")
+        an.source_load(slot, PRESETS / (key + ".eproj"),
+                       jackname=STEPS_MINI_JACK if jack and key == "Steps" else None,
+                       timeout_ms=60000)
+        views = check_mini_views(an, slot, key, pages)
+        shown = {c["id"]: c for v in views for c in v["controls"]}
+        hidden = [c["name"] for c in shown.values() if not c["visible"]]
+        check(all(shown.get(s, {}).get("hasPaint") for s in scopes)
+              and hidden and set(hidden) == {"CC Out"}
+              and all(shown[c]["hasSwitchCallback"] for c, _ in toggles),
+              "%s (Mini): its scopes widgets %s, the CC outputs hidden (%d), switch callbacks "
+              "on %s" % (key, scopes, len(hidden), [shown[c]["name"] for c, _ in toggles]))
+        for name, declared in expect[key].items():
+            entry = lane(an, slot, name)
+            check(entry is not None and entry["declared"] == declared,
+                  "%s (Mini): the lane \"%s\" declared %s, as the mk2's" % (key, name, declared))
+    seen = collect(an, 1.5)
+    for slot, key, _, _, _ in MINI_AUTOMATION:
+        for name, declared in expect[key].items():
+            values = seen.get((slot, name), [])
+            lo, hi = RANGES[declared]
+            inside = all(lo - 1e-6 <= v <= hi + 1e-6 for v in values)
+            moving = (max(values) == 0 if name == "Env"
+                      else values and max(values) - min(values) > 0.3)
+            check(len(values) > 50 and inside and moving,
+                  "%s (Mini): \"%s\" runs as the mk2's (%d samples)" % (key, name, len(values)))
+
+    print("-- the Mini's pushes and buttons (Automation)")
+    # Basic LFO: Shape and Depth turned on the Mini's ids, the same lane
+    an.set_value(12, 201, 4)
+    an.set_value(12, 205, 50)
+    time.sleep(0.3)
+    values = collect(an, 0.6).get((12, "LFO"), [])
+    levels = set(round(v, 3) for v in values)
+    check(values and levels <= {-0.5, 0.5} and len(levels) == 2,
+          "Basic LFO (Mini): Square at Depth 50 (%s)" % sorted(levels)[:6])
+    # the toggles: a push turns each on, another off
+    states = []
+    for slot, key, _, toggles, _ in MINI_AUTOMATION:
+        for control, pot in toggles:
+            push(an, slot, control, pot)
+            on = values_of(an, slot, control)[0]
+            push(an, slot, control, pot)
+            states.append((key, control, on, values_of(an, slot, control)[0]))
+    check(all(on == 1 and off == 0 for _, _, on, off in states),
+          "a push on a toggle (Sync, Send CC, Legato) turns it on, another off: %s" % states)
+    # Envelope: Trigger pushed (held, let go) and pressed as a pad
+    for how in ("pushed", "pressed"):
+        if how == "pushed":
+            an.switch_control(14, 300, 9, True)
+        else:
+            an.set_value(14, 304, 1)
+        values = collect(an, 0.8).get((14, "Env"), [])
+        if how == "pushed":
+            an.switch_control(14, 300, 9, False)
+        else:
+            an.set_value(14, 304, 0)
+        values += collect(an, 1.2).get((14, "Env"), [])
+        rest = after_sustain(values)
+        check(values and max(values) > 0.97 and len(rest) > 20 and rest[-1] == 0,
+              "Envelope (Mini): Trigger %s: the lane to the peak (%.3f), the sustain, "
+              "released to 0" % (how, max(values) if values else -1))
+    # Next and Prev
+    turned = [an.pages(15)["current"]]
+    push(an, 15, pot=12)
+    turned.append(an.pages(15)["current"])
+    press(an, 15, 307)
+    turned.append(an.pages(15)["current"])
+    push(an, 15, 310, 11)
+    turned.append(an.pages(15)["current"])
+    check(turned == [1, 2, 3, 2], "Steps (Mini): Next, Next pressed, Prev: pages %s" % turned)
+
+    if jack:
+        # Steps: Send CC pushed on; a master at 150 BPM: CC 74 a step's value
+        push(an, 15, 220, 1)
+        master = jacktest(STEPS_MINI_JACK, "--master", 150, "0.3:locate=0", "0.5:start",
+                          seconds=3.0)
+        rate, events = jack_events(master)
+        push(an, 15, 220, 1)
+        pattern = [round(v / 100 * 127) for v in STEP_DEFAULTS]
+        values = [v for _, v in ccs(events, 74, rolling_only=True)]
+        check(len(values) >= 10 and set(values) <= set(pattern),
+              "Steps (Mini): Send CC pushed on, CC 74 on its client a step's value at each "
+              "change, synced (%d changes)" % len(values))
+
+    for slot, key, _, _, scopes in MINI_AUTOMATION:
+        for scope_id in scopes:
+            an.widget_watch(slot, scope_id, True)
+    time.sleep(1.0)
+    for slot, key, _, _, scopes in MINI_AUTOMATION:
+        for scope_id in scopes:
+            data, generation = an.widget_frame(slot, scope_id)
+            ops = anton_widget.decode(data).ops if data else []
+            texts = [op.fields.get("text", "") for op in ops if op.name == "text"]
+            check(generation > 5 and len(ops) > 10 and texts,
+                  "%s (Mini): scope %d recorded again and again (generation %d, %s)"
+                  % (key, scope_id, generation, texts[:1]))
+            an.widget_watch(slot, scope_id, False)
+    stats = an.stats()
+    check(stats["widgets"]["impure"]["total"] == 0,
+          "paint purity: no impure call (%s)" % stats["widgets"]["impure"]["byApi"])
+    errors = [t for level, _, t in log.take() if level == z.ANTON_LOG_ERROR]
+    check(not errors, "no error lines in the log: %s" % errors[:3])
+    for slot, *_ in MINI_AUTOMATION:
+        an.source_unload(slot, timeout_ms=30000)
+
+
 def grid_offsets(onsets, rate, bpm, step, latency_step=None):
     """the onsets' offsets (ms) from the step grid, the latency (a constant:
     found on the latency_step grid as the one that puts most of them
@@ -880,6 +1010,7 @@ def main():
     if args.jack:
         test_sequencer_jack(an)
     test_sequencer_mini(an, args.jack, log, work)
+    test_automation_mini(an, args.jack, log)
     test_widgets(an, log)
     test_without_engine(an, work, log)
     for slot, *_ in EXPECT:

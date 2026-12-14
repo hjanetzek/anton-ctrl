@@ -196,7 +196,8 @@ def test_loads(tool, work, files):
 
 # the shipped presets (presets/, tools/make_presets.py) with an mk2 and a
 # Mini layout
-DUAL_SHIPPED = {"Step_Seq", "Euclid_Drums"}
+DUAL_SHIPPED = {"Step_Seq", "Euclid_Drums", "Basic_LFO", "Dual_LFO", "Envelope", "Steps",
+                "Random"}
 
 
 def dual_layouts(preset):

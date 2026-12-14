@@ -17,7 +17,8 @@ runtime, no JACK, read until two rounds 0.3 s apart are the same). Re-record aft
 to the presets (and review the difference):
 
 ```
-for p in Sequencer/Step_Seq Sequencer/Euclid_Drums; do
+for p in Sequencer/Step_Seq Sequencer/Euclid_Drums Automation/Basic_LFO Automation/Dual_LFO \
+    Automation/Envelope Automation/Steps Automation/Random; do
   n=$(basename $p | tr 'A-Z_' 'a-z-')
   for l in mk2 mini; do
     tools/record_page_views.py presets/$p.eproj --layout $l --strict \

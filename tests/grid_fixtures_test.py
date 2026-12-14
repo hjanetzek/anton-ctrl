@@ -53,7 +53,10 @@ FIXTURES = [
 # the presets shipped, each layout of each: (preset, layout, recording)
 PRESET_PAGES = HERE / "fixtures" / "presets-pages"
 PRESETS = [("Sequencer/Step_Seq.eproj", "step-seq"),
-           ("Sequencer/Euclid_Drums.eproj", "euclid-drums")]
+           ("Sequencer/Euclid_Drums.eproj", "euclid-drums"),
+           ("Automation/Basic_LFO.eproj", "basic-lfo"), ("Automation/Dual_LFO.eproj", "dual-lfo"),
+           ("Automation/Envelope.eproj", "envelope"), ("Automation/Steps.eproj", "steps"),
+           ("Automation/Random.eproj", "random")]
 PRESET_VIEWS = [(REPO / "presets" / preset, layout, "%s-%s-pages-native.json" % (name, layout))
                 for preset, name in PRESETS for layout in ("mk2", "mini")]
 

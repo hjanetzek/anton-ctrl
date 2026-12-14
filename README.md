@@ -617,8 +617,8 @@ an.source_unload(0); an.read_log(); an.destroy()
   `timing` (the samples' intervals and stamps since the last call, before the throttle) and
   `declared` (the range a modulation declares for its lane, the lane's `range` from the
   start). Five modulation presets ship with the library (`presets/Automation`: Basic LFO,
-  Dual LFO, Envelope, Steps, Random; presets/README.md), and two note sequencers
-  (`presets/Sequencer`: Step Seq, Euclid Drums), these with an Electra One Mini layout too
+  Dual LFO, Envelope, Steps, Random; presets/README.md) and two note sequencers
+  (`presets/Sequencer`: Step Seq, Euclid Drums), each with an Electra One Mini layout too
   (`anton_source_layout(slot, "mini")`: 4 x 2 pages, knob pushes, context buttons). The
   timer interrupts (the clock, MIDI in, the engine) preempt a preset's Lua, its collector and
   its parse, as on the unit.

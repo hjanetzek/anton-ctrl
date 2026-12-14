@@ -1,7 +1,16 @@
-local SCOPE = 40
 local ATTACK, DECAY, SUSTAIN, RELEASE, VELO, CHAN, TRIG = 1, 2, 3, 4, 5, 6, 7
-local CC, CC_NUM, CC_CH, CC_OUT, CC_DEVICE = 8, 9, 10, 13, 2
+local CC, CC_NUM, CC_CH, CC_DEVICE = 8, 9, 10, 2
 local LEGATO = 11
+
+-- the controls of each layout: the mk2's one page; the Mini's two
+-- (Envelope, Notes), its buttons from 300 (Trigger, Prev, Next), a push on
+-- Legato or Send CC turning it on or off
+local ID = layoutIds{
+    mk2 = { probe = 40, scopes = { 40 }, cc = 13 },
+    mini = { probe = 240, scopes = { 240 }, cc = 213, buttons = 300, pages = 2,
+             toggles = { [211] = LEGATO, [208] = CC } },
+}
+local CC_OUT = ID.cc
 
 local env = nil -- the modulation: the lane, and the CC (0..1 as the lane) when on
 local made = nil -- the channel and the CC route it was made for
@@ -45,7 +54,15 @@ function onParam(valueObject, value)
 end
 
 -- TRIG: held, the envelope's attack to sustain; let go, its release
+local triggered = 0
+
 function onTrigger(valueObject, value)
+    -- once a change (the Mini's Trigger is a pad on each page: their
+    -- parameter calls this once for each)
+    if value == triggered then
+        return
+    end
+    triggered = value
     if ready and running(env) then
         if value > 0 then
             env:trigger(1)
@@ -81,7 +98,7 @@ local function outline(w, h)
     graphics.drawLine(floor(x3), yS, floor(x4), y0)
 end
 
-local scope = nil
+local scopes = {}
 
 local function paintScope(c)
     if not modulation then
@@ -104,17 +121,39 @@ local function paintScope(c)
 end
 
 function timer.onTick()
-    scope:repaint()
+    for _, s in ipairs(scopes) do
+        s:repaint()
+    end
+end
+
+-- the Mini's Trigger buttons pushed: held, the attack; let go, the release
+local function startMini()
+    startMiniLayout(ID)
+    for _, id in ipairs(buttonIds(ID.buttons, ID.pages, 0)) do
+        controls.get(id):setSwitchCallback(function(c, event)
+            if event.type == 1 then
+                onTrigger(nil, 1)
+            elseif event.type == 3 then
+                onTrigger(nil, 0)
+            end
+        end)
+    end
 end
 
 function preset.onReady()
-    scope = controls.get(SCOPE)
-    scope:setPaintCallback(paintScope)
+    for _, id in ipairs(ID.scopes) do
+        local s = controls.get(id)
+        s:setPaintCallback(paintScope)
+        scopes[#scopes + 1] = s
+    end
     if not modulation then
         info.setText("Needs Anton")
         return
     end
     ready = true
+    if ID.mini then
+        startMini()
+    end
     update()
     timer.setPeriod(40)
     timer.enable()

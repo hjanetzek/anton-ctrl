@@ -160,6 +160,27 @@ def lfo_controls(base, color, cc_number, shape=0, rate=566):
     ]
 
 
+def lfo_mini(mk2, base, page, color, name, scope_ref):
+    """an LFO's two Mini pages from page: Shape, Rate, Sync, Division; Depth,
+    Offset and a scope over two cells; then Phase, Width, Retrig (its CC
+    output's hidden control beside them); Send CC, CC Num, CC Ch"""
+    grid = [(page, k // 4, k % 4, again(mk2[base + k + 1], 200 + base + k + 1))
+            for k in range(6)]
+    grid.append((page, 1, 2, scope(scope_ref, color, 2, 0)))
+    grid += [(page + 1, 0, k, again(mk2[base + 7 + k], 207 + base + k)) for k in range(3)]
+    grid.append((page + 1, 0, 3, again(mk2[base + 13], 213 + base)))
+    grid += [(page + 1, 1, k, again(mk2[base + 10 + k], 210 + base + k)) for k in range(3)]
+    return grid
+
+
+def lfo_mini_labels(page, color, name, first):
+    return [(page, 0, 0, label(first, name, color, 4)),
+            (page, 1, 0, label(first + 1, "Level", color, 2)),
+            (page, 1, 2, label(first + 2, "Scope", color, 2)),
+            (page + 1, 0, 0, label(first + 3, "Shape", color, 3)),
+            (page + 1, 1, 0, label(first + 4, "MIDI CC", WHITE, 3))]
+
+
 # each preset: name, page name, description, Lua sources, devices, and its
 # rows: (row, column, tile) for controls, labels in the band above a row
 def basic_lfo():
@@ -170,12 +191,16 @@ def basic_lfo():
               (1, 0, label(52, "Shape", BLUE, 3)), (1, 3, label(53, "MIDI CC", WHITE, 3)),
               (2, 0, label(54, "Scope", BLUE, 6))]
     return {
-        "name": "Basic LFO", "page": "LFO", "sources": ["lfo.lua", "basic_lfo.lua", "lfo_main.lua"],
+        "name": "Basic LFO", "page": "LFO", "sources": ["mini.lua", "lfo.lua", "basic_lfo.lua", "lfo_main.lua"],
         "description": "An LFO on the lane \"LFO\" (-1..1): seven shapes, a rate in Hz or synced "
                        "to the transport, depth, offset, phase, pulse width, a restart on each "
                        "note, and an optional MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": {"pages": ["LFO", "More"],
+                 "grid": lfo_mini(tiles_of(grid), 0, 1, BLUE, "LFO", 240)
+                 + mini_buttons(300, 2, []),
+                 "labels": lfo_mini_labels(1, BLUE, "LFO", 250)},
     }
 
 
@@ -193,11 +218,17 @@ def dual_lfo():
               (4, 0, label(58, "Scope", WHITE, 6))]
     return {
         "name": "Dual LFO", "page": "Dual LFO",
-        "sources": ["lfo.lua", "dual_lfo.lua", "lfo_main.lua"],
+        "sources": ["mini.lua", "lfo.lua", "dual_lfo.lua", "lfo_main.lua"],
         "description": "Two independent LFOs on the lanes \"LFO 1\" and \"LFO 2\" (-1..1), each "
                        "with the controls of Basic LFO and its own MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out 1", 1), ("CC Out 2", 1)],
         "grid": grid, "labels": labels,
+        "mini": {"pages": ["LFO 1", "LFO 1 More", "LFO 2", "LFO 2 More"],
+                 "grid": lfo_mini(tiles_of(grid), 0, 1, BLUE, "LFO 1", 240)
+                 + lfo_mini(tiles_of(grid), 20, 3, ORANGE, "LFO 2", 241)
+                 + mini_buttons(300, 4, []),
+                 "labels": lfo_mini_labels(1, BLUE, "LFO 1", 250)
+                 + lfo_mini_labels(3, ORANGE, "LFO 2", 260)},
     }
 
 
@@ -218,14 +249,32 @@ def envelope():
               (1, 0, label(52, "Manual", GREEN, 1)), (1, 1, label(55, "Notes", GREEN, 1)),
               (1, 3, label(53, "MIDI CC", WHITE, 3)), (2, 0, label(54, "Scope", GREEN, 6))]
     return {
-        "name": "Envelope", "page": "Envelope", "sources": ["envelope.lua"],
+        "name": "Envelope", "page": "Envelope", "sources": ["mini.lua", "envelope.lua"],
         "description": "An ADSR envelope on the lane \"Env\" (0..1), triggered by the notes "
                        "into the preset (any channel or one), with a velocity amount, legato (no "
                        "new attack while a note is held), a manual trigger and an optional MIDI "
                        "CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": envelope_mini(tiles_of(grid)),
     }
+
+
+def envelope_mini(mk2):
+    """the Mini's two pages: Attack, Decay, Sustain, Release and the scope
+    across the row; Velocity, Channel, Legato (the CC output's hidden
+    control beside them), Send CC, CC Num, CC Ch; the button Trigger (held:
+    the attack to the sustain, let go: the release), Prev, Next"""
+    grid = [(1, 0, k, again(mk2[k + 1], 201 + k)) for k in range(4)]
+    grid.append((1, 1, 0, scope(240, GREEN, 4, 0)))
+    grid += [(2, 0, 0, again(mk2[5], 205)), (2, 0, 1, again(mk2[6], 206)),
+             (2, 0, 2, again(mk2[11], 211)), (2, 0, 3, again(mk2[13], 213))]
+    grid += [(2, 1, k, again(mk2[8 + k], 208 + k)) for k in range(3)]
+    grid += mini_buttons(300, 2, [lambda page, ref: button(ref, "Trigger", GREEN, 7,
+                                                           function="onTrigger")])
+    labels = [(1, 0, 0, label(250, "ADSR", GREEN, 4)), (1, 1, 0, label(251, "Scope", GREEN, 4)),
+              (2, 0, 0, label(252, "Notes", GREEN, 3)), (2, 1, 0, label(253, "MIDI CC", WHITE, 3))]
+    return {"pages": ["Envelope", "Notes"], "grid": grid, "labels": labels}
 
 
 STEP_DEFAULTS = [100, 25, 50, 0, 75, 25, 50, 0, 100, 50, 75, 25, 50, 0, 75, 25]
@@ -244,13 +293,32 @@ def steps():
     labels = [(0, 0, label(50, "Steps", PURPLE, 6)), (3, 0, label(51, "Pattern", PURPLE, 3)),
               (3, 3, label(52, "MIDI CC", WHITE, 3)), (4, 0, label(53, "Scope", PURPLE, 6))]
     return {
-        "name": "Steps", "page": "Steps", "sources": ["steps.lua"],
+        "name": "Steps", "page": "Steps", "sources": ["mini.lua", "steps.lua"],
         "description": "A step sequence of up to 16 steps on the lane \"Steps\" (0..1), synced "
                        "to the transport, with its length, the step's division, glide and an "
                        "optional MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": steps_mini(tiles_of(grid)),
     }
+
+
+def steps_mini(mk2):
+    """the Mini's four pages: Steps 1-8, Steps 9-16, Pattern (Length,
+    Division, Glide, the CC output's hidden control; the scope across the
+    row), MIDI CC (Send CC, CC Num, CC Ch); the buttons Prev, Next"""
+    grid = []
+    for i in range(16):
+        page, k = divmod(i, 8)
+        grid.append((1 + page, k // 4, k % 4, again(mk2[i + 1], 201 + i)))
+    grid += [(3, 0, k, again(mk2[17 + k], 217 + k)) for k in range(3)]
+    grid += [(3, 0, 3, again(mk2[23], 223)), (3, 1, 0, scope(240, PURPLE, 4, 0))]
+    grid += [(4, 0, k, again(mk2[20 + k], 220 + k)) for k in range(3)]
+    grid += mini_buttons(300, 4, [])
+    labels = [(3, 0, 0, label(250, "Pattern", PURPLE, 3)), (3, 1, 0, label(251, "Scope", PURPLE, 4)),
+              (4, 0, 0, label(252, "MIDI CC", WHITE, 3))]
+    return {"pages": ["Steps 1-8", "Steps 9-16", "Pattern", "MIDI CC"], "grid": grid,
+            "labels": labels}
 
 
 def random_preset():
@@ -271,13 +339,30 @@ def random_preset():
               (1, 0, label(52, "Sequence", RED, 2)), (1, 3, label(53, "MIDI CC", WHITE, 3)),
               (2, 0, label(54, "Scope", RED, 6))]
     return {
-        "name": "Random", "page": "Random", "sources": ["lfo.lua", "random.lua", "lfo_main.lua"],
+        "name": "Random", "page": "Random", "sources": ["mini.lua", "lfo.lua", "random.lua", "lfo_main.lua"],
         "description": "Random values on the lane \"Random\" (-1..1): sample and hold, smoothed "
                        "as far as asked, free or synced, a seed (the same seed, the same "
                        "sequence), a restart on each note, and an optional MIDI CC output.",
         "devices": [("Controls", 1), ("CC Out", 1)],
         "grid": grid, "labels": labels,
+        "mini": random_mini(tiles_of(grid)),
     }
+
+
+def random_mini(mk2):
+    """the Mini's two pages: Rate, Sync, Division, Smooth; Depth, Offset and
+    the scope over two cells; Seed, Retrig (the CC output's hidden control
+    beside them), Send CC, CC Num, CC Ch; the buttons Prev, Next"""
+    grid = [(1, k // 4, k % 4, again(mk2[k + 1], 201 + k)) for k in range(6)]
+    grid.append((1, 1, 2, scope(240, RED, 2, 0)))
+    grid += [(2, 0, 0, again(mk2[7], 207)), (2, 0, 1, again(mk2[8], 208)),
+             (2, 0, 3, again(mk2[13], 213))]
+    grid += [(2, 1, k, again(mk2[10 + k], 210 + k)) for k in range(3)]
+    grid += mini_buttons(300, 2, [])
+    labels = [(1, 0, 0, label(250, "Random", RED, 4)), (1, 1, 0, label(251, "Level", RED, 2)),
+              (1, 1, 2, label(252, "Scope", RED, 2)), (2, 0, 0, label(253, "Sequence", RED, 2)),
+              (2, 1, 0, label(254, "MIDI CC", WHITE, 3))]
+    return {"pages": ["Random", "More"], "grid": grid, "labels": labels}
 
 
 # --- the Sequencer bank: note patterns played by the engine ---

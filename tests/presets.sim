@@ -85,3 +85,34 @@ expect screenshot presets-euclid-drums-mini
 lua 1 pages.display(5)
 wait 300
 expect screenshot presets-euclid-drums-mini-setup
+# the Automation bank's Mini layouts: the modulations stopped, the scope repainted
+load presets/Automation/Basic_LFO.eproj 1 mini
+expect log preset loaded: name='Basic LFO'
+wait 500
+lua 1 timer.disable() modulation.stopAll() controls.get(240):repaint()
+wait 300
+expect screenshot presets-basic-lfo-mini
+load presets/Automation/Dual_LFO.eproj 1 mini
+expect log preset loaded: name='Dual LFO'
+wait 500
+lua 1 timer.disable() modulation.stopAll() controls.get(240):repaint()
+wait 300
+expect screenshot presets-dual-lfo-mini
+load presets/Automation/Envelope.eproj 1 mini
+expect log preset loaded: name='Envelope'
+wait 500
+lua 1 timer.disable() modulation.stopAll() controls.get(240):repaint()
+wait 300
+expect screenshot presets-envelope-mini
+load presets/Automation/Steps.eproj 1 mini
+expect log preset loaded: name='Steps'
+wait 500
+lua 1 timer.disable() modulation.stopAll() controls.get(240):repaint()
+wait 300
+expect screenshot presets-steps-mini
+load presets/Automation/Random.eproj 1 mini
+expect log preset loaded: name='Random'
+wait 500
+lua 1 timer.disable() modulation.stopAll() controls.get(240):repaint()
+wait 300
+expect screenshot presets-random-mini

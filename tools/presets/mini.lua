@@ -87,3 +87,21 @@ local function pageButtons(first, count)
         turn(1)
     end)
 end
+
+-- a push on a toggle's knob (a pad in the grid, e.g. Sync, Send CC): it on
+-- or off; toggles { [control id] = its parameter }
+local function pushToggles(toggles)
+    for id, parameter in pairs(toggles) do
+        onPush(id, function()
+            setParam(parameter, param(parameter) > 0 and 0 or 1)
+        end)
+    end
+end
+
+-- what every Mini layout has: the pages turned, the toggles pushed
+local function startMiniLayout(ids)
+    if ids.toggles then
+        pushToggles(ids.toggles)
+    end
+    pageButtons(ids.buttons, ids.pages)
+end

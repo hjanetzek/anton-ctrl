@@ -5,7 +5,7 @@
  "id": "anton-random",
  "name": "Random",
  "description": "Random values on the lane \"Random\" (-1..1): sample and hold, smoothed as far as asked, free or synced, a seed (the same seed, the same sequence), a restart on each note, and an optional MIDI CC output.",
- "lua": "-- Random: one of the modulation presets shipped with Anton\n-- (presets/Automation, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- Random values on the lane \"Random\" (-1..1): sample and hold, smoothed as far\n-- as asked, free or synced, a seed (the same seed, the same sequence), a\n-- restart on each note, and an optional MIDI CC output.\n--\n-- Needs Anton's modulation engine (the `modulation` module); on a unit\n-- without it the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [6] = -100, [7] = 1, [12] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- An LFO of the bank (Basic LFO, Dual LFO, Random): its controls by id\n-- (cfg.ids; a missing one takes the default), its lane (cfg.lane), its\n-- colour, the hidden control and device of its MIDI CC output.\n\nlocal SHAPES = { \"sine\", \"triangle\", \"saw\", \"ramp\", \"square\", \"random\", \"smooth\" }\n\nlocal function newLfo(cfg)\n    return { cfg = cfg, main = nil, twin = nil, route = nil, options = nil, retrig = false }\nend\n\nlocal function beatsOf(division)\n    for _, d in ipairs(DIVISIONS) do\n        if d[1] == division then\n            return d[2]\n        end\n    end\n    return 1\nend\n\nlocal function lfoOptions(l)\n    local ids = l.cfg.ids\n    local o = {}\n    o.shape = ids.shape and SHAPES[param(ids.shape) + 1] or l.cfg.shape or \"sine\"\n    o.rate = rateHz(param(ids.rate))\n    o.sync = (param(ids.sync) > 0) and DIVISIONS[param(ids.div) + 1][1] or false\n    local offset = ids.offset and param(ids.offset) / 100 or 0\n    -- DEPTH is the share of the room the offset leaves: the lane stays in -1..1\n    o.offset = offset\n    o.depth = param(ids.depth) / 100 * (1 - abs(offset))\n    o.phase = ids.phase and param(ids.phase) / 360 or 0\n    o.width = ids.width and param(ids.width) / 100 or 0.5\n    o.glide = ids.smooth and param(ids.smooth) / 100 or 0\n    o.seed = ids.seed and param(ids.seed) or 1\n    return o\nend\n\nlocal function with(options, extra)\n    local t = {}\n    for k, v in pairs(options) do\n        t[k] = v\n    end\n    for k, v in pairs(extra) do\n        t[k] = v\n    end\n    return t\nend\n\nlocal function lfoUpdate(l)\n    local ids = l.cfg.ids\n    local o = lfoOptions(l)\n    l.options = o\n    l.retrig = ids.retrig ~= nil and param(ids.retrig) == 1\n    local cc = param(ids.cc) > 0\n    local route = cc and (param(ids.ccNum) .. \"/\" .. param(ids.ccCh)) or \"off\"\n    if route ~= l.route or not running(l.main) then\n        -- made again, the lane and its twin from one start: they run in step\n        stopModulation(l.main)\n        stopModulation(l.twin)\n        l.twin = nil\n        local start = schedule.now()\n        l.main = modulation.lfo(with(o, { start = start, target = { pipe = l.cfg.lane } }))\n        if cc then\n            setCcRoute(l.cfg.ccControl, l.cfg.ccDevice, param(ids.ccNum), param(ids.ccCh))\n            l.twin = modulation.lfo(with(unipolarTwin(o), {\n                start = start, target = { control = l.cfg.ccControl, mode = \"set\" } }))\n        end\n        l.route = route\n    else\n        l.main:set(o)\n        if l.twin then\n            l.twin:set(unipolarTwin(o))\n        end\n    end\nend\n\nlocal function lfoRetrigger(l)\n    if l.retrig and running(l.main) then\n        l.main:trigger()\n        if running(l.twin) then\n            l.twin:trigger()\n        end\n    end\nend\n\n-- the scope: the lane over its last two cycles (the random shapes eight)\n-- while it runs, else as many of what the controls make (from the same formulas; the random\n-- shapes an example of their kind)\n\nlocal function lfoHz(o)\n    if o.sync then\n        local _, _, bpm = modulation.position()\n        return (bpm and bpm > 0 and bpm or 120) / 60 / beatsOf(o.sync)\n    end\n    return o.rate\nend\n\n-- a value -1..1 for each cycle k (an example of the random shapes: not\n-- the engine's own sequence)\nlocal function pseudo(seed, k)\n    local x = (k * 1103515245 + seed * 12345 + 1) & 0x7FFFFFFF\n    x = ((x ~ (x >> 13)) * 1274126177) & 0x7FFFFFFF\n    x = x ~ (x >> 16)\n    return (x % 2001) / 1000 - 1\nend\n\nlocal function ease(a, b, x)\n    return a + (b - a) * (1 - math.cos(x * math.pi)) / 2\nend\n\nlocal function shapeAt(o, p)\n    local k = floor(p)\n    local f = p - k\n    local w = clamp(o.width, 0.01, 0.99)\n    local s = o.shape\n    local g\n    if s == \"sine\" then\n        g = math.sin(f * 2 * math.pi)\n    elseif s == \"triangle\" then\n        g = (f < w) and (-1 + 2 * f / w) or (1 - 2 * (f - w) / (1 - w))\n    elseif s == \"saw\" then\n        g = 2 * f - 1\n    elseif s == \"ramp\" then\n        g = 1 - 2 * f\n    elseif s == \"square\" then\n        g = (f < w) and 1 or -1\n    elseif s == \"smooth\" then\n        g = ease(pseudo(o.seed, k), pseudo(o.seed, k + 1), f)\n    else\n        g = pseudo(o.seed, k)\n        if o.glide > 0 and f < o.glide then\n            g = ease(pseudo(o.seed, k - 1), g, f / o.glide)\n        end\n    end\n    return o.offset + o.depth * g\nend\n\nlocal function lfoLabel(l)\n    local o = l.options\n    if not o then\n        return l.cfg.name\n    end\n    local rate = o.sync or (o.rate < 10 and format(\"%.2f Hz\", o.rate) or format(\"%.1f Hz\", o.rate))\n    return l.cfg.name .. \"  \" .. rate\nend\n\nlocal function lfoDraw(l, w, h, now, labelX, align)\n    local o = l.options\n    graphics.setColor(l.cfg.color)\n    if o then\n        local cycles = (o.shape == \"random\" or o.shape == \"smooth\") and 8 or 2\n        if running(l.main) then\n            trace(l.main, 2, 2, w - 4, h - 4, true, clamp(cycles * 1000 / lfoHz(o), 250, 10000), now)\n        else\n            local n = floor((w - 4) / 3)\n            polyline(2, 2, w - 4, h - 4, n, true, function(i)\n                return shapeAt(o, i / n * cycles + o.phase)\n            end)\n        end\n    end\n    graphics.print(labelX, 6, lfoLabel(l), floor(w / 2) - 12, align)\nend\n\nlocal SCOPE = 40\nlocal LFOS = {\n    newLfo{ name = \"Random\", lane = \"Random\", color = RED, ccControl = 13, ccDevice = 2,\n            shape = \"random\",\n            ids = { rate = 1, sync = 2, div = 3, smooth = 4, depth = 5, offset = 6, seed = 7,\n                    retrig = 8, cc = 10, ccNum = 11, ccCh = 12 } },\n}\n\n\n-- the controls' value functions: everything read again and handed to the\n-- engine (a modulation made again only when its MIDI CC output changed)\nfunction onParam(valueObject, value)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoUpdate(l)\n        end\n    end\nend\n\n-- RETRIG Note: each note on starts a free-running cycle again\nfunction midi.onNoteOn(midiInput, channel, note, velocity)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoRetrigger(l)\n        end\n    end\nend\n\nlocal scope = nil\n\nlocal function paintScope(c)\n    if not modulation then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, true)\n    local now = schedule.now()\n    for i, l in ipairs(LFOS) do\n        if i == 1 then\n            lfoDraw(l, w, h, now, 8, ALIGN_LEFT)\n        else\n            lfoDraw(l, w, h, now, floor(w / 2) + 4, ALIGN_RIGHT)\n        end\n    end\nend\n\nfunction timer.onTick()\n    scope:repaint()\nend\n\nfunction preset.onReady()\n    scope = controls.get(SCOPE)\n    scope:setPaintCallback(paintScope)\n    if not modulation then\n        info.setText(\"Needs Anton\")\n        return\n    end\n    ready = true\n    for _, l in ipairs(LFOS) do\n        lfoUpdate(l)\n    end\n    timer.setPeriod(40)\n    timer.enable()\nend\n",
+ "lua": "-- Random: one of the modulation presets shipped with Anton\n-- (presets/Automation, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- Random values on the lane \"Random\" (-1..1): sample and hold, smoothed as far\n-- as asked, free or synced, a seed (the same seed, the same sequence), a\n-- restart on each note, and an optional MIDI CC output.\n--\n-- Needs Anton's modulation engine (the `modulation` module); on a unit\n-- without it the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [6] = -100, [7] = 1, [12] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- The two layouts of a preset: the project carries the mk2's (6 x 6 a page)\n-- and the Mini's (4 x 2 a page, four context buttons under it), each with\n-- control ids of its own; the parameters are the same in both, so param()\n-- reads either. The script picks the ids of the layout loaded by which of\n-- its controls exist. A state saved under one layout is that layout's (it\n-- carries the converted preset): it does not carry over into the other.\n\nlocal function controlExists(id)\n    return (pcall(controls.get, id))\nend\n\n-- layouts: { mk2 = { probe = ID, ... }, mini = { probe = ID, ... } }, each\n-- probe a control only that layout has; the table of the layout loaded,\n-- with mini = true for the Mini's\nlocal function layoutIds(layouts)\n    if controlExists(layouts.mk2.probe) then\n        return layouts.mk2\n    end\n    layouts.mini.mini = true\n    return layouts.mini\nend\n\n-- a value set by the script (as shown: LOW taken off); its value function\n-- runs as for a knob's change\nlocal function setParam(id, value)\n    parameterMap.set(DEV, PT_VIRTUAL, id, value - (LOW[id] or 0))\nend\n\n-- a push on a control's knob (the Mini's push encoders, its context\n-- buttons): fn(control) when pushed, not when let go\nlocal function onPush(id, fn)\n    controls.get(id):setSwitchCallback(function(c, event)\n        if ready and event.type == 1 then\n            fn(c)\n        end\n    end)\nend\n\n-- the context buttons: a pad each (a momentary parameter shared by the\n-- pages' buttons of a kind), pressed as a pad (onButton) or pushed. A\n-- change of the parameter calls onButton once for each of its pads: only\n-- the first acts\nlocal buttonActions = {}\nlocal buttonDown = {}\n\nfunction onButton(valueObject, value)\n    local number = valueObject:getMessage():getParameterNumber()\n    local down = value > 0\n    if buttonDown[number] == down then\n        return\n    end\n    buttonDown[number] = down\n    if ready and down and buttonActions[number] then\n        buttonActions[number]()\n    end\nend\n\nlocal function contextButton(ids, parameter, action)\n    buttonActions[parameter] = action\n    for _, id in ipairs(ids) do\n        onPush(id, action)\n    end\nend\n\n-- the ids of a button on each of count pages (four a page from first)\nlocal function buttonIds(first, count, column)\n    local ids = {}\n    for page = 1, count do\n        ids[page] = first + 4 * (page - 1) + column\n    end\n    return ids\nend\n\n-- Prev and Next (buttons 3 and 4 of every page): the page before or after\n-- the one shown, round\nlocal PREV, NEXT = 126, 127\n\nlocal function pageButtons(first, count)\n    local function turn(delta)\n        local page = pages.getActive():getId()\n        pages.display((page - 1 + delta) % count + 1)\n    end\n    contextButton(buttonIds(first, count, 2), PREV, function()\n        turn(-1)\n    end)\n    contextButton(buttonIds(first, count, 3), NEXT, function()\n        turn(1)\n    end)\nend\n\n-- a push on a toggle's knob (a pad in the grid, e.g. Sync, Send CC): it on\n-- or off; toggles { [control id] = its parameter }\nlocal function pushToggles(toggles)\n    for id, parameter in pairs(toggles) do\n        onPush(id, function()\n            setParam(parameter, param(parameter) > 0 and 0 or 1)\n        end)\n    end\nend\n\n-- what every Mini layout has: the pages turned, the toggles pushed\nlocal function startMiniLayout(ids)\n    if ids.toggles then\n        pushToggles(ids.toggles)\n    end\n    pageButtons(ids.buttons, ids.pages)\nend\n\n-- An LFO of the bank (Basic LFO, Dual LFO, Random): its controls by id\n-- (cfg.ids; a missing one takes the default), its lane (cfg.lane), its\n-- colour, the hidden control and device of its MIDI CC output.\n\nlocal SHAPES = { \"sine\", \"triangle\", \"saw\", \"ramp\", \"square\", \"random\", \"smooth\" }\n\nlocal function newLfo(cfg)\n    return { cfg = cfg, main = nil, twin = nil, route = nil, options = nil, retrig = false }\nend\n\nlocal function beatsOf(division)\n    for _, d in ipairs(DIVISIONS) do\n        if d[1] == division then\n            return d[2]\n        end\n    end\n    return 1\nend\n\nlocal function lfoOptions(l)\n    local ids = l.cfg.ids\n    local o = {}\n    o.shape = ids.shape and SHAPES[param(ids.shape) + 1] or l.cfg.shape or \"sine\"\n    o.rate = rateHz(param(ids.rate))\n    o.sync = (param(ids.sync) > 0) and DIVISIONS[param(ids.div) + 1][1] or false\n    local offset = ids.offset and param(ids.offset) / 100 or 0\n    -- DEPTH is the share of the room the offset leaves: the lane stays in -1..1\n    o.offset = offset\n    o.depth = param(ids.depth) / 100 * (1 - abs(offset))\n    o.phase = ids.phase and param(ids.phase) / 360 or 0\n    o.width = ids.width and param(ids.width) / 100 or 0.5\n    o.glide = ids.smooth and param(ids.smooth) / 100 or 0\n    o.seed = ids.seed and param(ids.seed) or 1\n    return o\nend\n\nlocal function with(options, extra)\n    local t = {}\n    for k, v in pairs(options) do\n        t[k] = v\n    end\n    for k, v in pairs(extra) do\n        t[k] = v\n    end\n    return t\nend\n\nlocal function lfoUpdate(l)\n    local ids = l.cfg.ids\n    local o = lfoOptions(l)\n    l.options = o\n    l.retrig = ids.retrig ~= nil and param(ids.retrig) == 1\n    local cc = param(ids.cc) > 0\n    local route = cc and (param(ids.ccNum) .. \"/\" .. param(ids.ccCh)) or \"off\"\n    if route ~= l.route or not running(l.main) then\n        -- made again, the lane and its twin from one start: they run in step\n        stopModulation(l.main)\n        stopModulation(l.twin)\n        l.twin = nil\n        local start = schedule.now()\n        l.main = modulation.lfo(with(o, { start = start, target = { pipe = l.cfg.lane } }))\n        if cc then\n            setCcRoute(l.cfg.ccControl, l.cfg.ccDevice, param(ids.ccNum), param(ids.ccCh))\n            l.twin = modulation.lfo(with(unipolarTwin(o), {\n                start = start, target = { control = l.cfg.ccControl, mode = \"set\" } }))\n        end\n        l.route = route\n    else\n        l.main:set(o)\n        if l.twin then\n            l.twin:set(unipolarTwin(o))\n        end\n    end\nend\n\nlocal function lfoRetrigger(l)\n    if l.retrig and running(l.main) then\n        l.main:trigger()\n        if running(l.twin) then\n            l.twin:trigger()\n        end\n    end\nend\n\n-- the scope: the lane over its last two cycles (the random shapes eight)\n-- while it runs, else as many of what the controls make (from the same formulas; the random\n-- shapes an example of their kind)\n\nlocal function lfoHz(o)\n    if o.sync then\n        local _, _, bpm = modulation.position()\n        return (bpm and bpm > 0 and bpm or 120) / 60 / beatsOf(o.sync)\n    end\n    return o.rate\nend\n\n-- a value -1..1 for each cycle k (an example of the random shapes: not\n-- the engine's own sequence)\nlocal function pseudo(seed, k)\n    local x = (k * 1103515245 + seed * 12345 + 1) & 0x7FFFFFFF\n    x = ((x ~ (x >> 13)) * 1274126177) & 0x7FFFFFFF\n    x = x ~ (x >> 16)\n    return (x % 2001) / 1000 - 1\nend\n\nlocal function ease(a, b, x)\n    return a + (b - a) * (1 - math.cos(x * math.pi)) / 2\nend\n\nlocal function shapeAt(o, p)\n    local k = floor(p)\n    local f = p - k\n    local w = clamp(o.width, 0.01, 0.99)\n    local s = o.shape\n    local g\n    if s == \"sine\" then\n        g = math.sin(f * 2 * math.pi)\n    elseif s == \"triangle\" then\n        g = (f < w) and (-1 + 2 * f / w) or (1 - 2 * (f - w) / (1 - w))\n    elseif s == \"saw\" then\n        g = 2 * f - 1\n    elseif s == \"ramp\" then\n        g = 1 - 2 * f\n    elseif s == \"square\" then\n        g = (f < w) and 1 or -1\n    elseif s == \"smooth\" then\n        g = ease(pseudo(o.seed, k), pseudo(o.seed, k + 1), f)\n    else\n        g = pseudo(o.seed, k)\n        if o.glide > 0 and f < o.glide then\n            g = ease(pseudo(o.seed, k - 1), g, f / o.glide)\n        end\n    end\n    return o.offset + o.depth * g\nend\n\nlocal function lfoLabel(l)\n    local o = l.options\n    if not o then\n        return l.cfg.name\n    end\n    local rate = o.sync or (o.rate < 10 and format(\"%.2f Hz\", o.rate) or format(\"%.1f Hz\", o.rate))\n    return l.cfg.name .. \"  \" .. rate\nend\n\nlocal function lfoDraw(l, w, h, now, labelX, align)\n    local o = l.options\n    graphics.setColor(l.cfg.color)\n    if o then\n        local cycles = (o.shape == \"random\" or o.shape == \"smooth\") and 8 or 2\n        if running(l.main) then\n            trace(l.main, 2, 2, w - 4, h - 4, true, clamp(cycles * 1000 / lfoHz(o), 250, 10000), now)\n        else\n            local n = floor((w - 4) / 3)\n            polyline(2, 2, w - 4, h - 4, n, true, function(i)\n                return shapeAt(o, i / n * cycles + o.phase)\n            end)\n        end\n    end\n    graphics.print(labelX, 6, lfoLabel(l), floor(w / 2) - 12, align)\nend\n\n-- the controls of each layout: the mk2's one page; the Mini's two (Random,\n-- More), its buttons from 300 (Prev, Next), a push on Sync or Send CC\n-- turning it on or off\nlocal ID = layoutIds{\n    mk2 = { probe = 40, scopes = { 40 }, cc = { 13 } },\n    mini = { probe = 240, scopes = { 240 }, cc = { 213 }, buttons = 300, pages = 2,\n             toggles = { [202] = 2, [210] = 10 } },\n}\nlocal LFOS = {\n    newLfo{ name = \"Random\", lane = \"Random\", color = RED, ccControl = ID.cc[1], ccDevice = 2,\n            shape = \"random\",\n            ids = { rate = 1, sync = 2, div = 3, smooth = 4, depth = 5, offset = 6, seed = 7,\n                    retrig = 8, cc = 10, ccNum = 11, ccCh = 12 } },\n}\n\n\n-- the controls' value functions: everything read again and handed to the\n-- engine (a modulation made again only when its MIDI CC output changed)\nfunction onParam(valueObject, value)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoUpdate(l)\n        end\n    end\nend\n\n-- RETRIG Note: each note on starts a free-running cycle again\nfunction midi.onNoteOn(midiInput, channel, note, velocity)\n    if ready then\n        for _, l in ipairs(LFOS) do\n            lfoRetrigger(l)\n        end\n    end\nend\n\nlocal scopes = {} -- the mk2's one, the Mini's on its pages\n\nlocal function paintScope(c)\n    if not modulation then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, true)\n    local now = schedule.now()\n    for i, l in ipairs(LFOS) do\n        if i == 1 then\n            lfoDraw(l, w, h, now, 8, ALIGN_LEFT)\n        else\n            lfoDraw(l, w, h, now, floor(w / 2) + 4, ALIGN_RIGHT)\n        end\n    end\nend\n\nfunction timer.onTick()\n    for _, s in ipairs(scopes) do\n        s:repaint()\n    end\nend\n\nfunction preset.onReady()\n    for _, id in ipairs(ID.scopes) do\n        local s = controls.get(id)\n        s:setPaintCallback(paintScope)\n        scopes[#scopes + 1] = s\n    end\n    if not modulation then\n        info.setText(\"Needs Anton\")\n        return\n    end\n    ready = true\n    if ID.mini then\n        startMiniLayout(ID)\n    end\n    for _, l in ipairs(LFOS) do\n        lfoUpdate(l)\n    end\n    timer.setPeriod(40)\n    timer.enable()\nend\n",
  "routerLua": "",
  "devices": [
   {
@@ -447,6 +447,526 @@
    "color": "F45C51",
    "span": 6,
    "id": "6655dd4e-06e2-5661-82ea-649729023248"
+  },
+  {
+   "reference": 201,
+   "type": "fader",
+   "name": "Rate",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1000,
+     "defaultValue": 767,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 1000
+     },
+     "formatter": "fmtRate",
+     "function": "onParam"
+    }
+   ],
+   "id": "8c613315-6b80-5eec-866e-4696f447c062",
+   "deviceId": 1
+  },
+  {
+   "reference": 202,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Sync",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 2,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "a4b27a12-3434-5c98-bebd-11aae7c9bf1e",
+   "deviceId": 1
+  },
+  {
+   "reference": 203,
+   "type": "list",
+   "name": "Division",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 14,
+     "defaultValue": 10,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 14
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "4 bars"
+      },
+      {
+       "value": 1,
+       "label": "2 bars"
+      },
+      {
+       "value": 2,
+       "label": "1 bar"
+      },
+      {
+       "value": 3,
+       "label": "1/2."
+      },
+      {
+       "value": 4,
+       "label": "1/2"
+      },
+      {
+       "value": 5,
+       "label": "1/2T"
+      },
+      {
+       "value": 6,
+       "label": "1/4."
+      },
+      {
+       "value": 7,
+       "label": "1/4"
+      },
+      {
+       "value": 8,
+       "label": "1/4T"
+      },
+      {
+       "value": 9,
+       "label": "1/8."
+      },
+      {
+       "value": 10,
+       "label": "1/8"
+      },
+      {
+       "value": 11,
+       "label": "1/8T"
+      },
+      {
+       "value": 12,
+       "label": "1/16."
+      },
+      {
+       "value": 13,
+       "label": "1/16"
+      },
+      {
+       "value": 14,
+       "label": "1/16T"
+      }
+     ]
+    }
+   ],
+   "id": "526c6e77-cabb-50bd-97d8-6eb88dbca098",
+   "deviceId": 1
+  },
+  {
+   "reference": 204,
+   "type": "fader",
+   "name": "Smooth",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "541cb367-99ca-5c50-b543-a34d7875771d",
+   "deviceId": 1
+  },
+  {
+   "reference": 205,
+   "type": "fader",
+   "name": "Depth",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "6ace3758-be63-5972-a438-7fd1f5b49374",
+   "deviceId": 1
+  },
+  {
+   "reference": 206,
+   "type": "fader",
+   "name": "Offset",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": -100,
+     "max": 100,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 200
+     },
+     "formatter": "fmtSigned",
+     "function": "onParam"
+    }
+   ],
+   "id": "ca23e97f-cc0f-5fdf-88b0-87605cfaf6d0",
+   "deviceId": 1
+  },
+  {
+   "reference": 207,
+   "type": "fader",
+   "name": "Seed",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 999,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 7,
+      "min": 0,
+      "max": 998
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "e90c6e98-dd4f-58b5-b919-3c9ad7320821",
+   "deviceId": 1
+  },
+  {
+   "reference": 208,
+   "type": "list",
+   "name": "Retrig",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1,
+     "defaultValue": 0,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 8,
+      "min": 0,
+      "max": 1
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Free"
+      },
+      {
+       "value": 1,
+       "label": "Note"
+      }
+     ]
+    }
+   ],
+   "id": "507ad9b8-9bcb-5448-9f85-fda19b8eec96",
+   "deviceId": 1
+  },
+  {
+   "reference": 210,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Send CC",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 10,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "4ccb7cbf-f9fb-5164-a2c3-a940efe05718",
+   "deviceId": 1
+  },
+  {
+   "reference": 211,
+   "type": "fader",
+   "name": "CC Num",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "0cbf324e-3b82-53ed-aca5-874f3b50cc67",
+   "deviceId": 1
+  },
+  {
+   "reference": 212,
+   "type": "fader",
+   "name": "CC Ch",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 12,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "7979727c-3f02-5565-99f1-6ad4a84a615a",
+   "deviceId": 1
+  },
+  {
+   "reference": 213,
+   "type": "fader",
+   "name": "CC Out",
+   "color": "FFFFFF",
+   "visible": false,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "cc7",
+      "deviceId": 2,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "5618c51e-b621-5b43-8fb0-906a500bd1ed",
+   "deviceId": 1
+  },
+  {
+   "reference": 240,
+   "type": "custom",
+   "name": "Scope",
+   "color": "F45C51",
+   "visible": true,
+   "span": 2,
+   "vspan": 0,
+   "id": "b7e80167-9e9e-5e56-93b9-83a03a18c39c",
+   "deviceId": 1
+  },
+  {
+   "reference": 250,
+   "type": "label",
+   "name": "Random",
+   "color": "F45C51",
+   "span": 4,
+   "id": "f8eefed4-17ef-5ce3-a797-016aeb6b173a"
+  },
+  {
+   "reference": 251,
+   "type": "label",
+   "name": "Level",
+   "color": "F45C51",
+   "span": 2,
+   "id": "26dc0a1f-db1a-5e24-a2b3-37dbcf303fb1"
+  },
+  {
+   "reference": 252,
+   "type": "label",
+   "name": "Scope",
+   "color": "F45C51",
+   "span": 2,
+   "id": "300185e4-19d6-5641-a727-a3e487d418bc"
+  },
+  {
+   "reference": 253,
+   "type": "label",
+   "name": "Sequence",
+   "color": "F45C51",
+   "span": 2,
+   "id": "d9acd67f-4309-5341-92b7-639b19b8ae4c"
+  },
+  {
+   "reference": 254,
+   "type": "label",
+   "name": "MIDI CC",
+   "color": "FFFFFF",
+   "span": 3,
+   "id": "703b02e3-344d-5487-b48c-1485968c24f4"
+  },
+  {
+   "reference": 302,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "a9015128-35e0-59ea-ad31-ced9be85630c",
+   "deviceId": 1
+  },
+  {
+   "reference": 303,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "c912f972-53f6-5acb-9bff-05864d605376",
+   "deviceId": 1
+  },
+  {
+   "reference": 306,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "404660e5-8d99-5111-aadc-a8c4ff31d3ab",
+   "deviceId": 1
+  },
+  {
+   "reference": 307,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "4d547991-12f5-5fc3-a197-3de5ec49290f",
+   "deviceId": 1
   }
  ],
  "categories": [],
@@ -623,6 +1143,221 @@
     "1": {
      "id": "1",
      "name": "Random"
+    }
+   }
+  },
+  {
+   "id": "mini-4x2",
+   "targetDevice": "mini",
+   "name": "4x2",
+   "slots": [
+    {
+     "id": 0,
+     "tile": {
+      "id": "b302e278-0e2c-5ca3-95b1-6927d778b4fe",
+      "slotId": 0,
+      "type": "ref",
+      "tileId": "f8eefed4-17ef-5ce3-a797-016aeb6b173a"
+     }
+    },
+    {
+     "id": 4,
+     "tile": {
+      "id": "7757aa87-b6ec-53c4-9c8e-0dc945047e2c",
+      "slotId": 4,
+      "type": "ref",
+      "tileId": "8c613315-6b80-5eec-866e-4696f447c062"
+     }
+    },
+    {
+     "id": 5,
+     "tile": {
+      "id": "dbcfe9cf-fe4a-5b49-b76d-ac836e227185",
+      "slotId": 5,
+      "type": "ref",
+      "tileId": "a4b27a12-3434-5c98-bebd-11aae7c9bf1e"
+     }
+    },
+    {
+     "id": 6,
+     "tile": {
+      "id": "f4c1d957-aa75-5bc0-9679-af868cf3aef2",
+      "slotId": 6,
+      "type": "ref",
+      "tileId": "526c6e77-cabb-50bd-97d8-6eb88dbca098"
+     }
+    },
+    {
+     "id": 7,
+     "tile": {
+      "id": "b75131b0-4e32-5177-be2f-1ec585599257",
+      "slotId": 7,
+      "type": "ref",
+      "tileId": "541cb367-99ca-5c50-b543-a34d7875771d"
+     }
+    },
+    {
+     "id": 8,
+     "tile": {
+      "id": "1e554950-b7b9-51e5-9f1d-54ad0ec06dcb",
+      "slotId": 8,
+      "type": "ref",
+      "tileId": "26dc0a1f-db1a-5e24-a2b3-37dbcf303fb1"
+     }
+    },
+    {
+     "id": 10,
+     "tile": {
+      "id": "1ed1b841-c551-51d5-a611-be2ca234818b",
+      "slotId": 10,
+      "type": "ref",
+      "tileId": "300185e4-19d6-5641-a727-a3e487d418bc"
+     }
+    },
+    {
+     "id": 12,
+     "tile": {
+      "id": "03fdb015-28d0-5f1a-9b9b-acef8c30bff0",
+      "slotId": 12,
+      "type": "ref",
+      "tileId": "6ace3758-be63-5972-a438-7fd1f5b49374"
+     }
+    },
+    {
+     "id": 13,
+     "tile": {
+      "id": "0541e04e-38d7-5400-9aae-50127e13fa20",
+      "slotId": 13,
+      "type": "ref",
+      "tileId": "ca23e97f-cc0f-5fdf-88b0-87605cfaf6d0"
+     }
+    },
+    {
+     "id": 14,
+     "tile": {
+      "id": "f0340585-e9c7-539e-b4ce-635f5c02ee30",
+      "slotId": 14,
+      "type": "ref",
+      "tileId": "b7e80167-9e9e-5e56-93b9-83a03a18c39c"
+     }
+    },
+    {
+     "id": 22,
+     "tile": {
+      "id": "ec01f8df-ecb8-518c-ba9b-280ea2e8d6f4",
+      "slotId": 22,
+      "type": "ref",
+      "tileId": "a9015128-35e0-59ea-ad31-ced9be85630c"
+     }
+    },
+    {
+     "id": 23,
+     "tile": {
+      "id": "1443e759-cfd4-5170-b199-66deeaa9bbd6",
+      "slotId": 23,
+      "type": "ref",
+      "tileId": "c912f972-53f6-5acb-9bff-05864d605376"
+     }
+    },
+    {
+     "id": 24,
+     "tile": {
+      "id": "66979a01-cc83-5398-a9ad-6e8c335628af",
+      "slotId": 24,
+      "type": "ref",
+      "tileId": "d9acd67f-4309-5341-92b7-639b19b8ae4c"
+     }
+    },
+    {
+     "id": 28,
+     "tile": {
+      "id": "15568278-6764-50fe-bec8-7123ce3b8695",
+      "slotId": 28,
+      "type": "ref",
+      "tileId": "e90c6e98-dd4f-58b5-b919-3c9ad7320821"
+     }
+    },
+    {
+     "id": 29,
+     "tile": {
+      "id": "a6136e17-e4ad-5344-92d2-01432d975f89",
+      "slotId": 29,
+      "type": "ref",
+      "tileId": "507ad9b8-9bcb-5448-9f85-fda19b8eec96"
+     }
+    },
+    {
+     "id": 31,
+     "tile": {
+      "id": "77ce0109-6894-5046-9c3d-4657a6544175",
+      "slotId": 31,
+      "type": "ref",
+      "tileId": "5618c51e-b621-5b43-8fb0-906a500bd1ed"
+     }
+    },
+    {
+     "id": 32,
+     "tile": {
+      "id": "749e0743-1618-5a19-89dc-791397c222a0",
+      "slotId": 32,
+      "type": "ref",
+      "tileId": "703b02e3-344d-5487-b48c-1485968c24f4"
+     }
+    },
+    {
+     "id": 36,
+     "tile": {
+      "id": "4aca16f8-f286-590e-b2b8-cf4fc605c0c9",
+      "slotId": 36,
+      "type": "ref",
+      "tileId": "4ccb7cbf-f9fb-5164-a2c3-a940efe05718"
+     }
+    },
+    {
+     "id": 37,
+     "tile": {
+      "id": "b9a869df-4e46-521e-908b-eed051fdddfc",
+      "slotId": 37,
+      "type": "ref",
+      "tileId": "0cbf324e-3b82-53ed-aca5-874f3b50cc67"
+     }
+    },
+    {
+     "id": 38,
+     "tile": {
+      "id": "23f5edab-2c41-5a52-8265-297f420383b7",
+      "slotId": 38,
+      "type": "ref",
+      "tileId": "7979727c-3f02-5565-99f1-6ad4a84a615a"
+     }
+    },
+    {
+     "id": 46,
+     "tile": {
+      "id": "db9d0ecb-a5c0-5142-a97a-e78b4b10fb1a",
+      "slotId": 46,
+      "type": "ref",
+      "tileId": "404660e5-8d99-5111-aadc-a8c4ff31d3ab"
+     }
+    },
+    {
+     "id": 47,
+     "tile": {
+      "id": "3f4cdf4b-879b-5de3-8f04-83334b05e29e",
+      "slotId": 47,
+      "type": "ref",
+      "tileId": "4d547991-12f5-5fc3-a197-3de5ec49290f"
+     }
+    }
+   ],
+   "pages": {
+    "1": {
+     "id": "1",
+     "name": "Random"
+    },
+    "2": {
+     "id": "2",
+     "name": "More"
     }
    }
   }

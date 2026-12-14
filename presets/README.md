@@ -5,7 +5,7 @@ patterns), installed with the library to
 `/usr/share/anton/presets` (`${CMAKE_INSTALL_DATADIR}/anton/presets`, a bank folder each),
 where zynthian's preset browser lists them for the Anton engine (shown with `_` as a space).
 Each is one editor project (`.eproj`) with its Lua inside, with an mk2 layout (6 x 6 a page)
-and, for the Sequencer bank, an Electra One Mini layout (4 x 2 a page and four context
+and an Electra One Mini layout (4 x 2 a page and four context
 buttons, "The Mini layouts" below; `anton_source_layout(slot, "mini")` before the load picks
 it, the mk2's is the default).
 
@@ -29,7 +29,7 @@ library from the start (`anton_lanes` `range` and `declared`). Each preset also 
 optional **MIDI CC output** (Send CC, CC Num, CC Ch) for hardware synths: the lane's range as
 0..127 on the preset's port, at most 200 messages a second, only when the value changes.
 
-Every preset is one page of the mk2's 6 x 6 grid: the main controls in the first rows, a group
+Every preset is one page of the mk2's 6 x 6 grid (its Mini layout: below): the main controls in the first rows, a group
 for each section, and a **scope** (a Lua widget, a Custom control spanning the page's width)
 showing the lane live (its last cycles, the envelope over its shape, the step playing). The
 control values are the preset's own and are saved with zynthian's state. On a unit (no
@@ -107,6 +107,11 @@ so a host can push them or press them as pads (`anton_set_value`), the same eith
 | Preset | Mini pages | Context buttons | A push on a knob |
 | --- | --- | --- | --- |
 | Step Seq | Notes 1-8, Notes 9-16 (each step's note), Vel 1-8, Vel 9-16, Chance (the widget across the row; Step, Prob, Ratch: the step selected and its probability and ratchets; Seed), Setup (Length, Division, Swing, Transpose, Gate, Channel) | Random (new notes: a minor pentatonic over two octaves from the lowest note's C), Clear (every step off; again: every step on), Prev, Next | a step's note or velocity, or Step: that step on or off (its knobs grey while off) |
+| Basic LFO | LFO (Shape, Rate, Sync, Division; Depth, Offset and the scope over two cells), More (Phase, Width, Retrig; Send CC, CC Num, CC Ch) | Prev, Next | Sync, Send CC: on or off |
+| Dual LFO | LFO 1, LFO 1 More, LFO 2, LFO 2 More (each LFO as Basic LFO's two pages; a scope on each LFO's first, both drawn) | Prev, Next | Sync, Send CC: on or off |
+| Envelope | Envelope (Attack, Decay, Sustain, Release; the scope across the row), Notes (Velocity, Channel, Legato; Send CC, CC Num, CC Ch) | Trigger (held: the attack to the sustain, let go: the release), Prev, Next | Legato, Send CC: on or off |
+| Steps | Steps 1-8, Steps 9-16, Pattern (Length, Division, Glide; the scope across the row), MIDI CC (Send CC, CC Num, CC Ch) | Prev, Next | Send CC: on or off |
+| Random | Random (Rate, Sync, Division, Smooth; Depth, Offset and the scope over two cells), More (Seed, Retrig; Send CC, CC Num, CC Ch) | Prev, Next | Sync, Send CC: on or off |
 | Euclid Drums | Kick, Snare, Hat, Perc (Hits, Steps, Rotate, Note; Vel, Prob and the rings, that voice's lit), Setup (Division, Swing, Channel, Seed; the four rings across the row) | Mute (a voice's page), Prev, Next | any of a voice's knobs: that voice muted or playing again (its Mute button shows it) |
 
 Notes:
@@ -116,7 +121,11 @@ Notes:
   on Chance, On on Setup), kept with the preset's values as the mk2's pads and faders are.
   Chance's Prob and Ratch are the selected step's (turning Step shows its values, turning
   them sets its).
-- **The widgets** are drawn for the Mini's cells: Step Seq's sixteen steps across a row (the
+- **The lanes** are the mk2's, by the same names (zynthian's bindings work with either
+  layout); the hidden CC Out controls are the Mini layout's own (beside the controls of the
+  page, or under a scope).
+- **The widgets** are drawn for the Mini's cells (the scopes' drawing fits two cells or a
+  row as it fits the mk2's row): Step Seq's sixteen steps across a row (the
   selected step's note in green, underlined), Euclid Drums' rings across two cells (a
   voice's page: its own ring lit with its name and count, the others dark) or a row (Setup).
   Paints are pure (no impure call), as the mk2's.
