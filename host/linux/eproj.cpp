@@ -1,6 +1,7 @@
 /*
  * eproj.cpp - see eproj.h. Follows tools/eproj_convert.py statement by
- * statement (convert, convert_v2, mk2_place, mini_place, case), Python's
+ * statement (convert, convert_v2, mk2_place, mini_bounds, mini_place,
+ * mini_pot, project_is_mini, case), Python's
  * dict semantics included: a key set again keeps its place, setdefault
  * and pop as there. Where Python would raise (a tile that is not an
  * object, a span that is no number) this throws; the few inputs Python
@@ -185,14 +186,24 @@ Value scaled(int64_t x, int64_t y, int64_t w, int64_t h)
                   roundHalfEven((double)w * miniSx), roundHalfEven((double)h * miniSy) });
 }
 
-bool miniPlace(int64_t slot, const Value &tile, const Value &kind, Placed *out)
+/* mini_scaled: the Mini's pixels on the mk2 screen */
+Value miniScaled(const Value &bounds)
+{
+    return scaled(pyjson::toInt(bounds.items[0]), pyjson::toInt(bounds.items[1]),
+                  pyjson::toInt(bounds.items[2]), pyjson::toInt(bounds.items[3]));
+}
+
+/* mini_bounds: the place in the Mini's own pixels, false where it answers
+ * None */
+bool miniBounds(int64_t slot, const Value &tile, const Value &kind, Placed *out)
 {
     const int64_t page = floorDiv(slot, 24), index = floorMod(slot, 24);
     const int64_t band = floorDiv(index, 4), column = floorMod(index, 4);
     const int64_t span = intOr(tile, "span", 1);
+    const int64_t vspan = intOr(tile, "vspan", 0);
     out->page = page + 1;
     if (band == 5) { /* the context buttons */
-        out->bounds = scaled(277 + 130 * column, 363, 117, 51);
+        out->bounds = ints({ 277 + 130 * column, 363, 117, 51 });
         out->hasCell = true;
         out->button = true;
         out->column = column;
@@ -200,15 +211,53 @@ bool miniPlace(int64_t slot, const Value &tile, const Value &kind, Placed *out)
     }
     const int64_t row = floorDiv(band, 2);
     const int64_t width = 175 + 196 * (span - 1);
-    if (isLabel(kind) || floorMod(band, 2) == 0) {
-        out->bounds = scaled(20 + 196 * column, 14 + 162 * row, width, 16);
+    if (isLabel(kind)) {
+        const int64_t height = vspan == 0 ? 16 : 162 * vspan - 9;
+        out->bounds = ints({ 20 + 196 * column, 14 + 162 * row, width, height });
         return true;
     }
-    out->bounds = scaled(20 + 196 * column, 36 + 162 * row, width, 122);
+    if (floorMod(band, 2) == 0) {
+        /* a control in a label band: not a place the editor uses */
+        return false;
+    }
+    out->bounds = ints({ 20 + 196 * column, 36 + 162 * row, width, 122 + 162 * vspan });
     out->hasCell = true;
     out->row = row;
     out->column = column;
     return true;
+}
+
+bool miniPlace(int64_t slot, const Value &tile, const Value &kind, Placed *out)
+{
+    if (!miniBounds(slot, tile, kind, out)) {
+        return false;
+    }
+    out->bounds = miniScaled(out->bounds);
+    return true;
+}
+
+/* mini_pot: 1-4 the upper row, 5-8 the lower, 9-12 the context buttons */
+int64_t miniPot(const Placed &placed)
+{
+    return placed.button ? 9 + placed.column : 4 * placed.row + placed.column + 1;
+}
+
+/* project_is_mini: an older project's device, its layout's (targetDevice,
+ * or tagetDevice), else its own */
+bool projectIsMini(const Value &project)
+{
+    const Value mini = stringValue("mini");
+    const Value layout = get(project, "layout");
+    if (layout.isObject()) {
+        Value device = get(layout, "targetDevice");
+        if (!pyjson::truthy(device)) {
+            device = get(layout, "tagetDevice");
+        }
+        if (pyjson::truthy(device)) {
+            return pyjson::equal(device, mini);
+        }
+    }
+    return pyjson::equal(get(project, "targetDevice"), mini);
 }
 
 /* str.upper() for the scripts the editor's names use (Latin, Greek,
@@ -421,6 +470,7 @@ bool sameBounds(const Value &own, const Value &bounds)
 
 Value convertV2(const Value &project, Converter &cv)
 {
+    const bool mini = projectIsMini(project);
     std::vector<Value> tiles = iterate(get(project, "tiles", Value::array()), "tiles");
     std::vector<Value> keys;
     for (const Value &t : tiles) {
@@ -445,12 +495,17 @@ Value convertV2(const Value &project, Converter &cv)
         }
         const Value kind = get(tile, "type");
         Placed placed;
-        bool place = mk2Place(slotNumber(*slotId), tile, kind, &placed);
+        const int64_t slotValue = slotNumber(*slotId);
+        bool place = mini ? miniBounds(slotValue, tile, kind, &placed)
+                          : mk2Place(slotValue, tile, kind, &placed);
         const Value own = get(tile, "bounds");
         if (!place) {
             continue;
         }
         const bool stale = pyjson::truthy(own) && !sameBounds(own, placed.bounds);
+        if (mini) {
+            placed.bounds = miniScaled(placed.bounds);
+        }
         if (isLabel(kind)) {
             cv.addGroup(tile, placed.page, placed.bounds);
             continue;
@@ -474,11 +529,18 @@ Value convertV2(const Value &project, Converter &cv)
         control.setDefault("color", stringValue("FFFFFF"));
         control.set("bounds", placed.bounds);
         control.set("pageId", Value::integer(placed.page));
-        control.setDefault("controlSetId", Value::integer(floorDiv(placed.row, 2) + 1));
+        int64_t pot;
+        if (mini) {
+            control.setDefault("controlSetId", Value::integer(1));
+            pot = miniPot(placed);
+        } else {
+            control.setDefault("controlSetId", Value::integer(floorDiv(placed.row, 2) + 1));
+            pot = 6 * floorMod(placed.row, 2) + placed.column + 1;
+        }
         const Value *values = control.find("values");
         if (!control.has("inputs") && values && pyjson::truthy(*values)) {
             Value input = Value::object();
-            input.set("potId", Value::integer(6 * floorMod(placed.row, 2) + placed.column + 1));
+            input.set("potId", Value::integer(pot));
             Value primary = get(tile, "primaryValue");
             input.set("valueId", pyjson::truthy(primary) ? primary : stringValue("value"));
             Value inputs = Value::array();
@@ -500,6 +562,9 @@ Value convertV2(const Value &project, Converter &cv)
     preset.set("version", Value::integer(2));
     preset.set("name", get(project, "name", stringValue("")));
     preset.set("projectId", get(project, "id", stringValue("")));
+    if (mini) {
+        preset.set("targetDevice", stringValue("mini"));
+    }
     preset.set("pages", std::move(pages));
     preset.set("groups", std::move(cv.groups));
     preset.set("devices", cv.devices(project));
@@ -534,7 +599,7 @@ std::string hashKey(const Value &v)
 
 } // namespace
 
-pyjson::Value eprojConvert(const pyjson::Value &project)
+pyjson::Value eprojConvert(const pyjson::Value &project, const std::string &layoutWanted)
 {
     object(project, "the project");
     Converter cv;
@@ -552,10 +617,13 @@ pyjson::Value eprojConvert(const pyjson::Value &project)
             layouts[device.text] = l;
         }
     }
-    std::string layoutName = "mini";
-    auto mk2 = layouts.find("mk2");
-    if (mk2 != layouts.end() && pyjson::truthy(get(mk2->second, "slots"))) {
-        layoutName = "mk2";
+    std::string layoutName = layoutWanted;
+    if (layoutName.empty() || layoutName == "auto") {
+        layoutName = "mini";
+        auto mk2 = layouts.find("mk2");
+        if (mk2 != layouts.end() && pyjson::truthy(get(mk2->second, "slots"))) {
+            layoutName = "mk2";
+        }
     }
     auto chosen = layouts.find(layoutName);
     if (chosen == layouts.end() || !pyjson::truthy(chosen->second)
@@ -680,24 +748,16 @@ pyjson::Value eprojConvert(const pyjson::Value &project)
         control.setDefault("color", stringValue("FFFFFF"));
         control.set("bounds", placed.bounds);
         control.set("pageId", Value::integer(placed.page));
-        bool hasPot = true;
         int64_t pot = 0;
         if (isMk2) {
             control.set("controlSetId", Value::integer(floorDiv(placed.row, 2) + 1));
             pot = 6 * floorMod(placed.row, 2) + placed.column + 1;
         } else {
             control.set("controlSetId", Value::integer(1));
-            if (!placed.hasCell) {
-                throw Error("'NoneType' object is not subscriptable (a control in a label row)");
-            }
-            if (placed.button) {
-                hasPot = false;
-            } else {
-                pot = 6 * placed.row + placed.column + 1;
-            }
+            pot = miniPot(placed);
         }
         const Value *values = control.find("values");
-        if (!tile->has("inputs") && hasPot && values && pyjson::truthy(*values)) {
+        if (!tile->has("inputs") && values && pyjson::truthy(*values)) {
             Value input = Value::object();
             input.set("potId", Value::integer(pot));
             Value primary = get(*tile, "primaryValue");
@@ -742,7 +802,7 @@ pyjson::Value eprojConvert(const pyjson::Value &project)
     preset.set("version", Value::integer(3));
     preset.set("name", get(project, "name", stringValue("")));
     preset.set("projectId", get(project, "id", stringValue("")));
-    preset.set("targetDevice", stringValue("mk2"));
+    preset.set("targetDevice", stringValue(isMk2 ? "mk2" : "mini"));
     preset.set("pages", std::move(pages));
     preset.set("groups", std::move(cv.groups));
     preset.set("devices", cv.devices(project));

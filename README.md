@@ -522,6 +522,17 @@ an.source_unload(0); an.read_log(); an.destroy()
   the same pattern step as the sources that started at a bar, on the same pulses); a timebase
   master whose tick stalls within the beat (stock zynseq) is interpolated from the frames
   (where in the beat a roll starts: from its `JackBBTFrameOffset` when it sets one).
+- **Mini presets (API 11; docs/mini-plan.md):** a project's mini layout loads as an Electra
+  One Mini preset (`"targetDevice":"mini"`, the Mini's own pots: 1-4 the upper row of knobs,
+  5-8 the lower, 9-12 the four context buttons, switches only), drawn scaled on the
+  firmware's screen and reported in the Mini's 4 x 2 grid: every page view ends with
+  `"grid"` (`{"columns":4,"rows":2,"device":"mini"}`, the mk2's 6 x 6) and `"buttons"` (a Mini
+  preset's context buttons, row 3; a control there has `"button"` 1-4), `anton_pages` says
+  the `"device"`. `anton_source_layout(slot, "auto"|"mk2"|"mini")` before `anton_source_load`
+  picks the layout of a project with both (Euclidean, HARP, CARTESIAN; auto: the mk2 one).
+  `anton_switch_pot(slot, pot, down)` is a knob's push (the Mini's push encoders and context
+  buttons) to the script's `control:setSwitchCallback` (the page view's `hasSwitchCallback`);
+  the control port's `potSwitch N 0|1` the same.
 - **The port map (API 10; docs/port-map-plan.md):** `anton_source_ports(slot, json)` says per
   source what each of the unit's outputs is - `midi1`, `midi2` (MIDI IO), `usbdev1`, `usbdev2`
   (USB DEV), `usbhost1`, `usbhost2` (USB HOST), `ctrl` - and labels it (at most 10 characters):
@@ -753,9 +764,13 @@ tools/eproj_extract.py "My Project.eproj" --epr "My Project mk2.epr" --card /tmp
 
 Without the editor's mk2 download, `tools/eproj_convert.py` makes the preset from the project:
 it places the mk2 layout as the editor does (identical controls, groups and overlays for
-Euclidean and Cartesian, `--compare`), a Mini project's layout scaled onto the mk2 screen, or
-an older project (`schemaVersion` 2, no layouts, e.g. DrivenByMoss) by its tiles' own slots.
-`--load` uses it for any `.eproj`:
+Euclidean and Cartesian, `--compare`), a Mini project's layout as a Mini preset (scaled onto
+the mk2 screen, `"targetDevice":"mini"`, the Mini's pots; docs/mini-plan.md), or an older
+project (`schemaVersion` 2, no layouts, e.g. DrivenByMoss; a Mini one such as Mixed Controls
+on the Mini's grid) by its tiles' own slots. `--layout mk2|mini` picks one of a project's two
+layouts (default auto: mk2 when it has one); `--load FILE --layout L`, the control port's
+`load FILE SLOT L` and `tools/load_preset.py --layout` pass it on. `--load` uses it for any
+`.eproj`:
 
 ```sh
 tools/eproj_convert.py "Send LFO.eproj" -o /tmp/send-lfo.epr

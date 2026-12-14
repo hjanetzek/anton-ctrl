@@ -8,7 +8,7 @@ wait 500
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ {"version":1,"projectId":"gallery-grid","page":{"id":1,"name":"GRID"},"controlSetId":1,"row":1,"selectedControlId":0,"pages":[{"id":1,"name":"GRID","hidden":false},{"id":2,"name":"
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ "controls":[{"id":1,"type":"fader","variant":"default","mode":"bipolar","name":"R1C1","color":"F49500","visible":true,"controlSetId":1,"bounds":[20,28,146,56],"cell":{"row":1,"column":1},"span":{"columns":1,"rows":1},"inputs":[{"potId":1,"valueId":"value"}],"activeValueId":"value","values":[{"id":"value","min":0,"max":127,"default":0,"value":0,"midiValue":0,"text":"0","message":{"deviceId":1,"type":"cc7","parameterNumber":11}}],"custom":false,"hasPaint":false,"hasPotCallback":false,"hasTouchCallback":false},{"id":2,
+expect ctrl F0 00 21 45 01 52 ~ "controls":[{"id":1,"type":"fader","variant":"default","mode":"bipolar","name":"R1C1","color":"F49500","visible":true,"controlSetId":1,"bounds":[20,28,146,56],"cell":{"row":1,"column":1},"span":{"columns":1,"rows":1},"inputs":[{"potId":1,"valueId":"value"}],"activeValueId":"value","values":[{"id":"value","min":0,"max":127,"default":0,"value":0,"midiValue":0,"text":"0","message":{"deviceId":1,"type":"cc7","parameterNumber":11}}],"custom":false,"hasPaint":false,"hasPotCallback":false,"hasTouchCallback":false,"hasSwitchCallback":false,"button":0},{"id":2,
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "name":"R2C2","color":"529DEC","visible":true,"controlSetId":1,"bounds":[187,118,146,56],"cell":{"row":2,"column":2},"span":{"columns":1,"rows":1},"inputs":[{"potId":8,"valueId":"value"}]
 send ctrl F0 00 21 45 02 52 F7
@@ -17,9 +17,9 @@ send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "name":"R6C6","color":"F45C51","visible":true,"controlSetId":3,"bounds":[855,478,146,56],"cell":{"row":6,"column":6},"span":{"columns":1,"rows":1},"inputs":[{"potId":12,"valueId":"value"}]
 # no groups on the page: an empty list
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ "hasTouchCallback":false}],"groups":[],"knobs":[
+expect ctrl F0 00 21 45 01 52 ~ "hasTouchCallback":false,"hasSwitchCallback":false,"button":0}],"groups":[],"knobs":[
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"value"},{"potId":2,"controlId":2,"valueId":"value"},{"potId":3,"controlId":3,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"value"},{"potId":5,"controlId":5,"valueId":"value"},{"potId":6,"controlId":6,"valueId":"value"},{"potId":7,"controlId":7,"valueId":"value"},{"potId":8,"controlId":8,"valueId":"value"},{"potId":9,"controlId":9,"valueId":"value"},{"potId":10,"controlId":10,"valueId":"value"},{"potId":11,"controlId":11,"valueId":"value"},{"potId":12,"controlId":12,"valueId":"value"}]}
+expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"value"},{"potId":2,"controlId":2,"valueId":"value"},{"potId":3,"controlId":3,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"value"},{"potId":5,"controlId":5,"valueId":"value"},{"potId":6,"controlId":6,"valueId":"value"},{"potId":7,"controlId":7,"valueId":"value"},{"potId":8,"controlId":8,"valueId":"value"},{"potId":9,"controlId":9,"valueId":"value"},{"potId":10,"controlId":10,"valueId":"value"},{"potId":11,"controlId":11,"valueId":"value"},{"potId":12,"controlId":12,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
 # a page of other controls is not in it
 send ctrl F0 00 21 45 02 52 F7
 expect no ctrl F0 00 21 45 01 52 ~ "name":"P2C1"
@@ -36,7 +36,7 @@ expect ctrl F0 00 21 45 01 52 ~ "controlSetId":2,"row":4,
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":13,"valueId":"value"},
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ {"potId":12,"controlId":24,"valueId":"value"}]}
+expect ctrl F0 00 21 45 01 52 ~ {"potId":12,"controlId":24,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
 # knob 8 of set 2 is R4C2 (CC 42): a turn through 14 53
 send ctrl F0 00 21 45 14 53 08 08 00 00 F7
 expect ctrl F0 00 21 45 7E 01

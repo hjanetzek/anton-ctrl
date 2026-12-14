@@ -114,6 +114,7 @@ void Preset::resetRoot(void)
     copyString(name, "NO NAME", MaxNameLength);
     controlSetIndicatorVisible = true;
     version = 0;
+    targetDevice = TargetDevice::mk2;
     projectId[0] = '\0';
 }
 
@@ -196,6 +197,16 @@ uint8_t Preset::getVersion(void) const
 const char *Preset::getProjectId(void) const
 {
     return (projectId);
+}
+
+Preset::TargetDevice Preset::getTargetDevice(void) const
+{
+    return (targetDevice);
+}
+
+bool Preset::isMini(void) const
+{
+    return (targetDevice == TargetDevice::mini);
 }
 
 /*--------------------------------------------------------------------------*/
@@ -533,12 +544,13 @@ bool Preset::parseRoot(File &file)
         return (false);
     }
 
-    StaticJsonDocument<256> doc;
-    StaticJsonDocument<64> filter;
+    StaticJsonDocument<320> doc;
+    StaticJsonDocument<96> filter;
 
     filter["name"] = true;
     filter["version"] = true;
     filter["projectId"] = true;
+    filter["targetDevice"] = true;
 
     DeserializationError err =
         deserializeJson(doc, file, DeserializationOption::Filter(filter));
@@ -553,10 +565,14 @@ bool Preset::parseRoot(File &file)
     const char *projectId = doc["projectId"] | "";
     uint8_t version = doc["version"];
 
+    const char *device = doc["targetDevice"] | "mk2";
+
     // "this" is used here on purpose
     copyString(this->name, name, MaxNameLength);
     copyString(this->projectId, projectId, MaxProjectIdLength);
     this->version = version;
+    this->targetDevice =
+        (strcmp(device, "mini") == 0) ? TargetDevice::mini : TargetDevice::mk2;
 
 #ifdef DEBUG
     System::logger.write(LOG_ERROR,

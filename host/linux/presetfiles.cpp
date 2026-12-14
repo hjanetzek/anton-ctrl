@@ -164,7 +164,8 @@ std::string checkPreset(const Value &preset, const std::string &name)
 } // namespace
 
 std::string presetFilesLoad(const std::string &file, int slot, const std::string &luaFile,
-                            const std::string &card, const std::string &eeprom, std::string *note)
+                            const std::string &card, const std::string &eeprom, std::string *note,
+                            const std::string &layout)
 {
     const std::string prefix = "load: ";
     if (!isFile(file)) {
@@ -194,7 +195,7 @@ std::string presetFilesLoad(const std::string &file, int slot, const std::string
     if (suffixOf(file) == ".eproj"
         || (document.isObject() && document.has("schemaVersion") && document.has("tiles"))) {
         try {
-            preset = eprojConvert(document);
+            preset = eprojConvert(document, layout);
         } catch (const pyjson::Error &e) {
             return prefix + file + ": " + e.what();
         }

@@ -33,6 +33,19 @@ public:
     const char *getProjectId(void) const;
 
     /**
+     * @brief The device the preset was laid out for: its "targetDevice".
+     *
+     * "mini": an Electra One Mini preset (tools/eproj_convert.py writes one
+     * from a project's mini layout; docs/mini-plan.md). Its pots are the
+     * Mini's own numbers - 1-4 the upper row of knobs, 5-8 the lower, 9-12
+     * the four context buttons, which are switches only - and its page
+     * view reports the Mini's 4 x 2 grid. Anything else (or none): the mk2.
+     */
+    enum class TargetDevice : uint8_t { mk2, mini };
+    TargetDevice getTargetDevice(void) const;
+    bool isMini(void) const;
+
+    /**
      * @brief Whether the page shows which control set is active.
      *
      * The script's choice, for the preset as a whole. Not written to the
@@ -271,6 +284,7 @@ private:
     }
 
     uint8_t version;
+    TargetDevice targetDevice = TargetDevice::mk2;
     char name[MaxNameLength + 1];
     bool controlSetIndicatorVisible = true;
     char projectId[MaxProjectIdLength + 1];

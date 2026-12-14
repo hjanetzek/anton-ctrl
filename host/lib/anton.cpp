@@ -349,6 +349,9 @@ struct anton_runtime {
 
     /* a load, an unload or a state restore under way */
     std::atomic<bool> busy{ false };
+    /* anton_source_layout: each slot's layout for an .eproj (0 auto, 1 mk2,
+     * 2 mini); any thread */
+    std::atomic<int> layouts[72] = {};
     /* the firmware thread's: the stalls while one was under way (hostcore.cpp
      * hostStallWindow*: the longest gap between two chances for the MIDI
      * interrupt, the other sources' clocks, to run) */
@@ -1673,8 +1676,9 @@ ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_
      * thread moves them into the card once the slot's old preset has
      * ended */
     clearStage(rt);
-    std::string problemText =
-        loadPreset(epr_path, slot + 1, lua_path ? lua_path : "", rt->stage, "");
+    static const char *const layoutNames[] = { "auto", "mk2", "mini" };
+    std::string problemText = loadPreset(epr_path, slot + 1, lua_path ? lua_path : "", rt->stage,
+                                         "", layoutNames[rt->layouts[slot].load()]);
     if (!problemText.empty()) {
         rt->busy = false;
         return fail(ANTON_EIO, problemText);
@@ -1877,6 +1881,29 @@ ANTON_EXPORT int anton_source_ports(anton_runtime *rt, int slot, const char *jso
     return submit(rt, c, timeout_ms);
 }
 
+ANTON_EXPORT int anton_source_layout(anton_runtime *rt, int slot, const char *layout)
+{
+    int problem = checkRuntime(rt);
+    if (problem) {
+        return problem;
+    }
+    if (slot < 0 || slot > 71) {
+        return fail(ANTON_EINVAL, "anton_source_layout: slot 0-71");
+    }
+    int chosen;
+    if (!layout || !layout[0] || strcmp(layout, "auto") == 0) {
+        chosen = 0;
+    } else if (strcmp(layout, "mk2") == 0) {
+        chosen = 1;
+    } else if (strcmp(layout, "mini") == 0) {
+        chosen = 2;
+    } else {
+        return fail(ANTON_EINVAL, "anton_source_layout: \"auto\", \"mk2\" or \"mini\"");
+    }
+    rt->layouts[slot] = chosen;
+    return ANTON_OK;
+}
+
 /* --- page views and input --- */
 
 ANTON_EXPORT int anton_page_view(anton_runtime *rt, int slot, int page, char **json, int timeout_ms)
@@ -1999,6 +2026,24 @@ ANTON_EXPORT int anton_touch_pot(anton_runtime *rt, int slot, int pot, int on, i
     CommandPtr c = command([slot, pot, on](Command &self) {
         if (!hostSurfaceTouchPot(slot + 1, pot - 1, on != 0)) {
             return self.failWith(ANTON_EREFUSED, "the touch was refused");
+        }
+        return ANTON_OK;
+    });
+    return submit(rt, c, timeout_ms);
+}
+
+ANTON_EXPORT int anton_switch_pot(anton_runtime *rt, int slot, int pot, int down, int timeout_ms)
+{
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    if (pot < 1 || pot > 12) {
+        return fail(ANTON_EINVAL, "pot 1-12");
+    }
+    CommandPtr c = command([slot, pot, down](Command &self) {
+        if (!hostSurfaceSwitchPot(slot + 1, pot - 1, down != 0)) {
+            return self.failWith(ANTON_EREFUSED, "the push was refused");
         }
         return ANTON_OK;
     });

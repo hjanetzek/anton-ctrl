@@ -74,6 +74,16 @@
   doubled map refused, bad maps, the map across a state restore and a
   reload; with data/, Acid Machine's default and PORT list, Key Zones' zone
   on USB DEV 1 reaching midi_out with "merge" (--jack);
+- the Mini (API 11, docs/mini-plan.md): the Mini fixture project
+  (tests/fixtures/mini): anton_pages' device, the page view's 4 x 2 grid,
+  cells and spans (a control over two columns and both rows), its context
+  buttons ("buttons", a control's "button", row 3), the Mini's pots in
+  "inputs" and "knobs", page 2's cells; knob pushes (anton_switch_pot) to
+  setSwitchCallback in the background and on screen (the event's type, id
+  and valueId), a turn on a context button doing nothing, a lower-row knob
+  turning its control; anton_source_layout's refusals; with data/, HARP's
+  two layouts chosen (mk2 6 x 6, mini 4 x 2) and its keyboard's knob
+  switch (a push on knob 3: the Config page);
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
@@ -858,6 +868,8 @@ def test_two_sources(an, work, jack):
 
 
 GROUPS = HERE / "fixtures" / "groups" / "groups.epr"
+MINI = HERE / "fixtures" / "mini" / "mini-test.eproj"
+HARP = DATA / "HARP 2.4.eproj"
 WATCHDOG = HERE / "fixtures" / "watchdog" / "watchdog.epr"
 
 
@@ -913,6 +925,133 @@ def test_lua_watchdog(an, work):
     an.source_unload(slot, timeout_ms=30000 * SLOW)
     if SEND_LFO.exists():
         an.source_unload(other, timeout_ms=30000 * SLOW)
+
+
+def lua_lines(an, needle, seconds=2):
+    """the Lua lines of the log ring that contain needle, waiting up to
+    seconds for one"""
+    found = []
+
+    def poll():
+        found.extend(line[2] for line in an.read_log()[0] if needle in line[2])
+        return bool(found)
+    wait_for(poll, seconds)
+    return found
+
+
+def test_mini(an, work):
+    """A Mini preset: the page view in the Mini's grid, its pots, its
+    context buttons; knob pushes; the layout chosen per slot."""
+    print("-- the Mini (tests/fixtures/mini)")
+    slot = 44
+    ok, text = expect_error(z.ANTON_EINVAL, an.source_layout, slot, "keyboard")
+    check(ok, "anton_source_layout: another name refused (%s)" % text)
+    ok, text = expect_error(z.ANTON_EINVAL, an.source_layout, 72, "mini")
+    check(ok, "anton_source_layout: slot 72 refused (%s)" % text)
+    an.source_layout(slot, None)
+    an.source_layout(slot, "auto")
+    an.read_log()
+    an.source_load(slot, MINI, timeout_ms=60000 * SLOW)
+    pages = an.pages(slot)
+    check(pages.get("device") == "mini" and [p["name"] for p in pages["pages"]] == ["MAIN", "SECOND"],
+          "anton_pages: device mini, its pages: %s" % pages)
+    view = an.page_view(slot)
+    controls = {c["id"]: c for c in view["controls"]}
+    check(view.get("grid") == {"columns": 4, "rows": 2, "device": "mini"},
+          "the grid: %s" % view.get("grid"))
+    cells = {c["id"]: (c["cell"]["row"], c["cell"]["column"], c["span"]["columns"],
+                       c["span"]["rows"], [i["potId"] for i in c["inputs"]], c["button"])
+             for c in view["controls"]}
+    check(cells == {1: (1, 1, 1, 1, [1], 0), 2: (1, 2, 1, 1, [2], 0), 3: (1, 3, 2, 2, [3, 8], 0),
+                    5: (2, 1, 1, 1, [5], 0), 6: (2, 2, 1, 1, [6], 0), 9: (3, 1, 1, 1, [9], 1),
+                    10: (3, 2, 1, 1, [10], 2), 11: (3, 3, 1, 1, [11], 3),
+                    12: (3, 4, 1, 1, [12], 4)},
+          "cells, spans, pots and buttons in the Mini's grid: %s" % cells)
+    check(view.get("buttons") == [{"slot": n, "controlId": c, "potId": 8 + n}
+                                  for n, c in ((1, 9), (2, 10), (3, 11), (4, 12))],
+          "buttons: %s" % view.get("buttons"))
+    check([(k["potId"], k["controlId"]) for k in view["knobs"]]
+          == [(1, 1), (2, 2), (3, 3), (4, None), (5, 5), (6, 6), (7, None), (8, 3), (9, 9),
+              (10, 10), (11, 11), (12, 12)], "knobs, the Mini's pots: %s" % view["knobs"])
+    check(controls[3]["hasSwitchCallback"] and controls[11]["hasSwitchCallback"]
+          and not controls[1]["hasSwitchCallback"], "hasSwitchCallback: SCOPE and MODE")
+    groups = {g["name"]: (g["cell"]["row"], g["cell"]["column"], g["span"]["columns"])
+              for g in view["groups"]}
+    check(groups == {"OSC": (1, 1, 2), "FILTER": (1, 3, 2), "TRANSPORT": (3, 1, 4)},
+          "groups in the Mini's grid: %s" % groups)
+    second = an.page_view(slot, 2)
+    cells2 = {c["id"]: (c["cell"]["row"], c["cell"]["column"]) for c in second["controls"]}
+    check(cells2 == {21: (1, 1), 22: (2, 4)} and all(b["controlId"] is None
+                                                     for b in second["buttons"]),
+          "page 2: its cells, no buttons: %s" % cells2)
+
+    # knob pushes, in the background
+    an.read_log()
+    an.switch_pot(slot, 3, True)
+    an.switch_pot(slot, 3, False)
+    an.switch_pot(slot, 11, True)
+    lines = lua_lines(an, "mini switch", 2)
+    time.sleep(0.3)
+    lines += [line[2] for line in an.read_log()[0] if "mini switch" in line[2]]
+    check([l.split("mini switch ")[1] for l in lines]
+          == ["3 type 1 id 2 value a", "3 type 3 id 2 value a", "11 type 1 id 10 value value"],
+          "pushes on knob 3 and context button 3 (background): %s" % lines)
+    ok, text = expect_error(z.ANTON_EINVAL, an.switch_pot, slot, 13, True)
+    check(ok, "anton_switch_pot: pot 13 refused (%s)" % text)
+    an.switch_pot(slot, 1, True)  # no switch callback: nothing, no error
+    # a context button is a switch only; the lower row's knob 5 turns WAVE
+    an.read_values()
+    an.turn_pot(slot, 9, 16, z.ANTON_POT_KNOB_STEPS)
+    an.turn_pot(slot, 5, 16, z.ANTON_POT_KNOB_STEPS)
+    values = collect_values(an, 1)
+    changed = {v[1] for v in values if v[0] == slot}
+    check(5 in changed and 9 not in changed, "turns: WAVE on pot 5, nothing on pot 9 (%s)"
+          % sorted(changed))
+    # on screen
+    an.source_foreground(slot, timeout_ms=10000 * SLOW)
+    time.sleep(0.3)
+    an.read_log()
+    an.switch_pot(slot, 8, True)
+    lines = lua_lines(an, "mini switch", 2)
+    check(lines and lines[0].endswith("mini switch 3 type 1 id 7 value b"),
+          "a push on knob 8 (on screen): SCOPE's b: %s" % lines)
+    on_screen = an.page_view(slot)
+    check(on_screen["grid"]["device"] == "mini" and [k["controlId"] for k in on_screen["knobs"]][:9]
+          == [1, 2, 3, None, 5, 6, None, 3, 9], "on screen: the same knobs: %s"
+          % on_screen["knobs"][:9])
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+
+    if not HARP.exists():
+        print("SKIP HARP's two layouts: no %s" % HARP)
+        return
+    print("-- HARP's two layouts (data/)")
+    slot = 46
+    an.source_layout(slot, "mk2")
+    an.source_load(slot, HARP, timeout_ms=60000 * SLOW)
+    check(an.pages(slot)["device"] == "mk2"
+          and an.page_view(slot)["grid"] == {"columns": 6, "rows": 6, "device": "mk2"},
+          "--layout mk2: a 6 x 6 mk2 preset")
+    an.source_layout(slot, "mini")
+    an.source_load(slot, HARP, timeout_ms=60000 * SLOW)
+    view = an.page_view(slot)
+    pages = an.pages(slot)
+    keyboard = [c for c in view["controls"] if c["name"].startswith("HARMONY KEYBOA")]
+    check(pages["device"] == "mini" and len(pages["pages"]) == 9
+          and view["grid"] == {"columns": 4, "rows": 2, "device": "mini"}
+          and keyboard and keyboard[0]["cell"] == {"row": 1, "column": 1}
+          and keyboard[0]["span"]["columns"] == 4 and keyboard[0]["hasSwitchCallback"],
+          "--layout mini: a 4 x 2 Mini preset, 9 pages, its keyboard over the upper row with "
+          "a switch callback: %s" % (keyboard[:1] and {k: keyboard[0][k] for k in
+                                                        ("cell", "span", "inputs")}))
+    check([b["controlId"] is not None for b in view["buttons"]] == [True] * 4,
+          "its four context buttons: %s" % view["buttons"])
+    an.switch_pot(slot, 3, True)
+    an.switch_pot(slot, 3, False)
+    check(wait_for(lambda: an.pages(slot)["current"] == 7, 2),
+          "a push on knob 3: the Mini's first Config page (7): %s" % an.pages(slot)["current"])
+    an.source_layout(slot, "auto")
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
 def test_groups(an, work):
@@ -2322,6 +2461,8 @@ def main():
     check((work / "instance" / "card").is_dir(), "created in %.2f s: the card in the instance "
           "directory" % (time.time() - t))
     test_errors(an)
+    if MINI.exists():
+        test_mini(an, work)
     if GROUPS.exists():
         test_groups(an, work)
     if WATCHDOG.exists():

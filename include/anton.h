@@ -4,7 +4,16 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 10 (this version): the port map (anton_source_ports, "The port map"
+ * API 11 (this version): the Electra One Mini's presets (docs/mini-plan.md):
+ * a project's layout chosen per slot before the load (anton_source_layout:
+ * "auto", "mk2", "mini"); a Mini preset keeps the Mini's pot numbers and its
+ * page view reports the Mini's 4 x 2 grid ("grid", "buttons": its context
+ * buttons, a control's "button"); every page view says its "grid" (mk2:
+ * 6 x 6) and anton_pages its "device"; knob pushes (anton_switch_pot) to
+ * the scripts' control:setSwitchCallback, the page view's
+ * "hasSwitchCallback".
+ *
+ * API 10: the port map (anton_source_ports, "The port map"
  * below; docs/port-map-plan.md P1-P2): per source, what each of the
  * unit's outputs is (the chain's midi_out, a JACK port of its own, or
  * dropped) and its label; the default from the preset's devices' port; the
@@ -205,7 +214,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 10
+#define ANTON_API_VERSION 11
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -347,6 +356,20 @@ void anton_free(void *p);
  * sources run on. A failed load leaves no source in the slot. */
 int anton_source_load(anton_runtime *rt, int slot, const char *epr_path, const char *lua_path,
                    const char *jackname, int jack_out, int timeout_ms);
+/* API 11: which layout of an editor project (.eproj) the next
+ * anton_source_load into slot (0-71) places: "auto" (or NULL; the default)
+ * its mk2 layout when that has controls, else its mini one; "mk2"; "mini"
+ * (a project without that layout then fails to load, ANTON_EIO). The
+ * choice stays with the slot until it is set again (unload and load keep
+ * it); an .epr, which is placed already, ignores it, and so does the older
+ * project format (schemaVersion 2), which has one placement. A project's
+ * mini layout makes a Mini preset (targetDevice "mini", docs/mini-plan.md):
+ * on the firmware's screen scaled from the Mini's 800 x 480, its pots the
+ * Mini's (1-4 the upper row of knobs, 5-8 the lower, 9-12 the context
+ * buttons), its page view in the Mini's 4 x 2 grid. Projects with both
+ * layouts: Euclidean, HARP, CARTESIAN. No source needed; ANTON_EINVAL for
+ * another name. Lock-free, any thread. */
+int anton_source_layout(anton_runtime *rt, int slot, const char *layout);
 /* The source ends (onExit; the notes it left sounding ended): its files
  * leave the card, then its JACK client closes (its port map goes too). The
  * others run on. */
@@ -390,10 +413,28 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
  *      "activeValueId","values":[{"id","min","max","default","value",
  *      "midiValue","text","message":{...},"items":[{"value","label"}]}],
  *      "custom":bool,"hasPaint":bool,"hasPotCallback":bool,
- *      "hasTouchCallback":bool}],
+ *      "hasTouchCallback":bool,"hasSwitchCallback":bool,"button":n}],
  *    "groups":[{"id","name","color","variant","visible","bounds":[x,y,w,h],
  *      "cell":{"row","column"},"span":{"columns","rows"}}],
- *    "knobs":[{"potId","controlId","valueId"} x 12]}
+ *    "knobs":[{"potId","controlId","valueId"} x 12],
+ *    "grid":{"columns","rows","device"},
+ *    "buttons":[{"slot","controlId","potId"}]}
+ * grid (API 11): the grid "cell" and "span" count in, the preset's device's:
+ * {"columns":6,"rows":6,"device":"mk2"}, or for a Mini preset (its
+ * targetDevice "mini": a project's mini layout, anton_source_layout)
+ * {"columns":4,"rows":2,"device":"mini"}. A Mini preset's cells are the
+ * Mini's (read back from the scaled bounds, so a script's setBounds shows),
+ * 1-based as the mk2's; its context buttons are row 3, below the grid, a
+ * control there has "button" 1-4 (every other control 0), and "buttons"
+ * lists the four (slot 1-4, the control in it or null, a shown one before
+ * a hidden one, and its switch-only pot 9-12); an mk2 preset's "buttons" is
+ * []. A Mini preset's pots are the Mini's: "inputs" and "knobs" 1-4 the
+ * upper row of knobs, 5-8 the lower, 9-12 the context buttons (switches
+ * only: anton_switch_pot reaches them, anton_turn_pot and anton_touch_pot
+ * do nothing there); one control set. A group's cell and span as a
+ * control's (in a Mini preset the label band over the context buttons is
+ * row 3). hasSwitchCallback (API 11): its script set setSwitchCallback
+ * (anton_switch_pot reaches it).
  * bounds are Electra One pixels (1024 x 600 screen); custom: a Custom control;
  * hasPaint: it has a Lua paint callback (a widget, L3); hasPotCallback:
  * its script set setPotCallback or setPotTouchCallback (anton_pot_control
@@ -418,7 +459,9 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
  * of a control is the one anton_set_active_value chose, else its first
  * input's. */
 int anton_page_view(anton_runtime *rt, int slot, int page, char **json, int timeout_ms);
-/* The pages: {"current":N,"pages":[{"id":N,"name":"...","hidden":false}]} */
+/* The pages: {"current":N,"device":"mk2"|"mini","pages":[{"id":N,"name":"...",
+ * "hidden":false}]}; device (API 11): the preset's (the page view's
+ * "grid"), so a host can lay a source's pages out before it asks for one */
 int anton_pages(anton_runtime *rt, int slot, char **json, int timeout_ms);
 
 /* 14 55: value value_id (NULL: the control's active value) of control set to
@@ -500,6 +543,17 @@ int anton_turn_pot(anton_runtime *rt, int slot, int pot, int delta, int flags, i
  * screen only the end means something: it forgets the knob steps banked
  * towards the next value (ANTON_POT_KNOB_STEPS), as the unit's touch end does */
 int anton_touch_pot(anton_runtime *rt, int slot, int pot, int on, int timeout_ms);
+/* API 11: knob pot (1-12, the page view's "knobs" numbering) pushed (down 1)
+ * or let go (0), as the Mini's push encoders and context buttons (pots
+ * 9-12 of a Mini preset) are: the control the knob turns now (the page
+ * view's "knobs"; on screen or not) hears it in the callback its script
+ * gave control:setSwitchCallback, called with the control and the knob
+ * events' table (LUA-API.md): {type = 1 pressed or 3 released, id = pot - 1,
+ * valueId = that input's value, delta = 0}. Nothing else happens: no value
+ * changes (a pad on a context button is pressed through anton_set_value as
+ * any pad). ANTON_OK also when no control with a switch callback is on the
+ * knob (the page view's "hasSwitchCallback" says beforehand). */
+int anton_switch_pot(anton_runtime *rt, int slot, int pot, int down, int timeout_ms);
 /* 14 56: the value a control's knob turns (its handle); a control of the
  * current page (not on screen: any value of a multi-value control) */
 int anton_set_active_value(anton_runtime *rt, int slot, int control, const char *value_id,

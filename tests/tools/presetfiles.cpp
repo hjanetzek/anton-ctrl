@@ -4,6 +4,7 @@
  * tools it ports, so tests/presetfiles_test.py can run both the same way:
  *
  *   build/presetfiles load FILE --card DIR [--slot N] [--lua FILE] [--eeprom PATH]
+ *                     [--layout auto|mk2|mini]
  *       as tools/load_preset.py FILE ...: "slot S bank B" on stdout, the
  *       note or the complaint on stderr, exit 1 on failure
  *   build/presetfiles restore STATE.json --card DIR [--slot N]
@@ -23,7 +24,7 @@
 static int usage(void)
 {
     fprintf(stderr, "usage: presetfiles load FILE --card DIR [--slot N] [--lua FILE] "
-                    "[--eeprom PATH] [--repeat N]\n"
+                    "[--eeprom PATH] [--layout auto|mk2|mini] [--repeat N]\n"
                     "       presetfiles restore STATE --card DIR [--slot N] [--repeat N]\n");
     return 2;
 }
@@ -35,7 +36,7 @@ int main(int argc, char **argv)
     }
     const std::string command = argv[1];
     const std::string file = argv[2];
-    std::string card, lua, eeprom;
+    std::string card, lua, eeprom, layout;
     int slot = -1;
     int repeat = 1;
     for (int i = 3; i < argc; i++) {
@@ -52,6 +53,11 @@ int main(int argc, char **argv)
             lua = value;
         } else if (option == "--eeprom") {
             eeprom = value;
+        } else if (option == "--layout") {
+            layout = value;
+            if (layout != "auto" && layout != "mk2" && layout != "mini") {
+                return usage();
+            }
         } else if (option == "--repeat") {
             repeat = atoi(value) > 0 ? atoi(value) : 1;
         } else {
@@ -66,7 +72,7 @@ int main(int argc, char **argv)
             slot = 1;
         }
         for (int r = 0; r < repeat; r++) {
-            problem = presetFilesLoad(file, slot, lua, card, eeprom, &note);
+            problem = presetFilesLoad(file, slot, lua, card, eeprom, &note, layout);
         }
         if (problem.empty()) {
             char line[64];

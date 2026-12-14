@@ -1,0 +1,464 @@
+{
+ "schemaVersion": 3,
+ "presetVersion": 1,
+ "targetDevice": "mini",
+ "id": "mini-test",
+ "name": "Mini Test",
+ "lua": "-- Mini Test: a fixture for the Mini layout (tests/fixtures/mini, docs/mini-plan.md)\n-- Knob pushes and turns on the custom controls are logged, so the tests\n-- can see which pot, event and value each arrives with.\n\nlocal function onSwitch(control, event)\n  print(string.format(\"mini switch %d type %d id %d value %s\", control:getId(), event.type,\n                      event.id, tostring(event.valueId)))\nend\n\nlocal function onPot(control, event)\n  print(string.format(\"mini pot %d type %d id %d value %s\", control:getId(), event.type,\n                      event.id, tostring(event.valueId)))\nend\n\nlocal function paint(control)\n  local b = control:getBounds()\n  graphics.setColor(0x03A598)\n  graphics.drawRect(0, 0, b[3], b[4])\nend\n\nfunction preset.onReady()\n  for _, id in ipairs({3, 11}) do\n    local c = controls.get(id)\n    c:setPaintCallback(paint)\n    c:setPotCallback(onPot)\n    c:setSwitchCallback(onSwitch)\n    c:repaint()\n  end\n  print(\"mini fixture ready\")\nend\n",
+ "devices": [
+  {
+   "id": 1,
+   "name": "Generic MIDI",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "tiles": [
+  {
+   "id": "t100",
+   "reference": 100,
+   "type": "label",
+   "name": "OSC",
+   "color": "FFFFFF",
+   "span": 2
+  },
+  {
+   "id": "t101",
+   "reference": 101,
+   "type": "label",
+   "name": "FILTER",
+   "color": "FFFFFF",
+   "span": 2
+  },
+  {
+   "id": "t1",
+   "reference": 1,
+   "type": "fader",
+   "name": "LEVEL",
+   "color": "529DEC",
+   "values": [
+    {
+     "id": "value",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     },
+     "defaultValue": 0
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value",
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ]
+  },
+  {
+   "id": "t2",
+   "reference": 2,
+   "type": "fader",
+   "name": "PAN",
+   "color": "529DEC",
+   "values": [
+    {
+     "id": "value",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     },
+     "defaultValue": 0
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value"
+  },
+  {
+   "id": "t3",
+   "reference": 3,
+   "type": "custom",
+   "name": "SCOPE",
+   "color": "03A598",
+   "span": 2,
+   "vspan": 1,
+   "values": [
+    {
+     "id": "a",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 127
+     },
+     "defaultValue": 0
+    },
+    {
+     "id": "b",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 127
+     },
+     "defaultValue": 0
+    }
+   ],
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "a"
+    },
+    {
+     "potId": 8,
+     "valueId": "b"
+    }
+   ],
+   "deviceId": 1
+  },
+  {
+   "id": "t5",
+   "reference": 5,
+   "type": "list",
+   "name": "WAVE",
+   "color": "529DEC",
+   "values": [
+    {
+     "id": "value",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 2
+     },
+     "defaultValue": 0,
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Sine"
+      },
+      {
+       "value": 1,
+       "label": "Saw"
+      },
+      {
+       "value": 2,
+       "label": "Square"
+      }
+     ]
+    }
+   ],
+   "inputs": [
+    {
+     "potId": 5,
+     "valueId": "value"
+    }
+   ],
+   "deviceId": 1
+  },
+  {
+   "id": "t6",
+   "reference": 6,
+   "type": "fader",
+   "name": "CUTOFF",
+   "color": "529DEC",
+   "values": [
+    {
+     "id": "value",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 127
+     },
+     "defaultValue": 0
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value"
+  },
+  {
+   "id": "t102",
+   "reference": 102,
+   "type": "label",
+   "name": "TRANSPORT",
+   "color": "FFFFFF",
+   "span": 4
+  },
+  {
+   "id": "t9",
+   "reference": 9,
+   "type": "pad",
+   "name": "RUN",
+   "color": "F49500",
+   "mode": "toggle",
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 9,
+      "offValue": 0,
+      "onValue": 127
+     }
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value"
+  },
+  {
+   "id": "t10",
+   "reference": 10,
+   "type": "pad",
+   "name": "STOP",
+   "color": "F49500",
+   "mode": "momentary",
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 10,
+      "offValue": 0,
+      "onValue": 127
+     }
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value",
+   "inputs": [
+    {
+     "potId": 10,
+     "valueId": "value"
+    }
+   ]
+  },
+  {
+   "id": "t11",
+   "reference": 11,
+   "type": "custom",
+   "name": "MODE",
+   "color": "F45C51",
+   "values": [
+    {
+     "id": "value",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 3
+     },
+     "defaultValue": 0
+    }
+   ],
+   "deviceId": 1
+  },
+  {
+   "id": "t12",
+   "reference": 12,
+   "type": "pad",
+   "name": "PAGE",
+   "color": "F49500",
+   "mode": "momentary",
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 12,
+      "offValue": 0,
+      "onValue": 127
+     }
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value"
+  },
+  {
+   "id": "t21",
+   "reference": 21,
+   "type": "fader",
+   "name": "SECOND",
+   "color": "529DEC",
+   "values": [
+    {
+     "id": "value",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 127
+     },
+     "defaultValue": 0
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value"
+  },
+  {
+   "id": "t22",
+   "reference": 22,
+   "type": "fader",
+   "name": "LAST",
+   "color": "529DEC",
+   "values": [
+    {
+     "id": "value",
+     "message": {
+      "type": "cc7",
+      "deviceId": 1,
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 127
+     },
+     "defaultValue": 0
+    }
+   ],
+   "deviceId": 1,
+   "primaryValue": "value"
+  }
+ ],
+ "layouts": [
+  {
+   "id": "mini-4x2",
+   "targetDevice": "mini",
+   "name": "Electra One Mini 4x2",
+   "slots": [
+    {
+     "id": 0,
+     "tile": {
+      "type": "ref",
+      "tileId": "t100"
+     }
+    },
+    {
+     "id": 2,
+     "tile": {
+      "type": "ref",
+      "tileId": "t101"
+     }
+    },
+    {
+     "id": 4,
+     "tile": {
+      "type": "ref",
+      "tileId": "t1"
+     }
+    },
+    {
+     "id": 5,
+     "tile": {
+      "type": "ref",
+      "tileId": "t2"
+     }
+    },
+    {
+     "id": 6,
+     "tile": {
+      "type": "ref",
+      "tileId": "t3"
+     }
+    },
+    {
+     "id": 12,
+     "tile": {
+      "type": "ref",
+      "tileId": "t5"
+     }
+    },
+    {
+     "id": 13,
+     "tile": {
+      "type": "ref",
+      "tileId": "t6"
+     }
+    },
+    {
+     "id": 16,
+     "tile": {
+      "type": "ref",
+      "tileId": "t102"
+     }
+    },
+    {
+     "id": 20,
+     "tile": {
+      "type": "ref",
+      "tileId": "t9"
+     }
+    },
+    {
+     "id": 21,
+     "tile": {
+      "type": "ref",
+      "tileId": "t10"
+     }
+    },
+    {
+     "id": 22,
+     "tile": {
+      "type": "ref",
+      "tileId": "t11"
+     }
+    },
+    {
+     "id": 23,
+     "tile": {
+      "type": "ref",
+      "tileId": "t12"
+     }
+    },
+    {
+     "id": 28,
+     "tile": {
+      "type": "ref",
+      "tileId": "t21"
+     }
+    },
+    {
+     "id": 39,
+     "tile": {
+      "type": "ref",
+      "tileId": "t22"
+     }
+    }
+   ],
+   "pages": {
+    "1": {
+     "id": "1",
+     "name": "MAIN"
+    },
+    "2": {
+     "id": "2",
+     "name": "SECOND"
+    }
+   }
+  },
+  {
+   "id": "mk2-6x6",
+   "targetDevice": "mk2",
+   "name": "Electra One mk2",
+   "slots": [],
+   "pages": {}
+  }
+ ],
+ "firstPageId": 1
+}

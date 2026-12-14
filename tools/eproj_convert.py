@@ -3,13 +3,15 @@
 build/anton, so a project downloaded from app.electra.one is enough on its
 own (TODO.md, "Loading presets").
 
-    tools/eproj_convert.py PROJECT.eproj [-o OUT.epr] [--layout mk2|mini]
+    tools/eproj_convert.py PROJECT.eproj [-o OUT.epr] [--layout auto|mk2|mini]
                            [--compare EDITOR.epr]
 
 The project holds the controls once ("tiles") and one placement of them per
 device ("layouts": mini, mk2, keyboard); the preset holds the controls placed.
-This places the tiles of one layout on the mk2's grid, as the editor's own
-"mk2 preset" download does (checked with --compare against such a download):
+This places the tiles of one layout on the mk2's screen, as the editor's own
+"mk2 preset" download does for the mk2 layout (checked with --compare against
+such a download). --layout auto (the default): the mk2 layout when it has
+controls, else the mini one (docs/mini-plan.md).
 
 - mk2 layout: 72 slot ids a page, in 12 bands of 6: a band of group labels
   (y 6 + 90 r) before each of the 6 control rows (y 28 + 90 r); x 20 + 167 c
@@ -18,16 +20,30 @@ This places the tiles of one layout on the mk2's grid, as the editor's own
   90 vspan - 9 high when it spans rows. Control set r / 2 + 1, knob
   6 (r % 2) + c + 1 for the tile's primaryValue ("value" without one), unless
   the tile names its own inputs. A control without a colour is white.
-- mini layout (assumed from the mini SVG previews, for projects with no mk2
-  layout): 24 slot ids a page, 6 bands of 4: label rows and two control rows
-  of 175 x 122 at x 20 + 196 c, y 36 + 162 r, then the four context buttons
-  (117 x 51 at x 277 + 130 c, y 363). Placed on the mk2 screen scaled by
-  1024/800 x 565/440; knobs 6 r + c + 1, the buttons none; one control set.
+  "targetDevice": "mk2".
+- mini layout (the Electra One Mini, 800 x 480, 8 push encoders, no touch;
+  the geometry assumed from the mini SVG previews): 24 slot ids a page, 6
+  bands of 4: a label band, control row 0, a label band, control row 1, a
+  label band over the buttons, the four context buttons. Controls 175 x 122
+  at x 20 + 196 c, y 36 + 162 r, wider by 196 a span and taller by 162 a
+  vspan; labels 175 wide (+196 a span) at y 14 + 162 r, 16 high or
+  162 vspan - 9 when they span rows; the context buttons 117 x 51 at
+  x 277 + 130 c, y 363. Placed on the mk2 screen scaled by 1024/800 x
+  565/440 (the firmware's page view reads the Mini cells back from these
+  bounds). The pots are the Mini's own numbers, which the firmware keeps for
+  a preset whose "targetDevice" is "mini" (written so): 1-4 the upper row,
+  5-8 the lower row (knob 4 r + c + 1 unless the tile names its own
+  inputs, which are kept as they are), 9-12 the context buttons
+  (9 + c: switch-only pots); one control set.
 - a tile with its own "placement" bounds (resized in the editor) keeps them.
 - the older format (schemaVersion 2, no layouts; DrivenByMoss): the tiles
-  carry their own slotId (the mk2 grid above), and bounds, controlSetId and
-  inputs where the editor stored them; those are kept where the bounds agree
-  with the slot (3 of 182 in DrivenByMoss do not, and are stale).
+  carry their own slotId, and bounds, controlSetId and inputs where the
+  editor stored them; those are kept where the bounds agree with the slot
+  (3 of 182 in DrivenByMoss do not, and are stale). Its slot ids are the
+  mk2 grid above, or the mini's when the project is a Mini one: its
+  "layout" names the device ("targetDevice", or "tagetDevice" as the
+  editor once spelled it: Mixed Controls), else its own "targetDevice"
+  does; --layout does not change that.
 - a list's inline items ("textValues") become overlays, numbered in the
   order they first appear, identical lists shared.
 
@@ -63,31 +79,69 @@ def mk2_place(slot, tile, kind):
     return page + 1, [20 + 167 * column, 28 + 90 * row, width, height], (row, column)
 
 
-def mini_place(slot, tile, kind):
+MINI_SX, MINI_SY = 1024 / 800, 565 / 440
+
+
+def mini_scaled(bounds):
+    x, y, w, h = bounds
+    return [round(x * MINI_SX), round(y * MINI_SY), round(w * MINI_SX), round(h * MINI_SY)]
+
+
+def mini_bounds(slot, tile, kind):
+    """The place in the Mini's own pixels: (page, bounds, cell) as
+    mini_place answers, the bounds not scaled."""
     page, index = divmod(slot, 24)
     band, column = divmod(index, 4)
     span = int(tile.get("span") or 1)
-    sx, sy = 1024 / 800, 565 / 440
-
-    def scaled(x, y, w, h):
-        return [round(x * sx), round(y * sy), round(w * sx), round(h * sy)]
-
+    vspan = int(tile.get("vspan") or 0)
     if band == 5:  # the context buttons
-        return page + 1, scaled(277 + 130 * column, 363, 117, 51), ("button", column)
+        return page + 1, [277 + 130 * column, 363, 117, 51], ("button", column)
     row = band // 2
-    if kind == "label" or band % 2 == 0:
-        width = 175 + 196 * (span - 1)
-        return page + 1, scaled(20 + 196 * column, 14 + 162 * row, width, 16), None
     width = 175 + 196 * (span - 1)
-    return page + 1, scaled(20 + 196 * column, 36 + 162 * row, width, 122), (row, column)
+    if kind == "label":
+        height = 16 if vspan == 0 else 162 * vspan - 9
+        return page + 1, [20 + 196 * column, 14 + 162 * row, width, height], None
+    if band % 2 == 0:
+        # a control in a label band: not a place the editor uses
+        return None
+    return page + 1, [20 + 196 * column, 36 + 162 * row, width, 122 + 162 * vspan], (row, column)
+
+
+def mini_place(slot, tile, kind):
+    placed = mini_bounds(slot, tile, kind)
+    if placed is None:
+        return None
+    page, bounds, cell = placed
+    return page, mini_scaled(bounds), cell
+
+
+def mini_pot(cell):
+    """The Mini's pot of a cell: 1-4 the upper row, 5-8 the lower, 9-12 the
+    context buttons"""
+    if cell[0] == "button":
+        return 9 + cell[1]
+    return 4 * cell[0] + cell[1] + 1
+
+
+def project_is_mini(project):
+    """An older project's device: its layout's (targetDevice, or the
+    editor's old spelling tagetDevice), else its own"""
+    layout = project.get("layout")
+    if isinstance(layout, dict):
+        device = layout.get("targetDevice") or layout.get("tagetDevice")
+        if device:
+            return device == "mini"
+    return project.get("targetDevice") == "mini"
 
 
 def convert_v2(project):
     """The older project format (schemaVersion 2, no layouts): every tile
-    placed on the mk2 grid by its own slotId (72 a page, as the mk2
-    layout's), with its own controlSetId and inputs where it has them and
-    its stored bounds agree with the slot (where they disagree all three
-    are stale and the cell's are used)."""
+    placed by its own slotId on the mk2 grid (72 a page, as the mk2
+    layout's) or, for a Mini project, the mini's (24 a page), with its own
+    controlSetId and inputs where it has them and its stored bounds agree
+    with the slot (where they disagree all three are stale and the cell's
+    are used)."""
+    mini = project_is_mini(project)
     overlays, overlay_ids, controls, groups = [], {}, [], []
 
     def overlay_for(items):
@@ -101,7 +155,7 @@ def convert_v2(project):
         if "reference" not in tile or tile.get("slotId") is None:
             continue
         kind = tile.get("type")
-        placed = mk2_place(tile["slotId"], tile, kind)
+        placed = (mini_bounds if mini else mk2_place)(tile["slotId"], tile, kind)
         own = tile.get("bounds")
         if placed is None:
             continue
@@ -109,14 +163,15 @@ def convert_v2(project):
         # a tile's own bounds (and the controlSetId and inputs stored with
         # them) are kept only where they agree with its slotId: in
         # DrivenByMoss the few that disagree are stale (PAGE 2's would put
-        # it on top of PAGE 5)
+        # it on top of PAGE 5); a Mini project's in the Mini's pixels
         stale = bool(own) and list(own) != bounds
+        if mini:
+            bounds = mini_scaled(bounds)
         if kind == "label":
             groups.append({"id": tile["reference"], "pageId": page,
                            "name": case(tile.get("name", "")), "color": tile.get("color", "FFFFFF"),
                            "bounds": bounds})
             continue
-        row, column = cell
         control = {"id": tile["reference"]}
         for key, value in tile.items():
             if key not in SKIP_KEYS and key not in ("slotId", "categoryId"):
@@ -129,10 +184,15 @@ def convert_v2(project):
         control.setdefault("color", "FFFFFF")
         control["bounds"] = bounds
         control["pageId"] = page
-        control.setdefault("controlSetId", row // 2 + 1)
+        if mini:
+            control.setdefault("controlSetId", 1)
+            pot = mini_pot(cell)
+        else:
+            row, column = cell
+            control.setdefault("controlSetId", row // 2 + 1)
+            pot = 6 * (row % 2) + column + 1
         if "inputs" not in control and control.get("values"):
-            control["inputs"] = [{"potId": 6 * (row % 2) + column + 1,
-                                  "valueId": tile.get("primaryValue") or "value"}]
+            control["inputs"] = [{"potId": pot, "valueId": tile.get("primaryValue") or "value"}]
         values = []
         for value in control.get("values", []):
             value = dict(value)
@@ -147,16 +207,21 @@ def convert_v2(project):
 
     devices = [{k: v for k, v in d.items() if k != "instrumentId"}
                for d in project.get("devices", [])]
-    return {
+    preset = {
         "version": 2,
         "name": project.get("name", ""),
         "projectId": project.get("id", ""),
+    }
+    if mini:
+        preset["targetDevice"] = "mini"
+    preset.update({
         "pages": [{"id": p["id"], "name": p.get("name", "")} for p in project.get("pages", [])],
         "groups": groups,
         "devices": devices,
         "overlays": overlays,
         "controls": controls,
-    }
+    })
+    return preset
 
 
 UPPER = [False]
@@ -169,12 +234,17 @@ def case(name):
     return name.upper() if UPPER[0] else name
 
 
+LAYOUTS = ("auto", "mk2", "mini")
+
+
 def convert(project, layout_name=None):
+    """The preset of the project's layout layout_name ("mk2", "mini"; None or
+    "auto": the mk2 one when it has controls, else the mini one)"""
     UPPER[0] = "presetVersion" not in project
     if not project.get("layouts") or project.get("schemaVersion") == 2:
         return convert_v2(project)
     layouts = {l["targetDevice"]: l for l in project.get("layouts", [])}
-    if layout_name is None:
+    if layout_name in (None, "auto"):
         layout_name = "mk2" if layouts.get("mk2", {}).get("slots") else "mini"
     layout = layouts.get(layout_name)
     if not layout or not layout.get("slots"):
@@ -231,8 +301,8 @@ def convert(project, layout_name=None):
             pot = 6 * (row % 2) + column + 1
         else:
             control["controlSetId"] = 1
-            pot = None if cell[0] == "button" else 6 * cell[0] + cell[1] + 1
-        if "inputs" not in tile and pot is not None and control.get("values"):
+            pot = mini_pot(cell)
+        if "inputs" not in tile and control.get("values"):
             control["inputs"] = [{"potId": pot, "valueId": tile.get("primaryValue") or "value"}]
         values = []
         for value in control.get("values", []):
@@ -255,7 +325,7 @@ def convert(project, layout_name=None):
         "version": 3,
         "name": project.get("name", ""),
         "projectId": project.get("id", ""),
-        "targetDevice": "mk2",
+        "targetDevice": "mk2" if layout_name == "mk2" else "mini",
         "pages": pages,
         "groups": groups,
         "devices": devices,
@@ -304,7 +374,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("project")
     parser.add_argument("-o", "--output")
-    parser.add_argument("--layout", choices=("mk2", "mini"))
+    parser.add_argument("--layout", choices=LAYOUTS, default="auto")
     parser.add_argument("--compare", help="the editor's own mk2 preset download")
     args = parser.parse_args()
     project = json.loads(Path(args.project).read_text(encoding="utf-8"))

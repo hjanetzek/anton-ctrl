@@ -64,20 +64,78 @@ bool PotBroadcaster::isRegistered(PotListener *listener, uint32_t serial) const
 
 void PotBroadcaster::potChange(uint8_t potId, int16_t relativeChange)
 {
+    if (!isTurnable(potId)) {
+        return;
+    }
     PotEvent potEvent(potId, relativeChange);
     triggerCallbacks(potEvent, &PotListener::onPotChange);
 }
 
 void PotBroadcaster::potTouchDown(uint8_t potId)
 {
+    if (!isTurnable(potId)) {
+        return;
+    }
     PotEvent potEvent(potId);
     triggerCallbacks(potEvent, &PotListener::onPotTouchDown);
 }
 
 void PotBroadcaster::potTouchUp(uint8_t potId)
 {
+    if (!isTurnable(potId)) {
+        return;
+    }
     PotEvent potEvent(potId);
     triggerCallbacks(potEvent, &PotListener::onPotTouchUp);
+}
+
+void PotBroadcaster::setLayout(const PotLayout &newLayout)
+{
+    layout = newLayout;
+}
+
+bool PotBroadcaster::isTurnable(uint8_t potId) const
+{
+    return (!layout.switchOnly || !layout.switchOnly(potId));
+}
+
+int PotBroadcaster::potOfKnob(uint8_t knob) const
+{
+    return (layout.physical ? layout.physical(knob) : knob);
+}
+
+void PotBroadcaster::knobChange(uint8_t knob, int16_t relativeChange)
+{
+    const int potId = potOfKnob(knob);
+
+    if (potId >= 0) {
+        potChange((uint8_t)potId, relativeChange);
+    }
+}
+
+void PotBroadcaster::knobTouchDown(uint8_t knob)
+{
+    const int potId = potOfKnob(knob);
+
+    if (knob < sizeof(touchedAs)) {
+        touchedAs[knob] = (potId >= 0) ? (uint8_t)(potId + 1) : 0;
+    }
+    if (potId >= 0) {
+        potTouchDown((uint8_t)potId);
+    }
+}
+
+void PotBroadcaster::knobTouchUp(uint8_t knob)
+{
+    int potId = potOfKnob(knob);
+
+    if (knob < sizeof(touchedAs)) {
+        potId = (int)touchedAs[knob] - 1;
+        touchedAs[knob] = 0;
+    }
+    if (potId >= 0) {
+        potTouchUp((uint8_t)potId);
+    }
 }
 
 bool PotBroadcaster::hasListener(const PotListener *listener) const

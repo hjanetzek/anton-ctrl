@@ -1,0 +1,65 @@
+# options: --load tests/fixtures/mini/mini-test.eproj --slot 1
+# An Electra One Mini preset (docs/mini-plan.md): the fixture project's
+# mini layout, converted at the load (targetDevice "mini", the Mini's own
+# pots). Its page view reports the Mini's 4 x 2 grid, the cells read back
+# from the scaled bounds (SCOPE spans two columns and both rows), the
+# context buttons as row 3 and "buttons", the pots in the Mini's numbering
+# (5-8 the lower row, 9-12 the context buttons). The hardware knobs: 1-4
+# the upper row, 7-10 the lower, 5, 6, 11, 12 the context buttons, which
+# are switches only (no turn); a knob's push reaches setSwitchCallback.
+expect log mini fixture ready
+wait 300
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"LEVEL","color":"529DEC","visible":true,"controlSetId":1,"bounds":[26,46,224,157],"cell":{"row":1,"column":1},"span":{"columns":1,"rows":1},"inputs":[{"potId":1,"valueId":"value"}]
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"SCOPE","color":"03A598","visible":true,"controlSetId":1,"bounds":[527,46,475,365],"cell":{"row":1,"column":3},"span":{"columns":2,"rows":2},"inputs":[{"potId":3,"valueId":"a"},{"potId":8,"valueId":"b"}]
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "hasPotCallback":true,"hasTouchCallback":false,"hasSwitchCallback":true,"button":0}
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"CUTOFF","color":"529DEC","visible":true,"controlSetId":1,"bounds":[276,254,224,157],"cell":{"row":2,"column":2},"span":{"columns":1,"rows":1},"inputs":[{"potId":6,"valueId":"value"}]
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"STOP","color":"F49500","visible":true,"controlSetId":1,"bounds":[521,466,150,65],"cell":{"row":3,"column":2},"span":{"columns":1,"rows":1},"inputs":[{"potId":10,"valueId":"value"}]
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "hasSwitchCallback":false,"button":2}
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "name":"TRANSPORT","color":"FFFFFF","variant":"default","visible":true,"bounds":[26,434,977,21],"cell":{"row":3,"column":1},"span":{"columns":4,"rows":1}}
+send ctrl F0 00 21 45 02 52 F7
+expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"value"},{"potId":2,"controlId":2,"valueId":"value"},{"potId":3,"controlId":3,"valueId":"a"},{"potId":4,"controlId":null,"valueId":null},{"potId":5,"controlId":5,"valueId":"value"},{"potId":6,"controlId":6,"valueId":"value"},{"potId":7,"controlId":null,"valueId":null},{"potId":8,"controlId":3,"valueId":"b"},{"potId":9,"controlId":9,"valueId":"value"},{"potId":10,"controlId":10,"valueId":"value"},{"potId":11,"controlId":11,"valueId":"value"},{"potId":12,"controlId":12,"valueId":"value"}],"grid":{"columns":4,"rows":2,"device":"mini"},"buttons":[{"slot":1,"controlId":9,"potId":9},{"slot":2,"controlId":10,"potId":10},{"slot":3,"controlId":11,"potId":11},{"slot":4,"controlId":12,"potId":12}]}
+# the hardware knobs: 7 is the lower row's first (WAVE, a list: CC 5 one
+# item on); 1 is LEVEL (CC 1); 5, a context button, turns nothing
+pot 7 10
+expect port1 B0 05 01
+pot 1 20
+expect port1 B0 01
+pot 5 40
+pot 6 40
+wait 300
+expect no port1 B0 09
+expect no port1 B0 0A
+# 14 53 counts in the preset's own pots: 6 is CUTOFF (CC 6); 9, a context
+# button, is a switch only (acknowledged, nothing turned)
+send ctrl F0 00 21 45 14 53 06 08 00 00 F7
+expect ctrl F0 00 21 45 7E 01
+expect port1 B0 06
+send ctrl F0 00 21 45 14 53 09 08 00 00 F7
+expect ctrl F0 00 21 45 7E 01
+wait 200
+expect no port1 B0 09
+# knob pushes: knob 3 is SCOPE's input "a" (pot 3, event id 2); knob 10
+# its "b" (pot 8, id 7); knob 11 the third context button (MODE, pot 11)
+potSwitch 3 1
+expect log lua: mini switch 3 type 1 id 2 value a
+potSwitch 3 0
+expect log lua: mini switch 3 type 3 id 2 value a
+potSwitch 10 1
+expect log lua: mini switch 3 type 1 id 7 value b
+potSwitch 11 1
+expect log lua: mini switch 11 type 1 id 10 value value
+potSwitch 11 0
+expect log lua: mini switch 11 type 3 id 10 value value
+# a push on a knob without a switch callback, or no control: nothing
+potSwitch 5 1
+potSwitch 9 1
+expect reply potSwitch 13 1 = ^error
+# the scaled rendering on this screen
+expect screenshot mini-test

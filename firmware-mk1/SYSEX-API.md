@@ -227,7 +227,33 @@ One message, written a piece at a time as `01 41`; keys in this order:
   {"id":2,"name":"FILTER","color":"529DEC","variant":"highlighted","visible":true,
    "bounds":[348,96,158,81],"cell":{"row":2,"column":3},"span":{"columns":1,"rows":1}}],
  "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},
-          {"potId":2,"controlId":null,"valueId":null}, …]}
+          {"potId":2,"controlId":null,"valueId":null}, …],
+ "grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
+```
+
+A preset of the Electra One Mini (`"targetDevice":"mini"` in the file, as
+`tools/eproj_convert.py` writes one from a project's mini layout;
+`docs/mini-plan.md`) is drawn on this screen scaled from the Mini's 800 x 480
+and reported in the Mini's own 4 x 2 grid:
+
+```json
+{"version":1,"projectId":"mini-test","page":{"id":1,"name":"MAIN"}, …,
+ "controls":[
+  {"id":3,"type":"custom", …,"name":"SCOPE","bounds":[527,46,475,365],
+   "cell":{"row":1,"column":3},"span":{"columns":2,"rows":2},
+   "inputs":[{"potId":3,"valueId":"a"},{"potId":8,"valueId":"b"}], …,
+   "hasPotCallback":true,"hasTouchCallback":false,"hasSwitchCallback":true,
+   "button":0},
+  {"id":10,"type":"pad", …,"name":"STOP","bounds":[521,466,150,65],
+   "cell":{"row":3,"column":2},"span":{"columns":1,"rows":1},
+   "inputs":[{"potId":10,"valueId":"value"}], …,"button":2}, …],
+ "groups":[{"id":102,"name":"TRANSPORT", …,"cell":{"row":3,"column":1},
+   "span":{"columns":4,"rows":1}}, …],
+ "knobs":[{"potId":1,"controlId":1,"valueId":"value"}, …,
+          {"potId":9,"controlId":9,"valueId":"value"}, …],
+ "grid":{"columns":4,"rows":2,"device":"mini"},
+ "buttons":[{"slot":1,"controlId":9,"potId":9},{"slot":2,"controlId":10,"potId":10},
+            {"slot":3,"controlId":11,"potId":11},{"slot":4,"controlId":12,"potId":12}]}
 ```
 
 - `page` the current page; `controlSetId` (1-3) and `row` (1-6, as `02 50`)
@@ -240,6 +266,9 @@ One message, written a piece at a time as `01 41`; keys in this order:
   `potId` count from 1, as in a preset. `cell` is the cell of the 6×6 grid
   (columns 167 pixels apart from x 20, rows 90 apart from y 28) the control's
   top left corner is in, `span` how many cells its size covers (at least 1).
+  A Mini preset's cells are the Mini's 4 x 2 (its columns 196 and rows 162
+  of its pixels apart, read back from the scaled bounds, so a script's
+  `setBounds` shows); its four context buttons are row 3, below the grid.
 - `activeValueId`: the value the control's knob turns now - an envelope's or
   XY pad's handle, otherwise its first input's value.
 - `values`: each value's display range, `default`, `value` as shown (its
@@ -248,12 +277,16 @@ One message, written a piece at a time as `01 41`; keys in this order:
   its message, and for a value with an overlay its `items`. A list's display
   value is the index of an item, its `midiValue` the item's value. Values have
   no names of their own on this model: the id is the name.
-- `custom`, `hasPaint`, `hasPotCallback` and `hasTouchCallback`, last in each
-  control: a Custom control; one with a Lua paint callback (a widget the
-  libanton's users draw themselves; `bounds` is its place on the
-  1024 x 600 screen); one whose script set a knob callback
-  (`setPotCallback` or `setPotTouchCallback`); one with a touch callback
-  (`setTouchCallback`).
+- `custom`, `hasPaint`, `hasPotCallback`, `hasTouchCallback` and
+  `hasSwitchCallback`, near the end of each control: a Custom control; one
+  with a Lua paint callback (a widget the libanton's users draw themselves;
+  `bounds` is its place on the 1024 x 600 screen); one whose script set a
+  knob callback (`setPotCallback` or `setPotTouchCallback`); one with a
+  touch callback (`setTouchCallback`); one with a knob switch callback
+  (`setSwitchCallback`: the library's `anton_switch_pot`, the control
+  port's `potSwitch`).
+- `button`, last in each control: a Mini preset's context button the
+  control is in, 1-4 (row 3), else 0 (every mk2 control).
 - `groups`: every group of the page (the labelled frames and label bars
   drawn around controls), hidden ones included, in id order, as the firmware
   has them now: Lua's `group:setLabel`, `setColor`, `setVisible`,
@@ -268,7 +301,18 @@ One message, written a piece at a time as `01 41`; keys in this order:
 - `knobs`: the twelve knobs of the active control set, each with the control
   and value it turns (`null`: none). A Custom control listens to all its
   inputs' knobs, each turning its own value; every other control to its first
-  input's.
+  input's. A Mini preset's pots are the Mini's, in `inputs` too: 1-4 the
+  upper row of knobs, 5-8 the lower, 9-12 the context buttons, which are
+  switches only (`14 53` and `14 54` on them are acknowledged and do
+  nothing; the hardware knobs: 1-4 the upper row, 7-10 the lower, 5, 6, 11
+  and 12 the context buttons, which do not turn).
+- `grid`: the grid `cell` and `span` count in, the preset's device's: the
+  mk2's `{"columns":6,"rows":6,"device":"mk2"}` or the Mini's
+  `{"columns":4,"rows":2,"device":"mini"}`.
+- `buttons`: a Mini preset's four context buttons, `slot` 1-4 left to right,
+  the control in it (a shown one before a hidden one, else the first in id
+  order; `null` for none) and the switch-only pot that presses it (9-12);
+  `[]` for an mk2 preset.
 - Changed - a control moved, hidden, shown, renamed, recoloured, given another
   shape, knob, overlay, range or text by Lua or SysEx, a group relabelled,
   recoloured, hidden, shown, moved or given another variant, any page renamed or
