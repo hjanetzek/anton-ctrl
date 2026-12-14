@@ -52,6 +52,7 @@
 #include "luaExtension.h"
 #include "luaPaint.h"
 #include "luaPipe.h"
+#include "luaPattern.h"
 #include "luaTransport.h"
 #include "ContextState.h"
 #include "ParameterMap.h"
@@ -545,10 +546,13 @@ namespace
             return (beats);
         }
         const char *text = luaL_checkstring(L, index);
-        double n = 0, d = 0;
+        /* the denominator a whole number: "%lf" would take "4." of "1/4."
+         * as 4.0, losing the dot (a dotted division read as straight) */
+        double n = 0;
+        int d = 0;
         char rest[16] = "";
         double beats = 0;
-        if (sscanf(text, "%lf/%lf%15s", &n, &d, rest) >= 2) {
+        if (sscanf(text, "%lf/%d%15s", &n, &d, rest) >= 2) {
             luaL_argcheck(L, n > 0 && d > 0, 1, "failed: sync: a division such as \"1/4\"");
             beats = 4.0 * n / d;
         } else if (sscanf(text, "%lf %15s", &n, rest) == 2
@@ -1215,6 +1219,8 @@ namespace
                 stopped++;
             }
         }
+        /* and its patterns, their notes off */
+        stopped += pattern_removeAll(L);
         lua_pushinteger(L, stopped);
         return (1);
     }
@@ -1238,7 +1244,7 @@ namespace
             active += m.used ? 1 : 0;
             own += (m.used && (m.owner == &context)) ? 1 : 0;
         }
-        lua_createtable(L, 0, 9);
+        lua_createtable(L, 0, 21);
         lua_pushinteger(L, 1000000 / TickUs);
         lua_setfield(L, -2, "rate");
         lua_pushinteger(L, own);
@@ -1257,6 +1263,12 @@ namespace
         lua_setfield(L, -2, "dropped");
         lua_pushinteger(L, (lua_Integer)callbackErrors);
         lua_setfield(L, -2, "errors");
+        pattern_stats(L);
+        /* stats(true): the patterns' lateUs (the most late a note went)
+         * starts again from here */
+        if (lua_toboolean(L, 1)) {
+            pattern_resetLate();
+        }
         return (1);
     }
 
@@ -1491,12 +1503,16 @@ int luaopen_modulation(lua_State *L)
     luaL_newlib(L, functions);
     lua_pushinteger(L, 1000000 / TickUs);
     lua_setfield(L, -2, "RATE");
+    /* modulation.pattern, euclid, random, arp (luaPattern.cpp) */
+    pattern_register(L);
     return (1);
 }
 
 void modulation_tick(void)
 {
     const uint64_t now = transport_micros64(true);
+    /* the patterns at every call (every 250 us): their notes when due */
+    pattern_tick(now);
     if (now < nextTickUs) {
         return;
     }
@@ -1530,6 +1546,7 @@ void modulation_tick(void)
 
 void modulation_run(void)
 {
+    pattern_run();
     const uint32_t nowMs = millis();
     const auto &contexts = presetContexts().all();
 
@@ -1602,6 +1619,7 @@ void modulation_run(void)
 
 void modulation_reset(PresetContext &context)
 {
+    pattern_reset(context);
     for (Modulation &m : modulations) {
         if (m.used && (m.owner == &context)) {
             freeModulation(context.L, m);
@@ -1615,6 +1633,32 @@ void modulation_onMidi(PresetContext &context,
                        uint8_t data1,
                        uint8_t data2)
 {
+    /* All Sound Off, All Notes Off and the mode messages (which imply it):
+     * the envelopes' held notes on that channel let go (released), the
+     * patterns' notes on it off */
+    if ((type == MidiMessage::Type::ControlChange)
+        && ((data1 == 120) || ((data1 >= 123) && (data1 <= 127)))) {
+        pattern_onMidi(context, channel, type, data1, data2);
+        uint64_t now = 0;
+        for (Modulation &m : modulations) {
+            if (!m.used || (m.owner != &context) || (m.kind != Kind::envelope) || (m.note == -2)
+                || ((m.noteChannel != 0) && (m.noteChannel != channel))) {
+                continue;
+            }
+            const bool held = notesHeld(m);
+            for (uint32_t &word : m.heldNotes) {
+                word = 0;
+            }
+            if (held || (m.heldNote >= 0)) {
+                if (now == 0) {
+                    now = transport_micros64();
+                }
+                m.heldNote = -1;
+                releaseEnvelope(m, now);
+            }
+        }
+        return;
+    }
     const bool on = (type == MidiMessage::Type::NoteOn) && (data2 > 0);
     const bool off = (type == MidiMessage::Type::NoteOff)
                      || ((type == MidiMessage::Type::NoteOn) && (data2 == 0));
@@ -1671,11 +1715,13 @@ size_t modulation_describe(char *buffer, size_t size)
     for (const Modulation &m : modulations) {
         active += m.used ? 1 : 0;
     }
+    char patternFigures[256];
+    pattern_describe(patternFigures, sizeof patternFigures);
     const int n = snprintf(buffer,
                            size,
                            "{\"rate\":%lu,\"active\":%d,\"samples\":%llu,\"missed\":%llu,"
                            "\"sent\":%llu,\"coalesced\":%llu,\"dropped\":%llu,\"callbacks\":%llu,"
-                           "\"errors\":%llu}",
+                           "\"errors\":%llu,%s}",
                            (unsigned long)(1000000 / TickUs),
                            active,
                            (unsigned long long)totalSamples,
@@ -1684,6 +1730,7 @@ size_t modulation_describe(char *buffer, size_t size)
                            (unsigned long long)coalescedSamples,
                            (unsigned long long)droppedMessages,
                            (unsigned long long)callbacksRun,
-                           (unsigned long long)callbackErrors);
+                           (unsigned long long)callbackErrors,
+                           patternFigures);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

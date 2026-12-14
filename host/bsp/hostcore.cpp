@@ -40,16 +40,32 @@
 
 /* --- time --- */
 
+/* CLOCK_MONOTONIC (us) at the first look: micros() counts from there */
+static std::atomic<uint64_t> microsOrigin{ 0 };
+
 static uint64_t nowMicros(void)
 {
-    static uint64_t start = 0;
     timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     uint64_t us = (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+    uint64_t start = microsOrigin.load(std::memory_order_relaxed);
     if (start == 0) {
-        start = us;
+        uint64_t none = 0;
+        start = microsOrigin.compare_exchange_strong(none, us) ? us : none;
     }
     return us - start;
+}
+
+uint64_t hostMicrosFromMonotonic(uint64_t monotonicUs)
+{
+    nowMicros();
+    return monotonicUs - microsOrigin.load(std::memory_order_relaxed);
+}
+
+uint64_t hostMonotonicFromMicros(uint64_t micros64)
+{
+    nowMicros();
+    return micros64 + microsOrigin.load(std::memory_order_relaxed);
 }
 
 extern "C" {

@@ -1,6 +1,6 @@
 # Plan: native sequencing (patterns in the engine, sample-accurate output, clips for zynseq)
 
-Status: plan (2026-12-14), nothing built. Asked by the owner after the question "do sequencers
+Status: S1 built (2026-12-14: docs/patterns.md, presets/Sequencer); S2 and S3 planned. Asked by the owner after the question "do sequencers
 have to go through Lua?" Three parts: patterns played by the native engine (S1), MIDI out with
 frame offsets from the JACK callback (S2), and a pattern dumped into a zynthian sequencer clip
 (S3, as a first step towards zynseq playing Anton's patterns).

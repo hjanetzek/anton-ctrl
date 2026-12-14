@@ -199,7 +199,7 @@ std::string hostDescribeLanes(void)
 
 std::string hostModulationJson(void)
 {
-    char text[512];
+    char text[1024];
     modulation_describe(text, sizeof text);
     return (text);
 }

@@ -269,6 +269,8 @@ void processMidi(void)
             /* a message meant for one context reaches only it, and what is
              * sent in answer is sent for it (MidiOwner.h) */
             MidiInTargetScope target(message.tag);
+            /* when it arrived: its id is micros() at its reading */
+            MidiInArrivalScope arrival(message.id);
             MidiOwnerScope owner(message.tag == midiTagTransport ? 0 : message.tag);
             /* a Start or Continue tells where the transport is: to every
              * context (0), or to the one it is meant for (its join) */

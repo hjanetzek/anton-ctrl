@@ -24,6 +24,7 @@
 #include "luaExtensionBase.h"
 #include "MidiInputCallback.h"
 #include "MidiOutput.h"
+#include "MidiOwner.h"
 
 #include <string.h>
 #include <vector>
@@ -271,7 +272,7 @@ namespace
     double beatsWhileRolling(const TransportPosition &p, uint64_t us)
     {
         double fraction = 0;
-        if ((us > p.pulseUs) && (p.pulseLengthUs > 0)) {
+        if (!p.awaitingClock && (us > p.pulseUs) && (p.pulseLengthUs > 0)) {
             fraction = (double)(us - p.pulseUs) / p.pulseLengthUs;
             if (fraction > 1) {
                 fraction = 1;
@@ -297,7 +298,17 @@ namespace
             || (!clockMessage && (type != MidiMessage::Type::SongPosition))) {
             return;
         }
-        const uint64_t now = transport_micros64();
+        /* the pulse's time: when it arrived (the MIDI interrupt read it, or
+         * the host's JACK frame for it), not when the main loop got to it,
+         * which a long paint or a preset's load can hold back by
+         * milliseconds; at most a second back (a stale stamp is ignored) */
+        uint64_t now = transport_micros64();
+        if (midiInArrivalKnown) {
+            const uint32_t late = (uint32_t)now - midiInArrivalMicros;
+            if (late < 1000000) {
+                now -= late;
+            }
+        }
         const float bpm = followedBpm(context);
         __disable_irq();
         if (bpm > 0) {
@@ -306,7 +317,13 @@ namespace
         switch (type) {
             case MidiMessage::Type::Clock:
                 if (p.rolling) {
-                    p.pulses++;
+                    /* the first Clock after Start (Continue) is the
+                     * downbeat (the Song Position): it counts from there */
+                    if (p.awaitingClock) {
+                        p.awaitingClock = false;
+                    } else {
+                        p.pulses++;
+                    }
                     p.pulseUs = now;
                 }
                 break;
@@ -314,10 +331,16 @@ namespace
                 p.rolling = true;
                 p.pulses = 0;
                 p.pulseUs = now;
+                p.awaitingClock = true;
+                p.epoch++;
+                p.epochBeats = 0;
                 break;
             case MidiMessage::Type::Continue:
                 p.rolling = true;
                 p.pulseUs = now;
+                p.awaitingClock = true;
+                p.epoch++;
+                p.epochBeats = (double)p.pulses / 24.0;
                 break;
             case MidiMessage::Type::Stop:
                 if (p.rolling) {
@@ -325,6 +348,9 @@ namespace
                     p.stoppedUs = now;
                 }
                 p.rolling = false;
+                p.awaitingClock = false;
+                p.epoch++;
+                p.epochBeats = p.stoppedBeats;
                 break;
             case MidiMessage::Type::SongPosition:
                 p.pulses = (int64_t)value * 6;
@@ -333,6 +359,8 @@ namespace
                     p.stoppedBeats = (double)p.pulses / 24.0;
                     p.stoppedUs = now;
                 }
+                p.epoch++;
+                p.epochBeats = (double)p.pulses / 24.0;
                 break;
             default:
                 break;
@@ -370,6 +398,17 @@ double transport_beatsAt(const PresetContext &context,
         *bpm = (pulseLength > 0) ? 60000000.0f / (24.0f * pulseLength) : 0;
     }
     return (beats);
+}
+
+void transport_position(const PresetContext &context, TransportPosition &out, bool inInterrupt)
+{
+    if (!inInterrupt) {
+        __disable_irq();
+    }
+    out = context.transport.position;
+    if (!inInterrupt) {
+        __enable_irq();
+    }
 }
 
 /*

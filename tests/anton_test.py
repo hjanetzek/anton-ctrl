@@ -232,6 +232,12 @@ def preload_sanitizer(lib):
     os.execve(sys.executable, [sys.executable] + sys.argv, env)
 
 
+def watchdog_ms():
+    """The Lua watchdog's limit for the suite's runtime: the library's
+    default, 250 ms, times the sanitizer's slowdown (a wall-clock budget)"""
+    return 250 * SLOW
+
+
 def wait_for(predicate, seconds):
     deadline = time.time() + seconds * SLOW
     while time.time() < deadline:
@@ -970,7 +976,8 @@ def test_lua_watchdog(an, work):
     slot, other = 41, 42
     an.source_load(slot, WATCHDOG, timeout_ms=60000 * SLOW)
     an.source_load(other, LANELFO, timeout_ms=60000 * SLOW)
-    check(an.stats()["luaWatchdog"]["limitMs"] == 250, "on by default: 250 ms")
+    check(an.stats()["luaWatchdog"]["limitMs"] == watchdog_ms(),
+          "on: %d ms (250 ms, the default, times the sanitizer's slowdown)" % watchdog_ms())
     an.read_log()
     an.set_value(slot, 1, 2, "value")
     time.sleep(0.5)
@@ -981,8 +988,14 @@ def test_lua_watchdog(an, work):
     an.read_lanes()
     t = time.time()
     an.set_value(slot, 1, 1, "value")
-    time.sleep(1.5)
-    log = an.read_log()[0]
+    log = []
+
+    def cut_logged():
+        log.extend(an.read_log()[0])
+        return any("lua watchdog" in text for _, _, text in log)
+    wait_for(cut_logged, 1.5)
+    time.sleep(0.2 * SLOW)
+    log.extend(an.read_log()[0])
     cut = [(level, text) for level, _, text in log if "lua watchdog" in text]
     check(cut and all(level == z.ANTON_LOG_WARNING for level, _ in cut)
           and ("slot %d" % slot) in cut[0][1] and "onLoop" in cut[0][1],
@@ -2009,6 +2022,9 @@ def test_join_euclidean(an, work, preset):
         an.state_set(b, str(state), timeout_ms=60000 * SLOW)
         _, ev_a, acts, err_a = master.result()
         _, ev_b, _, err_b = joiner.result()
+        # a script cut short by the watchdog plays nothing: said as such
+        cuts = [text for _, _, text in an.read_log()[0] if "lua watchdog" in text]
+        check(not cuts, "no Lua watchdog cut while the source loads and joins: %s" % cuts[:2])
         hits_a = [t for t, n in notes_on(ev_a) if n == 36]
         hits_b = [t for t, n in notes_on(ev_b) if n == 36]
         check(len(hits_a) >= 15 and len(hits_b) >= 5,
@@ -2030,13 +2046,16 @@ def test_join_euclidean(an, work, preset):
         check(len(steps) == 5 and all(abs(g - round(g)) * sixteenth < 0.003 * SLOW for g in grid),
               "the running source meanwhile: 5 hits in 16 steps %s, on the grid (off by %.1f ms "
               "at most)" % (steps, max([abs(g - round(g)) * sixteenth * 1000 for g in grid] or [0])))
+        # (both sources' notes are Lua's: under a sanitizer one is late
+        # by more, 6 ms seen under TSan, so the tolerance scales here too)
+        near = 0.003 * SLOW
         offsets = [min((tb - ta for ta in hits_a), key=abs) * 1000 for tb in hits_b]
-        check(max(abs(o) for o in offsets) <= 3.0,
-              "every note of the joined source on one of the running source's (+-3 ms): "
-              "%.1f .. %.1f ms" % (min(offsets), max(offsets)))
-        span = [ta for ta in hits_a if hits_b[0] - 0.003 <= ta <= hits_b[-1] + 0.003]
+        check(max(abs(o) for o in offsets) <= near * 1000,
+              "every note of the joined source on one of the running source's (+-%g ms): "
+              "%.1f .. %.1f ms" % (near * 1000, min(offsets), max(offsets)))
+        span = [ta for ta in hits_a if hits_b[0] - near <= ta <= hits_b[-1] + near]
         missing = [round((ta - hits_b[0]) / sixteenth) for ta in span
-                   if min(abs(ta - tb) for tb in hits_b) > 0.003]
+                   if min(abs(ta - tb) for tb in hits_b) > near]
         check(not missing and len(span) == len(hits_b),
               "the same pattern step: the running source's %d hits meanwhile all on the joined "
               "source's %d (steps missing %s)" % (len(span), len(hits_b), missing))
@@ -2737,8 +2756,13 @@ def main():
     print("version %s" % an.version())
     check(an.libanton.anton_api_version() == z.ANTON_API_VERSION, "api version %d" % z.ANTON_API_VERSION)
     t = time.time()
+    # the Lua watchdog's budget is wall-clock time: under a sanitizer a script
+    # runs 5-15 times slower, and Euclidean's onReady (about 40 ms plain) ran
+    # past 250 ms under TSan, cut short as a Lua error, the preset left
+    # without its clock handling (the join's "0 hits" under TSan)
     an.create(str(work / "instance"), transport=z.ANTON_TRANSPORT_JACK if args.jack
-              else z.ANTON_TRANSPORT_INTERNAL, timeout_ms=120000)
+              else z.ANTON_TRANSPORT_INTERNAL, timeout_ms=120000,
+              lua_watchdog_ms=watchdog_ms())
     check((work / "instance" / "card").is_dir(), "created in %.2f s: the card in the instance "
           "directory" % (time.time() - t))
     test_errors(an)

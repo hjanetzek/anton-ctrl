@@ -216,6 +216,10 @@ struct JackMidiClient::Impl {
 
     Ring *inRing = nullptr;            /* process thread -> delivery thread */
     Ring *outRings[outPorts + 1] = {}; /* firmware thread -> process thread; [7] merged */
+    /* the same, messages stamped with a time ahead (the modulation engine's
+     * patterns, sendRoutedAt): in time order, each placed at its frame,
+     * merged with the others */
+    Ring *timedRings[outPorts + 1] = {};
     sem_t inReady;
     std::atomic<bool> stopping{ false };
     std::atomic<bool> shutDown{ false };
@@ -586,20 +590,31 @@ int process(jack_nframes_t nframes, void *arg)
         sem_post(&self->inReady);
     }
 
-    /* out: what the firmware sent, a period later at its frame */
+    /* out: what the firmware sent, a period later at its frame; the timed
+     * messages at theirs, the two merged in time order */
     for (int p = 0; p <= outPorts; p++) {
         jack_port_t *port = p < outPorts ? self->outPortsOf[p] : self->mergedOut;
         void *buffer = jack_port_get_buffer(port, nframes);
         jack_midi_clear_buffer(buffer);
-        Ring &ring = *self->outRings[p];
+        Ring *rings[2] = { self->outRings[p], self->timedRings[p] };
         jack_nframes_t last = 0;
         int written = 0;
         RecordHeader header;
-        while (ring.peek(header)) {
+        for (;;) {
+            /* the earlier of the two rings' next ones */
+            RecordHeader heads[2];
+            const bool have[2] = { rings[0]->peek(heads[0]), rings[1] && rings[1]->peek(heads[1]) };
+            if (!have[0] && !have[1]) {
+                break;
+            }
+            const int which =
+                !have[0] ? 1 : !have[1] ? 0 : (heads[1].timeUs < heads[0].timeUs ? 1 : 0);
+            Ring &ring = *rings[which];
+            header = heads[which];
             int64_t frame = ((int64_t)(header.timeUs + latency) - (int64_t)cycleStart)
                             * (int64_t)rate / 1000000;
             if (frame >= (int64_t)nframes) {
-                break; /* next cycle's */
+                break; /* next cycle's (the other ring's next is later still) */
             }
             jack_nframes_t offset = frame < (int64_t)last ? last : (jack_nframes_t)frame;
             jack_midi_data_t *room = jack_midi_event_reserve(buffer, offset, header.length);
@@ -664,7 +679,9 @@ void deliverThread(JackMidiClient::Impl *self)
             const int port = header.port & 0x7F;
             if (header.port & 0x80) {
                 if (self->options.tagged) {
-                    if (!hostMidiInTagged(port, bytes.data(), bytes.size(), header.tag)) {
+                    /* with its time: the follower's pulses at their frames */
+                    if (!hostMidiInTaggedAt(port, bytes.data(), bytes.size(), header.tag,
+                                            header.timeUs)) {
                         self->droppedIn++;
                     }
                 } else {
@@ -712,6 +729,10 @@ void JackMidiClient::Impl::freeRings(void)
     delete inRing;
     inRing = nullptr;
     for (auto &ring : outRings) {
+        delete ring;
+        ring = nullptr;
+    }
+    for (auto &ring : timedRings) {
         delete ring;
         ring = nullptr;
     }
@@ -763,6 +784,7 @@ bool JackMidiClient::start(const JackMidiOptions &requested)
     for (int p = 0; p <= outPorts; p++) {
         /* CTRL carries the SysEx API's replies: room for a large one */
         self->outRings[p] = new Ring(p == 2 ? (1 << 20) : (1 << 16));
+        self->timedRings[p] = new Ring(1 << 14);
     }
     sem_init(&self->inReady, 0, 0);
 
@@ -907,11 +929,33 @@ void JackMidiClient::send(int port, const uint8_t *message, size_t length)
     sendRouted(port, message, length, true, main);
 }
 
+void JackMidiClient::sendAt(int port, const uint8_t *message, size_t length,
+                            uint64_t monotonicUs)
+{
+    const bool main = impl->options.mainOut < 0 ? (port != 2 && port < boardPorts)
+                                                : port == impl->options.mainOut;
+    sendRouted(port, message, length, true, main, monotonicUs);
+}
+
 void JackMidiClient::sendRouted(int port, const uint8_t *message, size_t length, bool own,
-                                bool chain)
+                                bool chain, uint64_t monotonicUs)
 {
     Impl *self = impl;
     if (!self->client || port < 0 || port >= outPorts || length == 0 || length > 0xFFFFFF) {
+        return;
+    }
+    if (monotonicUs != 0) {
+        /* stamped: the timed rings, at its frame */
+        RecordHeader header = {};
+        header.timeUs = monotonicUs;
+        header.length = (uint32_t)length;
+        header.port = (uint8_t)port;
+        if (own && !self->timedRings[port]->write(header, message)) {
+            self->droppedOut++;
+        }
+        if (chain && !self->timedRings[outPorts]->write(header, message)) {
+            self->droppedOut++;
+        }
         return;
     }
     RecordHeader header = {};
@@ -1068,6 +1112,11 @@ bool jackMidiStart(const JackMidiOptions &options)
 void jackMidiSend(int port, const uint8_t *message, size_t length)
 {
     standalone().send(port, message, length);
+}
+
+void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs)
+{
+    standalone().sendAt(port, message, length, monotonicUs);
 }
 
 std::string jackMidiClientName(void)

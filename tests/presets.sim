@@ -48,3 +48,17 @@ expect reply lanes list = lane 1 1 Random sent [0-9]+ .*range -1\.\.1
 lua 1 timer.disable() modulation.stopAll() controls.get(40):repaint()
 wait 300
 expect screenshot presets-random
+# --- the Sequencer bank (presets/Sequencer): note patterns of the engine;
+# no transport rolls here, so no step is playing: the widgets as edited ---
+load presets/Sequencer/Step_Seq.eproj 1
+expect log preset loaded: name='Step Seq'
+wait 500
+lua 1 local s = modulation.stats() print("stepseq=" .. s.patterns)
+expect log lua: stepseq=1
+expect screenshot presets-step-seq
+load presets/Sequencer/Euclid_Drums.eproj 1
+expect log preset loaded: name='Euclid Drums'
+wait 500
+lua 1 local s = modulation.stats() print("drums=" .. s.patterns)
+expect log lua: drums=4
+expect screenshot presets-euclid-drums

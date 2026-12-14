@@ -26,6 +26,17 @@
 - with --jack: Basic LFO's MIDI CC output (Send CC on, CC 1 on its source's
   client, the lane's 0..1 of 0..127) and Steps synced to a JACK timebase
   master (150 BPM: the pattern's values as CC 74, one a sixteenth).
+- the Sequencer bank (presets/Sequencer): Step Seq (three pages: the
+  notes, velocity and on, probability and ratchets) and Euclid Drums (the
+  four voices' rows, a setup page): their pages and controls, their widgets
+  (Custom controls with a paint, watched: no impure call), their patterns
+  made (1 and 4), none without the engine ("Needs Anton"); with --jack,
+  under a JACK timebase master at 120 BPM: Step Seq's notes on the
+  sixteenths (within 1 ms of the transport's grid), each step's note on its
+  step, none on the steps that are off, the ratchet's second note half a
+  step on; Euclid Drums' four voices on channel 10, each hit on its
+  Euclidean step (kick E(4,16), snare E(2,16) rotated 4, hat E(7,16), perc
+  E(3,8) rotated 2), on the grid; a transpose turned moves the notes.
 
 The screens are tests/presets.sim's (tests/run.sh), with the modulations
 stopped for deterministic pixels.
@@ -48,6 +59,7 @@ import anton as z  # noqa: E402
 import anton_widget  # noqa: E402
 
 PRESETS = REPO / "presets" / "Automation"
+SEQUENCER = REPO / "presets" / "Sequencer"
 JACKTEST = REPO / "build" / "jacktest"
 SCOPE = 40
 JACK_NAMES = {0: "anton-pt-lfo", 2: "anton-pt-env", 3: "anton-pt-steps"}
@@ -113,7 +125,8 @@ def test_files():
     print("-- the files: what tools/make_presets.py makes")
     result = subprocess.run([sys.executable, str(REPO / "tools" / "make_presets.py"), "--check"],
                             capture_output=True, text=True)
-    check(result.returncode == 0, "presets/Automation is up to date with tools/presets/ %s"
+    check(result.returncode == 0, "presets/Automation and presets/Sequencer are up to date with "
+          "tools/presets/ %s"
           % result.stderr.strip())
 
 
@@ -315,6 +328,16 @@ def test_widgets(an, log):
               "%s: its scope recorded again and again (generation %d), %d lines or bars, %s"
               % (key, generation, lines, texts[:1]))
         an.widget_watch(slot, SCOPE, False)
+    for slot, control, key in ((SEQ_SLOT, 90, "Step Seq"), (DRUMS_SLOT, 40, "Euclid Drums")):
+        an.widget_watch(slot, control, True)
+        an.request_paint(slot, control)
+        time.sleep(0.3)
+        data, generation = an.widget_frame(slot, control)
+        ops = anton_widget.decode(data).ops if data else []
+        texts = [op.fields.get("text", "") for op in ops if op.name == "text"]
+        check(generation >= 1 and len(ops) > 20 and texts,
+              "%s: its widget recorded (%d ops, %s)" % (key, len(ops), texts[:2]))
+        an.widget_watch(slot, control, False)
     stats = an.stats()
     impure = stats["widgets"]["impure"]
     check(impure["total"] == 0, "paint purity: no impure call in a paint (%s)" % impure["byApi"])
@@ -328,8 +351,11 @@ def test_widgets(an, log):
 
 def test_without_engine(an, work, log):
     print("-- without the modulation module (a unit): \"Needs Anton\", nothing else")
-    for key in ("Basic_LFO", "Envelope", "Steps"):
-        project = json.loads((PRESETS / (key + ".eproj")).read_text(encoding="utf-8"))
+    patterns_before = an.stats()["modulation"]["patterns"]
+    for key, widget in (("Basic_LFO", SCOPE), ("Envelope", SCOPE), ("Steps", SCOPE),
+                        ("Step_Seq", 90), ("Euclid_Drums", 40)):
+        folder = SEQUENCER if key in ("Step_Seq", "Euclid_Drums") else PRESETS
+        project = json.loads((folder / (key + ".eproj")).read_text(encoding="utf-8"))
         # false: a global made lazily comes back when it is nil (the script
         # only asks "if not modulation")
         project["lua"] = "modulation = false\n" + project["lua"]
@@ -337,13 +363,14 @@ def test_without_engine(an, work, log):
         path.write_text(json.dumps(project), encoding="utf-8")
         an.source_load(10, path, timeout_ms=60000)
         time.sleep(0.2)
-        an.request_paint(10, SCOPE)
+        an.request_paint(10, widget)
         time.sleep(0.1)
-        data, _ = an.widget_frame(10, SCOPE)
+        data, _ = an.widget_frame(10, widget)
         texts = [op.fields.get("text", "") for op in anton_widget.decode(data).ops
                  if op.name == "text"] if data else []
-        check(not an.lanes(10) and any("Needs Anton" in t for t in texts),
-              "%s: no lane, its scope says %s" % (key, texts))
+        check(not an.lanes(10) and any("Needs Anton" in t for t in texts)
+              and an.stats()["modulation"]["patterns"] == patterns_before,
+              "%s: no lane, no pattern, its widget says %s" % (key, texts))
     an.source_unload(10)
     errors = [t for level, _, t in log.take() if level == z.ANTON_LOG_ERROR]
     check(not errors, "no error lines in the log: %s" % errors[:3])
@@ -438,6 +465,151 @@ def test_jack_cc(an):
                                               ["%.0f" % g for g in gaps[:8]]))
 
 
+# --- the Sequencer bank ---
+
+SEQ_NOTES = [36, 36, 48, 36, 39, 36, 43, 46, 36, 36, 48, 36, 41, 39, 43, 34]
+SEQ_OFF = {3, 11}  # 0-based: steps 4 and 12
+SEQ_SLOT, DRUMS_SLOT = 5, 6
+SEQ_JACK = {SEQ_SLOT: "anton-pt-seq", DRUMS_SLOT: "anton-pt-drums"}
+
+
+def euclid(hits, steps, rotate):
+    """Bjorklund, rotated right (modulation.euclid)"""
+    if hits == 0:
+        return [False] * steps
+    a, b = [[1]] * hits, [[0]] * (steps - hits)
+    while len(b) > 1:
+        m = min(len(a), len(b))
+        merged = [a[i] + b[i] for i in range(m)]
+        rest = a[m:] if len(a) > m else b[m:]
+        a, b = merged, rest
+    flat = sum(a + b, [])
+    return [bool(flat[(i - rotate) % steps]) for i in range(steps)]
+
+
+DRUMS = {36: euclid(4, 16, 0), 38: euclid(2, 16, 4), 42: euclid(7, 16, 0), 39: euclid(3, 8, 2)}
+
+
+def test_sequencer_pages(an, jack):
+    print("-- the Sequencer bank: pages, controls, widgets, patterns")
+    for slot, key in ((SEQ_SLOT, "Step_Seq"), (DRUMS_SLOT, "Euclid_Drums")):
+        an.source_load(slot, SEQUENCER / (key + ".eproj"), jackname=SEQ_JACK[slot] if jack else None,
+                       timeout_ms=60000)
+    pages = [p["name"] for p in an.pages(SEQ_SLOT)["pages"]]
+    names = {c["name"]: c for c in an.page_view(SEQ_SLOT, 1)["controls"]}
+    widget = names.get("Steps")
+    check(pages == ["Notes", "Velocity", "Chance"]
+          and all(str(i) in names for i in range(1, 17))
+          and all(n in names for n in ("Length", "Division", "Swing", "Transpose", "Gate",
+                                       "Channel"))
+          and widget and widget["custom"] and widget["hasPaint"],
+          "Step Seq: pages %s; page 1 the 16 notes, Length, Division, Swing, Transpose, Gate, "
+          "Channel and its widget (a Custom control with its paint)" % pages)
+    two = {c["name"] for c in an.page_view(SEQ_SLOT, 2)["controls"]}
+    three = {c["name"] for c in an.page_view(SEQ_SLOT, 3)["controls"]}
+    check(all("Vel %d" % i in two and "On %d" % i in two for i in range(1, 17))
+          and all("Prob %d" % i in three and "Ratch %d" % i in three for i in range(1, 17))
+          and "Seed" in three,
+          "Step Seq: page 2 the velocities and the on pads, page 3 probability, ratchets, seed")
+    pages = [p["name"] for p in an.pages(DRUMS_SLOT)["pages"]]
+    view = an.page_view(DRUMS_SLOT, 1)
+    rings = [c for c in view["controls"] if c["name"] == "Rings"]
+    counts = {n: sum(1 for c in view["controls"] if c["name"] == n)
+              for n in ("Hits", "Steps", "Rotate", "Note", "Vel", "Prob")}
+    groups = [g["name"] for g in view.get("groups", [])]
+    setup = {c["name"] for c in an.page_view(DRUMS_SLOT, 2)["controls"]}
+    check(pages == ["Rhythm", "Setup"] and set(counts.values()) == {4}
+          and all(v in groups for v in ("Kick", "Snare", "Hat", "Perc"))
+          and rings and rings[0]["hasPaint"]
+          and {"Division", "Swing", "Channel", "Seed", "Mute Kick", "Mute Perc"} <= setup,
+          "Euclid Drums: pages %s; a row a voice (%s) of Hits, Steps, Rotate, Note, Vel, Prob; "
+          "its rings widget; the setup page" % (pages, groups))
+    stats = an.stats()["modulation"]
+    check(stats["patterns"] >= 5 and not an.lanes(SEQ_SLOT) and not an.lanes(DRUMS_SLOT),
+          "their patterns made (Step Seq 1, Euclid Drums 4: %d in all), no lanes"
+          % stats["patterns"])
+
+
+def grid_offsets(onsets, rate, bpm, step, latency_step=None):
+    """the onsets' offsets (ms) from the step grid, the latency (a constant:
+    found on the latency_step grid as the one that puts most of them
+    nearest, so a ratchet's note between steps does not move it) out; the
+    roll's first beat left out (pattern_test.py's grid_spread)"""
+    beat_ms = 60000.0 / bpm
+    beats = [f / rate * bpm / 60.0 for f in onsets]
+    beats = [b for b in beats if b >= 1.0]
+
+    def offsets(latency_ms, grid):
+        lb = latency_ms / beat_ms
+        return [(b - lb - round((b - lb) / grid) * grid) * beat_ms for b in beats]
+    if not beats:
+        return 99.0, 0.0
+
+    def most(latency_ms):
+        o = sorted(abs(x) for x in offsets(latency_ms, latency_step or step))
+        return o[int(len(o) * 0.8)]
+    best = min((x * 0.25 for x in range(0, 800)), key=most)
+    o = offsets(best, step)
+    middle = sorted(o)[len(o) // 2]
+    return max(abs(x - middle) for x in o), best + middle
+
+
+def note_ons(events, channel):
+    return [(tf, d[1]) for _, tf, d, rolling in events
+            if rolling and len(d) == 3 and d[0] == 0x90 + channel - 1 and d[2] > 0]
+
+
+def test_sequencer_jack(an):
+    print("-- the Sequencer bank under a JACK timebase master (120 BPM)")
+    rec = jacktest(SEQ_JACK[DRUMS_SLOT], seconds=5.0)
+    master = jacktest(SEQ_JACK[SEQ_SLOT], "--master", 120, "--bbt-offset", "0.2:locate=0",
+                      "0.5:start", seconds=5.0)
+    rate, events = jack_events(master)
+    _, drums = jack_events(rec)
+    seq = note_ons(events, 1)
+    spread, latency = grid_offsets([f for f, _ in seq], rate, 120, 0.125, 0.25)
+    lb = latency / 1000 * 2
+    wrong, offs, ratchets = [], 0, 0
+    for f, n in seq:
+        position = (f / rate * 2 - lb) / 0.25
+        k = int(round(position * 2)) / 2.0
+        step = int(k) % 16
+        if k != int(k):
+            ratchets += 1 if step == 14 else 0
+            wrong += [] if step == 14 else [(k, n)]
+            continue
+        offs += 1 if step in SEQ_OFF else 0
+        if n != SEQ_NOTES[step]:
+            wrong.append((k, n))
+    check(len(seq) >= 25 and spread < 1.0 and not wrong and offs == 0 and ratchets >= 2,
+          "Step Seq: %d note ons within %.3f ms of the sixteenths (latency %.1f ms), each step's "
+          "note on its step %s, none on steps 4 and 12, step 15's ratchet half a step on (%d)"
+          % (len(seq), spread, latency, wrong[:4], ratchets))
+    hits = note_ons(drums, 10)
+    dspread, dlatency = grid_offsets([f for f, _ in hits], rate, 120, 0.25)
+    dlb = dlatency / 1000 * 2
+    misplaced = []
+    for f, n in hits:
+        k = int(round((f / rate * 2 - dlb) / 0.25))
+        pattern = DRUMS.get(n)
+        if pattern is None or not pattern[k % len(pattern)]:
+            misplaced.append((k, n))
+    voices = sorted(set(n for _, n in hits))
+    check(len(hits) >= 30 and dspread < 1.0 and not misplaced and voices == [36, 38, 39, 42],
+          "Euclid Drums: %d hits on channel 10 of %s within %.3f ms of the grid, each on its "
+          "voice's Euclidean step %s" % (len(hits), voices, dspread, misplaced[:4]))
+    # a transpose turned: the notes an octave up
+    an.set_value(SEQ_SLOT, 84, 12)
+    time.sleep(0.2)
+    master = jacktest(SEQ_JACK[SEQ_SLOT], "--master", 120, "0.2:locate=0", "0.5:start",
+                      seconds=2.5)
+    _, events = jack_events(master)
+    notes = set(n for _, n in note_ons(events, 1))
+    check(notes and min(notes) >= min(SEQ_NOTES) + 12,
+          "Step Seq transposed +12: the notes an octave up (%s)" % sorted(notes))
+    an.set_value(SEQ_SLOT, 84, 0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--lib", default=str(REPO / "build" / "libanton.so"))
@@ -462,9 +634,14 @@ def main():
     if args.jack:
         test_jack_cc(an)
     test_replaced(an, work)
+    test_sequencer_pages(an, args.jack)
+    if args.jack:
+        test_sequencer_jack(an)
     test_widgets(an, log)
     test_without_engine(an, work, log)
     for slot, *_ in EXPECT:
+        an.source_unload(slot, timeout_ms=30000)
+    for slot in (SEQ_SLOT, DRUMS_SLOT):
         an.source_unload(slot, timeout_ms=30000)
     an.destroy()
     print("%d failure(s)" % len(failures))

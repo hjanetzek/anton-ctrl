@@ -99,13 +99,16 @@ expect ctrl F0 00 21 45 7F 00 ~ errors3=note must be 0-127 or true)|at most 4 ta
 # 16 a preset; set refuses targets; a stopped one answers false and nil
 send ctrl F0 00 21 45 08 0D 'local made = {} for i = 1, 20 do local ok, m = pcall(modulation.lfo, {rate = i}) if ok then made[rawlen(made) + 1] = m end end local n = rawlen(made) local ok = pcall(made[1].set, made[1], {target = {pipe = "x"}}) made[1]:stop() print("limits=" .. n .. "," .. tostring(ok) .. "," .. tostring(made[1]:set{rate = 2}) .. "," .. tostring(made[1]:value()) .. "," .. tostring(made[1]:stop()) .. "," .. tostring(made[1])) for _, m in ipairs(made) do m:stop() end' F7
 expect ctrl F0 00 21 45 7F 00 ~ limits=15,false,false,nil,false,Modulation (stopped)
-# --- sync: Start, 48 clocks (24 quick, 24 slow: a tempo change), Song Position, Stop ---
+# --- sync: Start, 49 clocks (the downbeat, 24 quick, 24 slow: a tempo change), Song Position, Stop ---
 send ctrl F0 00 21 45 08 0D 'beat = modulation.lfo{shape = "saw", sync = "1/4", bipolar = false} bar = modulation.lfo{shape = "saw", sync = "1 bar", bipolar = false, phase = 0.25} print("synced=" .. beat:get().sync .. "," .. bar:get().sync)' F7
 expect ctrl F0 00 21 45 7F 00 ~ synced=1.0,4.0
 send port1 FA
 wait 50
-send ctrl F0 00 21 45 08 0D 'local b, rolling = modulation.position() print("start=" .. tostring(b >= 0 and b <= 1 / 24 + 1e-6) .. "," .. tostring(rolling))' F7
+# until the first clock (the downbeat) the position holds at 0
+send ctrl F0 00 21 45 08 0D 'local b, rolling = modulation.position() print("start=" .. tostring(b == 0) .. "," .. tostring(rolling))' F7
 expect ctrl F0 00 21 45 7F 00 ~ start=true,true
+send port1 F8
+wait 10
 send port1 F8
 wait 10
 send port1 F8
@@ -200,8 +203,8 @@ send port1 F8
 wait 30
 send port1 F8
 wait 200
-# 48 clocks: 2 beats (a pulse on at most, the clock having stopped): the
-# beat saw back at its start, the bar saw (phase 0.25) at 0.75
+# the downbeat and 48 clocks: 2 beats (a pulse on at most, the clock having
+# stopped): the beat saw back at its start, the bar saw (phase 0.25) at 0.75
 send ctrl F0 00 21 45 08 0D 'local b = modulation.position() local now = schedule.now() print("locked=" .. tostring(b >= 2 and b <= 2 + 1 / 24 + 1e-6) .. "," .. tostring(near(beat:valueAt(now), b % 1, 1e-3)) .. "," .. tostring(beat:valueAt(now) <= 1 / 24 + 1e-3) .. "," .. tostring(near(bar:valueAt(now), (b / 4 + 0.25) % 1, 1e-3)))' F7
 expect ctrl F0 00 21 45 7F 00 ~ locked=true,true,true,true
 # Song Position 10 (sixteenths): 2.5 beats

@@ -99,7 +99,7 @@ public:
     void send(int, const uint8_t *, size_t)
     {
     }
-    void sendRouted(int, const uint8_t *, size_t, bool, bool)
+    void sendRouted(int, const uint8_t *, size_t, bool, bool, uint64_t = 0)
     {
     }
 };
@@ -802,6 +802,14 @@ void notePage(anton_runtime *rt, int slot, int page)
     state.reportedPage = page;
 }
 
+/* firmware thread: whether the source with tag has a JACK client (which
+ * places a pattern's notes at their frame: midiSetTimedTap) */
+bool timedTap(int tag)
+{
+    anton_runtime *rt = current;
+    return rt && tag >= 1 && tag <= 72 && rt->slots[tag - 1].jack != nullptr;
+}
+
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
 {
     anton_runtime *rt = current;
@@ -826,7 +834,9 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
                     state.mapDropped++;
                 }
             } else if (state.jack) {
-                state.jack->sendRouted(output, message, length, true, route == HostRouteChain);
+                /* a pattern's note stamped ahead goes at its frame */
+                state.jack->sendRouted(output, message, length, true, route == HostRouteChain,
+                                       hostMidiOutputTime());
             }
         }
     }
@@ -1594,6 +1604,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     midiTaggedSysexThrough = through && strcmp(through, "1") == 0;
     hostMidiStart();
     midiAddOutputTap(outputTap);
+    midiSetTimedTap(timedTap);
     runtimeAddPipeTap(pipeTap);
     hostLogf("host: anton %s: card %s, eeprom %s", anton_version(), rt->card.c_str(),
              rt->eeprom.c_str());

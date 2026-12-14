@@ -1,0 +1,2107 @@
+/*
+* Electra One MIDI Controller Firmware
+* See COPYRIGHT file at the top of the source tree.
+*
+* This product includes software developed by the
+* Electra One Project (http://electra.one/).
+*
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+*
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+*
+* You should have received a copy of the GNU General Public License
+* along with this program.
+*/
+
+/**
+ * @file luaPattern.cpp
+ *
+ * @brief Note patterns, played by the modulation engine. See luaPattern.h
+ *        and docs/patterns.md.
+ *
+ * Two halves, as the rest of the engine:
+ *
+ * - the interrupt (pattern_tick, from modulation_tick every 250 us): for
+ *   each pattern, the steps whose onset comes within the horizon are made
+ *   into events (note ons and offs with their times, from the transport's
+ *   position: the step's beat, swing and micro timing, mapped to a time
+ *   through the last clock pulse and its length), in step order; the
+ *   events that are due are sent, in time order. Probability is drawn from
+ *   a hash of the seed and the step's number since the transport's origin,
+ *   so a seed plays the same at the same place. No Lua, no allocation.
+ *   With the host's timed output (patternTimedOutput: the library's JACK
+ *   client) the events go up to LookaheadUs early, stamped with their
+ *   time, and the client places them at their frame: a stall of the
+ *   firmware thread shorter than that moves nothing. Without it (the unit,
+ *   the standalone's ALSA, a source without JACK) each goes when due.
+ * - the main loop (pattern_run): the onStep callbacks; the Lua API, whose
+ *   changes are made with interrupts masked.
+ *
+ * Every note on sent is remembered (sounding, a bit a note) until its note
+ * off is sent: at its gate's end, or at once (after whatever was sent
+ * ahead) when the pattern stops, is muted or removed, the transport stops,
+ * the context is suspended or ends, All Notes Off comes on its channel, its
+ * channel or output changes, or the step that played it is edited away. A
+ * note on for a note the context's patterns already sound on that channel
+ * sends its note off first.
+ *
+ * Fixed tables: 64 patterns for every context together, 16 a context, 64
+ * steps each, 1024 events waiting.
+ */
+
+#include "luaPattern.h"
+#include "luaContext.h"
+#include "luaExtension.h"
+#include "luaPaint.h"
+#include "luaSchedule.h"
+#include "luaTransport.h"
+#include "luaTransportState.h"
+#include "ContextState.h"
+#include "HeldNotes.h"
+#include "PresetContexts.h"
+#include "MidiOutput.h"
+#include "MidiOwner.h"
+#include "System.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <algorithm>
+
+bool (*patternTimedOutput)(uint8_t tag) = nullptr;
+bool (*patternSendAt)(uint8_t tag,
+                      MidiInterface::Type interface,
+                      uint8_t port,
+                      const uint8_t *bytes,
+                      uint8_t length,
+                      uint64_t micros64) = nullptr;
+
+namespace
+{
+    constexpr uint8_t MaxPatterns = 64;
+    constexpr uint8_t MaxPerContext = 16;
+    constexpr uint8_t MaxSteps = 64;
+    constexpr size_t MaxEvents = 1024;
+    /* with the timed output: how far ahead the notes go out (the longest
+     * stall of the firmware thread they ride out, with the JACK period's
+     * own slack: 12-30 ms measured while presets load) */
+    constexpr uint32_t LookaheadUs = 30000;
+    /* how far past the last clock pulse the main loop has taken in the
+     * steps are made: the pulses are taken in by the main loop, which a
+     * script or a preset's load holds up while the engine's interrupt runs
+     * on; a clock that stops for good stops the steps after these */
+    constexpr double HoldPulses = 6;
+    /* without it: how far ahead the steps are made into events (they are
+     * sent when due) */
+    constexpr uint32_t AheadUs = 2000;
+    /* a note made more than half a step after its time is not played */
+    constexpr double SkipLateSteps = 0.5;
+    constexpr const char *MetaName = "Pattern";
+
+    struct Step {
+        uint8_t note = 60;
+        uint8_t velocity = 100;
+        bool active = false;
+        bool tie = false;
+        uint8_t ratchet = 1;
+        float gate = 0.5f;
+        float probability = 1.0f;
+        float offset = 0; /* micro timing, in steps (-0.5 .. 0.5) */
+    };
+
+    struct Pattern {
+        bool used = false;
+        PresetContext *owner = nullptr;
+        uint32_t id = 0;
+        Step steps[MaxSteps];
+        uint8_t length = 16;
+        double stepBeats = 0.25;
+        float swing = 0;
+        uint8_t channel = 1;
+        uint8_t interfaceMask = 0x07;
+        uint8_t port = 0;
+        int8_t transpose = 0;
+        int8_t octave = 0;
+        bool mute = false;
+        bool playing = true;
+        uint32_t seed = 1;
+        /* the steps' defaults (a step table without them) */
+        uint8_t note = 60;
+        uint8_t velocity = 100;
+        float gate = 0.5f;
+        /* the interrupt's */
+        bool synced = false;
+        bool fromEpoch = false;
+        uint32_t epoch = 0;
+        int64_t nextStep = 0;      /* the next step (since beat 0) to make */
+        double floorBeats = 0;     /* no onset before (a roll's start) */
+        double lastOnsetBeats = 0; /* the onsets stay in step order */
+        int16_t carried = -1;      /* a tied note, its off not made yet */
+        int8_t carriedFrom = -1;
+        uint32_t sounding[4] = {};
+        int8_t soundingStep[128];
+        /* the main loop's */
+        int onStep = LUA_NOREF;
+        int64_t reported = INT64_MIN;
+    };
+
+    enum : uint8_t { KindOff = 0, KindOn = 1, KindLegatoOff = 2 };
+
+    struct Event {
+        uint64_t us;
+        uint32_t seq;
+        uint8_t pattern;
+        uint8_t kind;
+        uint8_t note;
+        uint8_t velocity;
+        uint8_t channel;
+        int8_t step;
+    };
+
+    Pattern patterns[MaxPatterns];
+    uint32_t lastId = 0;
+    Event events[MaxEvents];
+    size_t eventCount = 0;
+    uint32_t eventSeq = 0;
+    /* the timed output's stamps never go back (a client's ring is in time
+     * order) */
+    uint64_t lastStampUs = 0;
+
+    /* the figures */
+    volatile uint64_t notesOn = 0;
+    volatile uint64_t notesOff = 0;
+    volatile uint64_t droppedEvents = 0;
+    volatile uint64_t skippedSteps = 0;
+    volatile uint64_t lateNotes = 0;
+    volatile uint32_t lateMaxUs = 0;
+    volatile uint64_t timedNotes = 0;
+    /* the longest the interrupt went without running (a stall of the
+     * firmware thread), since the last stats(true) */
+    volatile uint32_t gapMaxUs = 0;
+    uint64_t lastTickUs = 0;
+    uint64_t stepCalls = 0;
+    uint64_t stepErrors = 0;
+    uint32_t lastErrorReport = 0;
+
+    struct Handle {
+        uint8_t index;
+        uint32_t id;
+    };
+
+    /* what was sent, for modulation.noteLog() (the tests': when each went,
+     * against its time): the newest 512 */
+    struct Logged {
+        PresetContext *owner;
+        uint64_t sentUs;
+        uint64_t atUs;
+        uint8_t note;
+        uint8_t velocity; /* 0: a note off */
+        uint8_t channel;
+        int8_t step;
+        bool timed;
+    };
+    constexpr size_t MaxLogged = 512;
+    Logged logged[MaxLogged];
+    size_t loggedCount = 0;
+    volatile uint64_t loggedLost = 0;
+
+    void logSent(const Pattern &p, uint64_t sent, uint64_t at, uint8_t note, uint8_t velocity, uint8_t channel, int8_t step, bool timed)
+    {
+        if (loggedCount == MaxLogged) {
+            memmove(&logged[0], &logged[1], sizeof(Logged) * (MaxLogged - 1));
+            loggedCount--;
+            loggedLost = loggedLost + 1;
+        }
+        logged[loggedCount++] = { p.owner, sent, at, note, velocity, channel, step, timed };
+    }
+
+    /* --- the hash: probability and the generators' randomness --- */
+
+    double hash01(uint32_t seed, int64_t k, uint32_t salt)
+    {
+        uint64_t z = (uint64_t)k * 0x9E3779B97F4A7C15ull + ((uint64_t)seed << 32)
+                     + (uint64_t)salt * 0xD1B54A32D192ED03ull + seed;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        z = z ^ (z >> 31);
+        return ((double)(z >> 11) / 9007199254740992.0); /* 0 .. 1 */
+    }
+
+    /* --- the notes sounding --- */
+
+    bool isSounding(const Pattern &p, uint8_t note)
+    {
+        return ((p.sounding[note >> 5] >> (note & 31)) & 1) != 0;
+    }
+
+    void setSounding(Pattern &p, uint8_t note, bool on, int8_t step)
+    {
+        const uint32_t bit = 1u << (note & 31);
+        if (on) {
+            p.sounding[note >> 5] |= bit;
+            p.soundingStep[note] = step;
+        } else {
+            p.sounding[note >> 5] &= ~bit;
+            p.soundingStep[note] = -1;
+        }
+    }
+
+    bool anySounding(const Pattern &p)
+    {
+        return ((p.sounding[0] | p.sounding[1] | p.sounding[2] | p.sounding[3]) != 0);
+    }
+
+    /* --- the output: interrupts masked or in the interrupt --- */
+
+    bool timedFor(const Pattern &p)
+    {
+        return (patternTimedOutput && patternSendAt && p.owner
+                && patternTimedOutput(contextTag(*p.owner)));
+    }
+
+    /* one message out of every interface of the pattern's output: at once,
+     * or stamped (the timed output) */
+    void sendRaw(const Pattern &p,
+                 MidiMessage::Type type,
+                 uint8_t channel,
+                 uint8_t note,
+                 uint8_t velocity,
+                 bool timed,
+                 uint64_t stamp)
+    {
+        const uint8_t tag = contextTag(*p.owner);
+        MidiOwnerScope owner(tag);
+        const uint8_t mask = (p.interfaceMask == 0) ? 0x07 : p.interfaceMask;
+        const uint8_t bytes[3] = { (uint8_t)((uint8_t)type | ((channel - 1) & 0x0F)),
+                                   (uint8_t)(note & 0x7F),
+                                   (uint8_t)(velocity & 0x7F) };
+        for (uint8_t i = 0; i < 3; i++) {
+            if (!(mask & (1 << i))) {
+                continue;
+            }
+            const auto interface = (MidiInterface::Type)i;
+            if (timed) {
+                patternSendAt(tag, interface, p.port, bytes, 3, stamp);
+            } else {
+                MidiOutput::sendNow(interface, p.port, type, channel, note, velocity);
+            }
+        }
+    }
+
+    uint64_t stampFor(uint64_t us)
+    {
+        if (us < lastStampUs) {
+            us = lastStampUs;
+        }
+        lastStampUs = us;
+        return (us);
+    }
+
+    void removeEventAt(size_t i)
+    {
+        events[i] = events[eventCount - 1];
+        eventCount--;
+    }
+
+    /* the pattern's events waiting for @p note's off: gone (its off is
+     * sent now) */
+    void dropOffs(uint8_t index, uint8_t note)
+    {
+        for (size_t i = 0; i < eventCount;) {
+            const Event &e = events[i];
+            if ((e.pattern == index) && (e.note == note) && (e.kind != KindOn)) {
+                removeEventAt(i);
+            } else {
+                i++;
+            }
+        }
+    }
+
+    void noteOff(uint8_t index, uint8_t note, uint64_t now, bool timed)
+    {
+        Pattern &p = patterns[index];
+        if (!isSounding(p, note)) {
+            return;
+        }
+        const uint64_t stamp = timed ? stampFor(now) : now;
+        sendRaw(p, MidiMessage::Type::NoteOff, p.channel, note, 0, timed, stamp);
+        logSent(p, stamp, now, note, 0, p.channel, p.soundingStep[note], timed);
+        setSounding(p, note, false, -1);
+        notesOff = notesOff + 1;
+    }
+
+    /* every note of the pattern off now (after what went ahead), its
+     * waiting events dropped, a tied note ended */
+    void flush(uint8_t index, uint64_t now)
+    {
+        Pattern &p = patterns[index];
+        for (size_t i = 0; i < eventCount;) {
+            if (events[i].pattern == index) {
+                removeEventAt(i);
+            } else {
+                i++;
+            }
+        }
+        p.carried = -1;
+        p.carriedFrom = -1;
+        if (!anySounding(p)) {
+            return;
+        }
+        const bool timed = timedFor(p);
+        for (int note = 0; note < 128; note++) {
+            if (isSounding(p, (uint8_t)note)) {
+                noteOff(index, (uint8_t)note, now, timed);
+            }
+        }
+    }
+
+    /* the notes a step played (a sounding one, its tie) off now: the step
+     * was edited away */
+    void releaseStep(uint8_t index, int step, uint64_t now)
+    {
+        Pattern &p = patterns[index];
+        if ((p.carried >= 0) && ((step < 0) || (p.carriedFrom == step))) {
+            p.carried = -1;
+            p.carriedFrom = -1;
+        }
+        if (!anySounding(p)) {
+            return;
+        }
+        const bool timed = timedFor(p);
+        for (int note = 0; note < 128; note++) {
+            if (isSounding(p, (uint8_t)note) && ((step < 0) || (p.soundingStep[note] == step))) {
+                dropOffs(index, (uint8_t)note);
+                noteOff(index, (uint8_t)note, now, timed);
+            }
+        }
+    }
+
+    /* a step that plays something else now (another note, a rest, past
+     * the length): what it played ends */
+    bool changedAway(const Step &before, const Step &after)
+    {
+        return (before.active && (!after.active || (before.note != after.note)));
+    }
+
+    /* the steps the new data plays otherwise, their notes off now; the
+     * others sound on (a knob turned on one step does not cut the rest) */
+    void releaseChanged(uint8_t index, const Step *before, uint8_t beforeLength, const Step *after,
+                        uint8_t afterLength, uint64_t now)
+    {
+        for (uint8_t i = 0; i < beforeLength; i++) {
+            if ((i >= afterLength) || changedAway(before[i], after[i])) {
+                releaseStep(index, i, now);
+            }
+        }
+    }
+
+    void emit(const Event &e, uint64_t now, bool timed)
+    {
+        Pattern &p = patterns[e.pattern];
+        if (!p.used) {
+            return;
+        }
+        if (e.kind != KindOn) {
+            if (isSounding(p, e.note)) {
+                const uint64_t stamp = timed ? stampFor(e.us) : now;
+                sendRaw(p, MidiMessage::Type::NoteOff, e.channel, e.note, 0, timed, stamp);
+                logSent(p, stamp, e.us, e.note, 0, e.channel, e.step, timed);
+                setSounding(p, e.note, false, -1);
+                notesOff = notesOff + 1;
+            }
+            return;
+        }
+        /* the note sounding already (this pattern, or another of the
+         * context's on the channel): its off first, and its own off to
+         * come dropped (it would cut this one) */
+        for (uint8_t q = 0; q < MaxPatterns; q++) {
+            Pattern &other = patterns[q];
+            if (other.used && (other.owner == p.owner) && (other.channel == e.channel)
+                && (other.port == p.port) && (other.interfaceMask == p.interfaceMask)
+                && isSounding(other, e.note)) {
+                dropOffs(q, e.note);
+                const uint64_t stamp = timed ? stampFor(e.us) : now;
+                sendRaw(other, MidiMessage::Type::NoteOff, e.channel, e.note, 0, timed, stamp);
+                logSent(other, stamp, e.us, e.note, 0, e.channel, other.soundingStep[e.note], timed);
+                setSounding(other, e.note, false, -1);
+                notesOff = notesOff + 1;
+            }
+        }
+        const uint64_t stamp = timed ? stampFor(e.us) : 0;
+        sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp);
+        logSent(p, timed ? stamp : now, e.us, e.note, e.velocity, e.channel, e.step, timed);
+        setSounding(p, e.note, true, e.step);
+        notesOn = notesOn + 1;
+        if (timed) {
+            timedNotes = timedNotes + 1;
+        }
+        /* how late it went: sent after its time (on the timed output it
+         * still lands on its frame when it is late by less than the JACK
+         * period it goes out a period after) */
+        if (now > e.us) {
+            const uint32_t late = (uint32_t)std::min<uint64_t>(now - e.us, 0xFFFFFFFFu);
+            if (late > lateMaxUs) {
+                lateMaxUs = late;
+            }
+            if (late > 1000) {
+                lateNotes = lateNotes + 1;
+            }
+        }
+    }
+
+    /* where makeStep puts its events: the table, or p:render()'s own */
+    struct EventSink {
+        Event *events;
+        size_t *count;
+        size_t capacity;
+        Pattern *pattern; /* the pattern rendered (not in the table) */
+    };
+    EventSink tableSink = { events, &eventCount, MaxEvents, nullptr };
+    EventSink *sink = &tableSink;
+
+    Pattern &patternOf(uint8_t index)
+    {
+        return (sink->pattern ? *sink->pattern : patterns[index]);
+    }
+
+    void addEvent(uint8_t index, uint8_t kind, uint64_t us, uint8_t note, uint8_t velocity, int8_t step)
+    {
+        const Pattern &p = patternOf(index);
+        if (*sink->count >= sink->capacity) {
+            droppedEvents = droppedEvents + 1;
+            return;
+        }
+        Event &e = sink->events[(*sink->count)++];
+        e.us = us;
+        e.seq = eventSeq++;
+        e.pattern = index;
+        e.kind = kind;
+        e.note = note;
+        e.velocity = velocity;
+        e.channel = p.channel;
+        e.step = step;
+    }
+
+    /* --- the transport: beats and times --- */
+
+    double beatsAt(const TransportPosition &t, uint64_t us)
+    {
+        const double pulses = (double)t.pulses + (double)(int64_t)(us - t.pulseUs) / t.pulseLengthUs;
+        return (pulses / 24.0);
+    }
+
+    uint64_t timeAt(const TransportPosition &t, double beats)
+    {
+        const double pulses = beats * 24.0 - (double)t.pulses;
+        return ((uint64_t)((int64_t)t.pulseUs + (int64_t)llround(pulses * t.pulseLengthUs)));
+    }
+
+    double swingOf(const Pattern &p, int64_t k)
+    {
+        return ((k & 1) ? p.swing : 0.0);
+    }
+
+    /* the step's onset in beats: its place, swing, micro timing */
+    double onsetBeats(const Pattern &p, int64_t k)
+    {
+        const Step &s = p.steps[(size_t)(((k % p.length) + p.length) % p.length)];
+        double b = ((double)k + swingOf(p, k) + s.offset) * p.stepBeats;
+        b = std::max(b, p.floorBeats);
+        return (std::max(b, p.lastOnsetBeats));
+    }
+
+    int clampNote(int note)
+    {
+        return ((note < 0 || note > 127) ? -1 : note);
+    }
+
+    /* step k made into events */
+    void makeStep(uint8_t index, int64_t k, const TransportPosition &t, uint64_t now)
+    {
+        Pattern &p = patternOf(index);
+        const int8_t i = (int8_t)(((k % p.length) + p.length) % p.length);
+        const Step s = p.steps[(size_t)i];
+        const double onB = onsetBeats(p, k);
+        p.lastOnsetBeats = onB;
+        /* the step's length, swung: a long one then a short one */
+        const double lengthB = (1.0 + ((k & 1) ? -p.swing : p.swing)) * p.stepBeats;
+        const uint64_t on = timeAt(t, onB);
+        const double stepUs = std::max(1.0, (double)(int64_t)(timeAt(t, onB + lengthB) - on));
+        const int note = clampNote((int)s.note + p.transpose + 12 * p.octave);
+        bool plays = s.active && !p.mute && (note >= 0);
+        if (plays && (s.probability < 1.0f)) {
+            plays = hash01(p.seed, k, 1) < (double)s.probability;
+        }
+        /* too late to play (a stall longer than half a step): skipped */
+        if (plays && (now > on) && ((double)(now - on) > SkipLateSteps * stepUs)) {
+            plays = false;
+            skippedSteps = skippedSteps + 1;
+        }
+        /* a tied note from the step before: carried on through this step
+         * when it plays the same note once, else ended at this onset,
+         * after this step's note on (legato) */
+        if (p.carried >= 0) {
+            const uint8_t carried = (uint8_t)p.carried;
+            p.carried = -1;
+            p.carriedFrom = -1;
+            if (plays && (note == carried) && (s.ratchet <= 1)) {
+                if (s.tie) {
+                    p.carried = carried;
+                    p.carriedFrom = i;
+                } else {
+                    const uint64_t off = on + (uint64_t)std::max(1000.0, (double)s.gate * stepUs);
+                    addEvent(index, KindOff, off, carried, 0, i);
+                }
+                if (!sink->pattern && isSounding(p, carried)) {
+                    p.soundingStep[carried] = i;
+                }
+                return;
+            }
+            addEvent(index, KindLegatoOff, std::max(on, timeAt(t, p.floorBeats)), carried, 0, i);
+        }
+        if (!plays) {
+            return;
+        }
+        const uint8_t ratchets = std::max<uint8_t>(1, std::min<uint8_t>(4, s.ratchet));
+        const double sub = stepUs / ratchets;
+        for (uint8_t r = 0; r < ratchets; r++) {
+            const uint64_t at = on + (uint64_t)llround(sub * r);
+            addEvent(index, KindOn, at, (uint8_t)note, s.velocity, i);
+            if ((r == ratchets - 1) && s.tie) {
+                p.carried = (int16_t)note;
+                p.carriedFrom = i;
+            } else {
+                const double gateUs = std::min(sub, std::max(1000.0, (double)s.gate * sub));
+                addEvent(index, KindOff, at + (uint64_t)llround(gateUs), (uint8_t)note, 0, i);
+            }
+        }
+    }
+
+    /* where to start: from a roll's start (the position the Start,
+     * Continue or Song Position set: the step there plays, late if the
+     * message was handled late), or from now (the next step) */
+    void resync(Pattern &p, const TransportPosition &t, uint64_t now)
+    {
+        const double sb = p.stepBeats;
+        if (p.fromEpoch) {
+            p.floorBeats = t.epochBeats;
+            p.nextStep = (int64_t)ceil(t.epochBeats / sb - 1e-9);
+        } else {
+            /* where the transport is: at most a pulse past the last one
+             * taken in (as transport_beatsAt has it) */
+            const uint64_t at = std::min(now, t.pulseUs + (uint64_t)t.pulseLengthUs);
+            const double b = t.awaitingClock ? (double)t.pulses / 24.0 : beatsAt(t, at);
+            p.floorBeats = b;
+            p.nextStep = (int64_t)floor(b / sb + 1e-9) + 1;
+        }
+        p.lastOnsetBeats = p.floorBeats;
+        p.synced = true;
+        p.fromEpoch = false;
+    }
+
+    void dropOns(uint8_t index)
+    {
+        for (size_t i = 0; i < eventCount;) {
+            if ((events[i].pattern == index) && (events[i].kind == KindOn)) {
+                removeEventAt(i);
+            } else {
+                i++;
+            }
+        }
+    }
+
+    /* the interrupt's part for one pattern: the steps coming up made */
+    void advance(uint8_t index, uint64_t now, bool timed)
+    {
+        Pattern &p = patterns[index];
+        PresetContext &context = *p.owner;
+        if (context.suspended) {
+            if (anySounding(p) || (p.carried >= 0)) {
+                flush(index, now);
+            }
+            p.synced = false;
+            return;
+        }
+        TransportPosition t;
+        transport_position(context, t, true);
+        if (t.epoch != p.epoch) {
+            p.epoch = t.epoch;
+            p.synced = false;
+            p.fromEpoch = true;
+            /* a new place: what was made for the old one does not play */
+            dropOns(index);
+            if (p.carried >= 0) {
+                addEvent(index, KindOff, now, (uint8_t)p.carried, 0, p.carriedFrom);
+                p.carried = -1;
+                p.carriedFrom = -1;
+            }
+            if (!t.rolling) {
+                flush(index, now);
+            }
+        }
+        if (!t.rolling || !p.playing || (t.pulseLengthUs <= 0)) {
+            return;
+        }
+        if (!p.synced) {
+            resync(p, t, now);
+        }
+        /* how far: the lookahead, but not past a pulse after the last one
+         * (a clock that stops holds there) */
+        const uint64_t ahead = timed ? LookaheadUs : AheadUs;
+        const uint64_t heldAt = t.pulseUs + (uint64_t)(HoldPulses * t.pulseLengthUs);
+        const uint64_t until = std::min(now, std::max(heldAt, t.pulseUs)) + ahead;
+        /* waiting for the first Clock after Start or Continue: the
+         * position itself (its step plays now, the next ones wait for the
+         * clock) */
+        const double horizon = t.awaitingClock ? (double)t.pulses / 24.0 : beatsAt(t, until);
+        for (int made = 0; (made < 64) && (onsetBeats(p, p.nextStep) <= horizon); made++) {
+            makeStep(index, p.nextStep, t, now);
+            p.nextStep++;
+        }
+    }
+
+    bool earlier(const Event &a, const Event &b)
+    {
+        if (a.us != b.us) {
+            return (a.us < b.us);
+        }
+        if (a.kind != b.kind) {
+            return (a.kind < b.kind);
+        }
+        return ((int32_t)(a.seq - b.seq) < 0);
+    }
+
+    /* the events due (on the timed output: within the lookahead), sent in
+     * time order */
+    void sendDue(uint64_t now, const bool *timedOf)
+    {
+        for (int pass = 0; pass < 8; pass++) {
+            Event due[64];
+            size_t n = 0;
+            for (size_t i = 0; (i < eventCount) && (n < 64);) {
+                const Event &e = events[i];
+                const uint64_t until = now + (timedOf[e.pattern] ? LookaheadUs : 0);
+                if (e.us <= until) {
+                    due[n++] = e;
+                    removeEventAt(i);
+                } else {
+                    i++;
+                }
+            }
+            if (n == 0) {
+                return;
+            }
+            std::sort(due, due + n, earlier);
+            for (size_t i = 0; i < n; i++) {
+                emit(due[i], now, timedOf[due[i].pattern]);
+            }
+        }
+    }
+
+    /* --- the Lua side --- */
+
+    Pattern *fromHandle(lua_State *L, int index, uint8_t *slot = nullptr)
+    {
+        Handle *h = static_cast<Handle *>(luaL_checkudata(L, index, MetaName));
+        if (h->index >= MaxPatterns) {
+            return (nullptr);
+        }
+        Pattern &p = patterns[h->index];
+        if (!p.used || (p.id != h->id) || (p.owner != &ctx(L))) {
+            return (nullptr);
+        }
+        if (slot) {
+            *slot = h->index;
+        }
+        return (&p);
+    }
+
+    double numberField(lua_State *L, int index, const char *key, double low, double high, bool &found)
+    {
+        lua_getfield(L, index, key);
+        found = !lua_isnil(L, -1);
+        double v = 0;
+        if (found) {
+            if (!lua_isnumber(L, -1)) {
+                luaL_error(L, "failed: %s must be a number", key);
+            }
+            v = lua_tonumber(L, -1);
+            if (!(v >= low && v <= high)) {
+                char text[96];
+                snprintf(text, sizeof text, "failed: %s %g is out of range (%g-%g)", key, v, low, high);
+                lua_pop(L, 1);
+                luaL_error(L, "%s", text);
+            }
+        }
+        lua_pop(L, 1);
+        return (v);
+    }
+
+    bool optNumber(lua_State *L, int index, const char *key, double &out, double low, double high)
+    {
+        bool found = false;
+        const double v = numberField(L, index, key, low, high, found);
+        if (found) {
+            out = v;
+        }
+        return (found);
+    }
+
+    /* the first of two names present */
+    bool optNumber2(lua_State *L, int index, const char *key, const char *alias, double &out, double low, double high)
+    {
+        return (optNumber(L, index, key, out, low, high) || optNumber(L, index, alias, out, low, high));
+    }
+
+    bool optBoolean(lua_State *L, int index, const char *key, bool &out)
+    {
+        lua_getfield(L, index, key);
+        const bool found = !lua_isnil(L, -1);
+        if (found) {
+            out = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+        return (found);
+    }
+
+    /* "1/16", "1/8T" (triplet), "1/4." (dotted), "1/1" .. "1/64", or beats */
+    double parseDivision(lua_State *L, int index)
+    {
+        if (lua_type(L, index) == LUA_TNUMBER) {
+            const double beats = lua_tonumber(L, index);
+            luaL_argcheck(L, beats >= 0.03125 && beats <= 16, 1, "failed: division out of range (0.03125-16 beats)");
+            return (beats);
+        }
+        const char *text = luaL_checkstring(L, index);
+        /* the denominator a whole number: "%lf" would take "4." of "1/4."
+         * as 4.0, losing the dot */
+        double n = 0;
+        int d = 0;
+        char rest[8] = "";
+        if ((sscanf(text, "%lf/%d%7s", &n, &d, rest) < 2) || (n <= 0) || (d <= 0)) {
+            luaL_error(L, "failed: division: \"1/16\", \"1/8T\", \"1/4.\" or beats");
+        }
+        double beats = 4.0 * n / d;
+        if ((strcmp(rest, "T") == 0) || (strcmp(rest, "t") == 0)) {
+            beats *= 2.0 / 3.0;
+        } else if (strcmp(rest, ".") == 0) {
+            beats *= 1.5;
+        } else if (rest[0] != '\0') {
+            luaL_error(L, "failed: division: unknown suffix \"%s\"", rest);
+        }
+        luaL_argcheck(L, beats >= 0.03125 && beats <= 16, 1, "failed: division out of range");
+        return (beats);
+    }
+
+    /* 0 .. 0.75 of a step, or "NN%" as drum machines give it: 50% is
+     * straight, 75% the off-beat half a step late, 87.5% at most */
+    float parseSwing(lua_State *L, int index)
+    {
+        if (lua_type(L, index) == LUA_TSTRING) {
+            double percent = 0;
+            char sign = 0;
+            if ((sscanf(lua_tostring(L, index), "%lf%c", &percent, &sign) != 2) || (sign != '%')
+                || (percent < 50) || (percent > 87.5)) {
+                luaL_error(L, "failed: swing: 0 .. 0.75, or \"50%%\" .. \"87.5%%\"");
+            }
+            return ((float)((percent - 50.0) / 50.0 * 1.0));
+        }
+        const double v = luaL_checknumber(L, index);
+        if (!(v >= 0 && v <= 0.75)) {
+            char text[80];
+            snprintf(text, sizeof text, "failed: swing %g is out of range (0-0.75)", v);
+            luaL_error(L, "%s", text);
+        }
+        return ((float)v);
+    }
+
+    struct Defaults {
+        uint8_t note;
+        uint8_t velocity;
+        float gate;
+    };
+
+    /* one step's data at @p index: a table, a note number (played),
+     * false (a rest). @p fresh: the fields left out are the defaults (else
+     * they stay as they are) */
+    void readStep(lua_State *L, int index, Step &s, const Defaults &d, bool fresh)
+    {
+        index = lua_absindex(L, index);
+        if (fresh) {
+            s = Step();
+            s.note = d.note;
+            s.velocity = d.velocity;
+            s.gate = d.gate;
+        }
+        if (lua_isboolean(L, index)) {
+            s.active = lua_toboolean(L, index);
+            return;
+        }
+        if (lua_type(L, index) == LUA_TNUMBER) {
+            const lua_Integer note = lua_tointeger(L, index);
+            if ((note < 0) || (note > 127)) {
+                luaL_error(L, "failed: a step's note must be 0-127");
+            }
+            s.note = (uint8_t)note;
+            s.active = true;
+            return;
+        }
+        if (!lua_istable(L, index)) {
+            luaL_error(L, "failed: a step is a table, a note number or false");
+        }
+        double v;
+        bool activeGiven = false;
+        if (optNumber(L, index, "note", v, 0, 127)) {
+            s.note = (uint8_t)v;
+            s.active = true;
+        }
+        if (optNumber2(L, index, "velocity", "vel", v, 0, 127)) {
+            s.velocity = (uint8_t)v;
+        }
+        if (optNumber(L, index, "gate", v, 0, 1)) {
+            s.gate = (float)v;
+        }
+        if (optNumber2(L, index, "probability", "prob", v, 0, 1)) {
+            s.probability = (float)v;
+        }
+        if (optNumber(L, index, "ratchet", v, 1, 4)) {
+            s.ratchet = (uint8_t)v;
+        }
+        if (optNumber(L, index, "offset", v, -0.5, 0.5)) {
+            s.offset = (float)v;
+        }
+        optBoolean(L, index, "tie", s.tie);
+        activeGiven = optBoolean(L, index, "active", s.active);
+        if (fresh && !activeGiven) {
+            /* a table in a pattern's data plays unless it says not to */
+            s.active = true;
+        }
+        if (s.velocity == 0) {
+            s.active = activeGiven ? s.active : false;
+        }
+    }
+
+    /* a dense array of steps at @p index into @p into: the count read */
+    int readSteps(lua_State *L, int index, Step *into, const Defaults &d)
+    {
+        index = lua_absindex(L, index);
+        const lua_Integer n = (lua_Integer)lua_rawlen(L, index);
+        if (n > MaxSteps) {
+            luaL_error(L, "failed: at most %d steps", (int)MaxSteps);
+        }
+        for (lua_Integer i = 1; i <= n; i++) {
+            lua_rawgeti(L, index, i);
+            if (lua_isnil(L, -1)) {
+                into[i - 1] = Step();
+                into[i - 1].note = d.note;
+                into[i - 1].velocity = d.velocity;
+                into[i - 1].gate = d.gate;
+            } else {
+                readStep(L, -1, into[i - 1], d, true);
+            }
+            lua_pop(L, 1);
+        }
+        return ((int)n);
+    }
+
+    /* the output: device = id, or target = {device = id} or {port = 0|1,
+     * interface = MIDI_IO|USB_DEV|USB_HOST|nil (all)} */
+    void readOutput(lua_State *L, int index, PresetContext &context, Pattern &p, bool &channelGiven)
+    {
+        int device = -1;
+        lua_getfield(L, index, "device");
+        if (!lua_isnil(L, -1)) {
+            device = luaLE_checkDeviceId(L, lua_gettop(L));
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, index, "target");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_istable(L, -1)) {
+                luaL_error(L, "failed: target is {device = id} or {port = 0|1 [, interface = ]}");
+            }
+            const int target = lua_gettop(L);
+            lua_getfield(L, target, "device");
+            if (!lua_isnil(L, -1)) {
+                device = luaLE_checkDeviceId(L, lua_gettop(L));
+            }
+            lua_pop(L, 1);
+            lua_getfield(L, target, "port");
+            if (!lua_isnil(L, -1)) {
+                const lua_Integer port = luaL_checkinteger(L, -1);
+                if ((port < 0) || (port > 1)) {
+                    luaL_error(L, "failed: target port is PORT_1 or PORT_2");
+                }
+                p.port = (uint8_t)port;
+                p.interfaceMask = 0x07;
+                lua_getfield(L, target, "interface");
+                if (!lua_isnil(L, -1)) {
+                    const lua_Integer interface = luaL_checkinteger(L, -1);
+                    if ((interface < 0) || (interface > 3)) {
+                        luaL_error(L, "failed: target interface is MIDI_IO, USB_DEV, USB_HOST or ALL_INTERFACES");
+                    }
+                    p.interfaceMask = (interface == 3) ? 0x07 : (uint8_t)(1 << interface);
+                }
+                lua_pop(L, 1);
+            } else if (device < 0) {
+                luaL_error(L, "failed: target is {device = id} or {port = 0|1 [, interface = ]}");
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        if (device >= 0) {
+            if (!context.preset || !context.preset->getDevice((uint8_t)device).isValid()) {
+                luaL_error(L, "failed: no device %d in the preset", device);
+            }
+            const Device &d = context.preset->getDevice((uint8_t)device);
+            p.interfaceMask = d.getInterfaceMask();
+            p.port = d.getPort();
+            if (!channelGiven) {
+                p.channel = d.getChannel();
+            }
+        }
+    }
+
+    /* the pattern's options (the constructor's and set{}'s) into @p p:
+     * raises before anything is changed (@p p is a copy) */
+    void readOptions(lua_State *L, int index, PresetContext &context, Pattern &p)
+    {
+        double v;
+        if (optNumber(L, index, "note", v, 0, 127)) {
+            p.note = (uint8_t)v;
+        }
+        if (optNumber2(L, index, "velocity", "vel", v, 1, 127)) {
+            p.velocity = (uint8_t)v;
+        }
+        if (optNumber(L, index, "gate", v, 0, 1)) {
+            p.gate = (float)v;
+        }
+        const Defaults d = { p.note, p.velocity, p.gate };
+        lua_getfield(L, index, "division");
+        if (!lua_isnil(L, -1)) {
+            p.stepBeats = parseDivision(L, lua_gettop(L));
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, index, "swing");
+        if (!lua_isnil(L, -1)) {
+            p.swing = parseSwing(L, lua_gettop(L));
+        }
+        lua_pop(L, 1);
+        bool channelGiven = false;
+        if (optNumber(L, index, "channel", v, 1, 16)) {
+            p.channel = (uint8_t)v;
+            channelGiven = true;
+        }
+        readOutput(L, index, context, p, channelGiven);
+        if (optNumber(L, index, "transpose", v, -127, 127)) {
+            p.transpose = (int8_t)v;
+        }
+        if (optNumber(L, index, "octave", v, -10, 10)) {
+            p.octave = (int8_t)v;
+        }
+        optBoolean(L, index, "mute", p.mute);
+        optBoolean(L, index, "playing", p.playing);
+        if (optNumber(L, index, "seed", v, 0, 4294967295.0)) {
+            p.seed = (uint32_t)v;
+        }
+        lua_getfield(L, index, "steps");
+        if (lua_istable(L, -1)) {
+            Step data[MaxSteps];
+            const int n = readSteps(L, -1, data, d);
+            if (n < 1) {
+                luaL_error(L, "failed: steps takes 1 to %d steps", (int)MaxSteps);
+            }
+            for (int i = 0; i < n; i++) {
+                p.steps[i] = data[i];
+            }
+            p.length = (uint8_t)n;
+        } else if (!lua_isnil(L, -1)) {
+            const lua_Number n = luaL_checknumber(L, -1);
+            if (!(n >= 1 && n <= MaxSteps) || (n != floor(n))) {
+                char text[80];
+                snprintf(text, sizeof text, "failed: steps %g is out of range (1-%d)", (double)n, (int)MaxSteps);
+                luaL_error(L, "%s", text);
+            }
+            p.length = (uint8_t)n;
+        }
+        lua_pop(L, 1);
+        /* sparse: { {step = 1, note = 36, ...}, ... } */
+        lua_getfield(L, index, "notes");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TTABLE);
+            const int list = lua_gettop(L);
+            const lua_Integer n = (lua_Integer)lua_rawlen(L, list);
+            for (lua_Integer i = 1; i <= n; i++) {
+                lua_rawgeti(L, list, i);
+                if (!lua_istable(L, -1)) {
+                    luaL_error(L, "failed: notes[%d] is a table with step =", (int)i);
+                }
+                bool found = false;
+                const double step = numberField(L, lua_gettop(L), "step", 1, MaxSteps, found);
+                if (!found) {
+                    luaL_error(L, "failed: notes[%d] has no step", (int)i);
+                }
+                readStep(L, -1, p.steps[(int)step - 1], d, true);
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, index, "onStep");
+        if (!lua_isnil(L, -1) && !lua_isfunction(L, -1) && !(lua_isboolean(L, -1) && !lua_toboolean(L, -1))) {
+            luaL_error(L, "failed: onStep is a function (or false)");
+        }
+        lua_pop(L, 1);
+    }
+
+    /* the onStep reference: the option's function (or false: none) */
+    void takeOnStep(lua_State *L, int index, Pattern &p)
+    {
+        lua_getfield(L, index, "onStep");
+        if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            return;
+        }
+        if (p.onStep != LUA_NOREF) {
+            luaL_unref(L, LUA_REGISTRYINDEX, p.onStep);
+            p.onStep = LUA_NOREF;
+        }
+        if (lua_isfunction(L, -1)) {
+            p.onStep = luaL_ref(L, LUA_REGISTRYINDEX);
+            return;
+        }
+        lua_pop(L, 1);
+    }
+
+    void pushHandle(lua_State *L, uint8_t index, uint32_t id)
+    {
+        Handle *h = static_cast<Handle *>(lua_newuserdata(L, sizeof(Handle)));
+        h->index = index;
+        h->id = id;
+        luaL_setmetatable(L, MetaName);
+    }
+
+    void freePattern(lua_State *L, uint8_t index)
+    {
+        Pattern &p = patterns[index];
+        const int ref = p.onStep;
+        __disable_irq();
+        flush(index, transport_micros64(true));
+        p.used = false;
+        p.onStep = LUA_NOREF;
+        __enable_irq();
+        if ((ref != LUA_NOREF) && L) {
+            luaL_unref(L, LUA_REGISTRYINDEX, ref);
+        }
+        p.owner = nullptr;
+    }
+
+    int modulation_pattern(lua_State *L)
+    {
+        LUA_PAINT_PURITY(L, "modulation.pattern");
+        luaL_checktype(L, 1, LUA_TTABLE);
+        PresetContext &context = ctx(L);
+        uint8_t own = 0;
+        int slot = -1;
+        for (uint8_t i = 0; i < MaxPatterns; i++) {
+            if (patterns[i].used && (patterns[i].owner == &context)) {
+                own++;
+            } else if (!patterns[i].used && (slot < 0)) {
+                slot = i;
+            }
+        }
+        if ((own >= MaxPerContext) || (slot < 0)) {
+            return (luaL_error(L, "failed: too many patterns (%d a preset, %d in all)", (int)MaxPerContext, (int)MaxPatterns));
+        }
+        static Pattern scratch;
+        scratch = Pattern();
+        scratch.owner = &context;
+        memset(scratch.soundingStep, -1, sizeof scratch.soundingStep);
+        readOptions(L, 1, context, scratch);
+        TransportPosition t;
+        transport_position(context, t);
+        scratch.epoch = t.epoch;
+        scratch.synced = false;
+        scratch.fromEpoch = false;
+        scratch.id = ++lastId;
+        scratch.used = true;
+        Pattern &p = patterns[slot];
+        __disable_irq();
+        p = scratch;
+        __enable_irq();
+        takeOnStep(L, 1, p);
+        pushHandle(L, (uint8_t)slot, p.id);
+        return (1);
+    }
+
+    /* --- the generators --- */
+
+    void pushStep(lua_State *L, int note, int velocity, double gate)
+    {
+        lua_createtable(L, 0, 4);
+        if (note >= 0) {
+            lua_pushinteger(L, note);
+            lua_setfield(L, -2, "note");
+        }
+        if (velocity >= 0) {
+            lua_pushinteger(L, velocity);
+            lua_setfield(L, -2, "velocity");
+        }
+        if (gate >= 0) {
+            lua_pushnumber(L, gate);
+            lua_setfield(L, -2, "gate");
+        }
+        lua_pushboolean(L, 1);
+        lua_setfield(L, -2, "active");
+    }
+
+    int optInt(lua_State *L, int index, const char *key, int fallback, int low, int high)
+    {
+        double v = fallback;
+        optNumber(L, index, key, v, low, high);
+        return ((int)v);
+    }
+
+    /* Bjorklund: hits as evenly over the steps as they go (E(3, 8) is
+     * x..x..x.), rotated right by rotate steps */
+    int modulation_euclid(lua_State *L)
+    {
+        luaL_checktype(L, 1, LUA_TTABLE);
+        const int steps = optInt(L, 1, "steps", 16, 1, MaxSteps);
+        const int hits = optInt(L, 1, "hits", 4, 0, steps);
+        const int rotate = optInt(L, 1, "rotate", 0, -MaxSteps, MaxSteps);
+        const int note = optInt(L, 1, "note", -1, -1, 127);
+        const int velocity = optInt(L, 1, "velocity", -1, -1, 127);
+        double gate = -1;
+        optNumber(L, 1, "gate", gate, 0, 1);
+        /* the groups: each a run of bits, merged pairwise */
+        uint8_t pattern[MaxSteps] = {};
+        if (hits > 0) {
+            uint64_t groups[MaxSteps];
+            uint8_t lengths[MaxSteps];
+            int a = hits, b = steps - hits;
+            for (int i = 0; i < a; i++) {
+                groups[i] = 1;
+                lengths[i] = 1;
+            }
+            for (int i = 0; i < b; i++) {
+                groups[a + i] = 0;
+                lengths[a + i] = 1;
+            }
+            while (b > 1) {
+                const int m = std::min(a, b);
+                for (int i = 0; i < m; i++) {
+                    groups[i] = (groups[i] << lengths[a + i]) | groups[a + i];
+                    lengths[i] = (uint8_t)(lengths[i] + lengths[a + i]);
+                }
+                int rest;
+                if (a > b) {
+                    /* the a's left over become the b's */
+                    rest = a - m;
+                    for (int i = 0; i < rest; i++) {
+                        groups[m + i] = groups[m + i];
+                        lengths[m + i] = lengths[m + i];
+                    }
+                } else {
+                    rest = b - m;
+                    for (int i = 0; i < rest; i++) {
+                        groups[m + i] = groups[a + m + i];
+                        lengths[m + i] = lengths[a + m + i];
+                    }
+                }
+                a = m;
+                b = rest;
+            }
+            int at = 0;
+            for (int i = 0; i < a + b; i++) {
+                for (int bit = lengths[i] - 1; bit >= 0; bit--) {
+                    pattern[at++] = (uint8_t)((groups[i] >> bit) & 1);
+                }
+            }
+        }
+        lua_createtable(L, steps, 0);
+        for (int i = 0; i < steps; i++) {
+            const int from = (((i - rotate) % steps) + steps) % steps;
+            if (pattern[from]) {
+                pushStep(L, note, velocity, gate);
+            } else {
+                lua_pushboolean(L, 0);
+            }
+            lua_rawseti(L, -2, i + 1);
+        }
+        return (1);
+    }
+
+    /* a list of notes at the field notes (or note), into @p out */
+    int readNoteList(lua_State *L, int index, uint8_t *out, int capacity)
+    {
+        int n = 0;
+        lua_getfield(L, index, "notes");
+        if (lua_istable(L, -1)) {
+            const lua_Integer count = (lua_Integer)lua_rawlen(L, -1);
+            for (lua_Integer i = 1; (i <= count) && (n < capacity); i++) {
+                lua_rawgeti(L, -1, i);
+                const lua_Integer note = luaL_checkinteger(L, -1);
+                if ((note < 0) || (note > 127)) {
+                    luaL_error(L, "failed: notes[%d] must be 0-127", (int)i);
+                }
+                out[n++] = (uint8_t)note;
+                lua_pop(L, 1);
+            }
+        } else if (!lua_isnil(L, -1)) {
+            luaL_error(L, "failed: notes is a list of note numbers");
+        }
+        lua_pop(L, 1);
+        if (n == 0) {
+            const int note = optInt(L, index, "note", -1, -1, 127);
+            if (note >= 0) {
+                out[n++] = (uint8_t)note;
+            }
+        }
+        return (n);
+    }
+
+    void readVelocityRange(lua_State *L, int index, int &low, int &high)
+    {
+        lua_getfield(L, index, "velocity");
+        if (lua_istable(L, -1)) {
+            lua_rawgeti(L, -1, 1);
+            lua_rawgeti(L, -2, 2);
+            low = (int)luaL_checkinteger(L, -2);
+            high = (int)luaL_checkinteger(L, -1);
+            lua_pop(L, 2);
+        } else if (!lua_isnil(L, -1)) {
+            low = high = (int)luaL_checkinteger(L, -1);
+        }
+        lua_pop(L, 1);
+        if (low > high) {
+            std::swap(low, high);
+        }
+        if ((low < 1) || (high > 127)) {
+            luaL_error(L, "failed: velocity must be 1-127");
+        }
+    }
+
+    /* each step a hit with probability density, its note one of notes and
+     * its velocity within the range, all from the seed */
+    int modulation_random(lua_State *L)
+    {
+        luaL_checktype(L, 1, LUA_TTABLE);
+        const int steps = optInt(L, 1, "steps", 16, 1, MaxSteps);
+        double density = 0.5;
+        optNumber(L, 1, "density", density, 0, 1);
+        double seed = 1;
+        optNumber(L, 1, "seed", seed, 0, 4294967295.0);
+        double gate = -1;
+        optNumber(L, 1, "gate", gate, 0, 1);
+        uint8_t notes[128];
+        const int count = readNoteList(L, 1, notes, 128);
+        int low = 100, high = 100;
+        bool velocityGiven = false;
+        lua_getfield(L, 1, "velocity");
+        velocityGiven = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+        readVelocityRange(L, 1, low, high);
+        lua_createtable(L, steps, 0);
+        for (int i = 0; i < steps; i++) {
+            if (hash01((uint32_t)seed, i, 11) < density) {
+                const int note = (count > 0) ? notes[std::min(count - 1, (int)(hash01((uint32_t)seed, i, 12) * count))] : -1;
+                const int velocity = velocityGiven ? low + std::min(high - low, (int)(hash01((uint32_t)seed, i, 13) * (high - low + 1))) : -1;
+                pushStep(L, note, velocity, gate);
+            } else {
+                lua_pushboolean(L, 0);
+            }
+            lua_rawseti(L, -2, i + 1);
+        }
+        return (1);
+    }
+
+    /* the notes held on the preset's input (the order they were pressed),
+     * or notes = {...}: up, down, updown, downup, random (shuffled by the
+     * seed), order, over octaves */
+    int modulation_arp(lua_State *L)
+    {
+        if (lua_isnoneornil(L, 1)) {
+            lua_newtable(L);
+            lua_replace(L, 1);
+        }
+        luaL_checktype(L, 1, LUA_TTABLE);
+        const int octaves = optInt(L, 1, "octaves", 1, 1, 4);
+        double gate = 0.5;
+        optNumber(L, 1, "gate", gate, 0, 1);
+        double seed = 1;
+        optNumber(L, 1, "seed", seed, 0, 4294967295.0);
+        const int channel = optInt(L, 1, "channel", 0, 0, 16);
+        int fixedVelocity = optInt(L, 1, "velocity", -1, -1, 127);
+        lua_getfield(L, 1, "mode");
+        const char *mode = lua_isnil(L, -1) ? "up" : luaL_checkstring(L, -1);
+        lua_pop(L, 1);
+        enum { Up, Down, UpDown, DownUp, Random, Order } kind;
+        if (strcmp(mode, "up") == 0) {
+            kind = Up;
+        } else if (strcmp(mode, "down") == 0) {
+            kind = Down;
+        } else if (strcmp(mode, "updown") == 0) {
+            kind = UpDown;
+        } else if (strcmp(mode, "downup") == 0) {
+            kind = DownUp;
+        } else if (strcmp(mode, "random") == 0) {
+            kind = Random;
+        } else if (strcmp(mode, "order") == 0) {
+            kind = Order;
+        } else {
+            return (luaL_error(L, "failed: mode is up, down, updown, downup, random or order"));
+        }
+        uint8_t notes[128];
+        uint8_t velocities[128];
+        int n = readNoteList(L, 1, notes, 128);
+        for (int i = 0; i < n; i++) {
+            velocities[i] = 100;
+        }
+        if (n == 0) {
+            /* the held notes, each number once (the first press of it) */
+            const HeldNotes &held = schedule_heldNotes(L);
+            for (uint8_t i = 0; (i < held.size()) && (n < 128); i++) {
+                const HeldNotes::Note &h = held.at(i);
+                if ((channel != 0) && (h.channel != channel)) {
+                    continue;
+                }
+                bool seen = false;
+                for (int j = 0; j < n; j++) {
+                    seen = seen || (notes[j] == h.note);
+                }
+                if (!seen) {
+                    notes[n] = h.note;
+                    velocities[n] = h.velocity;
+                    n++;
+                }
+            }
+        }
+        /* the base order */
+        int order[128];
+        for (int i = 0; i < n; i++) {
+            order[i] = i;
+        }
+        if (kind != Order && kind != Random) {
+            std::stable_sort(order, order + n, [&](int a, int b) { return notes[a] < notes[b]; });
+        }
+        /* over the octaves, upwards */
+        int line[512];
+        int count = 0;
+        for (int o = 0; o < octaves; o++) {
+            for (int i = 0; i < n; i++) {
+                const int note = notes[order[i]] + 12 * o;
+                if (note <= 127) {
+                    line[count++] = order[i] | (o << 8);
+                }
+            }
+        }
+        auto noteOf = [&](int entry) { return notes[entry & 0xFF] + 12 * (entry >> 8); };
+        int out[1024];
+        int length = 0;
+        switch (kind) {
+            case Up:
+            case Order:
+                for (int i = 0; i < count; i++) {
+                    out[length++] = line[i];
+                }
+                break;
+            case Down:
+                for (int i = count - 1; i >= 0; i--) {
+                    out[length++] = line[i];
+                }
+                break;
+            case UpDown:
+                for (int i = 0; i < count; i++) {
+                    out[length++] = line[i];
+                }
+                for (int i = count - 2; i >= 1; i--) {
+                    out[length++] = line[i];
+                }
+                break;
+            case DownUp:
+                for (int i = count - 1; i >= 0; i--) {
+                    out[length++] = line[i];
+                }
+                for (int i = 1; i < count - 1; i++) {
+                    out[length++] = line[i];
+                }
+                break;
+            case Random:
+                for (int i = 0; i < count; i++) {
+                    out[length++] = line[i];
+                }
+                for (int i = length - 1; i > 0; i--) {
+                    const int j = std::min(i, (int)(hash01((uint32_t)seed, i, 21) * (i + 1)));
+                    std::swap(out[i], out[j]);
+                }
+                break;
+        }
+        length = std::min(length, (int)MaxSteps);
+        lua_createtable(L, length, 0);
+        for (int i = 0; i < length; i++) {
+            const int velocity = (fixedVelocity >= 0) ? fixedVelocity : velocities[out[i] & 0xFF];
+            pushStep(L, noteOf(out[i]), std::max(1, velocity), gate);
+            lua_rawseti(L, -2, i + 1);
+        }
+        return (1);
+    }
+
+    double msOf(uint64_t us)
+    {
+        return ((double)(uint32_t)(us / 1000) + (double)(us % 1000) / 1000.0);
+    }
+
+    /* the notes the preset's patterns sent since the last call (the newest
+     * 512 of every preset's): {t = when it went, at = its time (ms, the
+     * schedule.now() clock), note, velocity (0: off), channel, step,
+     * timed}; the second answer, how many were lost (overwritten) */
+    int modulation_noteLog(lua_State *L)
+    {
+        PresetContext *context = &ctx(L);
+        static Logged mine[MaxLogged];
+        size_t n = 0;
+        __disable_irq();
+        size_t kept = 0;
+        for (size_t i = 0; i < loggedCount; i++) {
+            if (logged[i].owner == context) {
+                mine[n++] = logged[i];
+            } else {
+                logged[kept++] = logged[i];
+            }
+        }
+        loggedCount = kept;
+        const uint64_t lost = loggedLost;
+        __enable_irq();
+        lua_createtable(L, (int)n, 0);
+        for (size_t i = 0; i < n; i++) {
+            const Logged &e = mine[i];
+            lua_createtable(L, 0, 7);
+            lua_pushnumber(L, msOf(e.sentUs));
+            lua_setfield(L, -2, "t");
+            lua_pushnumber(L, msOf(e.atUs));
+            lua_setfield(L, -2, "at");
+            lua_pushinteger(L, e.note);
+            lua_setfield(L, -2, "note");
+            lua_pushinteger(L, e.velocity);
+            lua_setfield(L, -2, "velocity");
+            lua_pushinteger(L, e.channel);
+            lua_setfield(L, -2, "channel");
+            lua_pushinteger(L, e.step + 1);
+            lua_setfield(L, -2, "step");
+            lua_pushboolean(L, e.timed);
+            lua_setfield(L, -2, "timed");
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
+        lua_pushinteger(L, (lua_Integer)lost);
+        return (2);
+    }
+
+    /* --- the methods --- */
+
+    const Defaults defaultsOf(const Pattern &p)
+    {
+        return { p.note, p.velocity, p.gate };
+    }
+
+    int p_set(lua_State *L)
+    {
+        LUA_PAINT_PURITY(L, "pattern:set");
+        uint8_t index = 0;
+        Pattern *p = fromHandle(L, 1, &index);
+        luaL_checktype(L, 2, LUA_TTABLE);
+        if (!p) {
+            lua_pushboolean(L, 0);
+            return (1);
+        }
+        PresetContext &context = ctx(L);
+        lua_getfield(L, 2, "step");
+        const bool oneStep = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+        if (oneStep) {
+            bool found = false;
+            const int step = (int)numberField(L, 2, "step", 1, MaxSteps, found);
+            Step s = p->steps[step - 1];
+            readStep(L, 2, s, defaultsOf(*p), false);
+            __disable_irq();
+            const Step before = p->steps[step - 1];
+            p->steps[step - 1] = s;
+            /* a note it played that it plays no more: off now */
+            if (changedAway(before, s)) {
+                releaseStep(index, step - 1, transport_micros64(true));
+            }
+            __enable_irq();
+            lua_pushboolean(L, 1);
+            return (1);
+        }
+        static Pattern copy;
+        copy = *p;
+        readOptions(L, 2, context, copy);
+        lua_getfield(L, 2, "steps");
+        const bool newData = lua_istable(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "notes");
+        const bool newNotes = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+        const uint64_t now = transport_micros64();
+        __disable_irq();
+        const bool outputChanged = (copy.channel != p->channel) || (copy.port != p->port)
+                                   || (copy.interfaceMask != p->interfaceMask);
+        const bool muted = copy.mute && !p->mute;
+        const bool stopped = !copy.playing && p->playing;
+        const bool started = copy.playing && !p->playing;
+        const bool regrid = (copy.stepBeats != p->stepBeats) || (copy.swing != p->swing);
+        const bool shorter = copy.length < p->length;
+        if (outputChanged || muted || stopped) {
+            flush(index, now);
+        } else if (newData || newNotes || shorter) {
+            releaseChanged(index, p->steps, p->length, copy.steps, copy.length, now);
+        }
+        /* what the interrupt keeps: kept */
+        copy.synced = p->synced && !regrid && !started;
+        copy.fromEpoch = false;
+        copy.epoch = p->epoch;
+        copy.nextStep = p->nextStep;
+        copy.floorBeats = p->floorBeats;
+        copy.lastOnsetBeats = p->lastOnsetBeats;
+        copy.carried = p->carried;
+        copy.carriedFrom = p->carriedFrom;
+        memcpy(copy.sounding, p->sounding, sizeof copy.sounding);
+        memcpy(copy.soundingStep, p->soundingStep, sizeof copy.soundingStep);
+        if (regrid) {
+            dropOns(index);
+        }
+        *p = copy;
+        __enable_irq();
+        takeOnStep(L, 2, *p);
+        lua_pushboolean(L, 1);
+        return (1);
+    }
+
+    int p_fill(lua_State *L)
+    {
+        LUA_PAINT_PURITY(L, "pattern:fill");
+        uint8_t index = 0;
+        Pattern *p = fromHandle(L, 1, &index);
+        luaL_checktype(L, 2, LUA_TTABLE);
+        if (!p) {
+            lua_pushboolean(L, 0);
+            return (1);
+        }
+        Step data[MaxSteps];
+        const int n = readSteps(L, 2, data, defaultsOf(*p));
+        static Step after[MaxSteps];
+        uint8_t afterLength = p->length;
+        memcpy(after, p->steps, sizeof after);
+        if (n == 0) {
+            for (auto &s : after) {
+                s.active = false;
+            }
+        } else {
+            for (int i = 0; i < n; i++) {
+                after[i] = data[i];
+            }
+            afterLength = (uint8_t)n;
+        }
+        __disable_irq();
+        releaseChanged(index, p->steps, p->length, after, afterLength, transport_micros64(true));
+        memcpy(p->steps, after, sizeof after);
+        p->length = afterLength;
+        __enable_irq();
+        lua_pushboolean(L, 1);
+        return (1);
+    }
+
+    int p_clear(lua_State *L)
+    {
+        LUA_PAINT_PURITY(L, "pattern:clear");
+        uint8_t index = 0;
+        Pattern *p = fromHandle(L, 1, &index);
+        if (!p) {
+            lua_pushboolean(L, 0);
+            return (1);
+        }
+        __disable_irq();
+        releaseStep(index, -1, transport_micros64(true));
+        for (auto &s : p->steps) {
+            s = Step();
+            s.note = p->note;
+            s.velocity = p->velocity;
+            s.gate = p->gate;
+        }
+        __enable_irq();
+        lua_pushboolean(L, 1);
+        return (1);
+    }
+
+    int p_start(lua_State *L)
+    {
+        LUA_PAINT_PURITY(L, "pattern:start");
+        Pattern *p = fromHandle(L, 1);
+        if (p) {
+            __disable_irq();
+            if (!p->playing) {
+                p->playing = true;
+                p->synced = false;
+                p->fromEpoch = false;
+            }
+            __enable_irq();
+        }
+        lua_pushboolean(L, p != nullptr);
+        return (1);
+    }
+
+    int p_stop(lua_State *L)
+    {
+        LUA_PAINT_PURITY(L, "pattern:stop");
+        uint8_t index = 0;
+        Pattern *p = fromHandle(L, 1, &index);
+        if (p) {
+            __disable_irq();
+            p->playing = false;
+            p->synced = false;
+            flush(index, transport_micros64(true));
+            __enable_irq();
+        }
+        lua_pushboolean(L, p != nullptr);
+        return (1);
+    }
+
+    int p_remove(lua_State *L)
+    {
+        LUA_PAINT_PURITY(L, "pattern:remove");
+        uint8_t index = 0;
+        Pattern *p = fromHandle(L, 1, &index);
+        if (p) {
+            freePattern(L, index);
+        }
+        lua_pushboolean(L, p != nullptr);
+        return (1);
+    }
+
+    int p_isPlaying(lua_State *L)
+    {
+        Pattern *p = fromHandle(L, 1);
+        lua_pushboolean(L, p && p->playing);
+        return (1);
+    }
+
+    /* the step the transport is at (1-based), the bar (1-based, 4/4) and
+     * the beats */
+    int p_position(lua_State *L)
+    {
+        Pattern *p = fromHandle(L, 1);
+        if (!p) {
+            lua_pushnil(L);
+            return (1);
+        }
+        const double beats = transport_beatsAt(*p->owner, transport_micros64(), nullptr, nullptr);
+        const int64_t k = (int64_t)floor(beats / p->stepBeats + 1e-9);
+        lua_pushinteger(L, (lua_Integer)(((k % p->length) + p->length) % p->length) + 1);
+        lua_pushinteger(L, (lua_Integer)floor(beats / 4.0 + 1e-9) + 1);
+        lua_pushnumber(L, beats);
+        return (3);
+    }
+
+    /* the events of steps from .. from + count - 1 (steps since the
+     * transport's beat 0, from 0) as the engine would make them on a
+     * transport rolling from beat 0 at bpm (120): {beat, note, velocity
+     * (0: off), step} in time order. The tests' window on the step logic
+     * (probability, ratchets, micro timing, swing, ties, transpose) */
+    int p_render(lua_State *L)
+    {
+        Pattern *p = fromHandle(L, 1);
+        const lua_Integer from = luaL_checkinteger(L, 2);
+        const lua_Integer count = luaL_checkinteger(L, 3);
+        const double bpm = luaL_optnumber(L, 4, 120);
+        luaL_argcheck(L, from >= 0 && from < (1ll << 40), 2, "failed: from 0 ..");
+        luaL_argcheck(L, count >= 0 && count <= 1024, 3, "failed: count 0-1024");
+        luaL_argcheck(L, bpm >= 1 && bpm <= 1000, 4, "failed: bpm 1-1000");
+        if (!p) {
+            lua_pushnil(L);
+            return (1);
+        }
+        static Pattern copy;
+        static Event rendered[4096];
+        size_t renderedCount = 0;
+        copy = *p;
+        copy.carried = -1;
+        copy.carriedFrom = -1;
+        copy.floorBeats = 0;
+        copy.lastOnsetBeats = 0;
+        TransportPosition t;
+        t.rolling = true;
+        t.pulses = 0;
+        t.pulseLengthUs = (float)(60000000.0 / (24.0 * bpm));
+        constexpr uint64_t base = 1000000000000ull;
+        t.pulseUs = base;
+        EventSink mine = { rendered, &renderedCount, 4096, &copy };
+        sink = &mine;
+        for (lua_Integer k = from; k < from + count; k++) {
+            makeStep(0, k, t, 0);
+        }
+        if (copy.carried >= 0) {
+            /* a tie past the end: off at the end */
+            addEvent(0, KindOff, timeAt(t, (double)(from + count) * copy.stepBeats), (uint8_t)copy.carried, 0, copy.carriedFrom);
+        }
+        sink = &tableSink;
+        std::stable_sort(rendered, rendered + renderedCount, [](const Event &a, const Event &b) {
+            if (a.us != b.us) {
+                return (a.us < b.us);
+            }
+            return (a.kind < b.kind);
+        });
+        const double beatUs = 60000000.0 / bpm;
+        lua_createtable(L, (int)renderedCount, 0);
+        for (size_t i = 0; i < renderedCount; i++) {
+            const Event &e = rendered[i];
+            lua_createtable(L, 0, 4);
+            lua_pushnumber(L, (double)(int64_t)(e.us - base) / beatUs);
+            lua_setfield(L, -2, "beat");
+            lua_pushinteger(L, e.note);
+            lua_setfield(L, -2, "note");
+            lua_pushinteger(L, (e.kind == KindOn) ? e.velocity : 0);
+            lua_setfield(L, -2, "velocity");
+            lua_pushinteger(L, e.step + 1);
+            lua_setfield(L, -2, "step");
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
+        return (1);
+    }
+
+    void pushStepTable(lua_State *L, const Step &s)
+    {
+        lua_createtable(L, 0, 8);
+        lua_pushinteger(L, s.note);
+        lua_setfield(L, -2, "note");
+        lua_pushinteger(L, s.velocity);
+        lua_setfield(L, -2, "velocity");
+        lua_pushnumber(L, s.gate);
+        lua_setfield(L, -2, "gate");
+        lua_pushnumber(L, s.probability);
+        lua_setfield(L, -2, "probability");
+        lua_pushinteger(L, s.ratchet);
+        lua_setfield(L, -2, "ratchet");
+        lua_pushnumber(L, s.offset);
+        lua_setfield(L, -2, "offset");
+        lua_pushboolean(L, s.tie);
+        lua_setfield(L, -2, "tie");
+        lua_pushboolean(L, s.active);
+        lua_setfield(L, -2, "active");
+    }
+
+    int p_get(lua_State *L)
+    {
+        Pattern *p = fromHandle(L, 1);
+        if (!p) {
+            lua_pushnil(L);
+            return (1);
+        }
+        if (!lua_isnoneornil(L, 2)) {
+            const lua_Integer step = luaL_checkinteger(L, 2);
+            luaL_argcheck(L, step >= 1 && step <= MaxSteps, 2, "failed: step 1-64");
+            pushStepTable(L, p->steps[step - 1]);
+            return (1);
+        }
+        lua_createtable(L, 0, 16);
+        lua_pushinteger(L, p->length);
+        lua_setfield(L, -2, "steps");
+        lua_pushnumber(L, p->stepBeats);
+        lua_setfield(L, -2, "division");
+        lua_pushnumber(L, p->swing);
+        lua_setfield(L, -2, "swing");
+        lua_pushinteger(L, p->channel);
+        lua_setfield(L, -2, "channel");
+        lua_pushinteger(L, p->port);
+        lua_setfield(L, -2, "port");
+        lua_pushinteger(L, p->interfaceMask);
+        lua_setfield(L, -2, "interfaces");
+        lua_pushinteger(L, p->transpose);
+        lua_setfield(L, -2, "transpose");
+        lua_pushinteger(L, p->octave);
+        lua_setfield(L, -2, "octave");
+        lua_pushboolean(L, p->mute);
+        lua_setfield(L, -2, "mute");
+        lua_pushboolean(L, p->playing);
+        lua_setfield(L, -2, "playing");
+        lua_pushinteger(L, (lua_Integer)p->seed);
+        lua_setfield(L, -2, "seed");
+        lua_pushinteger(L, p->note);
+        lua_setfield(L, -2, "note");
+        lua_pushinteger(L, p->velocity);
+        lua_setfield(L, -2, "velocity");
+        lua_pushnumber(L, p->gate);
+        lua_setfield(L, -2, "gate");
+        int sounding = 0;
+        for (int n = 0; n < 128; n++) {
+            sounding += isSounding(*p, (uint8_t)n) ? 1 : 0;
+        }
+        lua_pushinteger(L, sounding);
+        lua_setfield(L, -2, "sounding");
+        lua_createtable(L, p->length, 0);
+        for (int i = 0; i < p->length; i++) {
+            pushStepTable(L, p->steps[i]);
+            lua_rawseti(L, -2, i + 1);
+        }
+        lua_setfield(L, -2, "data");
+        return (1);
+    }
+
+    int p_tostring(lua_State *L)
+    {
+        Pattern *p = fromHandle(L, 1);
+        if (!p) {
+            lua_pushstring(L, "Pattern (removed)");
+        } else {
+            lua_pushfstring(L, "Pattern %d steps%s", (int)p->length, p->playing ? "" : " (stopped)");
+        }
+        return (1);
+    }
+
+    const luaL_Reg methods[] = { { "set", p_set },
+                                 { "fill", p_fill },
+                                 { "clear", p_clear },
+                                 { "start", p_start },
+                                 { "stop", p_stop },
+                                 { "remove", p_remove },
+                                 { "isPlaying", p_isPlaying },
+                                 { "position", p_position },
+                                 { "get", p_get },
+                                 { "render", p_render },
+                                 { nullptr, nullptr } };
+
+    const luaL_Reg functions[] = { { "pattern", modulation_pattern },
+                                   { "euclid", modulation_euclid },
+                                   { "random", modulation_random },
+                                   { "arp", modulation_arp },
+                                   { "noteLog", modulation_noteLog },
+                                   { nullptr, nullptr } };
+} // namespace
+
+void pattern_register(lua_State *L)
+{
+    if (luaL_newmetatable(L, MetaName)) {
+        luaL_newlib(L, methods);
+        lua_setfield(L, -2, "__index");
+        lua_pushcfunction(L, p_tostring);
+        lua_setfield(L, -2, "__tostring");
+    }
+    lua_pop(L, 1);
+    luaL_setfuncs(L, functions, 0);
+    lua_pushinteger(L, LookaheadUs / 1000);
+    lua_setfield(L, -2, "LOOKAHEAD");
+}
+
+void pattern_tick(uint64_t now)
+{
+    if ((lastTickUs != 0) && (now > lastTickUs)) {
+        const uint64_t gap = now - lastTickUs;
+        if (gap > gapMaxUs) {
+            gapMaxUs = (uint32_t)std::min<uint64_t>(gap, 0xFFFFFFFFu);
+        }
+    }
+    lastTickUs = now;
+    bool timedOf[MaxPatterns];
+    bool any = false;
+    for (uint8_t i = 0; i < MaxPatterns; i++) {
+        Pattern &p = patterns[i];
+        timedOf[i] = false;
+        if (!p.used || !p.owner) {
+            continue;
+        }
+        any = true;
+        timedOf[i] = timedFor(p);
+        advance(i, now, timedOf[i]);
+    }
+    if (any || (eventCount > 0)) {
+        sendDue(now, timedOf);
+    }
+}
+
+void pattern_run(void)
+{
+    const uint32_t nowMs = millis();
+    const auto &contexts = presetContexts().all();
+    for (uint8_t index = 0; index < MaxPatterns; index++) {
+        Pattern &p = patterns[index];
+        if (!p.used || (p.onStep == LUA_NOREF) || !p.playing || !p.owner || p.owner->suspended
+            || !p.owner->L
+            || (std::find(contexts.begin(), contexts.end(), p.owner) == contexts.end())) {
+            continue;
+        }
+        bool rolling = false;
+        const double beats = transport_beatsAt(*p.owner, transport_micros64(), &rolling, nullptr);
+        if (!rolling) {
+            continue;
+        }
+        const int64_t k = (int64_t)floor(beats / p.stepBeats + 1e-9);
+        if (k == p.reported) {
+            continue;
+        }
+        p.reported = k;
+        const uint32_t id = p.id;
+        lua_State *L = p.owner->L;
+        LuaStackGuard guard(L);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, p.onStep);
+        if (!lua_isfunction(L, -1)) {
+            continue;
+        }
+        lua_pushinteger(L, (lua_Integer)(((k % p.length) + p.length) % p.length) + 1);
+        lua_pushinteger(L, (lua_Integer)floor(beats / 4.0 + 1e-9) + 1);
+        stepCalls++;
+        if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+            stepErrors++;
+            if ((lastErrorReport == 0) || ((nowMs - lastErrorReport) >= 2000)) {
+                lastErrorReport = nowMs;
+                System::logger.write(LOG_LUA, "pattern onStep: error: %s", lua_tostring(L, -1));
+            }
+        }
+        (void)id;
+    }
+}
+
+void pattern_reset(PresetContext &context)
+{
+    for (uint8_t i = 0; i < MaxPatterns; i++) {
+        if (patterns[i].used && (patterns[i].owner == &context)) {
+            freePattern(context.L, i);
+        }
+    }
+    /* its log: the context's memory may be reused */
+    __disable_irq();
+    size_t kept = 0;
+    for (size_t i = 0; i < loggedCount; i++) {
+        if (logged[i].owner != &context) {
+            logged[kept++] = logged[i];
+        }
+    }
+    loggedCount = kept;
+    __enable_irq();
+}
+
+int pattern_removeAll(lua_State *L)
+{
+    PresetContext &context = ctx(L);
+    int removed = 0;
+    for (uint8_t i = 0; i < MaxPatterns; i++) {
+        if (patterns[i].used && (patterns[i].owner == &context)) {
+            freePattern(L, i);
+            removed++;
+        }
+    }
+    return (removed);
+}
+
+void pattern_onMidi(PresetContext &context,
+                    uint8_t channel,
+                    MidiMessage::Type type,
+                    uint8_t data1,
+                    uint8_t data2)
+{
+    (void)data2;
+    if ((type != MidiMessage::Type::ControlChange)
+        || !((data1 == 120) || ((data1 >= 123) && (data1 <= 127)))) {
+        return;
+    }
+    const uint64_t now = transport_micros64();
+    __disable_irq();
+    for (uint8_t i = 0; i < MaxPatterns; i++) {
+        Pattern &p = patterns[i];
+        if (p.used && (p.owner == &context) && (p.channel == channel)) {
+            /* its sounding notes off; the next steps play */
+            for (size_t e = 0; e < eventCount;) {
+                if ((events[e].pattern == i) && (events[e].kind != KindOn)) {
+                    removeEventAt(e);
+                } else {
+                    e++;
+                }
+            }
+            p.carried = -1;
+            p.carriedFrom = -1;
+            const bool timed = timedFor(p);
+            for (int note = 0; note < 128; note++) {
+                if (isSounding(p, (uint8_t)note)) {
+                    noteOff(i, (uint8_t)note, now, timed);
+                }
+            }
+            /* the notes made but not sent yet would sound on: not played */
+            dropOns(i);
+        }
+    }
+    __enable_irq();
+}
+
+void pattern_stats(lua_State *L)
+{
+    PresetContext &context = ctx(L);
+    int own = 0, all = 0, sounding = 0;
+    for (const Pattern &p : patterns) {
+        if (!p.used) {
+            continue;
+        }
+        all++;
+        if (p.owner == &context) {
+            own++;
+            for (int n = 0; n < 128; n++) {
+                sounding += isSounding(p, (uint8_t)n) ? 1 : 0;
+            }
+        }
+    }
+    lua_pushinteger(L, own);
+    lua_setfield(L, -2, "patterns");
+    lua_pushinteger(L, all);
+    lua_setfield(L, -2, "allPatterns");
+    lua_pushinteger(L, sounding);
+    lua_setfield(L, -2, "sounding");
+    lua_pushinteger(L, (lua_Integer)notesOn);
+    lua_setfield(L, -2, "notes");
+    lua_pushinteger(L, (lua_Integer)notesOff);
+    lua_setfield(L, -2, "noteOffs");
+    lua_pushinteger(L, (lua_Integer)timedNotes);
+    lua_setfield(L, -2, "timedNotes");
+    lua_pushinteger(L, (lua_Integer)lateMaxUs);
+    lua_setfield(L, -2, "lateUs");
+    lua_pushinteger(L, (lua_Integer)lateNotes);
+    lua_setfield(L, -2, "lateNotes");
+    lua_pushinteger(L, (lua_Integer)gapMaxUs);
+    lua_setfield(L, -2, "gapUs");
+    lua_pushinteger(L, (lua_Integer)skippedSteps);
+    lua_setfield(L, -2, "skipped");
+    lua_pushinteger(L, (lua_Integer)droppedEvents);
+    lua_setfield(L, -2, "droppedEvents");
+    lua_pushinteger(L, (lua_Integer)stepErrors);
+    lua_setfield(L, -2, "stepErrors");
+}
+
+void pattern_resetLate(void)
+{
+    lateMaxUs = 0;
+    gapMaxUs = 0;
+}
+
+size_t pattern_describe(char *buffer, size_t size)
+{
+    int active = 0;
+    for (const Pattern &p : patterns) {
+        active += p.used ? 1 : 0;
+    }
+    const int n = snprintf(buffer,
+                           size,
+                           "\"patterns\":%d,\"notes\":%llu,\"noteOffs\":%llu,\"timedNotes\":%llu,"
+                           "\"lateUs\":%lu,\"gapUs\":%lu,\"lateNotes\":%llu,\"skippedSteps\":%llu,"
+                           "\"droppedEvents\":%llu",
+                           active,
+                           (unsigned long long)notesOn,
+                           (unsigned long long)notesOff,
+                           (unsigned long long)timedNotes,
+                           (unsigned long)lateMaxUs,
+                           (unsigned long)gapMaxUs,
+                           (unsigned long long)lateNotes,
+                           (unsigned long long)skippedSteps,
+                           (unsigned long long)droppedEvents);
+    return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
+}

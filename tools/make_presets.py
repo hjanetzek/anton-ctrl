@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""make_presets.py - the bank of modulation presets shipped with Anton
-(presets/Automation/*.eproj, presets/README.md) made from their sources:
-the layouts here, the Lua in tools/presets/ (common.lua, lfo.lua and each
+"""make_presets.py - the banks of presets shipped with Anton
+(presets/Automation/*.eproj: modulation sources; presets/Sequencer/*.eproj:
+note patterns; presets/README.md) made from their sources: the layouts
+here, the Lua in tools/presets/ (common.lua, lfo.lua, sequencer.lua and each
 preset's own), written as editor projects (.eproj, schemaVersion 3, an mk2
-layout) with the Lua inside.
+layout of one page or more) with the Lua inside.
 
-    tools/make_presets.py            write presets/Automation/*.eproj
+    tools/make_presets.py            write presets/*/*.eproj
     tools/make_presets.py --check    exit 1 when a written file is not what
                                      the sources make (tests/presets_test.py)
 
@@ -25,7 +26,7 @@ sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parent.parent
 SOURCES = REPO / "tools" / "presets"
-OUT = REPO / "presets" / "Automation"
+OUT = REPO / "presets"
 NAMESPACE = uuid.UUID("6d0f4a52-3c1e-4f43-9a2c-a17f2a1b9e01")
 
 WHITE, RED, ORANGE, BLUE, GREEN, PURPLE = "FFFFFF", "F45C51", "F49500", "529DEC", "03A598", "C44795"
@@ -59,16 +60,16 @@ def choice(ref, name, color, items, default, function="onParam"):
             "values": [value]}
 
 
-def pad(ref, name, color, mode="toggle", function="onParam"):
-    value = {"id": "value", "defaultValue": "off", "function": function,
+def pad(ref, name, color, mode="toggle", function="onParam", on=False):
+    value = {"id": "value", "defaultValue": "on" if on else "off", "function": function,
              "message": {"type": "virtual", "deviceId": 1, "parameterNumber": ref, "offValue": 0,
                          "onValue": 1}}
     return {"reference": ref, "type": "pad", "mode": mode, "name": name, "color": color,
             "visible": True, "values": [value]}
 
 
-def scope(ref, color, span, vspan):
-    return {"reference": ref, "type": "custom", "name": "Scope", "color": color, "visible": True,
+def scope(ref, color, span, vspan, name="Scope"):
+    return {"reference": ref, "type": "custom", "name": name, "color": color, "visible": True,
             "span": span, "vspan": vspan}
 
 
@@ -229,8 +230,110 @@ def random_preset():
     }
 
 
-PRESETS = [("Basic_LFO", basic_lfo), ("Dual_LFO", dual_lfo), ("Envelope", envelope),
-           ("Steps", steps), ("Random", random_preset)]
+# --- the Sequencer bank: note patterns played by the engine ---
+
+SEQ_DIVISIONS = ["1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"]
+SEQ_NOTES = [36, 36, 48, 36, 39, 36, 43, 46, 36, 36, 48, 36, 41, 39, 43, 34]
+SEQ_OFF = (4, 12)
+SEQ_HALF = (8, 16)
+
+
+def step_seq():
+    """sixteen steps over three pages: the notes (and the pattern's
+    options, the widget), velocity and on, probability and ratchets"""
+    grid, labels = [], []
+    for i in range(16):
+        row, column = divmod(i, 6)
+        grid.append((row, column, fader(i + 1, str(i + 1), BLUE, 0, 127, SEQ_NOTES[i],
+                                        "fmtNote")))
+        velocity = 120 if i % 4 == 0 else 100
+        grid.append((row, column, fader(17 + i, "Vel %d" % (i + 1), ORANGE, 0, 127, velocity),
+                     2))
+        grid.append((3 + row, column, pad(33 + i, "On %d" % (i + 1), ORANGE,
+                                          on=(i + 1) not in SEQ_OFF), 2))
+        grid.append((row, column, fader(49 + i, "Prob %d" % (i + 1), GREEN, 0, 100,
+                                        50 if (i + 1) in SEQ_HALF else 100, "fmtPercent"), 3))
+        grid.append((3 + row, column, fader(65 + i, "Ratch %d" % (i + 1), GREEN, 1, 4,
+                                            2 if i == 14 else 1), 3))
+    grid += [(2, 4, fader(81, "Length", BLUE, 1, 16, 16)),
+             (2, 5, choice(82, "Division", BLUE, SEQ_DIVISIONS, SEQ_DIVISIONS.index("1/16"))),
+             (3, 0, fader(83, "Swing", BLUE, 0, 75, 0, "fmtPercent")),
+             (3, 1, fader(84, "Transpose", BLUE, -24, 24, 0, "fmtSigned")),
+             (3, 2, fader(85, "Gate", BLUE, 5, 100, 50, "fmtPercent")),
+             (3, 3, fader(86, "Channel", BLUE, 1, 16, 1)),
+             (2, 4, fader(87, "Seed", GREEN, 1, 999, 1), 3),
+             (4, 0, scope(90, BLUE, 6, 1, "Steps"))]
+    labels = [(0, 0, label(100, "Notes", BLUE, 6)), (2, 4, label(101, "Pattern", BLUE, 2)),
+              (3, 0, label(102, "Play", BLUE, 4)), (4, 0, label(103, "Steps", BLUE, 6)),
+              (0, 0, label(104, "Velocity", ORANGE, 6), 2), (3, 0, label(105, "On", ORANGE, 6), 2),
+              (0, 0, label(106, "Probability", GREEN, 6), 3),
+              (2, 4, label(107, "Random", GREEN, 2), 3),
+              (3, 0, label(108, "Ratchets", GREEN, 6), 3)]
+    return {
+        "name": "Step Seq", "pages": ["Notes", "Velocity", "Chance"],
+        "sources": ["sequencer.lua", "step_seq.lua"],
+        "description": "A 16-step note sequencer played by Anton's engine on the transport's "
+                       "steps: each step's note, velocity, on, probability and ratchets; the "
+                       "pattern's length, division (1/4 to 1/32, triplets), swing, transpose, "
+                       "gate, channel and a seed for the probabilities.",
+        "devices": [("Controls", 1), ("Notes", 1)],
+        "grid": grid, "labels": labels, "header": SEQUENCER_HEADER,
+    }
+
+
+# kick, snare, hat, perc: hits, steps, rotate, note, velocity, probability
+DRUM_VOICES = [("Kick", RED, (4, 16, 0, 36, 110, 100)), ("Snare", ORANGE, (2, 16, 4, 38, 100, 100)),
+               ("Hat", GREEN, (7, 16, 0, 42, 80, 90)), ("Perc", PURPLE, (3, 8, 2, 39, 90, 75))]
+
+
+def euclid_drums():
+    grid, labels = [], []
+    for v, (name, color, (hits, steps_, rotate, note, velocity, prob)) in enumerate(DRUM_VOICES):
+        base = v * 6
+        grid += [(v, 0, fader(base + 1, "Hits", color, 0, 32, hits)),
+                 (v, 1, fader(base + 2, "Steps", color, 1, 32, steps_)),
+                 (v, 2, fader(base + 3, "Rotate", color, 0, 31, rotate)),
+                 (v, 3, fader(base + 4, "Note", color, 0, 127, note, "fmtNote")),
+                 (v, 4, fader(base + 5, "Vel", color, 1, 127, velocity)),
+                 (v, 5, fader(base + 6, "Prob", color, 0, 100, prob, "fmtPercent"))]
+        labels.append((v, 0, label(50 + v, name, color, 6)))
+        grid.append((1, v, pad(29 + v, "Mute " + name, color), 2))
+    grid += [(4, 0, scope(40, WHITE, 6, 1, "Rings")),
+             (0, 0, choice(25, "Division", WHITE, SEQ_DIVISIONS, SEQ_DIVISIONS.index("1/16")), 2),
+             (0, 1, fader(26, "Swing", WHITE, 0, 75, 0, "fmtPercent"), 2),
+             (0, 2, fader(27, "Channel", WHITE, 1, 16, 10), 2),
+             (0, 3, fader(28, "Seed", WHITE, 1, 999, 1), 2)]
+    labels += [(4, 0, label(54, "Rings", WHITE, 6)), (0, 0, label(55, "Pattern", WHITE, 4), 2),
+               (1, 0, label(56, "Mute", WHITE, 4), 2)]
+    return {
+        "name": "Euclid Drums", "pages": ["Rhythm", "Setup"],
+        "sources": ["sequencer.lua", "euclid_drums.lua"],
+        "description": "Four Euclidean drum voices (kick, snare, hat, perc) played by Anton's "
+                       "engine on the transport's steps: each voice's hits spread evenly over "
+                       "its steps, rotated, with its note, velocity and probability; the "
+                       "division, swing, channel, a seed and a mute for each voice.",
+        "devices": [("Controls", 1), ("Notes", 1)],
+        "grid": grid, "labels": labels, "header": SEQUENCER_HEADER,
+    }
+
+
+PRESETS = [("Automation", "Basic_LFO", basic_lfo), ("Automation", "Dual_LFO", dual_lfo),
+           ("Automation", "Envelope", envelope), ("Automation", "Steps", steps),
+           ("Automation", "Random", random_preset),
+           ("Sequencer", "Step_Seq", step_seq), ("Sequencer", "Euclid_Drums", euclid_drums)]
+
+SEQUENCER_HEADER = """-- {name}: one of the Sequencer presets shipped with Anton
+-- (presets/Sequencer, presets/README.md). Made by tools/make_presets.py from
+-- tools/presets/*.lua: edit those, not this.
+--
+{description}
+--
+-- Needs Anton's modulation engine (its note patterns); on a unit without it
+-- the preset says so and does nothing.
+--
+-- Copyright (C) 2026 the Anton authors. Free software under the GNU General
+-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.
+"""
 
 HEADER = """-- {name}: one of the modulation presets shipped with Anton
 -- (presets/Automation, presets/README.md). Made by tools/make_presets.py from
@@ -249,7 +352,7 @@ HEADER = """-- {name}: one of the modulation presets shipped with Anton
 def lua_for(spec, tiles):
     low = {t["reference"]: t["low"] for t in tiles if t.get("low")}
     description = "\n".join("-- " + line for line in textwrap.wrap(spec["description"], 76))
-    parts = [HEADER.format(name=spec["name"], description=description),
+    parts = [spec.get("header", HEADER).format(name=spec["name"], description=description),
              "local LOW = { " + ", ".join("[%d] = %d" % kv for kv in sorted(low.items()))
              + " } -- the controls whose range does not start at 0\n"]
     for name in ["common.lua"] + spec["sources"]:
@@ -263,7 +366,10 @@ def project(key, spec):
 
     tiles, slots = [], []
     for kind, entries in (("control", spec["grid"]), ("label", spec["labels"])):
-        for row, column, tile in entries:
+        for entry in entries:
+            # (row, column, tile[, page]): 72 slot ids a page
+            row, column, tile = entry[:3]
+            page = entry[3] if len(entry) > 3 else 1
             tile = dict(tile)
             tile.pop("low", None)
             tile["id"] = tile_id(tile["reference"])
@@ -271,11 +377,12 @@ def project(key, spec):
                 tile["deviceId"] = 1
             tiles.append(tile)
             band = 2 * row + (1 if kind == "control" else 0)
-            slot = band * 6 + column
+            slot = (page - 1) * 72 + band * 6 + column
             slots.append({"id": slot, "tile": {"id": tile_id(1000 + tile["reference"]),
                                                "slotId": slot, "type": "ref",
                                                "tileId": tile["id"]}})
-    every = [t for _, _, t in spec["grid"]]
+    every = [entry[2] for entry in spec["grid"]]
+    pages = spec.get("pages", [spec.get("page")])
     devices = [{"id": i + 1, "name": name, "port": port, "channel": 1,
                 "instrumentId": "generic-controls"}
                for i, (name, port) in enumerate(spec["devices"])]
@@ -294,7 +401,8 @@ def project(key, spec):
         "layouts": [{
             "id": "mk2-6x6", "targetDevice": "mk2", "name": "6x6",
             "slots": sorted(slots, key=lambda s: s["id"]),
-            "pages": {"1": {"id": "1", "name": spec["page"]}},
+            "pages": {str(i + 1): {"id": str(i + 1), "name": name}
+                      for i, name in enumerate(pages)},
         }],
         "firstPageId": 1,
     }
@@ -305,9 +413,9 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     stale = []
-    for key, make in PRESETS:
+    for bank, key, make in PRESETS:
         text = json.dumps(project(key, make()), indent=1, ensure_ascii=False) + "\n"
-        path = OUT / (key + ".eproj")
+        path = OUT / bank / (key + ".eproj")
         if args.check:
             if not path.exists() or path.read_text(encoding="utf-8") != text:
                 stale.append(str(path.relative_to(REPO)))

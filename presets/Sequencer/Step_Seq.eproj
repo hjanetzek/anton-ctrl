@@ -1,0 +1,3229 @@
+{
+ "schemaVersion": 3,
+ "presetVersion": 3,
+ "targetDevice": "mk2",
+ "id": "anton-step-seq",
+ "name": "Step Seq",
+ "description": "A 16-step note sequencer played by Anton's engine on the transport's steps: each step's note, velocity, on, probability and ratchets; the pattern's length, division (1/4 to 1/32, triplets), swing, transpose, gate, channel and a seed for the probabilities.",
+ "lua": "-- Step Seq: one of the Sequencer presets shipped with Anton\n-- (presets/Sequencer, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- A 16-step note sequencer played by Anton's engine on the transport's steps:\n-- each step's note, velocity, on, probability and ratchets; the pattern's\n-- length, division (1/4 to 1/32, triplets), swing, transpose, gate, channel\n-- and a seed for the probabilities.\n--\n-- Needs Anton's modulation engine (its note patterns); on a unit without it\n-- the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [65] = 1, [66] = 1, [67] = 1, [68] = 1, [69] = 1, [70] = 1, [71] = 1, [72] = 1, [73] = 1, [74] = 1, [75] = 1, [76] = 1, [77] = 1, [78] = 1, [79] = 1, [80] = 1, [81] = 1, [84] = -24, [85] = 5, [86] = 1, [87] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- What the Sequencer presets share: the notes come from Anton's engine (a\n-- pattern of the `modulation` module plays them on the transport's steps,\n-- no Lua per step); this script makes the patterns, changes them when a\n-- control changes and draws the widget.\n\nlocal NOTES = DEV + 1 -- the device the notes go out on (port 1, its channel set by Channel)\n\nlocal NOTE_NAMES = { \"C\", \"C#\", \"D\", \"D#\", \"E\", \"F\", \"F#\", \"G\", \"G#\", \"A\", \"A#\", \"B\" }\n\nlocal function noteName(n)\n    return NOTE_NAMES[n % 12 + 1] .. tostring(floor(n / 12) - 1)\nend\n\nfunction fmtNote(valueObject, value)\n    return noteName(value)\nend\n\nfunction fmtOnOff(valueObject, value)\n    return value > 0 and \"On\" or \"Off\"\nend\n\n-- the step lengths offered, longest first\nlocal SEQ_DIVISIONS = { \"1/4\", \"1/8\", \"1/8T\", \"1/16\", \"1/16T\", \"1/32\" }\n\n-- whether the transport the preset follows rolls (the engine's view)\nlocal function rolling()\n    local _, isRolling = modulation.position()\n    return isRolling\nend\n\n-- the widget repainted when the transport starts or stops (a step's\n-- repaint comes from the patterns' onStep)\nlocal widget = nil\nlocal wasRolling = false\n\nlocal function repaintWidget()\n    if widget then\n        widget:repaint()\n    end\nend\n\nfunction timer.onTick()\n    local now = modulation ~= nil and rolling()\n    if now ~= wasRolling then\n        wasRolling = now\n        repaintWidget()\n    end\nend\n\n-- a page shown again, on screen or in the background: drawn anew\nfunction pages.onChange(newPage, oldPage)\n    repaintWidget()\nend\n\nlocal function startSequencer(widgetId, paint)\n    widget = controls.get(widgetId)\n    widget:setPaintCallback(paint)\n    events.subscribe(PAGES)\n    if not modulation or not modulation.pattern then\n        info.setText(\"Needs Anton\")\n        return false\n    end\n    ready = true\n    timer.setPeriod(100)\n    timer.enable()\n    return true\nend\n\nlocal WIDGET = 90\nlocal NOTE, VEL, ON, PROB, RATCHET = 0, 16, 32, 48, 64 -- step i's control: base + i\nlocal LENGTH, DIV, SWING, TRANSPOSE, GATE, CHANNEL, SEED = 81, 82, 83, 84, 85, 86, 87\n\nlocal BRIGHT, DIM, OFF = 0x529DEC, 0x2C5A88, 0x262626\n\nlocal pat = nil -- the pattern: sixteen steps of notes\n\nlocal function stepsNow()\n    local steps = {}\n    local gate = param(GATE) / 100\n    for i = 1, param(LENGTH) do\n        local velocity = param(VEL + i)\n        steps[i] = { note = param(NOTE + i), velocity = max(1, velocity),\n                     active = param(ON + i) > 0 and velocity > 0,\n                     probability = param(PROB + i) / 100, ratchet = param(RATCHET + i),\n                     gate = gate }\n    end\n    return steps\nend\n\nlocal function update()\n    local options = { steps = stepsNow(), division = SEQ_DIVISIONS[param(DIV) + 1],\n                      swing = param(SWING) / 100, transpose = param(TRANSPOSE),\n                      device = NOTES, channel = param(CHANNEL), seed = param(SEED) }\n    if pat == nil then\n        options.onStep = repaintWidget\n        pat = modulation.pattern(options)\n    else\n        pat:set(options)\n    end\n    repaintWidget()\nend\n\nfunction onParam(valueObject, value)\n    if ready then\n        update()\n    end\nend\n\n-- the widget: a column a step, its note as the height of its bar and its\n-- name, its velocity as the colour, probability as the part of the bar\n-- drawn solid, ratchets as ticks above it; the step playing framed (only\n-- while the transport rolls); steps past the length dark\n\nlocal function paintSteps(c)\n    if not modulation or not modulation.pattern then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, false)\n    local length = param(LENGTH)\n    local current = nil\n    if pat ~= nil and rolling() then\n        current = pat:position()\n    end\n    local lowest, highest = 127, 0\n    for i = 1, 16 do\n        lowest = min(lowest, param(NOTE + i))\n        highest = max(highest, param(NOTE + i))\n    end\n    local span = max(12, highest - lowest)\n    local cell = (w - 8) / 16\n    local top, bottom = 22, h - 22\n    for i = 1, 16 do\n        local x = floor(4 + (i - 1) * cell)\n        local bw = floor(cell) - 4\n        local note, velocity = param(NOTE + i), param(VEL + i)\n        local on = param(ON + i) > 0 and velocity > 0 and i <= length\n        local y = floor(bottom - (note - lowest) / span * (bottom - top - 8) - 8)\n        if i > length then\n            graphics.setColor(OFF)\n            graphics.drawRect(x, top, bw, bottom - top)\n        elseif on then\n            -- probability: the solid part of the bar, the rest outlined\n            local solid = floor((bottom - y) * param(PROB + i) / 100)\n            graphics.setColor(velocity >= 100 and BRIGHT or DIM)\n            graphics.drawRect(x, y, bw, bottom - y)\n            graphics.fillRect(x, bottom - solid, bw, solid)\n            for r = 1, param(RATCHET + i) - 1 do\n                graphics.fillRect(x + r * floor(bw / 4), y - 6, 3, 4)\n            end\n        else\n            graphics.setColor(DIM)\n            graphics.drawLine(x, bottom - 1, x + bw, bottom - 1)\n        end\n        graphics.setColor(i <= length and WHITE or DIMMED)\n        graphics.print(x, bottom + 4, noteName(note), bw, ALIGN_CENTER)\n        if current == i then\n            graphics.setColor(WHITE)\n            graphics.drawRect(x - 2, top - 4, bw + 4, bottom - top + 22)\n        end\n    end\n    graphics.setColor(BRIGHT)\n    graphics.print(8, 4, format(\"Step Seq  %d x %s  ch %d\", length,\n                                SEQ_DIVISIONS[param(DIV) + 1], param(CHANNEL)),\n                   floor(w / 2), ALIGN_LEFT)\nend\n\nfunction preset.onReady()\n    if startSequencer(WIDGET, paintSteps) then\n        update()\n    end\nend\n",
+ "routerLua": "",
+ "devices": [
+  {
+   "id": 1,
+   "name": "Controls",
+   "port": 1,
+   "channel": 1,
+   "instrumentId": "generic-controls"
+  },
+  {
+   "id": 2,
+   "name": "Notes",
+   "port": 1,
+   "channel": 1,
+   "instrumentId": "generic-controls"
+  }
+ ],
+ "tiles": [
+  {
+   "reference": 1,
+   "type": "fader",
+   "name": "1",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "f46450de-a6dd-51c6-aab7-ad73641f2bb1",
+   "deviceId": 1
+  },
+  {
+   "reference": 2,
+   "type": "fader",
+   "name": "2",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "44f48fd1-b463-54d7-9792-c1ff6d8d687c",
+   "deviceId": 1
+  },
+  {
+   "reference": 3,
+   "type": "fader",
+   "name": "3",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 48,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "b9d3a29a-ee6c-5bad-ad58-f75ecca566b3",
+   "deviceId": 1
+  },
+  {
+   "reference": 4,
+   "type": "fader",
+   "name": "4",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "dbbaddcd-87ea-5472-9989-7b27a714cbb2",
+   "deviceId": 1
+  },
+  {
+   "reference": 5,
+   "type": "fader",
+   "name": "5",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 39,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "ef3aaea2-06a9-54d2-acc8-5810d9b89ba9",
+   "deviceId": 1
+  },
+  {
+   "reference": 6,
+   "type": "fader",
+   "name": "6",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "56a168f7-a993-563b-af3f-0c9176fb0c9f",
+   "deviceId": 1
+  },
+  {
+   "reference": 7,
+   "type": "fader",
+   "name": "7",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 43,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 7,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "18f6242c-db90-5610-af07-331d29eba802",
+   "deviceId": 1
+  },
+  {
+   "reference": 8,
+   "type": "fader",
+   "name": "8",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 46,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 8,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "addfe3bc-4c98-5613-9a76-71e67fa943de",
+   "deviceId": 1
+  },
+  {
+   "reference": 9,
+   "type": "fader",
+   "name": "9",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 9,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "0affdc2b-705f-5ee4-87e3-4a36b27da1f5",
+   "deviceId": 1
+  },
+  {
+   "reference": 10,
+   "type": "fader",
+   "name": "10",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 10,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "33df61db-656a-5394-b329-9883e2c80802",
+   "deviceId": 1
+  },
+  {
+   "reference": 11,
+   "type": "fader",
+   "name": "11",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 48,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "4469d588-cd39-5513-95e7-d3f6ba2a5c24",
+   "deviceId": 1
+  },
+  {
+   "reference": 12,
+   "type": "fader",
+   "name": "12",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 36,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 12,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "a330721c-7ee4-5963-88d3-59dbd559f4f9",
+   "deviceId": 1
+  },
+  {
+   "reference": 13,
+   "type": "fader",
+   "name": "13",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 41,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 13,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "4907c3c6-8ca6-5426-9e13-147e32511368",
+   "deviceId": 1
+  },
+  {
+   "reference": 14,
+   "type": "fader",
+   "name": "14",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 39,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 14,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "3f59b46b-6b91-575c-b0d1-0adb3556e0c6",
+   "deviceId": 1
+  },
+  {
+   "reference": 15,
+   "type": "fader",
+   "name": "15",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 43,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 15,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "446a100f-599e-53e2-836f-15eeefe92ea1",
+   "deviceId": 1
+  },
+  {
+   "reference": 16,
+   "type": "fader",
+   "name": "16",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 34,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 16,
+      "min": 0,
+      "max": 127
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "f4cd2559-de03-56f4-8fb8-048310c598cd",
+   "deviceId": 1
+  },
+  {
+   "reference": 17,
+   "type": "fader",
+   "name": "Vel 1",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 120,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 17,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "d1453309-1425-5759-971e-d524629e2276",
+   "deviceId": 1
+  },
+  {
+   "reference": 18,
+   "type": "fader",
+   "name": "Vel 2",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 18,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "3043f3cd-4a29-5b85-9dc8-68fc99087231",
+   "deviceId": 1
+  },
+  {
+   "reference": 19,
+   "type": "fader",
+   "name": "Vel 3",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 19,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "54d2ea36-4e4c-58a8-8db1-da0c0a67aa68",
+   "deviceId": 1
+  },
+  {
+   "reference": 20,
+   "type": "fader",
+   "name": "Vel 4",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 20,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "cab5c64b-442d-528c-a999-776e787db85f",
+   "deviceId": 1
+  },
+  {
+   "reference": 21,
+   "type": "fader",
+   "name": "Vel 5",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 120,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "7e1e9f65-6fac-5d8d-b4bf-ee6671ca39aa",
+   "deviceId": 1
+  },
+  {
+   "reference": 22,
+   "type": "fader",
+   "name": "Vel 6",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "f6f37a77-7e4e-5878-9761-7195061a4c66",
+   "deviceId": 1
+  },
+  {
+   "reference": 23,
+   "type": "fader",
+   "name": "Vel 7",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 23,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "0910ac90-9cf6-583d-aba0-06f20b51fa76",
+   "deviceId": 1
+  },
+  {
+   "reference": 24,
+   "type": "fader",
+   "name": "Vel 8",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 24,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "95996aa3-b345-531e-a585-5c3900c16271",
+   "deviceId": 1
+  },
+  {
+   "reference": 25,
+   "type": "fader",
+   "name": "Vel 9",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 120,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 25,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "6028157c-753d-5fff-b4eb-a31e9ccd6276",
+   "deviceId": 1
+  },
+  {
+   "reference": 26,
+   "type": "fader",
+   "name": "Vel 10",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 26,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "53ca3ff6-d857-5cdb-bea4-cab94deeb70e",
+   "deviceId": 1
+  },
+  {
+   "reference": 27,
+   "type": "fader",
+   "name": "Vel 11",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 27,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "0e25a01b-49e0-533c-b243-98f5a5134573",
+   "deviceId": 1
+  },
+  {
+   "reference": 28,
+   "type": "fader",
+   "name": "Vel 12",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 28,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "f444fc37-3fea-50aa-baff-a7fdfaea821d",
+   "deviceId": 1
+  },
+  {
+   "reference": 29,
+   "type": "fader",
+   "name": "Vel 13",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 120,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 29,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "6509772b-fb7a-5df5-8bb2-b800fee29193",
+   "deviceId": 1
+  },
+  {
+   "reference": 30,
+   "type": "fader",
+   "name": "Vel 14",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 30,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "ef7168ad-9cb1-589b-8093-465dada4bfd5",
+   "deviceId": 1
+  },
+  {
+   "reference": 31,
+   "type": "fader",
+   "name": "Vel 15",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 31,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "e4bb5266-11c3-5be6-95db-49acc3d1c11c",
+   "deviceId": 1
+  },
+  {
+   "reference": 32,
+   "type": "fader",
+   "name": "Vel 16",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 32,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "3a829efd-27d3-5c20-ac20-6264aefe5a43",
+   "deviceId": 1
+  },
+  {
+   "reference": 33,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 1",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 33,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "a8c709f1-5148-51bc-b6fa-dc6f367c6275",
+   "deviceId": 1
+  },
+  {
+   "reference": 34,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 2",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 34,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "ced11994-b4ce-5c99-adf8-db321793005e",
+   "deviceId": 1
+  },
+  {
+   "reference": 35,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 3",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 35,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "016a7cdf-f7f2-5434-a0a0-6289973540fb",
+   "deviceId": 1
+  },
+  {
+   "reference": 36,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 4",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 36,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "96a4b522-8f0d-50b4-b5c5-57761be09f06",
+   "deviceId": 1
+  },
+  {
+   "reference": 37,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 5",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 37,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "179ecddf-ae40-5662-8cb7-b1e00aa707c9",
+   "deviceId": 1
+  },
+  {
+   "reference": 38,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 6",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 38,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "25a39ced-7ee4-5102-8483-b5c60990b7b1",
+   "deviceId": 1
+  },
+  {
+   "reference": 39,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 7",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 39,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "47b2504a-0437-5c79-8eca-eeaf364fe891",
+   "deviceId": 1
+  },
+  {
+   "reference": 40,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 8",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 40,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "515edc67-433f-5046-ab09-0101a4f88a1e",
+   "deviceId": 1
+  },
+  {
+   "reference": 41,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 9",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 41,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "0eeb2af4-668d-507f-97f8-538eef2aa77b",
+   "deviceId": 1
+  },
+  {
+   "reference": 42,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 10",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 42,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "4c296d30-0d8e-5ca9-ab51-444ff2f3c04f",
+   "deviceId": 1
+  },
+  {
+   "reference": 43,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 11",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 43,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "d6c02d94-ac47-58b6-b73d-d61243a56a15",
+   "deviceId": 1
+  },
+  {
+   "reference": 44,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 12",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 44,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "b9de45f4-f85a-5789-a446-066008b5728c",
+   "deviceId": 1
+  },
+  {
+   "reference": 45,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 13",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 45,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "7b57e51e-75e7-5388-acb4-adde1ef46cb2",
+   "deviceId": 1
+  },
+  {
+   "reference": 46,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 14",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 46,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "97065f8d-eb02-55c0-9a30-c4495ea36309",
+   "deviceId": 1
+  },
+  {
+   "reference": 47,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 15",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 47,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "a93d08b0-94b7-576e-9770-104b8f236a60",
+   "deviceId": 1
+  },
+  {
+   "reference": 48,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "On 16",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 48,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "7cb450c7-84f8-5c98-be47-8f03f52cc183",
+   "deviceId": 1
+  },
+  {
+   "reference": 49,
+   "type": "fader",
+   "name": "Prob 1",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 49,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "b30e7045-0d44-5820-9b7d-423b994cd9ad",
+   "deviceId": 1
+  },
+  {
+   "reference": 50,
+   "type": "fader",
+   "name": "Prob 2",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 50,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "39ca06a8-09ec-5cf7-861a-cac5fa287f65",
+   "deviceId": 1
+  },
+  {
+   "reference": 51,
+   "type": "fader",
+   "name": "Prob 3",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 51,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "17e88bff-26e2-56a2-8dee-898097a8c671",
+   "deviceId": 1
+  },
+  {
+   "reference": 52,
+   "type": "fader",
+   "name": "Prob 4",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 52,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "a9e9874d-6ecb-5efb-a8ef-38cf33bad841",
+   "deviceId": 1
+  },
+  {
+   "reference": 53,
+   "type": "fader",
+   "name": "Prob 5",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 53,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "e50b8c5d-0c91-5c8b-a194-c0aad3a90b8a",
+   "deviceId": 1
+  },
+  {
+   "reference": 54,
+   "type": "fader",
+   "name": "Prob 6",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 54,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "35f27b13-454e-55a3-a6d5-2ec0af7c5cf5",
+   "deviceId": 1
+  },
+  {
+   "reference": 55,
+   "type": "fader",
+   "name": "Prob 7",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 55,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "90146dc6-97a3-52ed-a150-b6d2c3ea6919",
+   "deviceId": 1
+  },
+  {
+   "reference": 56,
+   "type": "fader",
+   "name": "Prob 8",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 50,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 56,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "29d8a537-cf36-5d42-a677-6ba8cdcf41c7",
+   "deviceId": 1
+  },
+  {
+   "reference": 57,
+   "type": "fader",
+   "name": "Prob 9",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 57,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "9ac778fc-3edd-57da-a159-d890e869015d",
+   "deviceId": 1
+  },
+  {
+   "reference": 58,
+   "type": "fader",
+   "name": "Prob 10",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 58,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "8d6315a2-cdec-5533-976c-1b6006b1ac0c",
+   "deviceId": 1
+  },
+  {
+   "reference": 59,
+   "type": "fader",
+   "name": "Prob 11",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 59,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "50d25d79-bf28-5ec5-b2f6-c788d776f6c3",
+   "deviceId": 1
+  },
+  {
+   "reference": 60,
+   "type": "fader",
+   "name": "Prob 12",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 60,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "43fd1d4c-819f-5749-9c80-22d6ac73ca9a",
+   "deviceId": 1
+  },
+  {
+   "reference": 61,
+   "type": "fader",
+   "name": "Prob 13",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 61,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "40f6423f-1fad-57be-b0d2-77b51fbfdf85",
+   "deviceId": 1
+  },
+  {
+   "reference": 62,
+   "type": "fader",
+   "name": "Prob 14",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 62,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "600f3eec-0f4d-5016-93cd-04dba1858c28",
+   "deviceId": 1
+  },
+  {
+   "reference": 63,
+   "type": "fader",
+   "name": "Prob 15",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 63,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "610dbbc1-0d8f-5f3a-a225-5f3cd622419b",
+   "deviceId": 1
+  },
+  {
+   "reference": 64,
+   "type": "fader",
+   "name": "Prob 16",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 50,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 64,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "16fa7855-8e88-5714-bac4-303bf01892fe",
+   "deviceId": 1
+  },
+  {
+   "reference": 65,
+   "type": "fader",
+   "name": "Ratch 1",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 65,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "5e197f8e-f2da-540c-8cbb-54a90f862764",
+   "deviceId": 1
+  },
+  {
+   "reference": 66,
+   "type": "fader",
+   "name": "Ratch 2",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 66,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "db4f9709-2296-52c0-9dfc-f1d054cd92ce",
+   "deviceId": 1
+  },
+  {
+   "reference": 67,
+   "type": "fader",
+   "name": "Ratch 3",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 67,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "1383ed29-5c66-571e-a9ae-9ca2e7aba6aa",
+   "deviceId": 1
+  },
+  {
+   "reference": 68,
+   "type": "fader",
+   "name": "Ratch 4",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 68,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "31d5be57-40d3-5a12-9d48-b598c6cd9344",
+   "deviceId": 1
+  },
+  {
+   "reference": 69,
+   "type": "fader",
+   "name": "Ratch 5",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 69,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "62b7d97d-a7a7-54e4-b20d-c75509583c6c",
+   "deviceId": 1
+  },
+  {
+   "reference": 70,
+   "type": "fader",
+   "name": "Ratch 6",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 70,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "c740e03a-209a-523b-b821-963d18fffea7",
+   "deviceId": 1
+  },
+  {
+   "reference": 71,
+   "type": "fader",
+   "name": "Ratch 7",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 71,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "50113b4f-ffbb-56d3-81ab-924ab9525284",
+   "deviceId": 1
+  },
+  {
+   "reference": 72,
+   "type": "fader",
+   "name": "Ratch 8",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 72,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "ddd279a6-10b3-5c7c-a696-a6e6ed356d2a",
+   "deviceId": 1
+  },
+  {
+   "reference": 73,
+   "type": "fader",
+   "name": "Ratch 9",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 73,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "af3a17f2-5598-5e4d-a0b9-a79cc3d813d8",
+   "deviceId": 1
+  },
+  {
+   "reference": 74,
+   "type": "fader",
+   "name": "Ratch 10",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 74,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "fde4ceb0-a7b1-5102-8d08-bdc5d795291a",
+   "deviceId": 1
+  },
+  {
+   "reference": 75,
+   "type": "fader",
+   "name": "Ratch 11",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 75,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "292c32f7-205c-531a-ab29-e70c9b325d77",
+   "deviceId": 1
+  },
+  {
+   "reference": 76,
+   "type": "fader",
+   "name": "Ratch 12",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 76,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "e38364a9-dc79-50e0-b54c-375136303845",
+   "deviceId": 1
+  },
+  {
+   "reference": 77,
+   "type": "fader",
+   "name": "Ratch 13",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 77,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "1b5baa53-9b8c-5a10-9487-10cd91cb4165",
+   "deviceId": 1
+  },
+  {
+   "reference": 78,
+   "type": "fader",
+   "name": "Ratch 14",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 78,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "e46e3b10-56ad-5552-9998-9a244706871e",
+   "deviceId": 1
+  },
+  {
+   "reference": 79,
+   "type": "fader",
+   "name": "Ratch 15",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 2,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 79,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "2b2993ad-8fdf-5f04-b7c8-386310e5d20b",
+   "deviceId": 1
+  },
+  {
+   "reference": 80,
+   "type": "fader",
+   "name": "Ratch 16",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 4,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 80,
+      "min": 0,
+      "max": 3
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "09c83384-94b2-510e-b895-964ed079086c",
+   "deviceId": 1
+  },
+  {
+   "reference": 81,
+   "type": "fader",
+   "name": "Length",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 16,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 81,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "d2a05b04-4317-5cc1-8f14-4cb93cd37a3f",
+   "deviceId": 1
+  },
+  {
+   "reference": 82,
+   "type": "list",
+   "name": "Division",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 5,
+     "defaultValue": 3,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 82,
+      "min": 0,
+      "max": 5
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "1/4"
+      },
+      {
+       "value": 1,
+       "label": "1/8"
+      },
+      {
+       "value": 2,
+       "label": "1/8T"
+      },
+      {
+       "value": 3,
+       "label": "1/16"
+      },
+      {
+       "value": 4,
+       "label": "1/16T"
+      },
+      {
+       "value": 5,
+       "label": "1/32"
+      }
+     ]
+    }
+   ],
+   "id": "713bc46e-de0f-5bf0-a43a-0e09dedd1d68",
+   "deviceId": 1
+  },
+  {
+   "reference": 83,
+   "type": "fader",
+   "name": "Swing",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 75,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 83,
+      "min": 0,
+      "max": 75
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "e7c4183a-06c9-5db8-a33e-bced092ffb0f",
+   "deviceId": 1
+  },
+  {
+   "reference": 84,
+   "type": "fader",
+   "name": "Transpose",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": -24,
+     "max": 24,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 84,
+      "min": 0,
+      "max": 48
+     },
+     "formatter": "fmtSigned",
+     "function": "onParam"
+    }
+   ],
+   "id": "602b2f57-c6fc-5110-bcf8-45bb072c2e42",
+   "deviceId": 1
+  },
+  {
+   "reference": 85,
+   "type": "fader",
+   "name": "Gate",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 5,
+     "max": 100,
+     "defaultValue": 50,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 85,
+      "min": 0,
+      "max": 95
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "81b8c101-f73e-527a-9be0-8222d7b5745d",
+   "deviceId": 1
+  },
+  {
+   "reference": 86,
+   "type": "fader",
+   "name": "Channel",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 86,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "cd134b72-0d5f-5c36-b11c-01ad99afa3d2",
+   "deviceId": 1
+  },
+  {
+   "reference": 87,
+   "type": "fader",
+   "name": "Seed",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 999,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 87,
+      "min": 0,
+      "max": 998
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "a6ed4315-a1e6-571b-8683-a43f21e4bed5",
+   "deviceId": 1
+  },
+  {
+   "reference": 90,
+   "type": "custom",
+   "name": "Steps",
+   "color": "529DEC",
+   "visible": true,
+   "span": 6,
+   "vspan": 1,
+   "id": "d65f5a96-95bc-5179-99d3-b5566195851f",
+   "deviceId": 1
+  },
+  {
+   "reference": 100,
+   "type": "label",
+   "name": "Notes",
+   "color": "529DEC",
+   "span": 6,
+   "id": "6220afe2-ef94-5df5-be95-6d2829882755"
+  },
+  {
+   "reference": 101,
+   "type": "label",
+   "name": "Pattern",
+   "color": "529DEC",
+   "span": 2,
+   "id": "7ccc4e0b-de29-5c8a-81bc-dd4e413d21da"
+  },
+  {
+   "reference": 102,
+   "type": "label",
+   "name": "Play",
+   "color": "529DEC",
+   "span": 4,
+   "id": "2eb785f6-4215-5171-8b2c-c084194b6d7b"
+  },
+  {
+   "reference": 103,
+   "type": "label",
+   "name": "Steps",
+   "color": "529DEC",
+   "span": 6,
+   "id": "122da19c-922e-5369-b544-d976715fdceb"
+  },
+  {
+   "reference": 104,
+   "type": "label",
+   "name": "Velocity",
+   "color": "F49500",
+   "span": 6,
+   "id": "5f3baf8f-cf15-518a-801b-782e2b0096a9"
+  },
+  {
+   "reference": 105,
+   "type": "label",
+   "name": "On",
+   "color": "F49500",
+   "span": 6,
+   "id": "a775a939-0f8d-5f4b-bb59-be06d5d4c5ae"
+  },
+  {
+   "reference": 106,
+   "type": "label",
+   "name": "Probability",
+   "color": "03A598",
+   "span": 6,
+   "id": "57e847e1-f6d2-5e31-8343-1675461baad0"
+  },
+  {
+   "reference": 107,
+   "type": "label",
+   "name": "Random",
+   "color": "03A598",
+   "span": 2,
+   "id": "1d2d511f-2449-5830-b7a7-82cb2fa5b96b"
+  },
+  {
+   "reference": 108,
+   "type": "label",
+   "name": "Ratchets",
+   "color": "03A598",
+   "span": 6,
+   "id": "7cdb3f96-42f0-5a27-890b-6571df184772"
+  }
+ ],
+ "categories": [],
+ "layouts": [
+  {
+   "id": "mk2-6x6",
+   "targetDevice": "mk2",
+   "name": "6x6",
+   "slots": [
+    {
+     "id": 0,
+     "tile": {
+      "id": "59ee553a-2c60-57d8-a23b-9994e53f35a8",
+      "slotId": 0,
+      "type": "ref",
+      "tileId": "6220afe2-ef94-5df5-be95-6d2829882755"
+     }
+    },
+    {
+     "id": 6,
+     "tile": {
+      "id": "96e4219a-ecde-532b-9122-a0e932aa0b32",
+      "slotId": 6,
+      "type": "ref",
+      "tileId": "f46450de-a6dd-51c6-aab7-ad73641f2bb1"
+     }
+    },
+    {
+     "id": 7,
+     "tile": {
+      "id": "106e2ddb-ed25-544f-bfee-8a1bc56770b3",
+      "slotId": 7,
+      "type": "ref",
+      "tileId": "44f48fd1-b463-54d7-9792-c1ff6d8d687c"
+     }
+    },
+    {
+     "id": 8,
+     "tile": {
+      "id": "bbee8451-0609-58b0-b3d2-6dbae00f6295",
+      "slotId": 8,
+      "type": "ref",
+      "tileId": "b9d3a29a-ee6c-5bad-ad58-f75ecca566b3"
+     }
+    },
+    {
+     "id": 9,
+     "tile": {
+      "id": "57a3b6b8-218c-5734-b10b-e8efb27b8841",
+      "slotId": 9,
+      "type": "ref",
+      "tileId": "dbbaddcd-87ea-5472-9989-7b27a714cbb2"
+     }
+    },
+    {
+     "id": 10,
+     "tile": {
+      "id": "32edc391-494f-566f-a38c-746f89ed3e35",
+      "slotId": 10,
+      "type": "ref",
+      "tileId": "ef3aaea2-06a9-54d2-acc8-5810d9b89ba9"
+     }
+    },
+    {
+     "id": 11,
+     "tile": {
+      "id": "e287f294-ae49-5442-a406-58773f89347e",
+      "slotId": 11,
+      "type": "ref",
+      "tileId": "56a168f7-a993-563b-af3f-0c9176fb0c9f"
+     }
+    },
+    {
+     "id": 18,
+     "tile": {
+      "id": "8a1b40a2-5e23-586c-9a0e-55e5957c4ff4",
+      "slotId": 18,
+      "type": "ref",
+      "tileId": "18f6242c-db90-5610-af07-331d29eba802"
+     }
+    },
+    {
+     "id": 19,
+     "tile": {
+      "id": "f0bade2f-d1f3-51f9-a9f0-ae59d46f671d",
+      "slotId": 19,
+      "type": "ref",
+      "tileId": "addfe3bc-4c98-5613-9a76-71e67fa943de"
+     }
+    },
+    {
+     "id": 20,
+     "tile": {
+      "id": "29ed3b2a-a54f-5a95-b456-47cca61f019e",
+      "slotId": 20,
+      "type": "ref",
+      "tileId": "0affdc2b-705f-5ee4-87e3-4a36b27da1f5"
+     }
+    },
+    {
+     "id": 21,
+     "tile": {
+      "id": "61395733-dde3-5e4d-bd7c-43e29ebb789c",
+      "slotId": 21,
+      "type": "ref",
+      "tileId": "33df61db-656a-5394-b329-9883e2c80802"
+     }
+    },
+    {
+     "id": 22,
+     "tile": {
+      "id": "ce72ea9e-3ed4-599c-a60b-e4ce24e95284",
+      "slotId": 22,
+      "type": "ref",
+      "tileId": "4469d588-cd39-5513-95e7-d3f6ba2a5c24"
+     }
+    },
+    {
+     "id": 23,
+     "tile": {
+      "id": "307ca97b-6717-59ff-a0e9-2bf0b3b9f81e",
+      "slotId": 23,
+      "type": "ref",
+      "tileId": "a330721c-7ee4-5963-88d3-59dbd559f4f9"
+     }
+    },
+    {
+     "id": 28,
+     "tile": {
+      "id": "986223d0-0a77-571c-86c2-c8b6fe672dbd",
+      "slotId": 28,
+      "type": "ref",
+      "tileId": "7ccc4e0b-de29-5c8a-81bc-dd4e413d21da"
+     }
+    },
+    {
+     "id": 30,
+     "tile": {
+      "id": "b70ab616-8ca0-5102-b147-890d91daab75",
+      "slotId": 30,
+      "type": "ref",
+      "tileId": "4907c3c6-8ca6-5426-9e13-147e32511368"
+     }
+    },
+    {
+     "id": 31,
+     "tile": {
+      "id": "c5a6b2e6-e8b1-5c15-8d7a-2cfe92eb83da",
+      "slotId": 31,
+      "type": "ref",
+      "tileId": "3f59b46b-6b91-575c-b0d1-0adb3556e0c6"
+     }
+    },
+    {
+     "id": 32,
+     "tile": {
+      "id": "67b52c93-18ae-57e7-96f6-2095e8c78cf6",
+      "slotId": 32,
+      "type": "ref",
+      "tileId": "446a100f-599e-53e2-836f-15eeefe92ea1"
+     }
+    },
+    {
+     "id": 33,
+     "tile": {
+      "id": "2e6f477f-892e-5387-aa90-9e63e73ab86d",
+      "slotId": 33,
+      "type": "ref",
+      "tileId": "f4cd2559-de03-56f4-8fb8-048310c598cd"
+     }
+    },
+    {
+     "id": 34,
+     "tile": {
+      "id": "fe307fe4-fbf1-591d-88de-956638e00504",
+      "slotId": 34,
+      "type": "ref",
+      "tileId": "d2a05b04-4317-5cc1-8f14-4cb93cd37a3f"
+     }
+    },
+    {
+     "id": 35,
+     "tile": {
+      "id": "eb27fe5c-4e3d-5db2-a98b-ad055d784385",
+      "slotId": 35,
+      "type": "ref",
+      "tileId": "713bc46e-de0f-5bf0-a43a-0e09dedd1d68"
+     }
+    },
+    {
+     "id": 36,
+     "tile": {
+      "id": "3a0b6e22-e004-546c-b30e-ceda1848e847",
+      "slotId": 36,
+      "type": "ref",
+      "tileId": "2eb785f6-4215-5171-8b2c-c084194b6d7b"
+     }
+    },
+    {
+     "id": 42,
+     "tile": {
+      "id": "79044e9f-bb4e-53bb-9626-b75dc5276e5c",
+      "slotId": 42,
+      "type": "ref",
+      "tileId": "e7c4183a-06c9-5db8-a33e-bced092ffb0f"
+     }
+    },
+    {
+     "id": 43,
+     "tile": {
+      "id": "1723c40e-90d3-5c34-85de-abf36f3cb9b0",
+      "slotId": 43,
+      "type": "ref",
+      "tileId": "602b2f57-c6fc-5110-bcf8-45bb072c2e42"
+     }
+    },
+    {
+     "id": 44,
+     "tile": {
+      "id": "a117000c-327b-52ae-814b-8f9c8fb513e7",
+      "slotId": 44,
+      "type": "ref",
+      "tileId": "81b8c101-f73e-527a-9be0-8222d7b5745d"
+     }
+    },
+    {
+     "id": 45,
+     "tile": {
+      "id": "6e9fa10f-fb88-56b1-955f-0478f05c64fa",
+      "slotId": 45,
+      "type": "ref",
+      "tileId": "cd134b72-0d5f-5c36-b11c-01ad99afa3d2"
+     }
+    },
+    {
+     "id": 48,
+     "tile": {
+      "id": "9a4e5035-e4a2-52c4-8eba-abdd71b50a91",
+      "slotId": 48,
+      "type": "ref",
+      "tileId": "122da19c-922e-5369-b544-d976715fdceb"
+     }
+    },
+    {
+     "id": 54,
+     "tile": {
+      "id": "af2f56da-4e0c-53fa-9016-cce8a2147be8",
+      "slotId": 54,
+      "type": "ref",
+      "tileId": "d65f5a96-95bc-5179-99d3-b5566195851f"
+     }
+    },
+    {
+     "id": 72,
+     "tile": {
+      "id": "3edbd543-40af-5d0b-839f-ff1813e7d4c2",
+      "slotId": 72,
+      "type": "ref",
+      "tileId": "5f3baf8f-cf15-518a-801b-782e2b0096a9"
+     }
+    },
+    {
+     "id": 78,
+     "tile": {
+      "id": "9f0531c9-9197-5bca-8689-dd5c378239c5",
+      "slotId": 78,
+      "type": "ref",
+      "tileId": "d1453309-1425-5759-971e-d524629e2276"
+     }
+    },
+    {
+     "id": 79,
+     "tile": {
+      "id": "66e2ac4d-bc18-5bb9-97ef-f947f8229f1b",
+      "slotId": 79,
+      "type": "ref",
+      "tileId": "3043f3cd-4a29-5b85-9dc8-68fc99087231"
+     }
+    },
+    {
+     "id": 80,
+     "tile": {
+      "id": "7052a7e3-02e3-5768-a278-e7880551c7a6",
+      "slotId": 80,
+      "type": "ref",
+      "tileId": "54d2ea36-4e4c-58a8-8db1-da0c0a67aa68"
+     }
+    },
+    {
+     "id": 81,
+     "tile": {
+      "id": "8a2d24cb-152a-599a-8d39-14af09bc51d8",
+      "slotId": 81,
+      "type": "ref",
+      "tileId": "cab5c64b-442d-528c-a999-776e787db85f"
+     }
+    },
+    {
+     "id": 82,
+     "tile": {
+      "id": "57ac511f-8856-55f8-960a-05b0ffe375d2",
+      "slotId": 82,
+      "type": "ref",
+      "tileId": "7e1e9f65-6fac-5d8d-b4bf-ee6671ca39aa"
+     }
+    },
+    {
+     "id": 83,
+     "tile": {
+      "id": "3e1b2d7c-1edc-574b-84e3-10dc9fe43c57",
+      "slotId": 83,
+      "type": "ref",
+      "tileId": "f6f37a77-7e4e-5878-9761-7195061a4c66"
+     }
+    },
+    {
+     "id": 90,
+     "tile": {
+      "id": "eac5da7c-1664-5f87-aef5-4b42277d551f",
+      "slotId": 90,
+      "type": "ref",
+      "tileId": "0910ac90-9cf6-583d-aba0-06f20b51fa76"
+     }
+    },
+    {
+     "id": 91,
+     "tile": {
+      "id": "93c4321b-3d07-514e-a445-e7e84c2579ee",
+      "slotId": 91,
+      "type": "ref",
+      "tileId": "95996aa3-b345-531e-a585-5c3900c16271"
+     }
+    },
+    {
+     "id": 92,
+     "tile": {
+      "id": "c607d59b-9dbc-53fe-9de1-3a2dedbf72b4",
+      "slotId": 92,
+      "type": "ref",
+      "tileId": "6028157c-753d-5fff-b4eb-a31e9ccd6276"
+     }
+    },
+    {
+     "id": 93,
+     "tile": {
+      "id": "a5903e82-613a-53b7-97c3-f00f888755f4",
+      "slotId": 93,
+      "type": "ref",
+      "tileId": "53ca3ff6-d857-5cdb-bea4-cab94deeb70e"
+     }
+    },
+    {
+     "id": 94,
+     "tile": {
+      "id": "cf586026-b3c8-5201-a675-4f49a3647c25",
+      "slotId": 94,
+      "type": "ref",
+      "tileId": "0e25a01b-49e0-533c-b243-98f5a5134573"
+     }
+    },
+    {
+     "id": 95,
+     "tile": {
+      "id": "b1a35307-7ac5-5e97-972c-0abf84470c4a",
+      "slotId": 95,
+      "type": "ref",
+      "tileId": "f444fc37-3fea-50aa-baff-a7fdfaea821d"
+     }
+    },
+    {
+     "id": 102,
+     "tile": {
+      "id": "055df282-865d-5d12-b19e-9854442050fe",
+      "slotId": 102,
+      "type": "ref",
+      "tileId": "6509772b-fb7a-5df5-8bb2-b800fee29193"
+     }
+    },
+    {
+     "id": 103,
+     "tile": {
+      "id": "cd86f2ad-ea55-5981-bb6e-1ebc67ad1b31",
+      "slotId": 103,
+      "type": "ref",
+      "tileId": "ef7168ad-9cb1-589b-8093-465dada4bfd5"
+     }
+    },
+    {
+     "id": 104,
+     "tile": {
+      "id": "f1c93e0b-963b-5cdc-a57e-5b2bc9bfe2a5",
+      "slotId": 104,
+      "type": "ref",
+      "tileId": "e4bb5266-11c3-5be6-95db-49acc3d1c11c"
+     }
+    },
+    {
+     "id": 105,
+     "tile": {
+      "id": "fc80469f-5256-5562-803c-d153a33cb9c1",
+      "slotId": 105,
+      "type": "ref",
+      "tileId": "3a829efd-27d3-5c20-ac20-6264aefe5a43"
+     }
+    },
+    {
+     "id": 108,
+     "tile": {
+      "id": "addc93d3-7907-58ee-b660-ec075675150f",
+      "slotId": 108,
+      "type": "ref",
+      "tileId": "a775a939-0f8d-5f4b-bb59-be06d5d4c5ae"
+     }
+    },
+    {
+     "id": 114,
+     "tile": {
+      "id": "3b32edc7-2f5e-51d1-b5bd-c5ad1d07b4f1",
+      "slotId": 114,
+      "type": "ref",
+      "tileId": "a8c709f1-5148-51bc-b6fa-dc6f367c6275"
+     }
+    },
+    {
+     "id": 115,
+     "tile": {
+      "id": "ad84f6e8-d046-59fd-880e-2e2520f6ca61",
+      "slotId": 115,
+      "type": "ref",
+      "tileId": "ced11994-b4ce-5c99-adf8-db321793005e"
+     }
+    },
+    {
+     "id": 116,
+     "tile": {
+      "id": "3e49bb59-1a30-5f79-877d-d7e849827ea9",
+      "slotId": 116,
+      "type": "ref",
+      "tileId": "016a7cdf-f7f2-5434-a0a0-6289973540fb"
+     }
+    },
+    {
+     "id": 117,
+     "tile": {
+      "id": "22388faf-0bf5-5f37-a2cf-89fa9f7ef6d7",
+      "slotId": 117,
+      "type": "ref",
+      "tileId": "96a4b522-8f0d-50b4-b5c5-57761be09f06"
+     }
+    },
+    {
+     "id": 118,
+     "tile": {
+      "id": "d51724c2-ef62-5945-9ee9-0dc5f7aaa4de",
+      "slotId": 118,
+      "type": "ref",
+      "tileId": "179ecddf-ae40-5662-8cb7-b1e00aa707c9"
+     }
+    },
+    {
+     "id": 119,
+     "tile": {
+      "id": "a27f5859-6a7a-50bd-88aa-f04fea43ef47",
+      "slotId": 119,
+      "type": "ref",
+      "tileId": "25a39ced-7ee4-5102-8483-b5c60990b7b1"
+     }
+    },
+    {
+     "id": 126,
+     "tile": {
+      "id": "68bd96b8-fdf4-513a-8517-4b064d6dec02",
+      "slotId": 126,
+      "type": "ref",
+      "tileId": "47b2504a-0437-5c79-8eca-eeaf364fe891"
+     }
+    },
+    {
+     "id": 127,
+     "tile": {
+      "id": "0237ff61-fa24-51c7-92fe-ac2208bb0563",
+      "slotId": 127,
+      "type": "ref",
+      "tileId": "515edc67-433f-5046-ab09-0101a4f88a1e"
+     }
+    },
+    {
+     "id": 128,
+     "tile": {
+      "id": "343dbd76-ed75-5be6-9556-f6b94954a15b",
+      "slotId": 128,
+      "type": "ref",
+      "tileId": "0eeb2af4-668d-507f-97f8-538eef2aa77b"
+     }
+    },
+    {
+     "id": 129,
+     "tile": {
+      "id": "79944033-7112-55ab-b7e1-50de1386a4ce",
+      "slotId": 129,
+      "type": "ref",
+      "tileId": "4c296d30-0d8e-5ca9-ab51-444ff2f3c04f"
+     }
+    },
+    {
+     "id": 130,
+     "tile": {
+      "id": "b2cb5204-cb7b-56e7-8a76-666d25e5fd42",
+      "slotId": 130,
+      "type": "ref",
+      "tileId": "d6c02d94-ac47-58b6-b73d-d61243a56a15"
+     }
+    },
+    {
+     "id": 131,
+     "tile": {
+      "id": "769b8e43-a47e-588b-b77a-33c9316e54b8",
+      "slotId": 131,
+      "type": "ref",
+      "tileId": "b9de45f4-f85a-5789-a446-066008b5728c"
+     }
+    },
+    {
+     "id": 138,
+     "tile": {
+      "id": "d4bd0e79-91bf-5c24-a5fa-aef0e8531d1f",
+      "slotId": 138,
+      "type": "ref",
+      "tileId": "7b57e51e-75e7-5388-acb4-adde1ef46cb2"
+     }
+    },
+    {
+     "id": 139,
+     "tile": {
+      "id": "f8ab8655-a15e-59dc-b4c4-d83af8b542bc",
+      "slotId": 139,
+      "type": "ref",
+      "tileId": "97065f8d-eb02-55c0-9a30-c4495ea36309"
+     }
+    },
+    {
+     "id": 140,
+     "tile": {
+      "id": "6dcaedfc-f6df-5c4d-bbc6-3350fe2ffdfb",
+      "slotId": 140,
+      "type": "ref",
+      "tileId": "a93d08b0-94b7-576e-9770-104b8f236a60"
+     }
+    },
+    {
+     "id": 141,
+     "tile": {
+      "id": "a754e8ac-b5f3-525e-8386-3456eb119326",
+      "slotId": 141,
+      "type": "ref",
+      "tileId": "7cb450c7-84f8-5c98-be47-8f03f52cc183"
+     }
+    },
+    {
+     "id": 144,
+     "tile": {
+      "id": "7dc01bcd-bec7-5e0c-bdb7-4e8bf09da4d0",
+      "slotId": 144,
+      "type": "ref",
+      "tileId": "57e847e1-f6d2-5e31-8343-1675461baad0"
+     }
+    },
+    {
+     "id": 150,
+     "tile": {
+      "id": "4035852f-0b69-584f-b404-d576ad410baf",
+      "slotId": 150,
+      "type": "ref",
+      "tileId": "b30e7045-0d44-5820-9b7d-423b994cd9ad"
+     }
+    },
+    {
+     "id": 151,
+     "tile": {
+      "id": "3a3a1f90-de48-5107-a6a8-63065e534d7d",
+      "slotId": 151,
+      "type": "ref",
+      "tileId": "39ca06a8-09ec-5cf7-861a-cac5fa287f65"
+     }
+    },
+    {
+     "id": 152,
+     "tile": {
+      "id": "bd3a83fe-3710-5021-926a-ec1f6e554df2",
+      "slotId": 152,
+      "type": "ref",
+      "tileId": "17e88bff-26e2-56a2-8dee-898097a8c671"
+     }
+    },
+    {
+     "id": 153,
+     "tile": {
+      "id": "193997d6-614f-50f0-93a0-af12917a20d9",
+      "slotId": 153,
+      "type": "ref",
+      "tileId": "a9e9874d-6ecb-5efb-a8ef-38cf33bad841"
+     }
+    },
+    {
+     "id": 154,
+     "tile": {
+      "id": "d2f6b3bf-4ee2-55d9-8427-02ba626b20b1",
+      "slotId": 154,
+      "type": "ref",
+      "tileId": "e50b8c5d-0c91-5c8b-a194-c0aad3a90b8a"
+     }
+    },
+    {
+     "id": 155,
+     "tile": {
+      "id": "b6f05732-8cc7-5de1-9e2f-e9642d5cb9ea",
+      "slotId": 155,
+      "type": "ref",
+      "tileId": "35f27b13-454e-55a3-a6d5-2ec0af7c5cf5"
+     }
+    },
+    {
+     "id": 162,
+     "tile": {
+      "id": "1977472d-e0be-5a48-afef-341b66da88f6",
+      "slotId": 162,
+      "type": "ref",
+      "tileId": "90146dc6-97a3-52ed-a150-b6d2c3ea6919"
+     }
+    },
+    {
+     "id": 163,
+     "tile": {
+      "id": "65467e50-596f-5f9e-8ccd-8080acc2b7bf",
+      "slotId": 163,
+      "type": "ref",
+      "tileId": "29d8a537-cf36-5d42-a677-6ba8cdcf41c7"
+     }
+    },
+    {
+     "id": 164,
+     "tile": {
+      "id": "a017d552-c3a4-5706-bff6-e803aadcee78",
+      "slotId": 164,
+      "type": "ref",
+      "tileId": "9ac778fc-3edd-57da-a159-d890e869015d"
+     }
+    },
+    {
+     "id": 165,
+     "tile": {
+      "id": "809c9097-96a9-5a4a-997f-880d991e39d3",
+      "slotId": 165,
+      "type": "ref",
+      "tileId": "8d6315a2-cdec-5533-976c-1b6006b1ac0c"
+     }
+    },
+    {
+     "id": 166,
+     "tile": {
+      "id": "58826d78-a85f-57f0-b74f-1b30b5df701b",
+      "slotId": 166,
+      "type": "ref",
+      "tileId": "50d25d79-bf28-5ec5-b2f6-c788d776f6c3"
+     }
+    },
+    {
+     "id": 167,
+     "tile": {
+      "id": "e4841198-096c-5788-8079-938c23b2f161",
+      "slotId": 167,
+      "type": "ref",
+      "tileId": "43fd1d4c-819f-5749-9c80-22d6ac73ca9a"
+     }
+    },
+    {
+     "id": 172,
+     "tile": {
+      "id": "313d3b53-f1a2-5e3e-a937-0b597ae83873",
+      "slotId": 172,
+      "type": "ref",
+      "tileId": "1d2d511f-2449-5830-b7a7-82cb2fa5b96b"
+     }
+    },
+    {
+     "id": 174,
+     "tile": {
+      "id": "3bd4f03a-e709-53d7-b4c6-a8921b73ea54",
+      "slotId": 174,
+      "type": "ref",
+      "tileId": "40f6423f-1fad-57be-b0d2-77b51fbfdf85"
+     }
+    },
+    {
+     "id": 175,
+     "tile": {
+      "id": "d256c442-9770-50be-a63c-68f74977f186",
+      "slotId": 175,
+      "type": "ref",
+      "tileId": "600f3eec-0f4d-5016-93cd-04dba1858c28"
+     }
+    },
+    {
+     "id": 176,
+     "tile": {
+      "id": "0206ca2c-c1f0-55f8-bfce-bfdfd1458caf",
+      "slotId": 176,
+      "type": "ref",
+      "tileId": "610dbbc1-0d8f-5f3a-a225-5f3cd622419b"
+     }
+    },
+    {
+     "id": 177,
+     "tile": {
+      "id": "5046c62c-6ba5-542e-964c-bffa116eb2d8",
+      "slotId": 177,
+      "type": "ref",
+      "tileId": "16fa7855-8e88-5714-bac4-303bf01892fe"
+     }
+    },
+    {
+     "id": 178,
+     "tile": {
+      "id": "4314186e-0e12-5de3-86a4-de09da073222",
+      "slotId": 178,
+      "type": "ref",
+      "tileId": "a6ed4315-a1e6-571b-8683-a43f21e4bed5"
+     }
+    },
+    {
+     "id": 180,
+     "tile": {
+      "id": "bf7d1d8b-32b1-5ae4-a8ab-161de230d452",
+      "slotId": 180,
+      "type": "ref",
+      "tileId": "7cdb3f96-42f0-5a27-890b-6571df184772"
+     }
+    },
+    {
+     "id": 186,
+     "tile": {
+      "id": "f637051b-0864-5d83-a86c-3355c744a4e7",
+      "slotId": 186,
+      "type": "ref",
+      "tileId": "5e197f8e-f2da-540c-8cbb-54a90f862764"
+     }
+    },
+    {
+     "id": 187,
+     "tile": {
+      "id": "748cebd1-f126-53e2-a7b9-8ed6351d4d81",
+      "slotId": 187,
+      "type": "ref",
+      "tileId": "db4f9709-2296-52c0-9dfc-f1d054cd92ce"
+     }
+    },
+    {
+     "id": 188,
+     "tile": {
+      "id": "1b2c0d86-175a-53eb-a4bf-86e72577c7f4",
+      "slotId": 188,
+      "type": "ref",
+      "tileId": "1383ed29-5c66-571e-a9ae-9ca2e7aba6aa"
+     }
+    },
+    {
+     "id": 189,
+     "tile": {
+      "id": "fb924fd5-37d8-5f7d-9067-622e76159e08",
+      "slotId": 189,
+      "type": "ref",
+      "tileId": "31d5be57-40d3-5a12-9d48-b598c6cd9344"
+     }
+    },
+    {
+     "id": 190,
+     "tile": {
+      "id": "0ebd35f8-aa52-531c-966f-f4cdf7beb479",
+      "slotId": 190,
+      "type": "ref",
+      "tileId": "62b7d97d-a7a7-54e4-b20d-c75509583c6c"
+     }
+    },
+    {
+     "id": 191,
+     "tile": {
+      "id": "208f572d-8de3-574e-b73d-d369c08b334f",
+      "slotId": 191,
+      "type": "ref",
+      "tileId": "c740e03a-209a-523b-b821-963d18fffea7"
+     }
+    },
+    {
+     "id": 198,
+     "tile": {
+      "id": "5eb6a7fc-51af-58d0-bd8b-aec42749b29c",
+      "slotId": 198,
+      "type": "ref",
+      "tileId": "50113b4f-ffbb-56d3-81ab-924ab9525284"
+     }
+    },
+    {
+     "id": 199,
+     "tile": {
+      "id": "11325ad9-fc5b-5a6a-8d3f-5bd3faa24e51",
+      "slotId": 199,
+      "type": "ref",
+      "tileId": "ddd279a6-10b3-5c7c-a696-a6e6ed356d2a"
+     }
+    },
+    {
+     "id": 200,
+     "tile": {
+      "id": "f23797b6-32ca-5a71-88c0-be4bb202f954",
+      "slotId": 200,
+      "type": "ref",
+      "tileId": "af3a17f2-5598-5e4d-a0b9-a79cc3d813d8"
+     }
+    },
+    {
+     "id": 201,
+     "tile": {
+      "id": "a27152b6-b41b-51c5-a528-3599b7b8035f",
+      "slotId": 201,
+      "type": "ref",
+      "tileId": "fde4ceb0-a7b1-5102-8d08-bdc5d795291a"
+     }
+    },
+    {
+     "id": 202,
+     "tile": {
+      "id": "03358923-33e3-54ef-8a20-b63f04969d7a",
+      "slotId": 202,
+      "type": "ref",
+      "tileId": "292c32f7-205c-531a-ab29-e70c9b325d77"
+     }
+    },
+    {
+     "id": 203,
+     "tile": {
+      "id": "d0e9c6e9-ded6-5343-a565-15353a0ba946",
+      "slotId": 203,
+      "type": "ref",
+      "tileId": "e38364a9-dc79-50e0-b54c-375136303845"
+     }
+    },
+    {
+     "id": 210,
+     "tile": {
+      "id": "f270012c-61f7-58aa-98a3-3fa620112e7d",
+      "slotId": 210,
+      "type": "ref",
+      "tileId": "1b5baa53-9b8c-5a10-9487-10cd91cb4165"
+     }
+    },
+    {
+     "id": 211,
+     "tile": {
+      "id": "b650fd86-3672-5c75-9e1a-d8bbd656e435",
+      "slotId": 211,
+      "type": "ref",
+      "tileId": "e46e3b10-56ad-5552-9998-9a244706871e"
+     }
+    },
+    {
+     "id": 212,
+     "tile": {
+      "id": "01ab5bf7-bfbf-545a-8c14-ffdf4b06fa53",
+      "slotId": 212,
+      "type": "ref",
+      "tileId": "2b2993ad-8fdf-5f04-b7c8-386310e5d20b"
+     }
+    },
+    {
+     "id": 213,
+     "tile": {
+      "id": "0da14bb3-f179-5a59-a54b-4ae60cad063d",
+      "slotId": 213,
+      "type": "ref",
+      "tileId": "09c83384-94b2-510e-b895-964ed079086c"
+     }
+    }
+   ],
+   "pages": {
+    "1": {
+     "id": "1",
+     "name": "Notes"
+    },
+    "2": {
+     "id": "2",
+     "name": "Velocity"
+    },
+    "3": {
+     "id": "3",
+     "name": "Chance"
+    }
+   }
+  }
+ ],
+ "firstPageId": 1
+}

@@ -63,6 +63,9 @@ struct Tagged {
     uint8_t tag;
     uint8_t length;
     uint8_t bytes[3];
+    /* micros() when it arrived (hostMidiInTaggedAt), if timed */
+    bool timed;
+    uint32_t micros;
 };
 
 const size_t ringSize = 1024;
@@ -171,12 +174,31 @@ bool toTransport(const Tagged &in, MidiMessageTransport &out)
     }
     out = MidiMessageTransport(interface, port, channel, type, data1, data2);
     out.tag = in.tag;
+    if (in.timed) {
+        /* its arrival: when the host had it, not when the interrupt read it */
+        out.id = in.micros;
+    }
     return (true);
 }
 
 } // namespace
 
+static bool inTagged(int port, const uint8_t *bytes, size_t length, int tag, bool timed,
+                     uint64_t monotonicUs);
+
 bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag)
+{
+    return inTagged(port, bytes, length, tag, false, 0);
+}
+
+bool hostMidiInTaggedAt(int port, const uint8_t *bytes, size_t length, int tag,
+                        uint64_t monotonicUs)
+{
+    return inTagged(port, bytes, length, tag, true, monotonicUs);
+}
+
+static bool inTagged(int port, const uint8_t *bytes, size_t length, int tag, bool timed,
+                     uint64_t monotonicUs)
 {
     if ((port < 0) || (port >= hostMidiPorts) || !bytes || (length == 0) || (length > 3)
         || (bytes[0] == 0xF0) || (tag < 0) || ((tag > 72) && (tag != hostMidiTagTransport))) {
@@ -188,6 +210,10 @@ bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag)
     record.length = (uint8_t)length;
     for (size_t i = 0; i < length; i++) {
         record.bytes[i] = bytes[i];
+    }
+    if (timed) {
+        record.timed = true;
+        record.micros = (uint32_t)hostMicrosFromMonotonic(monotonicUs);
     }
     std::lock_guard<std::mutex> guard(lock);
     if (count == ringSize) {

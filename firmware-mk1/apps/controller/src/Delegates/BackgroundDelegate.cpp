@@ -8,6 +8,10 @@
 #include "BackgroundDelegate.h"
 #include "Preset.h"
 #include "helpers.h"
+#include "SubscribedEvents.h"
+#include "luaContext.h"
+#include "luaEvents.h"
+#include "luaPage.h"
 
 void BackgroundDelegate::adopt(uint8_t pageId,
                                uint8_t controlSetId,
@@ -271,7 +275,17 @@ bool BackgroundDelegate::switchPage(uint8_t pageId)
     if (!preset.getPage(pageId).isValid()) {
         return (false);
     }
+    const uint8_t previous = currentPageId;
     currentPageId = pageId;
+    /* as on screen (MainWindow::switchPage): a preset subscribed to PAGES
+     * is told, pages.onChange then events.onPageChange (a sequencer
+     * repaints its page from them), only when the page changed */
+    PresetContext *context = preset.context;
+    if ((previous != pageId) && (subscribedEvents & SubscribedEvents::pages) && context
+        && context->L && !context->suspended) {
+        pages_onChange(context->L, pageId, previous);
+        events_onPageChange(context->L, pageId, previous);
+    }
     return (true);
 }
 

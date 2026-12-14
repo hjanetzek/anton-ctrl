@@ -95,7 +95,12 @@ public:
     void send(int port, const uint8_t *message, size_t length);
     /* the same as the library's port map says: to the port's own output
      * (own), to midi_out (chain), both or neither */
-    void sendRouted(int port, const uint8_t *message, size_t length, bool own, bool chain);
+    void sendRouted(int port, const uint8_t *message, size_t length, bool own, bool chain,
+                    uint64_t monotonicUs = 0);
+    /* send() stamped with the time it is to go out at (CLOCK_MONOTONIC, us,
+     * up to a few tens of ms ahead; in time order, after whatever was
+     * stamped before): placed at that frame, a period later as the rest */
+    void sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs);
     bool running(void) const;
     /* "" before the start */
     std::string name(void) const;
@@ -142,6 +147,7 @@ JackTransportStats jackTransportStats(void);
 
 bool jackMidiStart(const JackMidiOptions &options);
 void jackMidiSend(int port, const uint8_t *message, size_t length);
+void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs);
 std::string jackMidiClientName(void);
 std::string jackMidiDescribe(void);
 void jackMidiStop(void);

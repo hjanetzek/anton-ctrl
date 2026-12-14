@@ -85,6 +85,8 @@ jobs:
         run: tests/lv2_test.py
       - name: tests/grid_fixtures_test.py
         run: tests/grid_fixtures_test.py
+      - name: tests/pattern_test.py
+        run: tests/pattern_test.py
       - name: tools/rename_gate.py
         run: tools/rename_gate.py
       - name: tools/make_ci_fixtures.py --check (the CI fixtures' layouts are what it makes)
@@ -154,6 +156,8 @@ jobs:
         run: tests/anton_test.py
       - name: tests/grid_fixtures_test.py
         run: tests/grid_fixtures_test.py
+      - name: tests/pattern_test.py
+        run: tests/pattern_test.py
       - name: tests/presetfiles_test.sh
         run: tests/presetfiles_test.sh
       - name: tests/fuzz_replay.sh

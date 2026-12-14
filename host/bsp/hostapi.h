@@ -393,6 +393,17 @@ typedef void (*HostMidiSink)(int port, int cable, const uint8_t *message, size_t
 /* while a sink has a message: the preset context it was sent for (the slot
  * 1-72, src/Midi/MidiOwner.h's tag), 0 for the firmware's own */
 int hostMidiOutputOwner(void);
+/* while a sink has a message: the time it is to go out at (CLOCK_MONOTONIC,
+ * us; the modulation engine's patterns send their notes ahead, stamped), 0
+ * for now. A sink that cannot place a message in time never gets one
+ * (hostMidiTimedCheck says which can) */
+uint64_t hostMidiOutputTime(void);
+/* whether the MIDI out of the context with tag (1-72) places messages at a
+ * time ahead (the library's JACK client of that source, the standalone's
+ * JACK client; not ALSA): set by the host's MIDI layer (midi.cpp), nullptr
+ * none. The modulation engine's patterns ask it (luaPattern.h
+ * patternTimedOutput) */
+extern bool (*hostMidiTimedCheck)(int tag);
 /* a channel or system message (1-3 bytes, not SysEx) into a port (0-4) of
  * the board, meant for one preset context: tag the slot (1-72) whose context
  * alone hears it, 0 every one, hostMidiTagTransport the shared transport's
@@ -401,6 +412,17 @@ int hostMidiOutputOwner(void);
  * (dropped). */
 static const int hostMidiTagTransport = 0xFF;
 bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag);
+/* the same, with the time it arrived at (CLOCK_MONOTONIC, us: a JACK
+ * event's frame as the delivery thread hands it over): the firmware takes
+ * it as the message's arrival (MidiOwner.h midiInArrivalMicros; the
+ * transport follower's pulses), not when its interrupt read it */
+bool hostMidiInTaggedAt(int port, const uint8_t *bytes, size_t length, int tag,
+                        uint64_t monotonicUs);
+/* micros() (64 bits: the firmware's transport_micros64) and CLOCK_MONOTONIC
+ * (us), the one from the other (hostcore.cpp: micros() counts from the
+ * host's first look at the clock) */
+uint64_t hostMicrosFromMonotonic(uint64_t monotonicUs);
+uint64_t hostMonotonicFromMicros(uint64_t micros64);
 /* a whole SysEx message (F0 ... F7, at most hostMidiTaggedSysexMax bytes)
  * into a port (0, 1, 3, 4) of the board, meant for one preset context (tag:
  * the slot 1-72, 0 every one): its SysEx handlers get it with that context

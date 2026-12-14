@@ -137,6 +137,17 @@ struct Assembler {
 
 /* the tag of the message being handed to the sink (hostMidiOutputOwner) */
 static int sinkOwner = 0;
+/* and its time, if stamped (hostMidiOutputTime) */
+static uint64_t sinkTime = 0;
+/* the sink the output is polled to (the timed messages go straight to it) */
+static HostMidiSink outputSink = nullptr;
+
+bool (*hostMidiTimedCheck)(int tag) = nullptr;
+
+uint64_t hostMidiOutputTime(void)
+{
+    return sinkTime;
+}
 
 extern "C" uint8_t hostMidiOwnerTag(void)
 {
@@ -351,6 +362,7 @@ void hostMidiPoll(HostMidiSink sink)
 
 void hostMidiPollOutput(HostMidiSink sink)
 {
+    outputSink = sink;
     for (int slot = 0; slot < 2; slot++) {
         uint32_t packets[256];
         size_t n;
@@ -428,3 +440,63 @@ const char *hostMidiPortName(int port)
                                          "host1", "host2", "usbhost1", "usbhost2" };
     return port >= 0 && port < 9 ? names[port] : "?";
 }
+
+/* --- the modulation engine's timed notes (luaPattern.h) --- */
+
+#include "luaPattern.h"
+
+namespace
+{
+
+bool timedOutput(uint8_t tag)
+{
+    bool (*check)(int) = hostMidiTimedCheck;
+    return outputSink && check && check(tag);
+}
+
+/* a whole message, stamped, straight to the sink (not through the USB and
+ * UART buffers, which would lose its time): as the firmware's interface and
+ * port would have it go out (the sink's port numbers, its owner's tag) */
+bool sendAt(uint8_t tag, MidiInterface::Type interface, uint8_t port, const uint8_t *bytes,
+            uint8_t length, uint64_t micros64)
+{
+    if (!outputSink || port > 2) {
+        return false;
+    }
+    int sinkPort;
+    switch (interface) {
+        case MidiInterface::Type::MidiUsbDev:
+            sinkPort = port;
+            break;
+        case MidiInterface::Type::MidiIo:
+            if (port > 1) {
+                return false;
+            }
+            sinkPort = 3 + port;
+            break;
+        case MidiInterface::Type::MidiUsbHost:
+            if (port > 1) {
+                return false;
+            }
+            sinkPort = hostMidiHostOut1 + port;
+            break;
+        default:
+            return false;
+    }
+    sinkOwner = tag;
+    sinkTime = hostMonotonicFromMicros(micros64);
+    outputSink(sinkPort, 0, bytes, length);
+    sinkTime = 0;
+    sinkOwner = 0;
+    return true;
+}
+
+struct TimedHooks {
+    TimedHooks()
+    {
+        patternTimedOutput = timedOutput;
+        patternSendAt = sendAt;
+    }
+} timedHooks;
+
+} // namespace
