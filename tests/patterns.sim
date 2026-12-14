@@ -1,0 +1,452 @@
+# options: --load tests/fixtures/patterns/pattest.epr --slot 2 --load tests/fixtures/patterns/pattest.epr --slot 1
+# Note patterns of the modulation engine (luaPattern.cpp, docs/patterns.md):
+# the generators (euclid against known patterns, random by its seed, arp
+# over the notes held on Port 1), the errors and limits, the step logic
+# through p:render (divisions with triplets and dotted, swing, ratchets,
+# micro timing, ties, transpose, probability by its seed), playback from
+# MIDI clock into Port 1 (the notes in order, each with its note off),
+# every way a pattern's notes are ended (its gate, stop, mute, remove, a
+# step edited away, its channel changed, All Notes Off, the transport
+# stopping, a reload, a suspension), two contexts with their own patterns,
+# and pages.onChange / events.onPageChange in the background.
+expect log App initialisation completed
+wait 500
+# --- the module ---
+send ctrl F0 00 21 45 08 0D 'print("api=" .. type(modulation.pattern) .. type(modulation.euclid) .. type(modulation.random) .. type(modulation.arp) .. type(modulation.noteLog) .. "," .. modulation.LOOKAHEAD)' F7
+expect ctrl F0 00 21 45 7F 00 ~ api=functionfunctionfunctionfunctionfunction,30
+# --- the generators ---
+# euclid: Bjorklund (Toussaint's patterns), rotate to the right
+send ctrl F0 00 21 45 08 0D 'local E = modulation.euclid print("euclid=" .. table.concat({shape(E{hits = 3, steps = 8}), shape(E{hits = 5, steps = 8}), shape(E{hits = 4, steps = 16, rotate = 1}), shape(E{hits = 7, steps = 12}), shape(E{hits = 5, steps = 13}), shape(E{hits = 0, steps = 4}), shape(E{hits = 4, steps = 4}), shape(E{hits = 3, steps = 8, rotate = -1})}, ","))' F7
+expect ctrl F0 00 21 45 7F 00 ~ euclid=x..x..x.,x.xx.xx.,.x...x...x...x..,x.xx.x.xx.x.,x..x.x..x.x..,....,xxxx,..x..x.x
+send ctrl F0 00 21 45 08 0D 'local s = modulation.euclid{hits = 2, steps = 4, note = 36, velocity = 90, gate = 0.25} print("euclidstep=" .. s[1].note .. "," .. s[1].velocity .. "," .. s[1].gate .. "," .. tostring(s[2]))' F7
+expect ctrl F0 00 21 45 7F 00 ~ euclidstep=36,90,0.25,false
+# random: the same seed the same steps, another seed others; density 0 and 1
+send ctrl F0 00 21 45 08 0D 'local R = modulation.random local a = R{steps = 32, density = 0.5, seed = 5, notes = {60, 63, 67}} local b = R{steps = 32, density = 0.5, seed = 5, notes = {60, 63, 67}} local d = R{steps = 32, density = 0.5, seed = 6, notes = {60, 63, 67}} local same, notes = true, true for i = 1, 32 do same = same and ((a[i] and a[i].note) == (b[i] and b[i].note)) if a[i] then notes = notes and (a[i].note == 60 or a[i].note == 63 or a[i].note == 67) end end print("random=" .. tostring(same) .. tostring(shape(a) ~= shape(d)) .. tostring(notes) .. "," .. shape(R{steps = 4, density = 0}) .. "," .. shape(R{steps = 4, density = 1}))' F7
+expect ctrl F0 00 21 45 7F 00 ~ random=truetruetrue,....,xxxx
+# arp over the notes held on Port 1 (pressed E4, C4, G4): up, down, updown,
+# order (as pressed), two octaves, random by its seed; All Notes Off lets
+# them go
+send port1 90 40 64
+send port1 90 3C 50
+send port1 90 43 70
+wait 100
+send ctrl F0 00 21 45 08 0D 'local function n(s) local out = {} for i, x in ipairs(s) do out[i] = x.note end return table.concat(out, " ") end local A = modulation.arp print("arp=" .. n(A{mode = "up"}) .. "|" .. n(A{mode = "down"}) .. "|" .. n(A{mode = "updown"}) .. "|" .. n(A{mode = "order"}) .. "|" .. n(A{mode = "up", octaves = 2}) .. "|" .. tostring(n(A{mode = "random", seed = 3}) == n(A{mode = "random", seed = 3})) .. "|" .. A{}[1].velocity .. "," .. A{velocity = 90}[1].velocity .. "," .. A{gate = 0.8}[1].gate)' F7
+expect ctrl F0 00 21 45 7F 00 ~ arp=60 64 67|67 64 60|60 64 67 64|64 60 67|60 64 67 72 76 79|true|80,90,0.8
+send port1 B0 7B 00
+wait 100
+send ctrl F0 00 21 45 08 0D 'print("arpoff=" .. rawlen(modulation.arp{}))' F7
+expect ctrl F0 00 21 45 7F 00 ~ arpoff=0
+# --- the errors and limits ---
+send ctrl F0 00 21 45 08 0D 'local function e(f, ...) local ok, m = pcall(f, ...) return ok and "ok" or (tostring(m):match("failed: ([^,(]*)") or "raised") end local P = modulation.pattern print("errors1=" .. table.concat({e(P, {steps = 0}), e(P, {steps = 65}), e(P, {division = "1/x"}), e(P, {swing = 0.8}), e(P, {swing = "40%"})}, "|"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ errors1=steps 0 is out of range |steps 65 is out of range |division: "1/16"|swing 0.8 is out of range |swing: 0 .. 0.75
+send ctrl F0 00 21 45 08 0D 'local function e(f, ...) local ok, m = pcall(f, ...) return ok and "ok" or (tostring(m):match("failed: ([^,(]*)") or "raised") end local P = modulation.pattern print("errors1b=" .. table.concat({e(P, {device = 9}), e(P, {steps = {{note = 60, ratchet = 5}}}), e(P, {steps = {{note = 60, probability = 2}}}), e(P, {steps = {{note = 60, offset = 0.6}}})}, "|"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ errors1b=no device 9 in the preset|ratchet 5 is out of range |probability 2 is out of range |offset 0.6 is out of range 
+send ctrl F0 00 21 45 08 0D 'local function e(f, ...) local ok, m = pcall(f, ...) return ok and "ok" or (tostring(m):match("failed: ([^,(]*)") or "raised") end local p = modulation.pattern{steps = 4} print("errors2=" .. table.concat({e(p.set, p, {step = 65, note = 1}), e(p.set, p, {channel = 17}), e(modulation.arp, {mode = "sideways"}), e(modulation.euclid, {hits = 9, steps = 8}), e(p.set, p, {onStep = 5})}, "|")) p:remove()' F7
+expect ctrl F0 00 21 45 7F 00 ~ errors2=step 65 is out of range |channel 17 is out of range |mode is up|hits 9 is out of range |onStep is a function 
+# 16 a preset; a removed one answers false and nil
+send ctrl F0 00 21 45 08 0D 'local made = {} for i = 1, 20 do local ok, p = pcall(modulation.pattern, {steps = i}) if ok then made[rawlen(made) + 1] = p end end local n = rawlen(made) made[1]:remove() print("limits=" .. n .. "," .. tostring(made[1]:set{mute = true}) .. "," .. tostring(made[1]:get()) .. "," .. tostring(made[1]:remove()) .. "," .. tostring(made[1]) .. "," .. modulation.stats().patterns) for _, p in ipairs(made) do p:remove() end' F7
+expect ctrl F0 00 21 45 7F 00 ~ limits=16,false,nil,false,Pattern (removed),15
+# --- the step logic (p:render: a transport from beat 0 at 120 BPM) ---
+# a straight 1/16, gate a half: ons on the sixteenths, offs half way
+send ctrl F0 00 21 45 08 0D 'local p = modulation.pattern{steps = {60, 62, false, 64}, division = "1/16"} local out = {} for _, e in ipairs(p:render(0, 4)) do out[rawlen(out) + 1] = string.format("%d:%g:%d", e.note, e.beat, e.velocity) end p:remove() print("render=" .. table.concat(out, " "))' F7
+expect ctrl F0 00 21 45 7F 00 ~ render=60:0:100 60:0.125:0 62:0.25:100 62:0.375:0 64:0.75:100 64:0.875:0
+# divisions: eighth triplets (a third of a beat), dotted quarters, whole notes, 1/32
+send ctrl F0 00 21 45 08 0D 'local function ons(div, n) local p = modulation.pattern{steps = {60}, division = div} local out = {} for _, e in ipairs(p:render(0, n)) do if e.velocity > 0 then out[rawlen(out) + 1] = string.format("%.4f", e.beat) end end p:remove() return table.concat(out, ",") end print("div=" .. ons("1/8T", 4) .. "|" .. ons("1/4.", 3) .. "|" .. ons("1/1", 2) .. "|" .. ons("1/32", 3) .. "|" .. ons(0.5, 2))' F7
+expect ctrl F0 00 21 45 7F 00 ~ div=0.0000,0.3333,0.6667,1.0000|0.0000,1.5000,3.0000|0.0000,4.0000|0.0000,0.1250,0.2500|0.0000,0.5000
+# swing: every second step later by that part of a step; "75%" is 0.5
+send ctrl F0 00 21 45 08 0D 'local function ons(sw) local p = modulation.pattern{steps = {60}, division = "1/16", swing = sw} local out = {} for _, e in ipairs(p:render(0, 4)) do if e.velocity > 0 then out[rawlen(out) + 1] = string.format("%.4f", e.beat) end end p:remove() return table.concat(out, ",") end print("swing=" .. ons(0.5) .. "|" .. ons("75%") .. "|" .. ons("50%") .. "|" .. ons(0.25))' F7
+expect ctrl F0 00 21 45 7F 00 ~ swing=0.0000,0.3750,0.5000,0.8750|0.0000,0.3750,0.5000,0.8750|0.0000,0.2500,0.5000,0.7500|0.0000,0.3125,0.5000,0.8125
+# ratchets (three in an eighth, each gated a half of its part), micro
+# timing (a quarter step late, a quarter early)
+send ctrl F0 00 21 45 08 0D 'local p = modulation.pattern{steps = {{note = 64, ratchet = 3, gate = 0.5}, {note = 65, offset = 0.25}, {note = 66, offset = -0.25}, false}, division = "1/8"} local out = {} for _, e in ipairs(p:render(0, 4)) do out[rawlen(out) + 1] = string.format("%d%s%.4f", e.note, e.velocity > 0 and "+" or "-", e.beat) end p:remove() print("ratchet=" .. table.concat(out, " "))' F7
+expect ctrl F0 00 21 45 7F 00 ~ ratchet=64+0.0000 64-0.0833 64+0.1667 64-0.2500 64+0.3333 64-0.4167 65+0.6250 65-0.8750 66+0.8750 66-1.1250
+# ties: a tied note goes on into the next step when it plays the same note
+# (no new note on), else ends at its onset after its note on (legato);
+# transpose and octave
+send ctrl F0 00 21 45 08 0D 'local p = modulation.pattern{steps = {{note = 60, tie = true}, 60, {note = 62, tie = true}, 64}, division = "1/4"} local out = {} for _, e in ipairs(p:render(0, 4)) do out[rawlen(out) + 1] = string.format("%d%s%g", e.note, e.velocity > 0 and "+" or "-", e.beat) end p:set{transpose = 2, octave = 1} local t = p:render(0, 1)[1].note p:remove() print("tie=" .. table.concat(out, " ") .. "," .. t)' F7
+expect ctrl F0 00 21 45 7F 00 ~ tie=60+0 60-1.5 62+2 64+3 62-3 64-3.5,74
+# probability: a seed plays the same, another seed otherwise, about half
+# of 1000 steps at 0.5; 0 none, 1 all; a muted pattern none
+send ctrl F0 00 21 45 08 0D 'local function played(seed, prob, mute) local p = modulation.pattern{steps = {{note = 60, probability = prob}}, division = "1/16", seed = seed, mute = mute} local n, s = 0, {} for _, e in ipairs(p:render(0, 1000)) do if e.velocity > 0 then n = n + 1 s[rawlen(s) + 1] = string.format("%g", e.beat) end end p:remove() return n, table.concat(s, ",") end local n1, s1 = played(9, 0.5) local n2, s2 = played(9, 0.5) local n3, s3 = played(10, 0.5) print("prob=" .. tostring(s1 == s2) .. tostring(s1 ~= s3) .. tostring(n1 > 450 and n1 < 550) .. "," .. (played(9, 0)) .. "," .. (played(9, 1)) .. "," .. (played(9, 1, true)))' F7
+expect ctrl F0 00 21 45 7F 00 ~ prob=truetruetrue,0,1000,0
+# set and get: one step, the pattern's own options; fill and clear
+send ctrl F0 00 21 45 08 0D 'local p = modulation.pattern{steps = 8, note = 48, velocity = 90} p:set{step = 3, note = 50, ratchet = 2} p:set{division = "1/8T", swing = 0.2, transpose = -12} local g = p:get() local s3 = p:get(3) p:fill(modulation.euclid{hits = 3, steps = 8}) local f = p:get() p:clear() local c = p:get() p:remove() print("get=" .. g.steps .. "," .. string.format("%.4f,%.2f", g.division, g.swing) .. "," .. g.transpose .. "," .. s3.note .. s3.ratchet .. tostring(s3.active) .. "," .. tostring(g.data[1].active) .. "," .. shape(f.data) .. f.data[1].note .. f.data[1].velocity .. "," .. shape(c.data))' F7
+expect ctrl F0 00 21 45 7F 00 ~ get=8,0.3333,0.20,-12,502true,false,x..x..x.4890,........
+# --- playback: MIDI clock into Port 1 (10 ms a pulse, 250 BPM) ---
+# 18 clocks after Start: the four sixteenths at pulses 0, 6, 12, 18, each
+# with its note off (its gate's end, or the Stop's)
+send ctrl F0 00 21 45 08 0D 'modulation.noteLog() main = modulation.pattern{steps = {60, 62, 64, 65}, division = "1/16", device = 1} print("made=" .. tostring(main))' F7
+expect ctrl F0 00 21 45 7F 00 ~ made=Pattern 4 steps
+send port1 FA
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 FC
+wait 50
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs, hang = drain() print("play=" .. ons .. "," .. offs .. "," .. hang .. "," .. onsOf(log) .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ play=4,4,0,60@1 62@2 64@3 65@4,0
+expect port1 90 3C 64
+expect port1 80 3C 00
+expect port1 90 41 64
+expect port1 80 41 00
+# a note that sounds on (tied to itself) ended each way, the clock rolling:
+# p:stop(), mute, remove, its step edited away, its channel changed, All
+# Notes Off on its channel (it plays on: the next step's note again)
+send ctrl F0 00 21 45 08 0D 'main:fill({{note = 72, tie = true}}) print("tied=" .. main:get().steps)' F7
+expect ctrl F0 00 21 45 7F 00 ~ tied=1
+send port1 FA
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs = drain() print("held=" .. ons .. "," .. offs .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ held=1,0,1
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'main:stop() local log, ons, offs, hang = drain() print("bystop=" .. ons .. "," .. offs .. "," .. hang .. "," .. modulation.stats().sounding .. tostring(main:isPlaying()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ bystop=0,1,0,0false
+expect port1 80 48 00
+send ctrl F0 00 21 45 08 0D 'main:start()' F7
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'main:set{mute = true} local log, ons, offs, hang = drain() print("bymute=" .. ons .. "," .. offs .. "," .. hang .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ bymute=1,1,0,0
+send ctrl F0 00 21 45 08 0D 'main:set{mute = false}' F7
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'main:set{step = 1, note = 73, tie = true} local log, ons, offs, hang = drain() print("byedit=" .. ons .. "," .. offs .. "," .. hang .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ byedit=1,1,0,0
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'main:set{channel = 2} local log, ons, offs, hang = drain() print("bychannel=" .. ons .. "," .. offs .. "," .. hang .. "," .. log[rawlen(log)].channel .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ bychannel=1,1,0,1,0
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 B1 7B 00
+wait 30
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs, hang = drain() print("byallnotesoff=" .. ons .. "," .. offs .. "," .. hang .. "," .. log[rawlen(log)].channel)' F7
+expect ctrl F0 00 21 45 7F 00 ~ byallnotesoff=1,1,0,2
+expect port1 81 49 00
+# All Notes Off on another channel: nothing; then the next step plays again
+send port1 B0 7B 00
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs, hang = drain() print("again=" .. ons .. "," .. offs .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ again=1,0,1
+send ctrl F0 00 21 45 08 0D 'main:remove() local log, ons, offs, hang = drain() print("byremove=" .. ons .. "," .. offs .. "," .. modulation.stats().sounding .. "," .. modulation.stats().patterns)' F7
+expect ctrl F0 00 21 45 7F 00 ~ byremove=0,1,0,0
+# a gate of 1 and a ratchet: each note's off before the next note on of it
+# (never two ons of a note without an off between)
+send ctrl F0 00 21 45 08 0D 'rt = modulation.pattern{steps = {{note = 50, gate = 1, ratchet = 2}, {note = 50, gate = 1}}, division = "1/16", device = 1}' F7
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'rt:remove() local log = modulation.noteLog() local on, double = {}, 0 for _, e in ipairs(log) do if e.velocity > 0 then if on[e.note] then double = double + 1 end on[e.note] = true else on[e.note] = nil end end print("retrigger=" .. tostring(rawlen(log) >= 10) .. "," .. double .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ retrigger=true,0,0
+# the transport stopping with a tied note sounding
+send ctrl F0 00 21 45 08 0D 'main = modulation.pattern{steps = {{note = 74, tie = true}}, device = 1}' F7
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 FC
+wait 50
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs, hang = drain() print("bytransport=" .. ons .. "," .. offs .. "," .. hang .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ bytransport=1,1,0,0
+# --- two contexts: slot 2 pinned, its own pattern on channel 10 ---
+pin 2
+expect log pin: slot 2 pinned: name='PATTERN TEST'
+wait 300
+lua 2 drums = modulation.pattern{steps = modulation.euclid{hits = 2, steps = 2}, note = 36, device = 2, division = "1/16"}
+send ctrl F0 00 21 45 08 0D 'main:remove() main = modulation.pattern{steps = {{note = 75, tie = true}}, device = 1}' F7
+send port1 FA
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+lua 2 local s = modulation.stats() print("s2=" .. s.patterns .. "," .. s.allPatterns)
+expect log lua: s2=1,2
+send ctrl F0 00 21 45 08 0D 'local s = modulation.stats() print("s1=" .. s.patterns .. "," .. s.allPatterns .. "," .. s.sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ s1=1,2,1
+expect port1 99 24 64
+expect port1 90 4B 64
+# the foreground reloaded: its note off, its pattern gone; slot 2's plays on
+load tests/fixtures/patterns/pattest.epr 1
+expect log preset loaded: name='PATTERN TEST'
+expect port1 80 4B 00
+wait 300
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send ctrl F0 00 21 45 08 0D 'local s = modulation.stats() print("after=" .. s.patterns .. "," .. s.allPatterns)' F7
+expect ctrl F0 00 21 45 7F 00 ~ after=0,1
+lua 2 local s = modulation.stats() print("s2b=" .. s.patterns .. "," .. tostring(drums:isPlaying()))
+expect log lua: s2b=1,true
+expect count port1 3 20 99 24 64
+# slot 2 in the background: pages.onChange and events.onPageChange, once
+# each for a change, none for the page it is on
+lua 2 pages.display(2)
+expect log lua: PAT onChange 2 1
+expect log lua: PAT onPageChange 2 1
+lua 2 pages.display(2)
+lua 2 pages.display(1)
+expect log lua: PAT onChange 1 2
+# on screen the same
+send ctrl F0 00 21 45 08 0D 'pages.display(2)' F7
+expect log lua: PAT onChange 2 1
+send ctrl F0 00 21 45 08 0D 'pages.display(1)' F7
+# unpinned, slot 2 is suspended: its notes off (a drum hit sounding: its off)
+lua 2 drums:set{steps = {{note = 37, tie = true}}}
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+expect port1 99 25 64
+unpin 2
+expect port1 89 25 00
+send port1 FC

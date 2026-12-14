@@ -200,6 +200,34 @@ local function fuzzOne(v)
             pcall(any.stop, any)
         end
     end
+    -- the note patterns (luaPattern.cpp): made, edited, filled from the
+    -- generators, rendered, stopped, removed, good options and bad
+    if modulation.pattern then
+        local divisions = { "1/16", "1/8T", "1/4.", "1/32", 0.3, "1/x", 99 }
+        local ok, p = pcall(modulation.pattern, {
+            steps = ((v >> 3) % 9 == 0) and 0 or (v % 70),
+            division = pick(divisions, v >> 4), swing = ((v >> 5) % 5) / 5,
+            device = ((v >> 6) % 4 == 0) and 5 or 1, transpose = (v % 200) - 100,
+            octave = (v % 23) - 11, seed = v, mute = (v & 2) ~= 0 })
+        if ok and p then
+            fuzzMade[rawlen(fuzzMade) + 1] = p
+        end
+        local any = fuzzMade[(v % math.max(1, rawlen(fuzzMade))) + 1]
+        if any and any.fill then
+            pcall(any.set, any, { step = (v % 70), note = v % 140, ratchet = v % 6,
+                                  probability = ((v >> 2) % 3) / 2, tie = (v & 8) ~= 0,
+                                  offset = ((v >> 4) % 5) / 4 - 0.5, gate = ((v >> 6) % 5) / 3 })
+            -- the generators raise on bad options too: inside the pcall
+            pcall(function() any:fill(modulation.euclid{ hits = v % 9, steps = (v % 64) + 1, rotate = v % 7 }) end)
+            pcall(function() any:fill(modulation.arp{ mode = pick({ "up", "down", "updown", "random", "order", "x" }, v),
+                                                      octaves = (v % 4) + 1, notes = { v % 128, (v >> 3) % 128 } }) end)
+            pcall(function() any:fill(modulation.random{ steps = (v % 64) + 1, density = (v % 11) / 10, seed = v }) end)
+            pcall(any.render, any, v % 50, v % 70, 60 + v % 200)
+            pcall(any.set, any, { division = pick(divisions, v), channel = (v % 17), swing = "60%" })
+            if (v % 3) == 0 then pcall(any.stop, any) elseif (v % 3) == 1 then pcall(any.start, any) end
+            if (v % 5) == 0 then pcall(any.remove, any) end
+        end
+    end
     if rawlen(fuzzMade) > 12 or (v % 97) == 0 then
         modulation.stopAll()
         fuzzMade = {}
