@@ -4,7 +4,21 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 13 (this version): timestamped lanes, anton_read_lane_samples: every
+ * API next (S1b-1; the number is given when it is merged, ANTON_API_VERSION
+ * stays 13 until then): detail pages and the long press
+ * (docs/native-sequencer-plan.md §8). A preset marks a page as a detail
+ * page (the page field "detail": true); a script shows it as a framed panel
+ * over the dimmed current page (pages.showDetail(pageId), closeDetail,
+ * getDetail, the callback pages.onDetailChange). The page view's
+ * "overlay" (the detail shown: its page, bounds, cells, control set;
+ * null) and the page list's "detail" flag
+ * (anton_page_view, anton_pages); a view event ANTON_VIEW_OVERLAY (page,
+ * arg 1 opened, 0 closed); while a detail shows the knobs are its
+ * controls' (anton_turn_pot, anton_switch_pot, the hardware knobs, the page
+ * view's "knobs"); anton_detail_close (a host's back button);
+ * ANTON_TOUCH_LONG (the name of 4, ANTON_TOUCH_LONG_HOLD), Lua's LONG.
+ *
+ * API 13: timestamped lanes, anton_read_lane_samples: every
  * sample of every lane (data pipe) with its time (CLOCK_MONOTONIC us, the
  * sender's own stamp: a native modulation's exact 1 ms grid) and, when a
  * JACK client runs, its JACK frame time, from one ring for all lanes
@@ -424,7 +438,7 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
 /* The page view, 01 52's JSON document, of page (1-based; 0: the current
  * one) into *json (anton_free):
  *   {"version":1,"projectId","page":{"id","name"},"controlSetId","row",
- *    "selectedControlId","pages":[{"id","name","hidden"}],
+ *    "selectedControlId","pages":[{"id","name","hidden"[,"detail":true]}],
  *    "controls":[{"id","type","variant","mode","name","color","visible",
  *      "controlSetId","bounds":[x,y,w,h],"cell":{"row","column"},
  *      "span":{"columns","rows"},"inputs":[{"potId","valueId"}],
@@ -436,7 +450,9 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
  *      "cell":{"row","column"},"span":{"columns","rows"}}],
  *    "knobs":[{"potId","controlId","valueId"} x 12],
  *    "grid":{"columns","rows","device"},
- *    "buttons":[{"slot","controlId","potId"}]}
+ *    "buttons":[{"slot","controlId","potId"}],
+ *    "overlay":null | {"page","name","bounds":[x,y,w,h],"cell":{"row","column"},
+ *      "span":{"columns","rows"},"controlSetId"}}
  * grid (API 11): the grid "cell" and "span" count in, the preset's device's:
  * {"columns":6,"rows":6,"device":"mk2"}, or for a Mini preset (its
  * targetDevice "mini": a project's mini layout, anton_source_layout)
@@ -475,12 +491,44 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
  * its script chose; "row" 1, "selectedControlId" 0; a knob is the first
  * shown control of the page and set with an input on it; the active value
  * of a control is the one anton_set_active_value chose, else its first
- * input's. */
+ * input's.
+ * Detail pages (API next, S1b-1): a page the preset marks "detail": true
+ * (the .epr's page field; an .eproj's page entry passes it through) is no
+ * page of its own in the navigation (the page selection, next, previous)
+ * and is listed with "detail":true in "pages" (and anton_pages). A script
+ * shows one over its current page with pages.showDetail(pageId): a framed
+ * panel over the dimmed page, as the unit's detail windows. One at a time
+ * per source; it closes with pages.closeDetail(), anton_detail_close, a
+ * touch outside the panel (Anton's window), a switch of the current page,
+ * an unload, a reload or a state restore (a pinned source moved off the
+ * screen and back keeps it). "overlay" says which shows (null: none) in
+ * every page view of the source: "bounds" the panel (Electra One pixels:
+ * the detail page's shown controls and groups together, with a 10 pixel
+ * margin), "cell" and "span" the cells of the page's grid (6 x 6, the
+ * Mini's 4 x 2) its shown controls cover: the panel's grid is the page's,
+ * and its controls' cells in anton_page_view(slot, detailPage) are on
+ * that grid as any page's. "controlSetId" the control set (1-3) whose
+ * knobs its controls take: the lowest any of its shown controls with an
+ * input is in. While a detail shows the knobs go to it: "knobs" names
+ * controls in the detail page's view and none in the current page's,
+ * anton_turn_pot, anton_touch_pot and anton_switch_pot reach its controls,
+ * as do the hardware knobs on screen, and anton_set_active_value and
+ * anton_step_active_value take its controls as well as the page's; when it
+ * closes the knobs return to the page. Touches: on screen the panel's
+ * controls take the touches on it; anton_touch_control reaches any
+ * control by id. */
 int anton_page_view(anton_runtime *rt, int slot, int page, char **json, int timeout_ms);
 /* The pages: {"current":N,"device":"mk2"|"mini","pages":[{"id":N,"name":"...",
  * "hidden":false}]}; device (API 11): the preset's (the page view's
- * "grid"), so a host can lay a source's pages out before it asks for one */
+ * "grid"), so a host can lay a source's pages out before it asks for one;
+ * a detail page has "detail":true (API next, S1b-1) */
 int anton_pages(anton_runtime *rt, int slot, char **json, int timeout_ms);
+/* API next (S1b-1): the detail page shown over the source's current page
+ * closed, as its script's pages.closeDetail() does (a host's back button);
+ * an ANTON_VIEW_OVERLAY close follows. ANTON_EREFUSED: none was shown (a
+ * caller that queues, timeout_ms 0, learns nothing of that: the page view's
+ * "overlay" says beforehand). */
+int anton_detail_close(anton_runtime *rt, int slot, int timeout_ms);
 
 /* 14 55: value value_id (NULL: the control's active value) of control set to
  * a display value (rounded; a list's: an overlay item's value), as a fader
@@ -731,7 +779,20 @@ int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *samples, int 
  * event comes before the ANTON_VIEW_CHANGED for the same page. When it
  * arrives, anton_page_view(slot, 0) (page 0: the current page) and
  * anton_pages' "current" already report the new page; poll anton_pages for
- * the current page at any time (and after an overflow of this ring). */
+ * the current page at any time (and after an overflow of this ring).
+ *
+ * ANTON_VIEW_OVERLAY (API next, S1b-1): the detail page shown over the
+ * source's current page (pages.showDetail, the page view's "overlay")
+ * changed: arg 1 with page the detail page shown now, arg 0 with page the
+ * one closed. Exactly one for each change, from the same two sources as
+ * PAGE_SWITCHED (the window's 7E 62 on screen, the ten-a-second poll), on
+ * screen and in the background: a detail replaced by another gives a close
+ * then an open; one shown and closed again between two looks gives none.
+ * A page switch that closes a detail gives the close before the
+ * PAGE_SWITCHED; an unload, a reload and a state restore that close one
+ * give the close too (an unload as the source goes, a load with or after
+ * its CONTROLS_CHANGED). When it arrives the page view's "overlay" already
+ * says so. */
 #define ANTON_VIEW_CHANGED 1          /* re-read the page view of page */
 #define ANTON_VIEW_PAGE_SWITCHED 2    /* the current page is now page
                                       (below) */
@@ -747,6 +808,10 @@ int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *samples, int 
 #define ANTON_VIEW_FRAME_READY 6      /* arg the control whose widget frame is
                                       ready (anton_widget_frame); page the
                                       control's page */
+#define ANTON_VIEW_OVERLAY 7          /* API next (S1b-1): a detail page shown
+                                      over the current page opened (arg 1)
+                                      or closed (arg 0); page the detail
+                                      page (below) */
 typedef struct {
     int32_t slot;
     int32_t kind; /* ANTON_VIEW_* */
@@ -916,6 +981,7 @@ int anton_stats(anton_runtime *rt, char **json);
  *       clearClockSource, setClockOutputs; schedule.after, every, cancel,
  *       whenNotes; helpers.delay;
  *     the screen and the rest: pages.display, setActiveControlSet,
+ *       showDetail, closeDetail,
  *       setControlSetIndicatorVisible; surface.setRow, select; window.*
  *       (addAndMakeVisible, clear, stop, resume, repaint); pipe.acquire,
  *       send, release, subscribe, unsubscribe; events.subscribe, setPort;
@@ -961,11 +1027,12 @@ int anton_widget_frame(anton_runtime *rt, int slot, int control, const void **op
                     uint32_t *generation);
 
 /* touch events, as the mk2's Lua API names them (DOWN, MOVE, UP, CLICK,
- * DOUBLECLICK) */
+ * DOUBLECLICK; LONG is an Anton extension) */
 #define ANTON_TOUCH_DOWN 1
 #define ANTON_TOUCH_MOVE 2
 #define ANTON_TOUCH_UP 3
 #define ANTON_TOUCH_LONG_HOLD 4
+#define ANTON_TOUCH_LONG 4 /* API next (S1b-1): the name of a long press, Lua's LONG */
 #define ANTON_TOUCH_CLICK 5
 #define ANTON_TOUCH_DOUBLECLICK 6
 /* A touch on the widget to its touch callback (setTouchCallback), in its
@@ -975,7 +1042,17 @@ int anton_widget_frame(anton_runtime *rt, int slot, int control, const void **op
  * DOWN was. The library makes no gestures: send DOWN, MOVE..., UP, and
  * after the UP of a tap CLICK (DOUBLECLICK for the second tap of a double
  * one), as the unit's touch layer does (the AntonWidget item emits them
- * so). ANTON_EREFUSED: no such control, or no touch callback. */
+ * so). ANTON_EREFUSED: no such control, or no touch callback.
+ * A long press (API next, S1b-1): the host decides the hold time (Anton's
+ * window and the AntonWidget item: 500 ms without moving more than a tap
+ * may) and sends ANTON_TOUCH_LONG once, while the finger is still down:
+ *   DOWN, MOVE..., LONG, MOVE..., UP
+ * with no CLICK or DOUBLECLICK after the UP of a touch that had a LONG
+ * (a script that acts on LONG and on CLICK never sees both for one touch).
+ * On the unit's screen (Anton's window) the firmware's touch layer makes
+ * the same sequence; when the LONG's callback opens a detail page, the
+ * rest of that touch (its MOVEs and the UP) goes to no control, as with
+ * any window that opens under a finger. */
 int anton_touch_control(anton_runtime *rt, int slot, int control, int event, float x, float y,
                      int id, int timeout_ms);
 

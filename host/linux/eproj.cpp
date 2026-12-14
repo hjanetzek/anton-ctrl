@@ -60,6 +60,19 @@ const Value &at(const Value &d, const std::string &key)
     return *found;
 }
 
+/* a page's "detail": true (an Anton extension, pages.showDetail) passed
+ * through when the project's page entry has it (tools/eproj_convert.py's
+ * page_entry) */
+void setDetail(Value &page, const Value &from)
+{
+    if (pyjson::truthy(get(from, "detail"))) {
+        Value yes;
+        yes.type = Value::Bool;
+        yes.boolean = true;
+        page.set("detail", yes);
+    }
+}
+
 /* `for x in v`: a list's items; an empty string or dict iterates nothing
  * (any other string or dict would give characters or keys, which every
  * use here then fails on) */
@@ -556,6 +569,7 @@ Value convertV2(const Value &project, Converter &cv)
         Value page = Value::object();
         page.set("id", at(p, "id"));
         page.set("name", get(p, "name", stringValue("")));
+        setDetail(page, p);
         pages.items.push_back(std::move(page));
     }
     Value preset = Value::object();
@@ -796,6 +810,7 @@ pyjson::Value eprojConvert(const pyjson::Value &project, const std::string &layo
         Value page = Value::object();
         page.set("id", Value::integer(entry.first));
         page.set("name", get(*entry.second, "name", stringValue("")));
+        setDetail(page, *entry.second);
         pages.items.push_back(std::move(page));
     }
     Value preset = Value::object();

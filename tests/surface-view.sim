@@ -42,7 +42,7 @@ expect no ctrl F0 00 21 45 01 52 ~ "name":"PAGE2"
 expect ctrl F0 00 21 45 01 52
 # the encoder map of set 1: what each knob turns (null: nothing)
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},{"potId":2,"controlId":null,"valueId":null},{"potId":3,"controlId":2,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"a"},{"potId":5,"controlId":4,"valueId":"b"},{"potId":6,"controlId":4,"valueId":"c"},{"potId":7,"controlId":null,"valueId":null},{"potId":8,"controlId":null,"valueId":null},{"potId":9,"controlId":3,"valueId":"value"},{"potId":10,"controlId":5,"valueId":"value"},{"potId":11,"controlId":6,"valueId":"value"},{"potId":12,"controlId":7,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
+expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},{"potId":2,"controlId":null,"valueId":null},{"potId":3,"controlId":2,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"a"},{"potId":5,"controlId":4,"valueId":"b"},{"potId":6,"controlId":4,"valueId":"c"},{"potId":7,"controlId":null,"valueId":null},{"potId":8,"controlId":null,"valueId":null},{"potId":9,"controlId":3,"valueId":"value"},{"potId":10,"controlId":5,"valueId":"value"},{"potId":11,"controlId":6,"valueId":"value"},{"potId":12,"controlId":7,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[],"overlay":null}
 # the page's groups, in id order, after the controls: cell and span as a
 # control's (a label bar is one row high), the variant; not page 2's
 send ctrl F0 00 21 45 02 52 F7

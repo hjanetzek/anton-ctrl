@@ -1,0 +1,35 @@
+# card: tests/fixtures/detail/detail.epr
+# A detail page (an Anton extension, pages.showDetail) over the current
+# page: a held touch on the fixture's Custom control STEPS gives its touch
+# callback LONG (the firmware's touch layer, 500 ms), which shows the
+# detail page STEP as a framed panel over the dimmed page; a knob turns the
+# panel's controls; a touch outside the panel closes it.
+expect log detail fixture ready LONG=4
+# a tap: CLICK, the widget lit
+touch 100 80 50
+expect log detail lit true
+# held 800 ms: LONG (and no CLICK after it), the detail shown
+touch 100 80 800
+expect log detail touch 4
+expect log detail show true
+expect log detail page 2 shown over page 1
+# the panel's frame (dark grey) at its left edge, the dimmed page above it
+expect pixel 178 260 525552
+screenshot tests/build/detail-page.png
+expect screenshot detail-page
+# knob 3 of the panel's control set (2): VELO, not the page's
+pot 3 300
+expect log detail velo
+# the panel's pad CLOSE (its value function calls pages.closeDetail)
+touch 594 350 100
+expect log detail close true
+expect log ParameterMap::removeWindow
+expect pixel 178 260 000000
+# held again: shown again; a touch outside the panel closes it, the page
+# back undimmed
+touch 100 80 800
+expect pixel 178 260 525552
+touch 900 500 50
+expect pixel 178 260 000000
+expect screenshot detail-page-closed
+expect reply ping = .

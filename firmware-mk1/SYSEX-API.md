@@ -228,7 +228,7 @@ One message, written a piece at a time as `01 41`; keys in this order:
    "bounds":[348,96,158,81],"cell":{"row":2,"column":3},"span":{"columns":1,"rows":1}}],
  "knobs":[{"potId":1,"controlId":1,"valueId":"attack"},
           {"potId":2,"controlId":null,"valueId":null}, …],
- "grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
+ "grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[],"overlay":null}
 ```
 
 A preset of the Electra One Mini (`"targetDevice":"mini"` in the file, as
@@ -253,7 +253,8 @@ and reported in the Mini's own 4 x 2 grid:
           {"potId":9,"controlId":9,"valueId":"value"}, …],
  "grid":{"columns":4,"rows":2,"device":"mini"},
  "buttons":[{"slot":1,"controlId":9,"potId":9},{"slot":2,"controlId":10,"potId":10},
-            {"slot":3,"controlId":11,"potId":11},{"slot":4,"controlId":12,"potId":12}]}
+            {"slot":3,"controlId":11,"potId":11},{"slot":4,"controlId":12,"potId":12}],
+ "overlay":null}
 ```
 
 - `page` the current page; `controlSetId` (1-3) and `row` (1-6, as `02 50`)
@@ -313,6 +314,17 @@ and reported in the Mini's own 4 x 2 grid:
   the control in it (a shown one before a hidden one, else the first in id
   order; `null` for none) and the switch-only pot that presses it (9-12);
   `[]` for an mk2 preset.
+- `overlay`, last (an Anton extension, LUA-API.md "Detail pages"): the detail
+  page a script shows over the current page (`pages.showDetail`), or `null`:
+  `{"page":2,"name":"STEP","bounds":[177,176,500,188],"cell":{"row":3,"column":2},
+  "span":{"columns":3,"rows":2},"controlSetId":2}` - its page, the panel's
+  bounds (its shown controls and groups with a 10 pixel margin), the cells of
+  the page's grid its shown controls cover, and the control set whose knobs its
+  controls take. While it shows, `knobs` of the current page are all `null` and
+  those of the detail page's view (the library's `anton_page_view` of that
+  page) name its controls; `7E 62` follows its opening and closing; a
+  detail page is listed in `pages` with `"detail":true` and left out of the
+  page navigation.
 - Changed - a control moved, hidden, shown, renamed, recoloured, given another
   shape, knob, overlay, range or text by Lua or SysEx, a group relabelled,
   recoloured, hidden, shown, moved or given another variant, any page renamed or

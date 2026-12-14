@@ -215,7 +215,7 @@ extensions, possible upstream proposals later.
 **As implemented** (the exact bytes and shapes are in SYSEX-API.md):
 - `02 52` → `01 52 {"version":1,"projectId","page":{"id","name"},"controlSetId","row",
   "selectedControlId","pages":[{"id","name","hidden"}],"controls":[…],"groups":[…],
-  "knobs":[…],"grid":{"columns","rows","device"},"buttons":[…]}`.
+  "knobs":[…],"grid":{"columns","rows","device"},"buttons":[…],"overlay":null|{…}}`.
   `pages`: every page of the preset, live (Lua `setName`/`setHidden`), 1-based, in id order
   (added on request, firmware `5f425dc`). Per control: `id`, `type`, `variant`,
   `mode`, `name`, `color` (hex), `visible`, `controlSetId` (1-3), `bounds`, `cell`
@@ -239,6 +239,23 @@ extensions, possible upstream proposals later.
   (a script's `setSwitchCallback`, reached by a knob push: the library's
   `anton_switch_pot`, the control port's `potSwitch`). A host can tile a Mini source's
   pages: each reports the same 4 x 2 grid.
+- `overlay` (2026-12-14, an Anton extension, `docs/native-sequencer-plan.md` §8 S1b-1): the
+  detail page a script shows over the current page (`pages.showDetail(pageId)`; a page
+  marked `"detail": true` in the preset, listed in `pages` with `"detail":true` and left out
+  of the page navigation), or `null`. `{"page","name","bounds":[x,y,w,h],"cell":{"row",
+  "column"},"span":{"columns","rows"},"controlSetId"}`: `bounds` the panel (the detail
+  page's shown controls and groups together, with a 10 pixel margin, in this screen's
+  pixels), `cell`/`span` the cells of the page's grid its shown controls cover (the panel's
+  grid is the page's: `02 52` of the detail page gives its controls with their cells on the
+  same grid), `controlSetId` the set whose knobs its controls take (the lowest any of its
+  shown controls with an input is in). In every page view of the source: the current
+  page's (`knobs` all null while the detail shows) and the detail page's (`knobs` its
+  controls'). While it shows, `14 53`/`14 54` and the hardware knobs turn its controls, and
+  `14 56` takes its controls as well as the page's; touches on the panel go to its controls,
+  one outside closes it. `7E 62` follows an open and a close; the library's view events
+  have `ANTON_VIEW_OVERLAY` (page, arg 1 open / 0 closed), and `anton_detail_close` closes
+  it (a host's back button). A host draws the overlay on top of its page (zynthian: the
+  detail page's controls as native cells in a panel over the Grid).
 - `7E 62 [page id]` (1-based, as `02 52`'s `page.id`) on the event port with the
   control-set events (`14 79` bit 1), at most one per 50 ms, the last always sent; for a
   change to a control of the current page (Lua or SysEx: setVisible, setName, setColor,
@@ -246,7 +263,7 @@ extensions, possible upstream proposals later.
   of the current page (its label, colour, visibility, bounds, variant), a handle switch
   (`14 56`, `setActiveValueId`, the next/previous buttons), any page renamed or hidden or
   shown (`7E 62` still carries the current page's id), a control set switch, a page
-  switch and a preset switch.
+  switch, a preset switch, and a detail page shown or closed over the page (`overlay`).
 - `14 53 [pot] [lsb] [msb] [flags]`: one step is the panel's knob step, 1/64 of a turn (128
   of 8192 decoder counts; the window's wheel notch, the control port's `pot N 1`), a fine
   step 1/8 of that; the counts go to the PotBroadcaster as a knob reading does. What a step

@@ -88,11 +88,15 @@ ANTON_VIEW_CONTROLS_CHANGED = 3
 ANTON_VIEW_ROW_CHANGED = 4
 ANTON_VIEW_SELECTION = 5
 ANTON_VIEW_FRAME_READY = 6
+# API next (S1b-1): a detail page over the current page opened (arg 1) or closed (0)
+ANTON_VIEW_OVERLAY = 7
 
 ANTON_TOUCH_DOWN = 1
 ANTON_TOUCH_MOVE = 2
 ANTON_TOUCH_UP = 3
 ANTON_TOUCH_LONG_HOLD = 4
+# API next (S1b-1): a long press, the host's (no CLICK after it)
+ANTON_TOUCH_LONG = 4
 ANTON_TOUCH_CLICK = 5
 ANTON_TOUCH_DOUBLECLICK = 6
 
@@ -279,6 +283,7 @@ class anton:
 			"anton_source_ports": (i, [p, i, s, i]),
 			"anton_page_view": (i, [p, i, i, out, i]),
 			"anton_pages": (i, [p, i, out, i]),
+			"anton_detail_close": (i, [p, i, i]),
 			"anton_set_value": (i, [p, i, i, s, ctypes.c_double, i]),
 			"anton_step_value": (i, [p, i, i, s, i, i]),
 			"anton_reset_value": (i, [p, i, i, s, i]),
@@ -425,8 +430,16 @@ class anton:
 
 	def pages(self, slot, timeout_ms=2000):
 		"""{"current": id, "device": "mk2" | "mini", "pages": [{"id", "name",
-		"hidden"}]}"""
+		"hidden"[, "detail": True]}]}"""
 		return self._json("anton_pages", self.libanton.anton_pages, self.rt, slot, timeout_ms)
+
+	def detail_close(self, slot, timeout_ms=1000):
+		"""The detail page shown over the slot's current page closed (a back
+		button), as its script's pages.closeDetail(); ANTON_EREFUSED when none
+		was shown (the page view's "overlay" says beforehand). API next
+		(S1b-1)."""
+		return self._check("anton_detail_close", self.libanton.anton_detail_close(
+			self.rt, slot, timeout_ms))
 
 	def set_value(self, slot, control, value, value_id=None, timeout_ms=1000):
 		return self._check("anton_set_value", self.libanton.anton_set_value(

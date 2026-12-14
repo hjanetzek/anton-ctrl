@@ -19,7 +19,7 @@ expect ctrl F0 00 21 45 01 52 ~ "name":"R6C6","color":"F45C51","visible":true,"c
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "hasTouchCallback":false,"hasSwitchCallback":false,"button":0}],"groups":[],"knobs":[
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"value"},{"potId":2,"controlId":2,"valueId":"value"},{"potId":3,"controlId":3,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"value"},{"potId":5,"controlId":5,"valueId":"value"},{"potId":6,"controlId":6,"valueId":"value"},{"potId":7,"controlId":7,"valueId":"value"},{"potId":8,"controlId":8,"valueId":"value"},{"potId":9,"controlId":9,"valueId":"value"},{"potId":10,"controlId":10,"valueId":"value"},{"potId":11,"controlId":11,"valueId":"value"},{"potId":12,"controlId":12,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
+expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":1,"valueId":"value"},{"potId":2,"controlId":2,"valueId":"value"},{"potId":3,"controlId":3,"valueId":"value"},{"potId":4,"controlId":4,"valueId":"value"},{"potId":5,"controlId":5,"valueId":"value"},{"potId":6,"controlId":6,"valueId":"value"},{"potId":7,"controlId":7,"valueId":"value"},{"potId":8,"controlId":8,"valueId":"value"},{"potId":9,"controlId":9,"valueId":"value"},{"potId":10,"controlId":10,"valueId":"value"},{"potId":11,"controlId":11,"valueId":"value"},{"potId":12,"controlId":12,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[],"overlay":null}
 # a page of other controls is not in it
 send ctrl F0 00 21 45 02 52 F7
 expect no ctrl F0 00 21 45 01 52 ~ "name":"P2C1"
@@ -36,7 +36,7 @@ expect ctrl F0 00 21 45 01 52 ~ "controlSetId":2,"row":4,
 send ctrl F0 00 21 45 02 52 F7
 expect ctrl F0 00 21 45 01 52 ~ "knobs":[{"potId":1,"controlId":13,"valueId":"value"},
 send ctrl F0 00 21 45 02 52 F7
-expect ctrl F0 00 21 45 01 52 ~ {"potId":12,"controlId":24,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
+expect ctrl F0 00 21 45 01 52 ~ {"potId":12,"controlId":24,"valueId":"value"}],"grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[],"overlay":null}
 # knob 8 of set 2 is R4C2 (CC 42): a turn through 14 53
 send ctrl F0 00 21 45 14 53 08 08 00 00 F7
 expect ctrl F0 00 21 45 7E 01
