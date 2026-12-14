@@ -371,6 +371,20 @@ def run_child(lib, mode, args):
         result["impure"] = an.stats()["widgets"]["impure"]
         an.destroy()
         mode = "purity-%d" % purity
+    elif mode == "noexit":
+        # a process that ends without anton_destroy, with a modulation and
+        # its lane running: the runtime is destroyed at exit, before the
+        # library's static objects (they were destroyed under the running
+        # firmware thread: a use-after-free under ASan)
+        an.create(str(work / "instance-noexit"), transport=z.ANTON_TRANSPORT_INTERNAL,
+                  lane_rate=1000, timeout_ms=120000)
+        an.source_load(0, str(HERE / "fixtures" / "modulation" / "englfo.epr"),
+                       timeout_ms=60000)
+        time.sleep(0.5)
+        result["lanes"] = len(an.read_lanes()[0])
+        (work / ("child-%s.json" % mode)).write_text(json.dumps(result))
+        # a normal exit: Python finalises, then the C atexit handlers run
+        sys.exit(0)
     elif mode == "power":
         # a preset whose main chunk runs commands.run("reboot") (a power
         # command): refused in the library; with the test-only
@@ -2362,6 +2376,14 @@ def main():
     test_power_commands(lib, work)
     if args.jack and FIXTURE.exists():
         test_dead(lib, work)
+    print("-- a process ending without anton_destroy")
+    status, out, err = child(lib, "noexit", [work])
+    noexit = json.loads((work / "child-noexit.json").read_text()) \
+        if (work / "child-noexit.json").exists() else {}
+    check(status == 0 and noexit.get("lanes", 0) > 0 and "Sanitizer" not in err
+          and "use-after-free" not in err,
+          "a child ends without anton_destroy while a modulation runs: exit %d, "
+          "%d lane samples, stderr %r" % (status, noexit.get("lanes", 0), err[-1500:]))
     if have_data:
         print("-- the log, quiet")
         status, out, err = child(lib, "quiet", [work, SEND_LFO])

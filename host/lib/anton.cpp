@@ -1396,6 +1396,23 @@ ANTON_EXPORT void anton_free(void *p)
     free(p);
 }
 
+/* A process that ends without anton_destroy (zynthian killed by a signal it
+ * exits on, or exiting without the call): the runtime is destroyed before
+ * the library's static objects are (the input queue, the log, the maps the
+ * firmware thread still uses). atexit handlers run in the reverse order of
+ * their registration and after the statics constructed before them are
+ * registered for destruction, so one registered at the first anton_create
+ * runs first. Not from the firmware thread itself (a script's exit there
+ * cannot join its own thread). */
+static void destroyAtExit()
+{
+    anton_runtime *rt = current.load();
+    if (!rt || std::this_thread::get_id() == rt->firmware.get_id()) {
+        return;
+    }
+    anton_destroy(rt);
+}
+
 ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
 {
     anton_options options;
@@ -1488,6 +1505,8 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     clearCardPresets(rt->card);
 
     current = rt;
+    static std::once_flag exitHook;
+    std::call_once(exitHook, [] { atexit(destroyAtExit); });
     hostSetLogSink(logSink);
     hostCardSetRoot(rt->card.c_str());
     hostEepromSetFile(rt->eeprom.c_str());
