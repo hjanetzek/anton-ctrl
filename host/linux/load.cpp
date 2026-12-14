@@ -16,12 +16,13 @@ static double secondsSince(const timespec &start)
 }
 
 std::string loadPreset(const std::string &file, int slot, const std::string &lua,
-                       const std::string &card, const std::string &eeprom)
+                       const std::string &card, const std::string &eeprom,
+                       const std::string &layout)
 {
     timespec started;
     clock_gettime(CLOCK_MONOTONIC, &started);
     std::string note;
-    std::string problem = presetFilesLoad(file, slot, lua, card, eeprom, &note);
+    std::string problem = presetFilesLoad(file, slot, lua, card, eeprom, &note, layout);
     if (problem.empty()) {
         hostLogf("host: %s (%.1f ms)", note.c_str(), secondsSince(started) * 1000);
     } else {

@@ -5,7 +5,8 @@
  *
  * The input: a kind byte, then the file; for an .epr, an optional Lua
  * script after the separator line "\n--LUA--\n".
- *   kind % 5: 0 an .epr (with its .lua when there is one), 1 an .eproj, 2
+ *   kind % 5: 0 an .epr (with its .lua when there is one), 1 an .eproj (the
+ *   layout kind / 5 % 3: auto, mk2, mini), 2
  *   an electra-state restored into slot 1 + kind / 5 % 72 (as
  *   anton_state_set's stateStageSlot does), 3 the same restored whole (every
  *   preset at its own slot), 4 an .epr named .json whose content decides
@@ -141,10 +142,12 @@ FUZZ_TARGET(staging)(const uint8_t *data, size_t size)
                             (kind & 0x80) ? dir + "/card.eeprom" : "", &note);
             break;
         }
-        case 1:
+        case 1: {
+            static const char *const layouts[] = { "auto", "mk2", "mini" };
             put(dir + "/in.eproj", body);
-            presetFilesLoad(dir + "/in.eproj", 1, "", card, "", &note);
+            presetFilesLoad(dir + "/in.eproj", 1, "", card, "", &note, layouts[(kind / 5) % 3]);
             break;
+        }
         case 2:
             put(dir + "/state.json", body);
             presetFilesRestore(dir + "/state.json", card, 1 + (kind / 5) % 72, &plan);

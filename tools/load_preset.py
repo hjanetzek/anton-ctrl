@@ -3,10 +3,12 @@
 (build/anton --load and the control port's "load"; README "Loading presets").
 
     tools/load_preset.py FILE --card DIR [--slot N] [--lua FILE] [--eeprom PATH]
+                         [--layout auto|mk2|mini]
 
 FILE is an .epr (its Lua: --lua, or FILE's sibling .lua of the same stem) or
 an .eproj (made into an .epr with tools/eproj_convert.py, its Lua taken from
-the project). The preset must be JSON with a "controls" or "pages" array and
+the project; --layout: which of its layouts, eproj_convert.py's --layout;
+nothing for an .epr). The preset must be JSON with a "controls" or "pages" array and
 a version 2 or 3; otherwise nothing is written and the exit status is 1 with
 the reason on stderr. Slots count 1-72 (bank 1 slot 1 = 1). With --eeprom
 the slot becomes the last active preset, the one the firmware boots into.
@@ -50,6 +52,7 @@ def main():
     parser.add_argument("--slot", type=int, default=1)
     parser.add_argument("--lua")
     parser.add_argument("--eeprom")
+    parser.add_argument("--layout", choices=eproj_convert.LAYOUTS, default="auto")
     args = parser.parse_args()
 
     path = Path(args.file)
@@ -66,7 +69,7 @@ def main():
     if path.suffix == ".eproj" or (isinstance(document, dict) and "schemaVersion" in document
                                    and "tiles" in document):
         try:
-            preset = eproj_convert.convert(document)
+            preset = eproj_convert.convert(document, args.layout)
         except SystemExit as error:
             return fail("%s: %s" % (path, error))
         lua = document.get("lua") or None

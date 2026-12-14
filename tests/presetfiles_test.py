@@ -9,7 +9,10 @@ tools/eproj_convert.py, tools/state_tool.py restore):
   and an EEPROM in the slot; an explicit --lua, a script with CRLF and CR
   line ends and a BOM; synthetic projects for the converter's corners (the
   older format with stale bounds, the mini layout, hand-placed bounds,
-  shared lists, upper-cased names, page numbers as text, floats);
+  shared lists, upper-cased names, page numbers as text, floats; the
+  Mini's: explicit pots, vspan, context buttons, the older format's Mini
+  projects); each project with both layouts also as --layout mk2 and mini,
+  the synthetic ones with every --layout;
 - states: for every preset a state as "state get" writes it (the preset
   file's own text as "epr", or as a string; Lua, data, performance and
   values; files removed by null), into a slot (--slot) and as a whole
@@ -179,9 +182,27 @@ def test_loads(tool, work, files):
         same = compare("%s (stale slot, EEPROM)" % preset.name, pair2, py, cc) and same
         identical += 1 if same else 0
         epr = pair.py / "card" / "ctrlv2" / "p002.epr"
+        # a project with both layouts: each chosen (--layout)
+        for layout in dual_layouts(preset):
+            pair3 = Pair(work, name + "-" + layout)
+            py, cc = load_commands(tool, preset, 3, ["--layout", layout])
+            same = compare("%s (--layout %s)" % (preset.name, layout), pair3, py, cc,
+                           expect_ok=True) and same
         if epr.exists():
             yield preset, epr
     print("   %d of %d presets: identical cards" % (identical, len(files)))
+
+
+def dual_layouts(preset):
+    """mk2 and mini for a project with both layouts' slots"""
+    if preset.suffix != ".eproj":
+        return []
+    try:
+        project = json.loads(preset.read_text(encoding="utf-8"))
+        names = {l.get("targetDevice") for l in project.get("layouts", []) if l.get("slots")}
+    except (ValueError, AttributeError, TypeError):
+        return []
+    return ["mk2", "mini"] if {"mk2", "mini"} <= names else []
 
 
 def test_load_corners(tool, work):
@@ -251,6 +272,11 @@ def test_load_corners(tool, work):
         pair = Pair(work, "synthetic-%02d-detected" % index)
         py, cc = load_commands(tool, renamed, 1)
         compare("synthetic project (detected): " + label, pair, py, cc, expect_ok=True)
+        # each layout asked for (refused alike where the project has none)
+        for layout in ("auto", "mk2", "mini"):
+            pair = Pair(work, "synthetic-%02d-%s" % (index, layout))
+            py, cc = load_commands(tool, path, 1, ["--layout", layout])
+            compare("synthetic project (--layout %s): %s" % (layout, label), pair, py, cc)
 
 
 def synthetic_projects():
@@ -313,6 +339,64 @@ def synthetic_projects():
         "schemaVersion": 2, "name": "Older", "id": "old", "tiles": old_tiles,
         "pages": [{"id": 1, "name": "One"}, {"id": 2}], "devices": devices,
         "layouts": [{"targetDevice": "mk2", "slots": [{"id": 1}]}]}
+    # the Mini's corners: explicit pots of both rows and the buttons, a
+    # control spanning both rows, labels spanning rows, a control in a label
+    # band (skipped), buttons with and without their own inputs, a second
+    # page; and an mk2 layout too
+    mini_tiles = tiles + [
+        {"id": "m1", "reference": 11, "type": "fader", "name": "lower", "values": [{"id": "value"}],
+         "inputs": [{"potId": 7, "valueId": "value"}]},
+        {"id": "m2", "reference": 12, "type": "custom", "name": "tall", "span": 2, "vspan": 1,
+         "values": [{"id": "a"}, {"id": "b"}],
+         "inputs": [{"potId": 3, "valueId": "a"}, {"potId": 8, "valueId": "b"}]},
+        {"id": "m3", "reference": 13, "type": "label", "name": "frame", "span": 2, "vspan": 1},
+        {"id": "m4", "reference": 14, "type": "pad", "name": "button", "values": [{"id": "value"}],
+         "inputs": [{"potId": 11, "valueId": "value"}]},
+        {"id": "m5", "reference": 15, "type": "pad", "name": "plain", "values": [{"id": "value"}]},
+        {"id": "m6", "reference": 16, "type": "label", "name": "over buttons", "span": 4},
+        {"id": "m7", "reference": 17, "type": "fader", "name": "in a label band",
+         "values": [{"id": "value"}]},
+        {"id": "m8", "reference": 18, "type": "fader", "name": "page two",
+         "values": [{"id": "value"}]},
+    ]
+    mini_slots2 = [{"id": 0, "tile": {"type": "ref", "tileId": "m3"}},
+                   {"id": 4, "tile": {"type": "ref", "tileId": "t1"}},
+                   {"id": 6, "tile": {"type": "ref", "tileId": "m2"}},
+                   {"id": 8, "tile": {"type": "ref", "tileId": "m7"}},
+                   {"id": 13, "tile": {"type": "ref", "tileId": "m1"}},
+                   {"id": 15, "tile": {"type": "ref", "tileId": "t4"}},
+                   {"id": 16, "tile": {"type": "ref", "tileId": "m6"}},
+                   {"id": 20, "tile": {"type": "ref", "tileId": "m5"}},
+                   {"id": 22, "tile": {"type": "ref", "tileId": "m4"}},
+                   {"id": 23, "tile": {"type": "ref", "tileId": "t2"}},
+                   {"id": 39, "tile": {"type": "ref", "tileId": "m8"}}]
+    yield "mini layout: pots, vspan, buttons, and an mk2 one", {
+        "schemaVersion": 3, "presetVersion": "2", "name": "Mini 2", "tiles": mini_tiles,
+        "devices": devices,
+        "layouts": [{"targetDevice": "mini", "slots": mini_slots2,
+                     "pages": {"1": {"name": "P"}, "2": {"name": "Q"}}},
+                    {"targetDevice": "mk2", "slots": mk2_slots, "pages": pages}]}
+    mini_old = [
+        {"reference": 1, "slotId": 4, "type": "fader", "name": "a", "values": [value]},
+        {"reference": 2, "slotId": 13, "type": "fader", "name": "b", "values": [other],
+         "bounds": [216, 198, 175, 122], "controlSetId": 2, "inputs": [{"potId": 6}]},
+        {"reference": 3, "slotId": 14, "type": "fader", "name": "stale", "values": [other],
+         "bounds": [1, 2, 3, 4], "controlSetId": 2, "inputs": [{"potId": 1}]},
+        {"reference": 4, "slotId": 8, "type": "label", "name": "frame", "span": 2, "vspan": 1},
+        {"reference": 5, "slotId": 9, "type": "fader", "name": "label band", "values": [value]},
+        {"reference": 6, "slotId": 21, "type": "pad", "name": "button", "values": [{"id": "value"}]},
+        {"reference": 7, "slotId": 30, "type": "pad", "name": "page 2", "values": [{"id": "value"}]},
+    ]
+    yield "the older format, a Mini project (tagetDevice)", {
+        "schemaVersion": 2, "name": "Mixed", "id": "mx", "targetDevice": "mk2", "tiles": mini_old,
+        "pages": [{"id": 1, "name": "One"}, {"id": 2, "name": "Two"}], "devices": devices,
+        "layout": {"tagetDevice": "mini", "tiles": [], "pages": []}}
+    yield "the older format, a Mini project (its own targetDevice)", {
+        "schemaVersion": 2, "name": "Mixed", "targetDevice": "mini", "tiles": mini_old,
+        "layout": {"tiles": []}}
+    yield "the older format, an mk2 layout in a Mini project", {
+        "schemaVersion": 2, "name": "Mixed", "targetDevice": "mini", "tiles": mini_old,
+        "layout": {"targetDevice": "mk2"}}
     yield "no layouts at all", {
         "schemaVersion": 3, "presetVersion": "x", "tiles": old_tiles, "lua": "print('x')\r\n"}
 

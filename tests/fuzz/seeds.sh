@@ -45,7 +45,8 @@ presets = sorted(glob.glob(os.path.join(repo, "data", "*.epr"))
                  + glob.glob(os.path.join(repo, "tests", "fixtures", "*", "*.epr"))
                  + glob.glob(os.path.join(repo, "tests", "fuzz", "presets", "*.epr")))
 projects = sorted(glob.glob(os.path.join(repo, "data", "*.eproj"))
-                  + glob.glob(os.path.join(repo, "presets", "*", "*.eproj")))
+                  + glob.glob(os.path.join(repo, "presets", "*", "*.eproj"))
+                  + glob.glob(os.path.join(repo, "tests", "fixtures", "*", "*.eproj")))
 for path in presets:
     data = open(path, "rb").read()
     lua = path[:-4] + ".lua"
@@ -57,6 +58,8 @@ for path in presets:
 for path in projects:
     data = open(path, "rb").read()
     put("staging", b"\x01" + data)
+    put("staging", b"\x06" + data)  # --layout mk2
+    put("staging", b"\x0b" + data)  # --layout mini
     put("load", b"\x01" + data)
     put("load", b"\x0d" + data)
 EOF

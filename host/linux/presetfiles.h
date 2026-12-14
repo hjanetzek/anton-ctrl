@@ -14,16 +14,18 @@
 
 #include <string>
 
-/* load_preset.py FILE --card CARD --slot SLOT [--lua LUA] [--eeprom EEPROM]:
+/* load_preset.py FILE --card CARD --slot SLOT [--lua LUA] [--eeprom EEPROM]
+ * [--layout LAYOUT]:
  * FILE (an .epr with LUA or the .lua beside it, or an .eproj converted as
- * tools/eproj_convert.py does, its Lua from the project) checked and
+ * tools/eproj_convert.py does, LAYOUT "auto" (or ""), "mk2" or "mini"
+ * choosing its layout, its Lua from the project) checked and
  * written as CARD/ctrlv2/pNNN.epr and .lua (an old .lua removed when there
  * is none); with EEPROM the slot made the last active preset. Answers ""
  * when done (*note: the tool's stderr line, "load: FILE -> ..."), or the
  * tool's complaint ("load: FILE: version 1, not 2 or 3"). */
 std::string presetFilesLoad(const std::string &file, int slot, const std::string &lua,
                             const std::string &card, const std::string &eeprom,
-                            std::string *note = nullptr);
+                            std::string *note = nullptr, const std::string &layout = "");
 
 /* state_tool.py restore FILE --card CARD [--slot INTO]: the state's presets'
  * files (.epr, .lua, .json, .prf; ctrlv2/host/restore-pNNN.map, the values)
