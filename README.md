@@ -462,6 +462,8 @@ an.create("/tmp/anton", transport=anton.ANTON_TRANSPORT_JACK)
 an.source_load(0, "data/Send LFO.eproj", jackname="anton-01")
 an.source_load(1, "data/Euclidean 1.2.eproj", jackname="anton-02")
 an.read_lanes()           # ([(0, "output", -0.94, seq)], overflowed)
+an.read_lane_samples()    # every sample with its time: ([LaneSample(slot, lane_id, name,
+                          #   time_us, jack_frames, value, seq), ...], overflowed)
 an.page_view(1)           # 01 52's document of slot 1: controls with bounds, custom, hasPaint
 an.set_value(0, 1, 53, "value"); an.read_values()   # value events, each with its slot
 an.state_get(1, "/tmp/euclid.json"); an.state_set(1, "/tmp/euclid.json")  # slot 0 runs on
@@ -490,7 +492,8 @@ an.source_unload(0); an.read_log(); an.destroy()
   command that runs between two main loop passes; the calls that wait take `timeout_ms`
   (`ANTON_ETIMEDOUT`; 0: queue and return). Events come through rings (value events 1024,
   view events 256, log 256 × 160 bytes, lanes a latest-value table of 64 with sequence
-  numbers), each with an overflow flag; nothing calls back.
+  numbers, the lanes' timestamped samples 8192), each with an overflow flag; nothing calls
+  back.
 - **Sources:** `anton_source_load(slot, preset, lua, jackname, jack_out)` writes the preset
   (as `tools/load_preset.py` does, into a staging card on the caller's thread), makes its JACK client
   (named exactly `jackname`, M3's ports in M3's order; `NULL`: none), ends the slot's old preset,
@@ -522,6 +525,20 @@ an.source_unload(0); an.read_log(); an.destroy()
   the same pattern step as the sources that started at a bar, on the same pulses); a timebase
   master whose tick stalls within the beat (stock zynseq) is interpolated from the frames
   (where in the beat a roll starts: from its `JackBBTFrameOffset` when it sets one).
+- **Timestamped lanes (API 13):** `anton_read_lane_samples` hands out every sample of every
+  lane, not only the latest: one ring of 8192 for all lanes (8 lanes at 1 kHz for a second),
+  filled lock-free on the firmware thread as each sample is sent, the oldest dropped when it is
+  not read (the overflow flag, a gap in `seq`). Each sample has its lane's slot, `lane_id`
+  (`anton_lanes` `id`, never reused in the runtime) and name, the raw value and its time:
+  `time_us` on CLOCK_MONOTONIC (Python's `time.monotonic_ns() // 1000`; JACK's
+  `jack_get_time()` on Linux) as the sender stamped it, a native modulation's sample exactly
+  on the engine's 1 ms grid, a script's `pipe.send` the time of the call; with a JACK client,
+  `jack_frames`, the same time as a JACK frame time (`jack_time_to_frames`). A host
+  interpolates between them in its own time base. A source's samples go with its lanes when it
+  is unloaded or replaced (also those not yet read). `anton_read_lanes` and `lane_rate` are
+  unchanged; `anton_stats` `rings.lanes.samples`. Tested in `tests/modulation_test.py`
+  (every sample of two 1 kHz LFOs on the grid with the sine's values, overflow, a Lua LFO,
+  teardown, the JACK frames); `tests/modulation_bench.py` measures the ring too.
 - **Pushes by control, page switches (API 12):** `anton_switch_control(slot, control, pot,
   down)` is a knob's push to that control's `setSwitchCallback` on any page (a host showing
   every page at once; `anton_switch_pot` reaches the current page's control on the knob);
@@ -673,7 +690,7 @@ tests/engine_test.py                # as a zynthian engine: --instance, ready, l
 tests/jack_test.py                  # the JACK MIDI client and JACK transport (needs a server)
 tests/anton_test.py                 # libanton.so through its Python wrapper (above)
 tests/modulation_test.py --jack     # the modulation engine through the library (docs/modulation.md)
-tests/modulation_bench.py --jack    # a modulation's lane and CC: rate, jitter, steps (Lua vs engine)
+tests/modulation_bench.py --jack    # a modulation's lane, its timestamped samples and CC: rate, jitter, steps (Lua vs engine)
 tests/presets_test.py --jack        # the shipped modulation presets (presets/README.md) through the library
 tests/grid_fixtures_test.py         # zynthian's Grid test presets and their recorded page views
 tests/fuzz_replay.sh                # the fuzz harnesses' regression inputs (docs/fuzzing.md)

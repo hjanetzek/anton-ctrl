@@ -17,6 +17,7 @@
 #   an.source_load(2, "HARP 2.4.eproj")  # page_view(2)["grid"]: 4 x 2
 #   an.source_ports(1, {"outputs": {"midi1": {"label": "Chain", "to": "chain"}}})
 #   an.read_lanes()  -> [(slot, name, value, seq)]
+#   an.read_lane_samples() -> [LaneSample(slot, lane_id, name, time_us, jack_frames, value, seq)]
 #   an.page_view(0)  -> dict (01 52's document)
 #   an.widget_watch(1, 7)                # a Lua widget (L3): FRAME_READY events
 #   ops, generation = an.widget_frame(1, 7)   # its display list (bytes)
@@ -30,12 +31,13 @@
 # libanton.so beside this file, else the system's libanton.so.1.
 # ******************************************************************************
 
+import collections
 import ctypes
 import logging
 import json
 import os
 
-ANTON_API_VERSION = 12
+ANTON_API_VERSION = 13
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -159,6 +161,29 @@ class anton_lane_sample(ctypes.Structure):
 	]
 
 
+ANTON_LANE_JACK_FRAMES = 1
+
+
+class anton_lane_stamped(ctypes.Structure):
+	_fields_ = [
+		("seq", ctypes.c_uint64),
+		("time_us", ctypes.c_uint64),
+		("lane_id", ctypes.c_uint32),
+		("slot", ctypes.c_int32),
+		("value", ctypes.c_float),
+		("jack_frames", ctypes.c_uint32),
+		("flags", ctypes.c_int32),
+		("reserved", ctypes.c_int32),
+		("name", ctypes.c_char * 64),
+	]
+
+
+# a timestamped lane sample (read_lane_samples): time_us on CLOCK_MONOTONIC
+# (time.monotonic_ns() // 1000), jack_frames its JACK frame time or None
+LaneSample = collections.namedtuple("LaneSample",
+	"slot lane_id name time_us jack_frames value seq")
+
+
 class anton_view_event(ctypes.Structure):
 	_fields_ = [
 		("slot", ctypes.c_int32),
@@ -217,6 +242,7 @@ class anton:
 	VIEW_RING = 256
 	LOG_RING = 256
 	LANES = 64
+	LANE_SAMPLES = 2048
 
 	def __init__(self, path=None):
 		self.libanton = ctypes.cdll.LoadLibrary(path or library_path())
@@ -229,6 +255,7 @@ class anton:
 		self._view = (anton_view_event * self.VIEW_RING)()
 		self._log = (anton_log_line * self.LOG_RING)()
 		self._lanes = (anton_lane_sample * self.LANES)()
+		self._lane_samples = (anton_lane_stamped * self.LANE_SAMPLES)()
 
 	def _declare(self):
 		lib = self.libanton
@@ -263,6 +290,7 @@ class anton:
 			"anton_step_active_value": (i, [p, i, i, i, i]),
 			"anton_read_values": (i, [p, ctypes.POINTER(anton_value_event), i, ctypes.POINTER(i)]),
 			"anton_read_lanes": (i, [p, ctypes.POINTER(anton_lane_sample), i, ctypes.POINTER(i)]),
+			"anton_read_lane_samples": (i, [p, ctypes.POINTER(anton_lane_stamped), i, ctypes.POINTER(i)]),
 			"anton_read_view": (i, [p, ctypes.POINTER(anton_view_event), i, ctypes.POINTER(i)]),
 			"anton_read_log": (i, [p, ctypes.POINTER(anton_log_line), i, ctypes.POINTER(i)]),
 			"anton_lanes": (i, [p, i, out, i]),
@@ -457,6 +485,29 @@ class anton:
 		lanes = [(e.slot, _text(e.name), e.value, e.seq) for e in self._lanes[:n]]
 		return lanes, bool(overflow.value)
 
+	def read_lane_samples(self, max_samples=None):
+		"""[LaneSample(slot, lane_id, name, time_us, jack_frames|None, value, seq)],
+		overflowed: every sample of every lane since the last read, oldest first
+		(API 13; the ring holds 8192, overflowed: the oldest were lost).
+		time_us is CLOCK_MONOTONIC in microseconds (time.monotonic_ns() // 1000),
+		the sender's stamp (a native modulation's: its 1 ms grid); jack_frames
+		the JACK frame time of time_us when a JACK client runs. Reads until the
+		ring is empty, or max_samples."""
+		samples, overflowed = [], False
+		while max_samples is None or len(samples) < max_samples:
+			room = self.LANE_SAMPLES if max_samples is None else min(
+				self.LANE_SAMPLES, max_samples - len(samples))
+			overflow = ctypes.c_int(0)
+			n = self._check("anton_read_lane_samples", self.libanton.anton_read_lane_samples(
+				self.rt, self._lane_samples, room, ctypes.byref(overflow)))
+			overflowed = overflowed or bool(overflow.value)
+			samples += [LaneSample(e.slot, e.lane_id, _text(e.name), e.time_us,
+				e.jack_frames if e.flags & ANTON_LANE_JACK_FRAMES else None, e.value, e.seq)
+				for e in self._lane_samples[:n]]
+			if n < room:
+				break
+		return samples, overflowed
+
 	def read_view(self):
 		"""[(slot, kind, page, arg)], overflowed (then re-read the page views)"""
 		overflow = ctypes.c_int(0)
@@ -472,9 +523,10 @@ class anton:
 		return [(e.level, e.time_ms, _text(e.text)) for e in self._log[:n]], bool(overflow.value)
 
 	def lanes(self, slot=-1, timeout_ms=2000):
-		"""[{"slot", "bank", "bankSlot", "name", "samples", "min", "max", "range",
+		"""[{"slot", "bank", "bankSlot", "name", "id", "samples", "min", "max", "range",
 		"declared", "timing"}]: "range" the declared one ("0..1", "-1..1") from the
-		start where the sender declared it (a modulation), else what has been seen"""
+		start where the sender declared it (a modulation), else what has been seen;
+		"id" the lane_id of its timestamped samples (None before its first)"""
 		return self._json("anton_lanes", self.libanton.anton_lanes, self.rt, slot, timeout_ms)
 
 	# --- state ---

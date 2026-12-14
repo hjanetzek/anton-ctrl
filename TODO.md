@@ -375,9 +375,13 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         is dimmed on the unit's own screen outside control set 1 (rows 3-6), as any control
         there; whether zynthian's grid leaves the hidden `CC Out` controls out (they are
         `visible: false` and take no knob on the firmware's page).
-  - [ ] **Timestamped lanes:** every sample with its time (the engine's grid stamps) to the
-        library, not only the latest at `lane_rate`, so zynthian can place them in its own
-        time base (anton_read_lanes' successor or a second ring).
+  - [x] **Timestamped lanes** (API 13; anton.h, docs/zynthian-inprocess-plan.md §20):
+        `anton_read_lane_samples`, every sample of every lane from one lock-free ring of
+        8192 (host/core/lanering.h), each with its time on CLOCK_MONOTONIC (the engine's
+        exact 1 ms grid stamps, a script's pipe.send time) and its JACK frame time when a
+        client runs, the lane's id (`anton_lanes` "id"); overflow drops the oldest;
+        anton_read_lanes unchanged. Python `read_lane_samples()`. Open: per-subscriber
+        decimation (none: one reader takes all; zynthian reads every 100 ms).
   - [ ] **Sample-accurate 14-bit MIDI out from the JACK callback:** a parameter target
         rendered into the source's JACK MIDI port in the process callback, at the frame of
         each sample's time (the engine's function of time evaluated there), 14 bit where the

@@ -146,3 +146,11 @@ std::string jackMidiClientName(void);
 std::string jackMidiDescribe(void);
 void jackMidiStop(void);
 JackMidiStats jackMidiStats(void);
+
+/* --- the JACK frame time (libanton's timestamped lanes) --- */
+
+/* times on CLOCK_MONOTONIC (us) as JACK frame times (jack_time_to_frames
+ * of a running client of the process's, the times moved onto JACK's clock
+ * by the offset between the two now): false when no client runs. Any
+ * thread but a JACK process thread (it takes the clients' list's lock). */
+bool jackMidiFramesAt(const uint64_t *monotonicUs, uint32_t *frames, size_t count);
