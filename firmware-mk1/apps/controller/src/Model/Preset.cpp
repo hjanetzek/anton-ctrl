@@ -113,6 +113,7 @@ void Preset::resetRoot(void)
 {
     copyString(name, "NO NAME", MaxNameLength);
     controlSetIndicatorVisible = true;
+    detailPageId = 0;
     version = 0;
     targetDevice = TargetDevice::mk2;
     projectId[0] = '\0';
@@ -239,6 +240,62 @@ const Page &Preset::getPage(uint8_t pageId) const
     }
 
     return (Preset::pageNotFound);
+}
+
+/* the detail page's knobs: those of the lowest control set any of its shown
+ * controls with an input is in */
+uint8_t Preset::getDetailControlSetId(uint8_t pageId) const
+{
+    uint8_t lowest = 2;
+    bool found = false;
+
+    for (const Control &control : controls) {
+        if ((control.getPageId() != pageId) || !control.isVisible()
+            || control.inputs.empty() || control.values.empty()) {
+            continue;
+        }
+        if (!found || (control.getControlSetId() < lowest)) {
+            lowest = control.getControlSetId();
+            found = true;
+        }
+    }
+    return (found ? lowest : 0);
+}
+
+/* the panel: what the page shows, framed with a margin, kept within the
+ * page area (above the bottom bar) */
+Rectangle Preset::getDetailBounds(uint8_t pageId) const
+{
+    constexpr int margin = 10;
+    constexpr int areaWidth = 1024;
+    constexpr int areaHeight = 540;
+    int left = areaWidth, top = areaHeight, right = 0, bottom = 0;
+
+    auto take = [&](const Rectangle &bounds) {
+        left = std::min(left, (int)bounds.getX());
+        top = std::min(top, (int)bounds.getY());
+        right = std::max(right, (int)bounds.getX() + (int)bounds.getWidth());
+        bottom = std::max(bottom, (int)bounds.getY() + (int)bounds.getHeight());
+    };
+    for (const Control &control : controls) {
+        if ((control.getPageId() == pageId) && control.isVisible()) {
+            take(control.getBounds());
+        }
+    }
+    for (const auto &entry : groups) {
+        const Group &group = entry.second;
+        if (group.isValid() && (group.getPageId() == pageId) && group.isVisible()) {
+            take(group.getBounds());
+        }
+    }
+    if ((right <= left) || (bottom <= top)) {
+        return (Rectangle(0, 0, 0, 0));
+    }
+    left = std::max(0, left - margin);
+    top = std::max(0, top - margin);
+    right = std::min(areaWidth, right + margin);
+    bottom = std::min(areaHeight, bottom + margin);
+    return (Rectangle(left, top, right - left, bottom - top));
 }
 
 /** Get Device by the id
@@ -965,7 +1022,10 @@ Page Preset::parsePage(JsonObject jPage)
         hidden);
 #endif /* DEBUG */
 
-    return (Page(id, name, defaultControlSetId, hidden));
+    Page page(id, name, defaultControlSetId, hidden);
+    /* an Anton extension: a detail page (pages.showDetail) */
+    page.setDetail(jPage["detail"] | false);
+    return (page);
 }
 
 /*--------------------------------------------------------------------------*/

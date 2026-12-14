@@ -5,6 +5,7 @@
 #include "PresetSelectionWindow.h"
 #include "PageSelectionWindow.h"
 #include "DetailWindow.h"
+#include "DetailPageWindow.h"
 #include "SnapshotsWindow.h"
 #include "UsbHostWindow.h"
 #include "PresetFunctionsWindow.h"
@@ -39,6 +40,8 @@ public:
     void openDetail(uint16_t controlId) override;
     void lockDetail(void) override;
     void closeDetail(void) override;
+    bool showDetailPage(uint8_t pageId) override;
+    bool closeDetailPage(void) override;
     void openPresetSelection(void) override;
     void closePresetSelection(void) override;
     void presetPinChanged(void) override;
@@ -450,6 +453,14 @@ private:
     PageSelectionWindow *pageSelectionWindow;
     PresetSelectionWindow *presetSelectionWindow;
     DetailWindow *detailWindow;
+    /* the detail page shown (Preset::getDetailPageId), and the windows of
+     * those closed, deleted at the next flushSurfaceEvents: a detail is
+     * closed from inside its own controls' callbacks (a Close pad, a touch
+     * outside the panel) */
+    DetailPageWindow *detailPageWindow = nullptr;
+    std::vector<DetailPageWindow *> retiredDetailPages;
+    void openDetailPageWindow(void);
+    void retireDetailPageWindow(void);
     SnapshotsWindow *snapshotsWindow;
     UsbHostWindow *usbHostWindow;
     PresetFunctionsWindow *presetFunctionsWindow;

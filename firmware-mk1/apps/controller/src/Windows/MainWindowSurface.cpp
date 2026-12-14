@@ -19,6 +19,7 @@
 #include "luaHooks.h"
 #include "MiniLayout.h"
 
+#include <algorithm>
 #include <stdio.h>
 #include <string.h>
 
@@ -184,6 +185,72 @@ void writeOptionalId(ReplyWriter &out, const char *id)
         out.text("null");
     }
 }
+
+/* "overlay": the detail page shown over the current page (an Anton
+ * extension), or null: its page, name, the panel's bounds (Electra One
+ * pixels, as the controls'), the cells the panel's controls cover on the
+ * page's grid (the top left cell and the span) and the control set whose
+ * knobs its controls take */
+void writeOverlay(ReplyWriter &out, const SurfaceViewSource &source)
+{
+    const Preset *preset = source.preset;
+    const uint8_t detailPageId = source.detailPageId;
+
+    out.text(",\"overlay\":");
+    if (!detailPageId) {
+        out.text("null");
+        return;
+    }
+    const Page &page = preset->getPage(detailPageId);
+    const Rectangle bounds = preset->getDetailBounds(detailPageId);
+    int top = 0, left = 0, bottom = 0, right = 0;
+    bool any = false;
+
+    for (const Control &control : preset->controls) {
+        if ((control.getPageId() != detailPageId) || !control.isVisible()) {
+            continue;
+        }
+        const MiniLayout::Cell cell = cellOf(preset, control.getBounds());
+        const int lastRow = cell.row + cell.rows - 1;
+        const int lastColumn = cell.column + cell.columns - 1;
+        if (!any) {
+            top = cell.row;
+            left = cell.column;
+            bottom = lastRow;
+            right = lastColumn;
+            any = true;
+        } else {
+            top = std::min(top, (int)cell.row);
+            left = std::min(left, (int)cell.column);
+            bottom = std::max(bottom, lastRow);
+            right = std::max(right, lastColumn);
+        }
+    }
+    out.text("{\"page\":");
+    out.number(detailPageId);
+    out.text(",\"name\":");
+    out.string(page.isValid() ? page.getName() : "");
+    out.text(",\"bounds\":[");
+    out.number(bounds.getX());
+    out.text(",");
+    out.number(bounds.getY());
+    out.text(",");
+    out.number(bounds.getWidth());
+    out.text(",");
+    out.number(bounds.getHeight());
+    out.text("],");
+    MiniLayout::Cell cell;
+    if (any) {
+        cell.row = (uint8_t)top;
+        cell.column = (uint8_t)left;
+        cell.rows = (uint8_t)(bottom - top + 1);
+        cell.columns = (uint8_t)(right - left + 1);
+    }
+    writeCell(out, cell);
+    out.text(",\"controlSetId\":");
+    out.number(preset->getDetailControlSetId(detailPageId) + 1);
+    out.text("}");
+}
 } // namespace
 
 /* The value a control's knob turns: a multi-value control's handle, or the
@@ -207,9 +274,16 @@ bool MainWindow::knobTarget(uint8_t potId,
                             const Control *&target,
                             uint8_t &valueIndex) const
 {
+    /* a detail page shown over the page has the knobs (its window's
+     * components listen, on its own control set) */
+    const uint8_t detailPageId = preset->getDetailPageId();
+    const uint8_t knobPageId = detailPageId ? detailPageId : currentPageId;
+    const uint8_t knobSetId =
+        detailPageId ? preset->getDetailControlSetId(detailPageId) : currentControlSetId;
+
     for (const Control &control : preset->controls) {
-        if ((control.getPageId() != currentPageId)
-            || (control.getControlSetId() != currentControlSetId)
+        if ((control.getPageId() != knobPageId)
+            || (control.getControlSetId() != knobSetId)
             || control.values.empty()) {
             continue;
         }
@@ -265,7 +339,8 @@ void MainWindow::pageViewChanged(void)
 
 void MainWindow::controlViewChanged(const Control &control)
 {
-    if (control.getPageId() == currentPageId) {
+    if ((control.getPageId() == currentPageId)
+        || (control.getPageId() == preset->getDetailPageId())) {
         pageViewChanged();
     }
 }
@@ -275,7 +350,8 @@ bool MainWindow::setActiveValue(uint16_t controlId, const char *valueId)
     const Control &control = preset->getControl(controlId);
 
     if (!control.isValid() || !valueId
-        || (control.getPageId() != currentPageId)) {
+        || ((control.getPageId() != currentPageId)
+            && (control.getPageId() != preset->getDetailPageId()))) {
         return (false);
     }
 
@@ -312,7 +388,9 @@ bool MainWindow::stepActiveValue(uint16_t controlId, int8_t direction)
 {
     const Control &control = preset->getControl(controlId);
 
-    if (!control.isValid() || (control.getPageId() != currentPageId)) {
+    if (!control.isValid()
+        || ((control.getPageId() != currentPageId)
+            && (control.getPageId() != preset->getDetailPageId()))) {
         return (false);
     }
 
@@ -391,6 +469,7 @@ void MainWindow::sendPageView(uint8_t port, uint8_t pageId)
     source.currentControlSetId = currentControlSetId;
     source.row = getRow();
     source.selectedControlId = selectedControlId;
+    source.detailPageId = preset->getDetailPageId();
     source.activeValueIndex = [this](const Control &control) {
         return (activeValueIndex(control));
     };
@@ -419,7 +498,10 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
     const uint8_t header[] = { 0xF0, 0x00, 0x21, 0x45, 0x01,
                                (uint8_t)ElectraCommand::Object::SurfaceView };
     const uint8_t viewPageId = pageId ? pageId : currentPageId;
-    const bool onScreen = (viewPageId == currentPageId);
+    /* the page whose controls the knobs turn: a detail page shown over the
+     * current page, else the current page */
+    const uint8_t knobPageId = source.detailPageId ? source.detailPageId : currentPageId;
+    const bool onScreen = (viewPageId == knobPageId);
     const Page &page = preset->getPage(viewPageId);
 
     out.bytes(header, sizeof(header));
@@ -453,7 +535,8 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
         out.number(pageId);
         out.text(",\"name\":");
         out.string(listed.getName());
-        out.text(listed.isHidden() ? ",\"hidden\":true}" : ",\"hidden\":false}");
+        out.text(listed.isHidden() ? ",\"hidden\":true" : ",\"hidden\":false");
+        out.text(listed.isDetail() ? ",\"detail\":true}" : "}");
     }
     out.text("]");
     out.text(",\"controls\":[");
@@ -682,10 +765,12 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
             out.number(MiniLayout::FirstButtonPot + slot);
             out.text("}");
         }
-        out.text("]}");
+        out.text("]");
     } else {
-        out.text(",\"grid\":{\"columns\":6,\"rows\":6,\"device\":\"mk2\"},\"buttons\":[]}");
+        out.text(",\"grid\":{\"columns\":6,\"rows\":6,\"device\":\"mk2\"},\"buttons\":[]");
     }
+    writeOverlay(out, source);
+    out.text("}");
 
     const uint8_t end = 0xF7;
 

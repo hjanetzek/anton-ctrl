@@ -539,6 +539,20 @@ an.source_unload(0); an.read_log(); an.destroy()
   unchanged; `anton_stats` `rings.lanes.samples`. Tested in `tests/modulation_test.py`
   (every sample of two 1 kHz LFOs on the grid with the sine's values, overflow, a Lua LFO,
   teardown, the JACK frames); `tests/modulation_bench.py` measures the ring too.
+- **Detail pages and the long press (API next, S1b-1; `docs/native-sequencer-plan.md` §8):** a
+  page a preset marks `"detail": true` is left out of the page navigation and shown by its
+  script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a
+  framed panel over the dimmed current page, as the unit's detail windows (in Anton's window:
+  its controls take the touches on the panel and the knobs, a touch outside closes it). The
+  page view's `"overlay"` (`null`, or the detail page, the panel's bounds, the cells it covers,
+  its control set) and `"detail":true` in the page lists; `ANTON_VIEW_OVERLAY` (arg 1 open, 0
+  closed) once per change; while it shows the knobs (`anton_turn_pot`, `anton_switch_pot`,
+  the page views' `knobs`) are its controls'; `anton_detail_close` (a back button); a page
+  switch, a reload, a state restore and an unload close it. `ANTON_TOUCH_LONG` (Lua's `LONG`):
+  a long press for a Custom control's touch callback, `DOWN`, `MOVE`..., `LONG`, `MOVE`...,
+  `UP` and no `CLICK` after it; the host decides the hold time (Anton's window and the
+  AntonWidget item: 500 ms). Tested in `tests/anton_test.py` (`tests/fixtures/detail`),
+  `tests/detail-page.sim` (screenshots), `tests/widget_test.py`.
 - **Pushes by control, page switches (API 12):** `anton_switch_control(slot, control, pot,
   down)` is a knob's push to that control's `setSwitchCallback` on any page (a host showing
   every page at once; `anton_switch_pot` reaches the current page's control on the knob);
@@ -594,8 +608,8 @@ an.source_unload(0); an.read_log(); an.destroy()
   (30) times a second; each frame is published with a generation and a `ANTON_VIEW_FRAME_READY`
   event, and read with `anton_widget_frame` (no copy). A frame of more than `widget_op_cap` (4096)
   drawing calls is one 1x bitmap from the firmware's own renderer. Touches and knobs go to the
-  control's callbacks: `anton_touch_control` (DOWN, MOVE, UP, CLICK, DOUBLECLICK in logical
-  coordinates), `anton_pot_control` (`ANTON_POT_CHANGE`: the callback's delta as is; `ANTON_POT_TURN`:
+  control's callbacks: `anton_touch_control` (DOWN, MOVE, UP, CLICK, DOUBLECLICK, and LONG for
+  a long press, in logical coordinates), `anton_pot_control` (`ANTON_POT_CHANGE`: the callback's delta as is; `ANTON_POT_TURN`:
   knob steps of 1/64 turn scaled as the unit's knob, 3 a detent of a 24-detent encoder; the
   scale is in the header's "Knob steps"); the page view's `hasPotCallback` and
   `hasTouchCallback` say which a control takes.

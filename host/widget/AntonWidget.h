@@ -20,6 +20,7 @@
 #include <QByteArray>
 #include <QColor>
 #include <QElapsedTimer>
+#include <QTimer>
 #include <QHash>
 #include <QPointF>
 #include <QQuickPaintedItem>
@@ -57,7 +58,7 @@ class AntonWidget : public QQuickPaintedItem
 
 public:
     /* the events of touched(), as anton.h's ANTON_TOUCH_* */
-    enum TouchEvent { Down = 1, Move = 2, Up = 3, Click = 5, DoubleClick = 6 };
+    enum TouchEvent { Down = 1, Move = 2, Up = 3, Long = 4, Click = 5, DoubleClick = 6 };
     Q_ENUM(TouchEvent)
 
     explicit AntonWidget(QQuickItem *parent = nullptr);
@@ -116,7 +117,9 @@ signals:
     void painted();
     /* a touch on the item, in the frame's logical coordinates: forward it
      * to anton_touch_control. Down, Move..., Up, then Click after the Up of a
-     * tap (DoubleClick for the second tap of a double one) */
+     * tap (DoubleClick for the second tap of a double one); Long once while
+     * the press is held 500 ms without moving further than a tap may
+     * (Down, Move..., Long, Move..., Up, and no Click after it) */
     void touched(int event, qreal x, qreal y, int id);
 
 protected:
@@ -141,4 +144,9 @@ private:
     QElapsedTimer pressedFor;
     bool moved = false;
     bool secondTap = false;
+    /* the long press: started at the press, stopped by a move or the
+     * release; once it fired the release is no tap */
+    QTimer longTimer;
+    QPointF lastAt;
+    bool longFired = false;
 };

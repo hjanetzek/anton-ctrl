@@ -279,6 +279,11 @@ uint32_t hostStructureHash(int slot);
  * current page and control set, the colours, variants and active values of
  * the page's controls) as a hash, and the current page; false for none */
 bool hostViewState(int slot, uint32_t *hash, int *page);
+/* the detail page shown over the current page of the source in slot (an
+ * Anton extension, pages.showDetail), 0 none, -1 no preset there */
+int hostDetailPage(int slot);
+/* the detail page closed: 1, 0 none was shown, -1 no preset there */
+int hostDetailClose(int slot);
 
 /* --- Lua widgets: Custom controls with a paint callback (hostwidgets.cpp;
  * libanton's L3, docs/display-list.md), of the preset

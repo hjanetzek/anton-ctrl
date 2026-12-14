@@ -277,6 +277,10 @@ bool BackgroundDelegate::switchPage(uint8_t pageId)
     }
     const uint8_t previous = currentPageId;
     currentPageId = pageId;
+    /* a page switch closes the detail shown over the page */
+    if (previous != pageId) {
+        closeDetailPage();
+    }
     /* as on screen (MainWindow::switchPage): a preset subscribed to PAGES
      * is told, pages.onChange then events.onPageChange (a sequencer
      * repaints its page from them), only when the page changed */
@@ -287,6 +291,38 @@ bool BackgroundDelegate::switchPage(uint8_t pageId)
         events_onPageChange(context->L, pageId, previous);
     }
     return (true);
+}
+
+bool BackgroundDelegate::showDetailPage(uint8_t pageId)
+{
+    const Page &page = preset.getPage(pageId);
+    if (!page.isValid() || !page.isDetail() || (pageId == currentPageId)) {
+        return (false);
+    }
+    const uint8_t previous = preset.getDetailPageId();
+    preset.setDetailPageId(pageId);
+    detailChanged(pageId, previous);
+    return (true);
+}
+
+bool BackgroundDelegate::closeDetailPage(void)
+{
+    const uint8_t previous = preset.getDetailPageId();
+    if (!previous) {
+        return (false);
+    }
+    preset.setDetailPageId(0);
+    detailChanged(0, previous);
+    return (true);
+}
+
+/* the script told (pages.onDetailChange), as on screen */
+void BackgroundDelegate::detailChanged(uint8_t pageId, uint8_t previous)
+{
+    PresetContext *context = preset.context;
+    if (context && context->L && !context->suspended) {
+        pages_onDetailChange(context->L, pageId, previous);
+    }
 }
 
 bool BackgroundDelegate::switchPage(uint8_t pageId, uint8_t controlSetId)

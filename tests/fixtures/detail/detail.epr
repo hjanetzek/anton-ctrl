@@ -1,0 +1,327 @@
+{
+ "version": 2,
+ "name": "DETAIL",
+ "projectId": "detail-fixture",
+ "pages": [
+  {
+   "id": 1,
+   "name": "STEPS"
+  },
+  {
+   "id": 2,
+   "name": "STEP",
+   "detail": true
+  },
+  {
+   "id": 3,
+   "name": "OTHER"
+  }
+ ],
+ "groups": [
+  {
+   "id": 1,
+   "pageId": 2,
+   "name": "STEP 1",
+   "color": "03A598",
+   "bounds": [
+    187,
+    186,
+    480,
+    16
+   ]
+  }
+ ],
+ "devices": [
+  {
+   "id": 1,
+   "name": "SYNTH",
+   "port": 1,
+   "channel": 1
+  }
+ ],
+ "overlays": [],
+ "controls": [
+  {
+   "id": 1,
+   "type": "custom",
+   "name": "STEPS",
+   "color": "FFFFFF",
+   "bounds": [
+    20,
+    28,
+    480,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 1
+     }
+    }
+   ],
+   "inputs": []
+  },
+  {
+   "id": 2,
+   "type": "fader",
+   "name": "LEVEL",
+   "color": "F49500",
+   "bounds": [
+    521,
+    28,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 1,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "fader",
+   "name": "CMD",
+   "color": "F49500",
+   "bounds": [
+    855,
+    478,
+    146,
+    56
+   ],
+   "pageId": 1,
+   "controlSetId": 3,
+   "inputs": [
+    {
+     "potId": 12,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 99,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 99
+     },
+     "function": "onCmd"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "fader",
+   "name": "NOTE",
+   "color": "03A598",
+   "bounds": [
+    187,
+    208,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 2,
+   "inputs": [
+    {
+     "potId": 2,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 10,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onNote",
+     "formatter": "fmtNote"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "fader",
+   "name": "VELO",
+   "color": "03A598",
+   "bounds": [
+    354,
+    208,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 2,
+   "inputs": [
+    {
+     "potId": 3,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 127
+     },
+     "function": "onVelo"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "fader",
+   "name": "GATE",
+   "color": "03A598",
+   "bounds": [
+    521,
+    208,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 2,
+   "inputs": [
+    {
+     "potId": 4,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 12,
+      "min": 0,
+      "max": 100
+     },
+     "function": "onGate"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "pad",
+   "name": "CLOSE",
+   "color": "F45C51",
+   "mode": "momentary",
+   "bounds": [
+    521,
+    298,
+    146,
+    56
+   ],
+   "pageId": 2,
+   "controlSetId": 2,
+   "visible": true,
+   "inputs": [
+    {
+     "potId": 10,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onClose",
+     "message": {
+      "deviceId": 1,
+      "type": "virtual",
+      "parameterNumber": 13,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "type": "fader",
+   "name": "OTHER",
+   "color": "F49500",
+   "bounds": [
+    20,
+    28,
+    146,
+    56
+   ],
+   "pageId": 3,
+   "controlSetId": 1,
+   "inputs": [
+    {
+     "potId": 1,
+     "valueId": "value"
+    }
+   ],
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "deviceId": 1,
+      "type": "cc7",
+      "parameterNumber": 20,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ]
+  }
+ ]
+}

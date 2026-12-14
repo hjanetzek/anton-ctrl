@@ -28,7 +28,8 @@ Page::Page()
       hidden(false),
       lockedControlSetId(0),
       controlSetLocked(false),
-      currentControlSetId(0)
+      currentControlSetId(0),
+      detail(false)
 {
     *name = '\0';
 }
@@ -43,7 +44,8 @@ Page::Page(uint8_t id,
       hidden(shouldBeHidden),
       lockedControlSetId(0),
       controlSetLocked(false),
-      currentControlSetId(0)
+      currentControlSetId(0),
+      detail(false)
 {
     setName(newName);
 }
@@ -135,7 +137,17 @@ void Page::setHidden(bool shouldBeHidden)
 
 bool Page::isToBeDisplayed(void) const
 {
-    return (!hidden && objectsPresent);
+    return (!hidden && !detail && objectsPresent);
+}
+
+bool Page::isDetail(void) const
+{
+    return (detail);
+}
+
+void Page::setDetail(bool shouldBeDetail)
+{
+    detail = shouldBeDetail;
 }
 
 void Page::print(uint8_t logLevel) const

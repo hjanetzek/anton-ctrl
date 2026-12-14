@@ -9,7 +9,7 @@ tools/eproj_convert.py, tools/state_tool.py restore):
   and an EEPROM in the slot; an explicit --lua, a script with CRLF and CR
   line ends and a BOM; synthetic projects for the converter's corners (the
   older format with stale bounds, the mini layout, hand-placed bounds,
-  shared lists, upper-cased names, page numbers as text, floats; the
+  shared lists, upper-cased names, page numbers as text, detail pages, floats; the
   Mini's: explicit pots, vspan, context buttons, the older format's Mini
   projects); each project with both layouts also as --layout mk2 and mini,
   the synthetic ones with every --layout;
@@ -305,7 +305,9 @@ def synthetic_projects():
                  {"id": 21, "tile": {"type": "ref", "tileId": 6.0}},
                  {"id": 22, "tile": {"reference": 9, "type": "fader", "name": "inline"}},
                  {"id": 23, "tile": {"type": "ref", "tileId": "missing"}}]
-    pages = {"10": {"name": "Ten"}, "2": {"name": "Two"}, " 3": {}}
+    # detail pages (an Anton extension): "detail" passed through when truthy
+    pages = {"10": {"name": "Ten", "detail": False}, "2": {"name": "Two", "detail": True},
+             " 3": {"detail": 1}, "4": {"name": "Four", "detail": ""}}
     devices = [{"id": 1, "name": "D", "port": 1, "channel": 1, "instrumentId": "x"}]
     yield "mk2 layout, newer names", {
         "schemaVersion": 3, "presetVersion": "1", "name": "Synth é", "id": "abc",
@@ -337,7 +339,8 @@ def synthetic_projects():
     ]
     yield "the older format (schemaVersion 2)", {
         "schemaVersion": 2, "name": "Older", "id": "old", "tiles": old_tiles,
-        "pages": [{"id": 1, "name": "One"}, {"id": 2}], "devices": devices,
+        "pages": [{"id": 1, "name": "One", "detail": 0}, {"id": 2, "detail": True},
+                  {"id": 3, "detail": "yes"}], "devices": devices,
         "layouts": [{"targetDevice": "mk2", "slots": [{"id": 1}]}]}
     # the Mini's corners: explicit pots of both rows and the buttons, a
     # control spanning both rows, labels spanning rows, a control in a label

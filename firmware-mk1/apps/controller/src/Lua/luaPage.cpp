@@ -162,6 +162,64 @@ int pages_isControlSetIndicatorVisible(lua_State *L)
     return (1);
 }
 
+/**
+ * @brief pages.showDetail(pageId) (an Anton extension)
+ *
+ * A detail page (the preset file's page field "detail": true) shown as a
+ * framed panel over the dimmed current page, as the unit's detail windows;
+ * the one shown before closes. Its controls take the touches on the panel
+ * and the knobs; a touch outside the panel, a page switch, a load or a
+ * state restore closes it. In the background the preset keeps it and shows
+ * it when it comes forward. Returns true, or false when the page is no
+ * detail page or is the current page.
+ */
+int pages_showDetail(lua_State *L)
+{
+    LUA_PAINT_PURITY(L, "pages.showDetail");
+    lua_settop(L, 1);
+    const int pageId = luaLE_checkPageId(L, 1);
+    lua_pushboolean(L, ctx(L).delegate->showDetailPage(pageId));
+    return (1);
+}
+
+/** @brief pages.closeDetail(): the detail page closed; true when one was shown. */
+int pages_closeDetail(lua_State *L)
+{
+    LUA_PAINT_PURITY(L, "pages.closeDetail");
+    lua_settop(L, 0);
+    lua_pushboolean(L, ctx(L).delegate->closeDetailPage());
+    return (1);
+}
+
+/** @brief pages.getDetail(): the detail page shown (a Page), or nil. */
+int pages_getDetail(lua_State *L)
+{
+    lua_settop(L, 0);
+    const uint8_t pageId = ctx(L).preset->getDetailPageId();
+    if (!pageId) {
+        lua_pushnil(L);
+        return (1);
+    }
+    const Page &page = ctx(L).preset->getPage(pageId);
+    if (!page.isValid()) {
+        lua_pushnil(L);
+        return (1);
+    }
+    luaLE_pushObject(L, "Page", &page);
+    return (1);
+}
+
+/** @brief page:isDetail(): whether the page is a detail page. */
+int page_isDetail(lua_State *L)
+{
+    lua_settop(L, 1);
+    if (Page *page = getPage(L, 1)) {
+        lua_pushboolean(L, page->isDetail());
+        return (1);
+    }
+    return (luaL_error(L, "failed: not a valid page"));
+}
+
 int page_delete(lua_State *L)
 {
     lua_settop(L, 1);
@@ -323,6 +381,31 @@ void pages_onChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId)
     LuaStackGuard guard(L);
 
     const char *function = "onChange";
+    luaLE_pushModuleFunction(L, "pages", function);
+
+    if (lua_isfunction(L, -1)) {
+        lua_pushnumber(L, newPageId);
+        lua_pushnumber(L, oldPageId);
+        if (lua_pcall(L, 2, 0, 0) != 0) {
+            System::logger.write(LOG_LUA,
+                                 "error running function '%s': %s",
+                                 function,
+                                 lua_tostring(L, -1));
+        }
+    }
+    luaLE_postFunctionCleanUp(L);
+}
+
+/* pages.onDetailChange(new, old) (an Anton extension): the detail page shown
+ * over the current page changed, 0 for none: shown (new, 0), replaced (new,
+ * old), closed (0, old) - by the script itself, a touch outside the panel,
+ * a page switch or the host (anton_detail_close). Not called for a load,
+ * a reload or a state restore (the script starts without one). */
+void pages_onDetailChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId)
+{
+    LuaStackGuard guard(L);
+
+    const char *function = "onDetailChange";
     luaLE_pushModuleFunction(L, "pages", function);
 
     if (lua_isfunction(L, -1)) {

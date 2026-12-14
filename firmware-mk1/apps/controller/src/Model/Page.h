@@ -126,6 +126,15 @@ public:
     bool isToBeDisplayed(void) const;
 
     /**
+     * @brief A detail page (an Anton extension): shown only as a panel over
+     * the current page (pages.showDetail), never in the page navigation (the
+     * page selection, next and previous). The preset file's page field
+     * "detail": true.
+     */
+    bool isDetail(void) const;
+    void setDetail(bool shouldBeDetail);
+
+    /**
      * @brief The control set the Page was last on.
      *
      * What the local control set mode brings a page back to.
@@ -176,6 +185,7 @@ private:
         uint8_t lockedControlSetId : 2;
         bool controlSetLocked : 1;
         uint8_t currentControlSetId : 2;
+        bool detail : 1;
     };
 
     char name[MaxNameLength + 1];

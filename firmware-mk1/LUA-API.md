@@ -251,7 +251,8 @@ Callbacks: `patch.onRequest(device)`,
 `get(pageId)`, `getAll()`, `getActive()`, `display(pageId [, controlSetId])`,
 `setActiveControlSet(controlSetId)`, `getActiveControlSet()`,
 `setControlSetIndicatorVisible(shouldBeVisible)`,
-`isControlSetIndicatorVisible()`.
+`isControlSetIndicatorVisible()`; the host build adds `showDetail(pageId)`,
+`closeDetail()` and `getDetail()` (Anton extensions, "Detail pages" below).
 
 Callback: `pages.onChange(newPageId, oldPageId)`.
 
@@ -591,6 +592,65 @@ local kick = modulation.pattern{ steps = modulation.euclid{ hits = 3, steps = 8 
 kick:set{ step = 4, probability = 0.5, ratchet = 2 }
 ```
 
+### Detail pages — `apps/controller/src/Lua/luaPage.cpp`
+
+A page shown as a framed panel over the dimmed current page, as the unit's own detail windows
+(a fader's, an envelope's) are drawn: for a step's parameters, a sound's details, anything a
+preset wants at hand without leaving its page. A preset marks the page in its file:
+
+```json
+"pages": [{ "id": 1, "name": "STEPS" }, { "id": 2, "name": "STEP", "detail": true }]
+```
+
+(an editor project's page entry passes `"detail"` through: `tools/eproj_convert.py`). A detail
+page is not a page of the navigation: the page selection, next and previous skip it (as a
+hidden page); `pages.get(id)` and `pages.getAll()` have it, `page:isDetail()` says so.
+
+| Function | |
+| --- | --- |
+| `pages.showDetail(pageId)` | the detail page shown over the current page; one shown before closes. `true`, or `false` when the page is no detail page or is the current page |
+| `pages.closeDetail()` | closes it; `true`, `false` when none was shown |
+| `pages.getDetail()` | the detail page shown (a `Page`), or `nil` |
+
+Callback: `pages.onDetailChange(newPageId, oldPageId)` (0 for none): a detail shown `(new, 0)`,
+replaced `(new, old)` or closed `(0, old)`, whoever did it (the script itself, a touch outside
+the panel, a page switch, the host's back button); not for a load or a state restore (the
+script starts without one), nor when the preset moves off the screen and back (it keeps it).
+
+The panel holds the detail page's controls and groups at their own bounds, framed with a 10
+pixel margin around them; lay them out on the page grid where the panel should be (two rows
+of one control set, say, rows 3 and 4 in the middle of the screen). Its controls are ordinary
+controls: value functions, formatters, Custom controls, MIDI all work. The touches on the panel
+are its controls'; a touch outside it closes the detail. The knobs: while it shows, they turn
+the detail page's controls of its control set (the lowest control set any of its shown controls
+with an input is in), not the page's; when it closes they are the page's again. One detail per
+preset at a time; it closes with `pages.closeDetail()`, a touch outside the panel, the page
+selection's button, a switch of the current page (`pages.display` of another page, the page
+selection, next and previous), a load or reload of the preset, a state restore, and the host's
+`anton_detail_close` (a back button). A pinned preset switched away from and back keeps it,
+and a preset not on the screen (another source of the host) has one too: the host's page view
+(`"overlay"`) and its knobs follow it. Check before use: `if pages.showDetail then ... end`.
+
+A long press: a Custom control's touch callback hears `LONG` (4; the unit's touch layer's long
+hold) after a touch held 500 ms without moving, while the finger is still down: `DOWN`,
+`MOVE`..., `LONG`, `MOVE`..., `UP`, and no `CLICK` or `DOUBLECLICK` after a touch that had a
+`LONG`. A host (zynthian) decides its own hold time and sends `LONG` likewise
+(`anton_touch_control` with `ANTON_TOUCH_LONG`). When the callback opens a detail on `LONG`, the
+rest of that touch on the screen goes to no control.
+
+```lua
+function onTouch(control, event)
+    if event.type == LONG and pages.showDetail then
+        pages.showDetail(2)
+    elseif event.type == CLICK then
+        toggleStep(control, event.x)
+    end
+end
+```
+
+`pages.showDetail` and `pages.closeDetail` are refused in a paint callback (paint purity).
+The host build's own test preset: `tests/fixtures/detail`.
+
 ### `midi.portName`, `midi.portRoute` — `src/Lua/luaMidi.cpp`
 
 What the host made of the unit's MIDI outputs (the library's port map, `anton_source_ports`;
@@ -647,7 +707,8 @@ The five callbacks are each handed the control as their first argument.
 
 * paint: `fn(control)` - draw with `graphics`
 * touch: `fn(control, event)` - `type`, `id`, `x`, `y`, `touchDownX`,
-  `touchDownY`
+  `touchDownY`; `type` `DOWN`, `MOVE`, `UP`, `CLICK`, `DOUBLECLICK`, and in the
+  host build `LONG` (a long press, "Detail pages" above)
 * pot: `fn(control, event)` - `type`, `id`, `valueId`, `delta`
 * pot touch: `fn(control, event)` - the same table, with `delta` zero
 * switch: `fn(control, event)` - the same table, `type` `1` pressed and `3`
@@ -709,7 +770,7 @@ ten - every round figure exactly, and `0.333` as `0.3`.
 ### `Page` — from `pages.get()`
 
 `getId()`, `getName()` / `setName(name)`, `isHidden()` / `setHidden(bool)`,
-`print()`.
+`isDetail()` (the host build: a detail page, "Detail pages" above), `print()`.
 
 ### `Group` — from `groups.get()`
 

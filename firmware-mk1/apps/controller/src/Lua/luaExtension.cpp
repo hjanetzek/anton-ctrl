@@ -66,6 +66,8 @@ static const LuaLazyGlobal controllerGlobals[] = {
     LuaLazyGlobal::constant("HUGE", (int)TextSize::huge),
     LuaLazyGlobal::constant("LARGE", (int)TextSize::large),
     LuaLazyGlobal::constant("LEFT", (int)TextAlign::left),
+    /* a long press (the touch layer's LongHold): an Anton extension */
+    LuaLazyGlobal::constant("LONG", 4),
     LuaLazyGlobal::constant("MEDIUM", (int)TextSize::medium),
     LuaLazyGlobal::constant("MONOSPACED", (int)TextSpacing::monospaced),
     LuaLazyGlobal::constant("MOVE", 2),
