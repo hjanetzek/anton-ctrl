@@ -32,11 +32,16 @@ expect ctrl F0 00 21 45 7F 00 ~ o2=2,2,THIRTY,3,20,FF0000
 send ctrl F0 00 21 45 08 0D 'local v = controls.get(1):getValue() v:setOverlayId(7) print("vo=" .. v:getOverlay():getId())' F7
 expect ctrl F0 00 21 45 7F 00 ~ vo=7
 # --- step 3: midi.at ---
-send ctrl F0 00 21 45 08 0D 'midi.at(schedule.now() + 400) midi.sendNoteOn(PORT_1, 1, 60, 100) midi.at() midi.sendNoteOn(PORT_1, 1, 61, 100) print("pending=" .. midi.getPending())' F7
+# the held note 1.5 s ahead: "expect no" looks about 0.4 s after the send
+# (its own 0.3 s, the replies before it), and a loaded machine (a VM, the
+# suites in parallel) has stalled the script or the firmware past a 400 ms
+# hold before; what is checked (held, not sent at once, then sent) is the
+# same, the margin for a stall over a second
+send ctrl F0 00 21 45 08 0D 'midi.at(schedule.now() + 1500) midi.sendNoteOn(PORT_1, 1, 60, 100) midi.at() midi.sendNoteOn(PORT_1, 1, 61, 100) print("pending=" .. midi.getPending())' F7
 expect ctrl F0 00 21 45 7F 00 ~ pending=1
 expect port1 90 3D 64
 expect no port1 90 3C
-wait 500
+wait 1300
 expect port1 90 3C 64
 # --- step 3: the internal clock, to Port 1 at 150 BPM (16.7 ms a pulse) ---
 send ctrl F0 00 21 45 08 0D 'clocks, starts = 0, 0 function transport.onClock(m) if m.internal then clocks = clocks + 1 end end function transport.onStart(m) if m.internal then starts = starts + 1 end end transport.enable() transport.setClockOutputs({ { interface = USB_DEV, port = PORT_1 } }) transport.enableClock() transport.setTempo(150) transport.startClock() print("bpm=" .. transport.getBpm())' F7
