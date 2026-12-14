@@ -310,6 +310,12 @@ public:
     {
         return (false);
     }
+    /** @brief A knob pushed (@p pressed) or let go: the control it turns
+     *  now hears it in its setSwitchCallback; false when none does. */
+    virtual bool switchSurfaceKnob(uint8_t potId, bool pressed)
+    {
+        return (false);
+    }
     /** @brief What 14 55 asks of a value: a display value, a number of
      *  steps, or the default. */
     enum class SurfaceValueChange { value, step, reset };

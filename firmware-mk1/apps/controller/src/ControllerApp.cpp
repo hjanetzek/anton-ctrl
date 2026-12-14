@@ -13,6 +13,7 @@
 #include "TaskRunScheduled.h"
 #include "luaExtension.h"
 #include "Trace.h"
+#include "MiniLayout.h"
 
 uint32_t MidiRouter::droppedToMidiIo = 0;
 
@@ -35,6 +36,10 @@ void Controller::initialise(void)
 
     /* the modulation engine's samples, from the MIDI clock's interrupt */
     runMidiClockHook = &modulation_tick;
+
+    /* the knobs follow the preset on screen: a Mini preset's are its own
+     * (Model/MiniLayout.h) */
+    MiniLayout::installKnobLayout();
 
     // Get info about the last used preset
     uint8_t presetId = System::runtimeInfo.getLastActivePreset();

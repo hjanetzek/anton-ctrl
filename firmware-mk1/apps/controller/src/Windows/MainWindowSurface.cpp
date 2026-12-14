@@ -16,6 +16,8 @@
 #include "ElectraCommand.h"
 #include "ParameterMap.h"
 #include "luaCallbacks.h"
+#include "luaHooks.h"
+#include "MiniLayout.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -143,6 +145,37 @@ int gridSpan(int size, int pitch, int cell)
     return (clampTo(span, 1, 7 - cell));
 }
 
+/* a control's or group's cell and span: the mk2 grid's, or a Mini preset's
+ * 4 x 2 (row 3: its context buttons; MiniLayout.h) */
+MiniLayout::Cell cellOf(const Preset *preset, const Rectangle &bounds)
+{
+    if (preset->isMini()) {
+        return (MiniLayout::cellOf(
+            bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight()));
+    }
+
+    MiniLayout::Cell cell;
+
+    cell.row = gridRow(bounds);
+    cell.column = gridColumn(bounds);
+    cell.columns = gridSpan(bounds.getWidth(), gridColumnPitch, cell.column);
+    cell.rows = gridSpan(bounds.getHeight(), gridRowPitch, cell.row);
+    return (cell);
+}
+
+void writeCell(ReplyWriter &out, const MiniLayout::Cell &cell)
+{
+    out.text("\"cell\":{\"row\":");
+    out.number(cell.row);
+    out.text(",\"column\":");
+    out.number(cell.column);
+    out.text("},\"span\":{\"columns\":");
+    out.number(cell.columns);
+    out.text(",\"rows\":");
+    out.number(cell.rows);
+    out.text("}");
+}
+
 void writeOptionalId(ReplyWriter &out, const char *id)
 {
     if (id) {
@@ -206,6 +239,23 @@ bool MainWindow::knobTarget(uint8_t potId,
         return (true);
     }
     return (false);
+}
+
+/* A knob's push (a Mini's knobs and context buttons are switches): the
+ * control the knob turns now (knobTarget) hears it in its setSwitchCallback,
+ * as the knob events' table (type 1 pressed, 3 released). False when no
+ * control with a switch callback is on the knob. */
+bool MainWindow::switchSurfaceKnob(uint8_t potId, bool pressed)
+{
+    const Control *target = nullptr;
+    uint8_t valueIndex = 0;
+
+    if ((potId >= Preset::MaxNumPots) || !knobTarget(potId, target, valueIndex)
+        || !hasSwitchCallback(*target)) {
+        return (false);
+    }
+    runSwitchCallback(*target, potId, pressed);
+    return (true);
 }
 
 void MainWindow::pageViewChanged(void)
@@ -309,7 +359,8 @@ const char *MainWindow::getActiveValueId(uint16_t controlId)
  *        "midiValue":null,"text":"0","message":{"deviceId":1,"type":"cc7",
  *        "parameterNumber":11},"items":[{"value":0,"label":"Off"}]}]}],
  *    "knobs":[{"potId":1,"controlId":1,"valueId":"value"},
- *             {"potId":2,"controlId":null,"valueId":null}, ...]}
+ *             {"potId":2,"controlId":null,"valueId":null}, ...],
+ *    "grid":{"columns":6,"rows":6,"device":"mk2"},"buttons":[]}
  *
  * controlSetId and potId count from 1 as the preset does; "items" only for a
  * value with an overlay; "knobs" is the twelve knobs of the active control
@@ -319,7 +370,13 @@ const char *MainWindow::getActiveValueId(uint16_t controlId)
  * a Lua paint callback: a widget libanton's users draw),
  * "hasPotCallback" (its script gave it setPotCallback or
  * setPotTouchCallback: knob events reach it, anton_pot_control) and
- * "hasTouchCallback" (setTouchCallback: anton_touch_control).
+ * "hasTouchCallback" (setTouchCallback: anton_touch_control),
+ * "hasSwitchCallback" (setSwitchCallback: anton_switch_pot) and "button".
+ * A Mini preset (Preset::isMini, MiniLayout.h): "cell" and "span" in the
+ * Mini's 4 x 2 (row 3 its context buttons, a control there "button" 1-4,
+ * 0 elsewhere), "grid" {"columns":4,"rows":2,"device":"mini"} and
+ * "buttons" the four context buttons [{"slot","controlId","potId"}]; its
+ * potIds are the Mini's (9-12 the buttons).
  * pageId: the page to show (libanton's page views), 0 for the
  * current one; for another page "knobs" names no control (the knobs belong
  * to the page on screen).
@@ -409,8 +466,7 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
         }
 
         const Rectangle bounds = control.getBounds();
-        const int row = gridRow(bounds);
-        const int column = gridColumn(bounds);
+        const MiniLayout::Cell cell = cellOf(preset, bounds);
         char colour[8];
 
         snprintf(colour,
@@ -443,15 +499,9 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
         out.number(bounds.getWidth());
         out.text(",");
         out.number(bounds.getHeight());
-        out.text("],\"cell\":{\"row\":");
-        out.number(row);
-        out.text(",\"column\":");
-        out.number(column);
-        out.text("},\"span\":{\"columns\":");
-        out.number(gridSpan(bounds.getWidth(), gridColumnPitch, column));
-        out.text(",\"rows\":");
-        out.number(gridSpan(bounds.getHeight(), gridRowPitch, row));
-        out.text("},\"inputs\":[");
+        out.text("],");
+        writeCell(out, cell);
+        out.text(",\"inputs\":[");
 
         bool firstInput = true;
 
@@ -528,8 +578,13 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
         out.text((hasPotCallback(control) || hasPotTouchCallback(control))
                      ? ",\"hasPotCallback\":true"
                      : ",\"hasPotCallback\":false");
-        out.text(hasTouchCallback(control) ? ",\"hasTouchCallback\":true}"
-                                           : ",\"hasTouchCallback\":false}");
+        out.text(hasTouchCallback(control) ? ",\"hasTouchCallback\":true"
+                                           : ",\"hasTouchCallback\":false");
+        out.text(hasSwitchCallback(control) ? ",\"hasSwitchCallback\":true"
+                                            : ",\"hasSwitchCallback\":false");
+        out.text(",\"button\":");
+        out.number((preset->isMini() && cell.row == 3) ? cell.column : 0);
+        out.text("}");
     }
 
     /* the page's groups (the labelled frames), as the firmware has them now:
@@ -547,8 +602,7 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
         }
 
         const Rectangle bounds = group.getBounds();
-        const int row = gridRow(bounds);
-        const int column = gridColumn(bounds);
+        const MiniLayout::Cell cell = cellOf(preset, bounds);
         char colour[8];
 
         snprintf(colour,
@@ -574,15 +628,9 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
         out.number(bounds.getWidth());
         out.text(",");
         out.number(bounds.getHeight());
-        out.text("],\"cell\":{\"row\":");
-        out.number(row);
-        out.text(",\"column\":");
-        out.number(column);
-        out.text("},\"span\":{\"columns\":");
-        out.number(gridSpan(bounds.getWidth(), gridColumnPitch, column));
-        out.text(",\"rows\":");
-        out.number(gridSpan(bounds.getHeight(), gridRowPitch, row));
-        out.text("}}");
+        out.text("],");
+        writeCell(out, cell);
+        out.text("}");
     }
 
     out.text("],\"knobs\":[");
@@ -602,7 +650,42 @@ void writeSurfaceView(uint8_t port, uint8_t pageId, const SurfaceViewSource &sou
             out.text(",\"controlId\":null,\"valueId\":null}");
         }
     }
-    out.text("]}");
+    out.text("]");
+
+    /* the grid the cells are in, and a Mini preset's context buttons: the
+     * control in each (a shown one before a hidden one, then in id order)
+     * and the switch-only pot that presses it */
+    if (preset->isMini()) {
+        out.text(",\"grid\":{\"columns\":4,\"rows\":2,\"device\":\"mini\"},\"buttons\":[");
+        for (uint8_t slot = 1; slot <= MiniLayout::NumButtons; slot++) {
+            const Control *found = nullptr;
+
+            for (const Control &control : preset->controls) {
+                if ((control.getPageId() != viewPageId)
+                    || (cellOf(preset, control.getBounds()).row != 3)
+                    || (cellOf(preset, control.getBounds()).column != slot)) {
+                    continue;
+                }
+                if (!found || (control.isVisible() && !found->isVisible())) {
+                    found = &control;
+                }
+            }
+            out.text((slot == 1) ? "{\"slot\":" : ",{\"slot\":");
+            out.number(slot);
+            out.text(",\"controlId\":");
+            if (found) {
+                out.number(found->getId());
+            } else {
+                out.text("null");
+            }
+            out.text(",\"potId\":");
+            out.number(MiniLayout::FirstButtonPot + slot);
+            out.text("}");
+        }
+        out.text("]}");
+    } else {
+        out.text(",\"grid\":{\"columns\":6,\"rows\":6,\"device\":\"mk2\"},\"buttons\":[]}");
+    }
 
     const uint8_t end = 0xF7;
 

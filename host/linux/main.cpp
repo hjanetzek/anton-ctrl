@@ -84,6 +84,8 @@ static void usage(const char *program)
             "  --slot N                   the slot of the --load before it (1-72; default:\n"
             "                             1, then the next)\n"
             "  --lua FILE                 the script of the --load before it\n"
+            "  --layout auto|mk2|mini     the layout of the --load before it, an .eproj with\n"
+            "                             both (default auto: mk2 when it has one)\n"
             "  --hires N                  a hi-res display at N x (2-4) beside the exact one:\n"
             "                             in the window and \"screenshot FILE hires\" (Qt 6 build)\n"
             "  --pin SLOT                 a pinned preset (1-72, repeatable): loaded in the\n"
@@ -185,6 +187,7 @@ int main(int argc, char **argv)
         std::string file;
         int slot;
         std::string lua;
+        std::string layout;
     };
     std::vector<Load> loads;
 
@@ -288,14 +291,21 @@ int main(int argc, char **argv)
             }
         } else if (option == "--load") {
             int next = loads.empty() ? 1 : loads.back().slot + 1;
-            loads.push_back({ value(), next > 72 ? 72 : next, "" });
-        } else if (option == "--slot" || option == "--lua") {
+            loads.push_back({ value(), next > 72 ? 72 : next, "", "" });
+        } else if (option == "--slot" || option == "--lua" || option == "--layout") {
             if (loads.empty()) {
                 fprintf(stderr, "%s: %s belongs to a --load before it\n", argv[0], option.c_str());
                 return 2;
             }
             if (option == "--lua") {
                 loads.back().lua = value();
+            } else if (option == "--layout") {
+                loads.back().layout = value();
+                if (loads.back().layout != "auto" && loads.back().layout != "mk2"
+                    && loads.back().layout != "mini") {
+                    fprintf(stderr, "%s: --layout is auto, mk2 or mini\n", argv[0]);
+                    return 2;
+                }
             } else {
                 loads.back().slot = atoi(value());
                 if (loads.back().slot < 1 || loads.back().slot > 72) {
@@ -409,7 +419,7 @@ int main(int argc, char **argv)
      * the card; the last one is the slot it boots into */
     for (size_t i = 0; i < loads.size(); i++) {
         std::string problem = loadPreset(loads[i].file, loads[i].slot, loads[i].lua, card,
-                                         i + 1 == loads.size() ? eeprom : "");
+                                         i + 1 == loads.size() ? eeprom : "", loads[i].layout);
         if (!problem.empty()) {
             fprintf(stderr, "%s: --load %s: %s\n", argv[0], loads[i].file.c_str(),
                     problem.c_str());

@@ -390,6 +390,7 @@ public:
     void groupViewChanged(const Group &group);
     bool setActiveValue(uint16_t controlId, const char *valueId) override;
     bool stepActiveValue(uint16_t controlId, int8_t direction) override;
+    bool switchSurfaceKnob(uint8_t potId, bool pressed) override;
     const char *getActiveValueId(uint16_t controlId) override;
     bool changeSurfaceValue(uint16_t controlId,
                             const char *valueId,

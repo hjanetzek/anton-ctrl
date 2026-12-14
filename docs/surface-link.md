@@ -215,7 +215,7 @@ extensions, possible upstream proposals later.
 **As implemented** (the exact bytes and shapes are in SYSEX-API.md):
 - `02 52` → `01 52 {"version":1,"projectId","page":{"id","name"},"controlSetId","row",
   "selectedControlId","pages":[{"id","name","hidden"}],"controls":[…],"groups":[…],
-  "knobs":[…]}`.
+  "knobs":[…],"grid":{"columns","rows","device"},"buttons":[…]}`.
   `pages`: every page of the preset, live (Lua `setName`/`setHidden`), 1-based, in id order
   (added on request, firmware `5f425dc`). Per control: `id`, `type`, `variant`,
   `mode`, `name`, `color` (hex), `visible`, `controlSetId` (1-3), `bounds`, `cell`
@@ -228,7 +228,17 @@ extensions, possible upstream proposals later.
   bars), live (Lua's `setLabel`, `setColor`, `setVisible`, `setBounds`, `setSlot`, the spans,
   `setVariant`), in id order, hidden ones included: `id`, `name` (the label), `color`,
   `variant` (`default`, `highlighted`, `buttonlike`), `visible`, `bounds`, and `cell`/`span`
-  as a control's.
+  as a control's. `grid` (2026-12-14, `docs/mini-plan.md`): the grid the cells count in,
+  `{"columns":6,"rows":6,"device":"mk2"}`, or for an Electra One Mini preset
+  (`"targetDevice":"mini"`, a project's mini layout) `{"columns":4,"rows":2,"device":"mini"}`:
+  its cells the Mini's 4 x 2 (read back from the bounds, scaled from the Mini's 800 x 480 on
+  this screen), its pots the Mini's (`inputs`, `knobs`: 1-4 the upper row, 5-8 the lower,
+  9-12 the context buttons, switches only), its four context buttons row 3 below the grid,
+  a control's `button` 1-4 (0 elsewhere, and in every mk2 preset) and `buttons`
+  `[{slot,controlId,potId}]` x 4 (`[]` for the mk2). Per control also `hasSwitchCallback`
+  (a script's `setSwitchCallback`, reached by a knob push: the library's
+  `anton_switch_pot`, the control port's `potSwitch`). A host can tile a Mini source's
+  pages: each reports the same 4 x 2 grid.
 - `7E 62 [page id]` (1-based, as `02 52`'s `page.id`) on the event port with the
   control-set events (`14 79` bit 1), at most one per 50 ms, the last always sent; for a
   change to a control of the current page (Lua or SysEx: setVisible, setName, setColor,

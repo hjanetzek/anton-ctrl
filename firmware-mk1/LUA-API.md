@@ -573,9 +573,17 @@ The five callbacks are each handed the control as their first argument.
   `touchDownY`
 * pot: `fn(control, event)` - `type`, `id`, `valueId`, `delta`
 * pot touch: `fn(control, event)` - the same table, with `delta` zero
-* switch: `fn(control, potId, pressed)`
+* switch: `fn(control, event)` - the same table, `type` `1` pressed and `3`
+  released, `id` the knob (zero based), `valueId` that input's value, `delta`
+  zero
 
-All five exist on the mk2 as well.
+All five exist on the mk2 as well. The switch is a knob's push: the Electra
+One Mini's push encoders and its four context buttons (the Mini's pots 9-12).
+This firmware's knobs have none; the host gives it (libanton's
+`anton_switch_pot`, the control port's `potSwitch N 0|1`) to the control the
+knob turns now. A Mini preset (`"targetDevice":"mini"`) keeps the Mini's pot
+numbers, so `event.id` is 0-3 for its upper row, 4-7 for the lower and 8-11
+for the context buttons, as on the Mini (`docs/mini-plan.md`).
 
 Variant numbers are the mk2's, gaps and all: `0` default, `2` thin, `3` value
 only, `4` dial, `5` checkbox, `7` baseline.

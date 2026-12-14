@@ -356,8 +356,8 @@ void runSwitchCallback(const Control &control, uint8_t potId, bool pressed)
 
     /* As the mk2 hands it over: the knob event table, a press reading as the
      * knob touched and a release as it let go. This model's knobs have no
-     * switch, so nothing calls this yet; it is here so that a script written
-     * for one that has finds the same arguments. */
+     * switch: the host gives the push (a Mini's push encoders and context
+     * buttons; MainWindow::switchSurfaceKnob, host/bsp/hostsurface.cpp). */
     runKnobCallback(control,
                     entry->switchPress,
                     "runSwitchCallback",

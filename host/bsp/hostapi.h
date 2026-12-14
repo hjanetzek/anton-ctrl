@@ -238,7 +238,8 @@ int hostShownSlot(void);
 /* 01 52's document of page (1-based; 0: the current one); false when there
  * is no preset or no such page */
 bool hostPageView(int slot, int page, std::string *json);
-/* {"current":N,"pages":[{"id":N,"name":"...","hidden":false}, ...]} */
+/* {"current":N,"device":"mk2"|"mini","pages":[{"id":N,"name":"...",
+ * "hidden":false}, ...]} */
 bool hostPages(int slot, std::string *json);
 /* 14 55: kind 0 a display value, 1 steps, 2 the default; valueId null or ""
  * for the active value */
@@ -253,6 +254,15 @@ bool hostSurfaceStepActiveValue(int slot, int controlId, int direction);
 bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch,
                         bool knobSteps = false);
 bool hostSurfaceTouchPot(int slot, int pot, bool on);
+/* a knob's push (pot 0-11 of the preset's own numbering: a Mini preset's
+ * 8-11 are its context buttons) to the setSwitchCallback of the control the
+ * knob turns now; false without a preset (true when no control hears it) */
+bool hostSurfaceSwitchPot(int slot, int pot, bool down);
+/* a hardware knob's push (0-11, as the control port's "pot" numbers them):
+ * the preset on screen's pot that knob is (a Mini preset's, MiniLayout.h),
+ * then as hostSurfaceSwitchPot; false without a preset or for a knob that
+ * is no pot */
+bool hostKnobSwitch(int knob, bool down);
 /* the events 14 79 03 01 asks for (7E 60-7E 63) on the control port (CTRL),
  * and the value events (7E 63) of every context, each sent for its context
  * (hostMidiOutputOwner); false before the firmware has its window */

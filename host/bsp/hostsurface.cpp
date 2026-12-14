@@ -22,6 +22,9 @@
 #include "Model/SubscribedEvents.h"
 #include "Model/ParameterMap.h"
 #include "Windows/SurfaceView.h"
+#include "Model/MiniLayout.h"
+#include "Lua/luaCallbacks.h"
+#include "Lua/luaHooks.h"
 #include "PotListener.h"
 #include "ChangeAccumulator.h"
 #include "settings.h"
@@ -227,6 +230,7 @@ bool hostPages(int slot, std::string *json)
         return (false);
     }
     std::string out = "{\"current\":" + std::to_string(context->delegate->getCurrentPageId())
+                      + ",\"device\":" + (context->preset->isMini() ? "\"mini\"" : "\"mk2\"")
                       + ",\"pages\":[";
     bool first = true;
     for (const auto &entry : context->preset->pages) {
@@ -386,6 +390,9 @@ bool hostSurfaceTurnPot(int slot, int pot, int steps, bool fine, bool withTouch,
         return (false);
     }
     SurfaceOrigin::Scope origin(SurfaceOrigin::sysex);
+    if (MiniLayout::isSwitchOnly(context->preset, (uint8_t)pot)) {
+        return (true); /* a Mini's context button: a switch only */
+    }
     if (!onScreen(*context)) {
         const Control *target = nullptr;
         uint8_t valueIndex = 0;
@@ -460,6 +467,9 @@ bool hostSurfaceTouchPot(int slot, int pot, bool on)
     if (!context || pot < 0 || pot > 11) {
         return (false);
     }
+    if (MiniLayout::isSwitchOnly(context->preset, (uint8_t)pot)) {
+        return (true); /* a Mini's context button: a switch only */
+    }
     if (!onScreen(*context)) {
         if (!on) {
             forgetTurns(slot, pot);
@@ -473,6 +483,42 @@ bool hostSurfaceTouchPot(int slot, int pot, bool on)
         PotListener::potBroadcaster.potTouchUp((uint8_t)pot);
     }
     return (true);
+}
+
+/* the knob's control as a turn finds it (on screen the window's knobTarget,
+ * in the background the model's), to its setSwitchCallback */
+bool hostSurfaceSwitchPot(int slot, int pot, bool down)
+{
+    PresetContext *context = contextWithPreset(slot);
+    if (!context || pot < 0 || pot > 11) {
+        return (false);
+    }
+    SurfaceOrigin::Scope origin(SurfaceOrigin::sysex);
+    if (onScreen(*context)) {
+        context->delegate->switchSurfaceKnob((uint8_t)pot, down);
+        return (true);
+    }
+    const Control *target = nullptr;
+    uint8_t valueIndex = 0;
+    if (backgroundKnobTarget(*context, (uint8_t)pot, target, valueIndex)
+        && hasSwitchCallback(*target)) {
+        runSwitchCallback(*target, (uint8_t)pot, down);
+    }
+    return (true);
+}
+
+bool hostKnobSwitch(int knob, bool down)
+{
+    const int slot = hostForegroundSlot();
+    PresetContext *context = contextWithPreset(slot);
+    if (!context || knob < 0 || knob > 11) {
+        return (false);
+    }
+    const int pot = context->preset->isMini() ? MiniLayout::potOfKnob((uint8_t)knob) : knob;
+    if (pot < 0) {
+        return (false);
+    }
+    return (hostSurfaceSwitchPot(slot, pot, down));
 }
 
 bool hostSurfaceSubscribe(void)

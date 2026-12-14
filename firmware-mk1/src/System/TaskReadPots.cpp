@@ -146,7 +146,7 @@ void readPots(void)
 
     if (pot.step != 0) {
         PROFILE_BEGIN(PotStep);
-        PotListener::potBroadcaster.potChange(pot.id, pot.step);
+        PotListener::potBroadcaster.knobChange(pot.id, pot.step);
         PROFILE_END(PotStep);
     }
 

@@ -13,6 +13,8 @@
 #   an.create("/zynthian/zynthian-my-data/anton") # one runtime per process
 #   an.source_load(0, "Send LFO.eproj", jackname="anton-01")
 #   an.source_load(1, "Euclidean 1.2.eproj", jackname="anton-02")  # up to 16
+#   an.source_layout(2, "mini")          # a project's Mini layout (API 11)
+#   an.source_load(2, "HARP 2.4.eproj")  # page_view(2)["grid"]: 4 x 2
 #   an.source_ports(1, {"outputs": {"midi1": {"label": "Chain", "to": "chain"}}})
 #   an.read_lanes()  -> [(slot, name, value, seq)]
 #   an.page_view(0)  -> dict (01 52's document)
@@ -33,7 +35,7 @@ import logging
 import json
 import os
 
-ANTON_API_VERSION = 10
+ANTON_API_VERSION = 11
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -244,6 +246,7 @@ class anton:
 			"anton_last_error": (i, [p, ctypes.c_char_p, i]),
 			"anton_free": (None, [p]),
 			"anton_source_load": (i, [p, i, s, s, s, i, i]),
+			"anton_source_layout": (i, [p, i, s]),
 			"anton_source_unload": (i, [p, i, i]),
 			"anton_source_foreground": (i, [p, i, i]),
 			"anton_source_ports": (i, [p, i, s, i]),
@@ -254,6 +257,7 @@ class anton:
 			"anton_reset_value": (i, [p, i, i, s, i]),
 			"anton_turn_pot": (i, [p, i, i, i, i, i]),
 			"anton_touch_pot": (i, [p, i, i, i, i]),
+			"anton_switch_pot": (i, [p, i, i, i, i]),
 			"anton_set_active_value": (i, [p, i, i, s, i]),
 			"anton_step_active_value": (i, [p, i, i, i, i]),
 			"anton_read_values": (i, [p, ctypes.POINTER(anton_value_event), i, ctypes.POINTER(i)]),
@@ -353,6 +357,15 @@ class anton:
 			self.rt, slot, _bytes(str(preset)), _bytes(lua and str(lua)), _bytes(jackname),
 			jack_out, timeout_ms))
 
+	def source_layout(self, slot, layout="auto"):
+		"""Which layout of an editor project the next source_load into slot
+		places (API 11): "auto" (None; the mk2 one when it has controls,
+		else the Mini's), "mk2" or "mini". Kept for the slot until set
+		again; an .epr ignores it. A Mini layout's source reports the Mini's
+		4 x 2 grid in its page view ("grid", "buttons"; docs/mini-plan.md)."""
+		return self._check("anton_source_layout", self.libanton.anton_source_layout(
+			self.rt, slot, _bytes(layout)))
+
 	def source_unload(self, slot, timeout_ms=10000):
 		return self._check("anton_source_unload", self.libanton.anton_source_unload(self.rt, slot, timeout_ms))
 
@@ -382,7 +395,8 @@ class anton:
 		return self._json("anton_page_view", self.libanton.anton_page_view, self.rt, slot, page, timeout_ms)
 
 	def pages(self, slot, timeout_ms=2000):
-		"""{"current": id, "pages": [{"id", "name", "hidden"}]}"""
+		"""{"current": id, "device": "mk2" | "mini", "pages": [{"id", "name",
+		"hidden"}]}"""
 		return self._json("anton_pages", self.libanton.anton_pages, self.rt, slot, timeout_ms)
 
 	def set_value(self, slot, control, value, value_id=None, timeout_ms=1000):
@@ -404,6 +418,13 @@ class anton:
 	def touch_pot(self, slot, pot, on, timeout_ms=1000):
 		return self._check("anton_touch_pot", self.libanton.anton_touch_pot(
 			self.rt, slot, pot, 1 if on else 0, timeout_ms))
+
+	def switch_pot(self, slot, pot, down, timeout_ms=1000):
+		"""Knob pot (1-12, the page view's "knobs"; a Mini preset's 9-12 are
+		its context buttons) pushed (down True) or let go: the control on it
+		hears it in its setSwitchCallback (API 11)."""
+		return self._check("anton_switch_pot", self.libanton.anton_switch_pot(
+			self.rt, slot, pot, 1 if down else 0, timeout_ms))
 
 	def set_active_value(self, slot, control, value_id, timeout_ms=1000):
 		return self._check("anton_set_active_value", self.libanton.anton_set_active_value(

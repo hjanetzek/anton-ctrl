@@ -142,7 +142,11 @@ presets are all mk2 by now.
 - [ ] Euclidean page 1: our bottom row (tempo, loop, humanize, …) is dimmed and the device's
       isn't (control set or page state?), `data/euclidean1.png` vs
       `tests/build/realworld`.
-- [ ] Mini presets (800×480, `targetDevice` "mini"): out of scope so far. Decide.
+- [x] Mini presets (800×480, `targetDevice` "mini"): loaded as Mini presets (the Mini's pots,
+      its 4 x 2 grid in the page view, the context buttons, knob pushes; docs/mini-plan.md,
+      `tests/mini.sim`, `tests/anton_test.py` test_mini). Open: MENU and CONTEXT, a SysEx for
+      the push, a Mini `.epr` from the editor (unscaled), `setSlot` in Mini numbers, a
+      letterboxed rendering on Anton's own screen; zynthian's side (docs/mini-plan.md).
 
 ## Loading presets
 
@@ -160,9 +164,17 @@ presets are all mk2 by now.
       relative CCs on channel 16 (`tests/realworld.sh`).
 - [ ] DrivenByMoss with Bitwig: the DAW's side (names, values and labels over MIDI, SysEx
       and its `sgt()` Lua) is untested without the DAW.
-- [ ] Mini projects placed natively (the Mini's 4 × 2 grid and its context buttons): the
-      converter's scaled placement leaves the mk2 grid's fonts and spacing; Send LFO's MENU and
-      CONTEXT buttons have no mk2 counterpart.
+- [x] Mini projects placed natively for hosts (docs/mini-plan.md): `targetDevice` "mini" kept,
+      the Mini's pots (explicit ones kept, 1-4 upper row, 5-8 lower, 9-12 the context
+      buttons), vspan, the older format's Mini projects (Mixed Controls' `tagetDevice`),
+      `--layout auto|mk2|mini` (converters, `--load`, control port `load`,
+      `anton_source_layout`); the page view in the Mini's 4 x 2 grid with its context buttons;
+      the hardware knobs mapped (upper row knobs 1-4, lower 7-10, buttons 5, 6, 11, 12, which
+      only switch).
+- [ ] Mini presets on Anton's own screen: still the scaled placement (the mk2 grid's fonts
+      and spacing); MENU and CONTEXT have no counterpart; zynthian: a native 4 x 2 Grid per
+      Mini source, its knobs and context buttons, tiling Mini pages on 8 x 8 controllers
+      (docs/mini-plan.md "What zynthian needs").
 - [x] An upload that is not whole JSON (`01 01` or a staged commit) is refused with a NACK
       and logged ("not valid JSON"); the slot keeps what it had (`tests/upload.sim`,
       `tests/alsa.sh` with electraone-cli).

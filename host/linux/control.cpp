@@ -11,17 +11,23 @@
  *                     the hi-res display, --hires N); without FILE to
  *                     screenshot-N.png in the working directory; the reply
  *                     is "ok FILE"
- *   load FILE [SLOT] -> a preset (.epr with its .lua, or .eproj) into slot
- *                     SLOT (1-72, default 1), checked, and switched to
+ *   load FILE [SLOT [LAYOUT]] -> a preset (.epr with its .lua, or .eproj)
+ *                     into slot SLOT (1-72, default 1), checked, and
+ *                     switched to; LAYOUT an .eproj's: auto (default), mk2
+ *                     or mini (tools/eproj_convert.py --layout)
  *   pixel X Y      -> the panel's pixel as RRGGBB
  *   touch X Y [MS] -> a touch of MS ms (default 100) at X, Y on the screen
  *   touchdown X Y, touchmove X Y, touchup
  *   pot N STEPS    -> turn knob N (1-12, top row 1-6) by STEPS (signed) of
  *                     1/64 turn; the knob counts as touched for 300 ms
  *   potTouch N 0|1 -> touch or release knob N
- *                     (--panel compact: pot and potTouch 1-6 are the
- *                     encoders of the active row; rawpot and rawpotTouch the
- *                     firmware's pots 1-12)
+ *   potSwitch N 0|1 -> push or release knob N: the control the knob turns
+ *                     hears it in its setSwitchCallback (the mk2 has no knob
+ *                     switch; a Mini preset's knobs are 1-4 and 7-10, its
+ *                     context buttons knobs 5, 6, 11, 12: MiniLayout.h)
+ *                     (--panel compact: pot, potTouch and potSwitch 1-6 are
+ *                     the encoders of the active row; rawpot, rawpotTouch
+ *                     and rawpotSwitch the firmware's knobs 1-12)
  *   row            -> the compact panel's active row, "row N" (1-6)
  *   button NAME [down|up] -> leftTop, leftMiddle, leftBottom, rightTop,
  *                     rightMiddle, rightBottom (or 1-6), row1-row6 (the
@@ -759,11 +765,15 @@ static std::string handle(const char *command, const sockaddr_in &sender)
         /* load FILE [SLOT]: written into the card and switched to, with no
          * MIDI upload (the firmware loads it as a preset switch does) */
         char file[1024] = "";
+        char layout[16] = "auto";
         int slot = 1;
-        if (sscanf(command, "%*s %1023s %d", file, &slot) < 1 || slot < 1 || slot > 72) {
-            return "error: load FILE [SLOT 1-72]";
+        if (sscanf(command, "%*s %1023s %d %15s", file, &slot, layout) < 1 || slot < 1
+            || slot > 72
+            || (strcmp(layout, "auto") != 0 && strcmp(layout, "mk2") != 0
+                && strcmp(layout, "mini") != 0)) {
+            return "error: load FILE [SLOT 1-72 [auto|mk2|mini]]";
         }
-        std::string problem = loadPreset(file, slot, "", hostCardRoot(), "");
+        std::string problem = loadPreset(file, slot, "", hostCardRoot(), "", layout);
         if (!problem.empty()) {
             return "error: " + problem;
         }
@@ -854,6 +864,20 @@ static std::string handle(const char *command, const sockaddr_in &sender)
             panelMuxEncoderTouch(n - 1, on != 0);
         } else {
             hostInputPotTouch(n - 1, on != 0);
+        }
+        return "ok";
+    }
+    if (strcmp(word, "potSwitch") == 0 || strcmp(word, "rawpotSwitch") == 0) {
+        int n, on;
+        if (sscanf(command, "%*s %d %d", &n, &on) != 2 || n < 1 || n > 12) {
+            return "error: potSwitch N 0|1 (N 1-12)";
+        }
+        int knob = n - 1;
+        if (strcmp(word, "potSwitch") == 0 && panelMuxEnabled() && n <= 6) {
+            knob = panelMuxPot(n - 1);
+        }
+        if (!hostKnobSwitch(knob, on != 0)) {
+            return "error: potSwitch: no preset, or knob " + std::to_string(n) + " is no pot";
         }
         return "ok";
     }

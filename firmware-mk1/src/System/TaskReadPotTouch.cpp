@@ -42,7 +42,7 @@ void readPotTouch(void)
 
                 if (Hardware::pots[potId].active == false) {
                     Hardware::pots[potId].active = true;
-                    PotListener::potBroadcaster.potTouchDown(potId);
+                    PotListener::potBroadcaster.knobTouchDown(potId);
                 }
             } else {
                 if (Hardware::pots[potId].active == true) {
@@ -53,7 +53,7 @@ void readPotTouch(void)
                         potId);
 #endif /* DEBUG */
                     Hardware::pots[potId].active = false;
-                    PotListener::potBroadcaster.potTouchUp(potId);
+                    PotListener::potBroadcaster.knobTouchUp(potId);
                 }
             }
         }
