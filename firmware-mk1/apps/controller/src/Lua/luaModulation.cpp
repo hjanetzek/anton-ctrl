@@ -154,6 +154,9 @@ namespace
         /* how much the trigger's velocity scales the peak: 0 none, 1 the
          * whole of it (velocity = true) */
         float velocity = 0;
+        /* the envelope's notes: one held on keeps it going (no new attack),
+         * the last one's note off releases it */
+        bool legato = false;
     };
 
     struct Modulation {
@@ -176,6 +179,9 @@ namespace
         int16_t note = -2; /* -2: no note trigger, -1: any note */
         uint8_t noteChannel = 0;
         int16_t heldNote = -1;
+        /* the note numbers held that trigger it (its channel's, or any
+         * channel's: a number counts once), a bit each */
+        uint32_t heldNotes[4] = {};
         /* a table shape's or the steps' values */
         float *points = nullptr;
         uint16_t count = 0;
@@ -770,6 +776,7 @@ namespace
                 p.velocity = (float)amount;
             }
             lua_pop(L, 1);
+            optBoolean(L, index, "legato", p.legato);
         }
     }
 
@@ -1036,6 +1043,15 @@ namespace
         m.released = false;
         m.peak = 1.0f - m.p.velocity + m.p.velocity * velocity;
         __enable_irq();
+    }
+
+    bool notesHeld(const Modulation &m)
+    {
+        uint32_t any = 0;
+        for (const uint32_t word : m.heldNotes) {
+            any |= word;
+        }
+        return (any != 0);
     }
 
     void releaseEnvelope(Modulation &m, uint64_t now)
@@ -1392,7 +1408,7 @@ namespace
             return (1);
         }
         const Params &p = m->p;
-        lua_createtable(L, 0, 12);
+        lua_createtable(L, 0, 13);
         lua_pushstring(L, (m->kind == Kind::lfo) ? "lfo" : (m->kind == Kind::envelope) ? "envelope" : "steps");
         lua_setfield(L, -2, "kind");
         if (m->kind == Kind::lfo) {
@@ -1415,6 +1431,10 @@ namespace
         lua_setfield(L, -2, "bipolar");
         lua_pushnumber(L, p.width);
         lua_setfield(L, -2, "width");
+        if (m->kind == Kind::envelope) {
+            lua_pushboolean(L, p.legato);
+            lua_setfield(L, -2, "legato");
+        }
         lua_pushinteger(L, m->targetCount);
         lua_setfield(L, -2, "targets");
         lua_pushinteger(L, m->samples);
@@ -1598,7 +1618,7 @@ void modulation_onMidi(PresetContext &context,
     const bool on = (type == MidiMessage::Type::NoteOn) && (data2 > 0);
     const bool off = (type == MidiMessage::Type::NoteOff)
                      || ((type == MidiMessage::Type::NoteOn) && (data2 == 0));
-    if (!on && !off) {
+    if ((!on && !off) || (data1 > 127)) {
         return;
     }
     uint64_t now = 0;
@@ -1615,12 +1635,32 @@ void modulation_onMidi(PresetContext &context,
         if (now == 0) {
             now = transport_micros64();
         }
+        /* the held notes, kept legato or not (so that :set{legato} takes
+         * them as they are) */
+        uint32_t &word = m.heldNotes[data1 >> 5];
+        const uint32_t bit = 1u << (data1 & 31);
+        const bool wasHeld = (word & bit) != 0;
+        const bool anyHeld = notesHeld(m);
         if (on) {
+            word |= bit;
             m.heldNote = data1;
+            /* legato: a note while another is held goes on where the
+             * envelope is (unless it was released: then a new attack) */
+            if (m.p.legato && anyHeld && m.triggered && !m.released) {
+                continue;
+            }
             triggerEnvelope(m, now, data2 / 127.0f);
-        } else if (m.heldNote == data1) {
-            m.heldNote = -1;
-            releaseEnvelope(m, now);
+        } else {
+            word &= ~bit;
+            if (m.p.legato) {
+                if (wasHeld && !notesHeld(m)) {
+                    m.heldNote = -1;
+                    releaseEnvelope(m, now);
+                }
+            } else if (m.heldNote == data1) {
+                m.heldNote = -1;
+                releaseEnvelope(m, now);
+            }
         }
     }
 }

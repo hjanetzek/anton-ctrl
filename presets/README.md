@@ -32,7 +32,7 @@ control values are the preset's own and are saved with zynthian's state. On a un
 | --- | --- | --- |
 | Basic LFO | `LFO` (-1..1) | Shape (Sine, Triangle, Saw, Ramp, Square, Random, Smooth), Rate (0.02-20 Hz), Sync and Division (4 bars to 1/16, dotted and triplets), Depth, Offset; Phase, Width (square's pulse, triangle's peak), Retrig (Free, Note); Send CC, CC Num, CC Ch |
 | Dual LFO | `LFO 1`, `LFO 2` (-1..1) | the controls of Basic LFO twice (LFO 1 in rows 1-2, LFO 2 in rows 3-4), each with its own CC output; the scope draws both |
-| Envelope | `Env` (0..1) | Attack, Decay, Release (1 ms - 10 s), Sustain, Velocity (how much a note's velocity scales the peak), Channel (Any, 1-16); Trigger (held: attack to sustain, let go: release); Send CC, CC Num, CC Ch |
+| Envelope | `Env` (0..1) | Attack, Decay, Release (1 ms - 10 s), Sustain, Velocity (how much a note's velocity scales the peak), Channel (Any, 1-16); Trigger (held: attack to sustain, let go: release), Legato (on: no new attack while a note is held); Send CC, CC Num, CC Ch |
 | Steps | `Steps` (0..1) | sixteen step values (rows 1-3), Length (1-16), Division (1/32 to 1 bar, dotted and triplets), Glide; Send CC, CC Num, CC Ch |
 | Random | `Random` (-1..1) | Rate, Sync, Division, Smooth (sample and hold eased into each new value over that part of a step), Depth, Offset; Seed (the same seed, the same sequence), Retrig (Free, Note); Send CC, CC Num, CC Ch |
 
@@ -47,7 +47,9 @@ Notes:
   beat). Random's sequence starts again from its seed.
 - **Envelope** is triggered by the notes into the preset (the engine's note trigger: each note
   on starts the attack from where the level is, the note off of the last note started
-  releases it); no legato mode. A change of Channel or of the CC output makes the envelope
+  releases it). With **Legato** on, a note played while another is held does not start a new
+  attack (the envelope goes on through its attack, decay or sustain) and only the note off of
+  the last note held releases it; a note after all were let go starts it again. A change of Channel or of the CC output makes the envelope
   again (a held note is released).
 - **The CC output** is a hidden control (`CC Out`, CC 7 bit on a device of its own, port 1)
   the modulation drives; for the LFOs a twin modulation sends the lane's -1..1 as 0..1 of the

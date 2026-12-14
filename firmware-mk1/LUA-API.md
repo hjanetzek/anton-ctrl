@@ -479,7 +479,8 @@ Options (each optional):
 | `seed` | the random shapes' sequence (the same seed, the same values) | 1 |
 | `glide` | steps: the part of a step spent gliding from the previous value (0-1); the `"random"` LFO shape: the part of a cycle eased (a half cosine) from the value before, 0 sample and hold, 1 always moving | 0 |
 | `attack`, `decay`, `sustain`, `release` | envelope, seconds and a level 0-1; without `sustain` it is AD (back to 0 after the decay) | 0.01, 0.3, none, 0.3 |
-| `note`, `channel` | envelope: triggered by a note on of the preset's MIDI in (`true`: any note, or a number), released by its note off; `channel` 1-16 (any by default) | |
+| `note`, `channel` | envelope: triggered by a note on of the preset's MIDI in (`true`: any note, or a number), released by its note off (of the note that last triggered it; a Note On of velocity 0 is one); `channel` 1-16 (any by default) | |
+| `legato` | envelope from notes: a note on while another of its notes is held does not start a new attack, the envelope goes on where it is (attack, decay or sustain); only the last held note's note off releases it. A note number counts once whatever its channel. `:trigger()` and `:release()` are unaffected | `false` |
 | `velocity` | envelope: the trigger's velocity scales the peak; a number 0-1 is how much (the peak `1 - v + v * velocity`; `true` is 1) | `false` |
 | `target` | one target table or a list of up to four (below) | none |
 
@@ -502,7 +503,7 @@ Methods of a `Modulation`:
 | `release()` | envelope: release from where it is |
 | `value()` | the latest sample and its time (ms); nil when it has ended |
 | `valueAt(ms)` | the value at a time on the `schedule.now()` clock (for a synced one, near now) |
-| `get()` | its options: `kind`, `shape`, `rate`, `sync`, `phase`, `depth`, `offset`, `bipolar`, `width`, `targets`, `samples` |
+| `get()` | its options: `kind`, `shape`, `rate`, `sync`, `phase`, `depth`, `offset`, `bipolar`, `width`, `legato` (an envelope's), `targets`, `samples` |
 | `isRunning()` | whether it has not ended |
 
 At most 16 modulations a preset (64 for all of them). Bad options raise ("failed: ..."); the

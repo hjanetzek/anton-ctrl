@@ -43,6 +43,45 @@ expect ctrl F0 00 21 45 7F 00 ~ ad=true,0.00
 # a velocity amount: the peak 1 - v + v * velocity (0.5 of it at velocity 0: 0.5)
 send ctrl F0 00 21 45 08 0D 'local e = modulation.envelope{attack = 0, decay = 0.1, velocity = 0.5} e:trigger(0) local t = schedule.now() local f = function() return pcall(modulation.envelope, {velocity = 2}) end print("velamount=" .. tostring(near(e:valueAt(t + 50), 0.25, 0.01)) .. "," .. tostring((f()))) e:stop()' F7
 expect ctrl F0 00 21 45 7F 00 ~ velamount=true,false
+# envelopes from notes (Port 1), legato or not: lgOff restarts its attack
+# at an overlapping note and is released by that note's note off; lgOn
+# (made without legato, then set{legato = true}) goes on from its sustain
+# and is released only by the last held note's note off (a Note On of
+# velocity 0 is one); those two hear channel 1, lgCh (legato) channel 2
+# (its own notes, in the same pattern)
+send ctrl F0 00 21 45 08 0D 'local o = {attack = 0.5, decay = 0.2, sustain = 0.5, release = 0.2, note = true, channel = 1} lgOff = modulation.envelope(o) lgOn = modulation.envelope(o) o.legato = true o.channel = 2 lgCh = modulation.envelope(o) local before = lgOn:get().legato lgOn:set{legato = true} print("legato0=" .. tostring(lgOff:get().legato) .. tostring(before) .. tostring(lgOn:get().legato) .. tostring(lgCh:get().legato))' F7
+expect ctrl F0 00 21 45 7F 00 ~ legato0=falsefalsetruetrue
+send port1 90 3C 64
+send port1 91 30 64
+wait 900
+send ctrl F0 00 21 45 08 0D 'local function f(e) return string.format("%.2f", (e:value())) end print("legato1=" .. f(lgOff) .. "," .. f(lgOn) .. "," .. f(lgCh))' F7
+expect ctrl F0 00 21 45 7F 00 ~ legato1=0.50,0.50,0.50
+send port1 90 3E 64
+send port1 91 32 64
+wait 100
+send ctrl F0 00 21 45 08 0D 'local function f(e) return string.format("%.2f", (e:value())) end print("legato2=" .. tostring(lgOff:value() > 0.6) .. "," .. f(lgOn) .. "," .. f(lgCh))' F7
+expect ctrl F0 00 21 45 7F 00 ~ legato2=true,0.50,0.50
+# the first note's off: lgOff was last triggered by the second (not
+# released: above its sustain, or at it),
+# lgOn has the second still held, lgCh ignores channel 1
+send port1 80 3C 00
+wait 300
+send ctrl F0 00 21 45 08 0D 'local function f(e) return string.format("%.2f", (e:value())) end print("legato3=" .. tostring(lgOff:value() > 0.4) .. "," .. f(lgOn) .. "," .. f(lgCh))' F7
+expect ctrl F0 00 21 45 7F 00 ~ legato3=true,0.50,0.50
+# the second's off as a Note On of velocity 0: both on channel 1 released
+send port1 90 3E 00
+wait 300
+send ctrl F0 00 21 45 08 0D 'local function f(e) return string.format("%.2f", (e:value())) end print("legato4=" .. f(lgOff) .. "," .. f(lgOn) .. "," .. f(lgCh))' F7
+expect ctrl F0 00 21 45 7F 00 ~ legato4=0.00,0.00,0.50
+# channel 2: the first note's off leaves it held, the last one's releases
+send port1 81 30 00
+wait 300
+send ctrl F0 00 21 45 08 0D 'local function f(e) return string.format("%.2f", (e:value())) end print("legato5=" .. f(lgCh))' F7
+expect ctrl F0 00 21 45 7F 00 ~ legato5=0.50
+send port1 81 32 40
+wait 300
+send ctrl F0 00 21 45 08 0D 'local function f(e) return string.format("%.2f", (e:value())) end print("legato6=" .. f(lgCh)) lgOff:stop() lgOn:stop() lgCh:stop()' F7
+expect ctrl F0 00 21 45 7F 00 ~ legato6=0.00
 # the random shape with glide: eased from the cycle before over that part of
 # the cycle (half way: the mean of the two), then held
 send ctrl F0 00 21 45 08 0D 'local t0 = schedule.now() - 3000 local a = modulation.lfo{shape = "random", rate = 1, start = t0, seed = 3} local g = modulation.lfo{shape = "random", rate = 1, start = t0, seed = 3, glide = 0.5} local mid = near(g:valueAt(t0 + 1250), (a:valueAt(t0 + 500) + a:valueAt(t0 + 1500)) / 2, 1e-3) local from = near(g:valueAt(t0 + 1000), a:valueAt(t0 + 500), 1e-3) local held = near(g:valueAt(t0 + 1600), a:valueAt(t0 + 1600), 1e-6) a:stop() g:stop() print("glide=" .. tostring(mid) .. tostring(from) .. tostring(held))' F7

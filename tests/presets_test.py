@@ -15,7 +15,10 @@
   set as the preset's values;
 - Envelope: the manual Trigger (or, with --jack, notes into the source's
   input) makes the lane rise to the peak, hold the sustain and fall to 0
-  on the release;
+  on the release; its Legato: with it on, the manual Trigger as before, and
+  (with --jack) a second note while the first is held makes no new attack
+  and the release starts at the last note off; with it off the second note
+  starts a new attack;
 - the scopes watched as Lua widgets: frames recorded, no impure call in a
   paint (paint purity), no watchdog cut, no error in the log;
 - without the modulation module (as on a unit: `modulation = false` before
@@ -60,7 +63,8 @@ EXPECT = [
      ["Shape", "Rate", "Sync", "Division", "Depth", "Offset", "Phase", "Width", "Retrig",
       "Send CC", "CC Num", "CC Ch"]),
     (2, "Envelope", {"Env": "0..1"}, ["ADSR", "Notes", "Manual", "MIDI CC", "Scope"],
-     ["Attack", "Decay", "Sustain", "Release", "Velocity", "Channel", "Trigger", "Send CC"]),
+     ["Attack", "Decay", "Sustain", "Release", "Velocity", "Channel", "Trigger", "Legato",
+      "Send CC"]),
     (3, "Steps", {"Steps": "0..1"}, ["Steps", "Pattern", "MIDI CC", "Scope"],
      [str(i) for i in range(1, 17)] + ["Length", "Division", "Glide", "Send CC"]),
     (4, "Random", {"Random": "-1..1"}, ["Random", "Level", "Sequence", "MIDI CC", "Scope"],
@@ -225,6 +229,78 @@ def test_envelope(an, jack):
           "to 0 (%.3f)" % (peak, len(sustained), after[-1] if after else -1))
 
 
+LEGATO = 11
+
+
+def overlapping_notes(an):
+    """Envelope's lane over two overlapping notes (60 on, 62 on in its
+    sustain, 60 off, 62 off): [(time, value)], from the first peak on"""
+    notes = jacktest("anton-pt-env", "0.5:on=60", "1.5:on=62", "1.9:off=60", "2.4:off=62",
+                     seconds=3.4)
+    time.sleep(0.2)
+    values = []
+    t0 = time.time()
+    while time.time() - t0 < 3.6:
+        samples, _ = an.read_lanes()
+        values += [(time.time(), v) for s, name, v, _ in samples if (s, name) == (2, "Env")]
+        time.sleep(0.005)
+    jack_events(notes)
+    first = next((i for i, (_, v) in enumerate(values) if v > 0.97), len(values))
+    return values[first:]
+
+
+def after_sustain(levels):
+    """the levels from the first at the sustain (0.7) on"""
+    return levels[next((i for i, v in enumerate(levels) if abs(v - 0.7) < 0.01), len(levels)):]
+
+
+def sustained(values):
+    """how long the lane stayed at the sustain (0.7), in seconds"""
+    at = [t for t, v in values if abs(v - 0.7) < 0.01]
+    return (at[-1] - at[0]) if at else 0
+
+
+def test_legato(an, jack):
+    print("-- Envelope's Legato (%s)" % ("overlapping notes over JACK" if jack else "Trigger"))
+    an.set_value(2, LEGATO, 1)
+    time.sleep(0.1)
+    legato = [c for c in an.page_view(2)["controls"] if c["name"] == "Legato"]
+    check(legato and legato[0]["values"][0]["value"] == 1, "Legato turned on")
+    if not jack:
+        # the manual Trigger is not a note: as without Legato
+        an.set_value(2, 7, 1)
+        values = envelope_level(an, 0.8)
+        an.set_value(2, 7, 0)
+        values += envelope_level(an, 1.2)
+        rest = after_sustain(values)
+        check(values and max(values) > 0.97 and len(rest) > 20 and rest[-1] == 0,
+              "with Legato on the Trigger rises to the peak (%.3f), sustains and is released"
+              % (max(values) if values else -1))
+        an.set_value(2, LEGATO, 0)
+        return
+    # on: the second note goes on at the sustain, the first's note off does
+    # not release it, the last's does: at the sustain from 0.26 s after the
+    # first note (attack and decay) to the last note off, 1.64 s (released
+    # at the first's note off: 1.14 s)
+    rest = overlapping_notes(an)
+    levels = [v for _, v in rest]
+    after = after_sustain(levels)
+    held = sustained(rest)
+    check(after and max(after) < 0.75 and 1.4 < held < 1.9 and levels[-1] == 0,
+          "Legato on: no new attack at the second note (%.3f at most after the sustain), "
+          "released at the last note off (%.2f s at the sustain), to 0 (%.3f)"
+          % (max(after) if after else -1, held, levels[-1] if levels else -1))
+    # off: the second note starts a new attack from the sustain
+    an.set_value(2, LEGATO, 0)
+    time.sleep(0.1)
+    rest = overlapping_notes(an)
+    levels = [v for _, v in rest]
+    second = after_sustain(levels)
+    check(second and max(second) > 0.97 and levels[-1] == 0,
+          "Legato off: a new attack at the second note (%.3f after the sustain), to 0 (%.3f)"
+          % (max(second) if second else -1, levels[-1] if levels else -1))
+
+
 def test_widgets(an, log):
     print("-- the scopes as widgets: frames, paint purity, no errors")
     for slot, key, _, _, _ in EXPECT:
@@ -382,6 +458,7 @@ def main():
     test_running(an)
     test_controls_and_state(an, work)
     test_envelope(an, args.jack)
+    test_legato(an, args.jack)
     if args.jack:
         test_jack_cc(an)
     test_replaced(an, work)
