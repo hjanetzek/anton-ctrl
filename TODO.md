@@ -506,6 +506,24 @@ callbacks run from the 1 ms task and wait for the end of a paint.
       `tests/fixtures/stepgrid` (STEP GRID) and `tests/fixtures/lanelfo` (LANE LFO), their
       layouts by `tools/make_ci_fixtures.py`; the checks run on them always and on the
       community presets too with data/ (README "CI").
+- [x] The suites in a Nura VM (2026-12-14, `tools/vm-test.sh`, README "Testing in a Nura VM"):
+      zynthian-ui's base VM (postmarketOS/Alpine edge, musl, Qt 6.12, PySide6, jackd2 in
+      /opt/jack), the tree built there or the published package installed, every suite on a
+      private dummy jackd; local, not CI. Found: jackd2's clock is CLOCK_MONOTONIC_RAW, not
+      CLOCK_MONOTONIC (the docs and modulation_test.py said otherwise; the library mapped right).
+- [ ] `tests/patterns.sim` in the Nura VM (2 vCPUs): in 3 of 5 full `tests/run.sh` runs (alone 6
+      of 6 passed) the pattern's fourth sixteenth, on the clock's 18th pulse, was not played
+      before the Stop 10 ms later (play=3,3 instead of 4,4), and the tied note of the next part
+      neither (bytransport=0,0). Likely the last Clock and the Stop taken in by the main loop in
+      one pass when the VM stalls, so `advance()` sees the transport stopped before the pulse's
+      step is made (luaPattern.cpp). Should a pulse that came before the Stop still play its
+      step (its off at the Stop)? Or the sim's timing loosened. Check on the Duet.
+- [ ] `tests/mk2api.sim:38` once in the VM: the `midi.at(now + 400)` note had arrived before
+      `expect no port1 90 3C` was checked (a stall of 400 ms between the send and the check).
+      Timing of the test under load, not of the scheduler.
+- [ ] `tools/vm-test.sh --apk` runs the tests of the package's commit; the published package
+      lags the tree (no `anton_read_lane_samples` in 0.1.0_git20261214172957), so the tree's
+      library suites against a package need a package of the tree (`--apk FILE`).
 - [ ] Not in CI: `alsa.sh`, `timing.sh`, `engine_test.py`'s ALSA part (no sequencer in a
       container: snd-seq-dummy on a VM runner?), TSan, the libFuzzer build (`-DFUZZ=ON`, clang).
 
@@ -671,7 +689,7 @@ DrivenByMoss. The emulator side:
         whole bars (a source that started mid-song by Continue, or a 12-step pattern, cannot
         be lined up from outside); the log sorting is by words in the firmware's text (a new
         firmware message may land at the wrong level); the standalone and the library's tests
-        were run on Alpine only as far as the link and `tests/run.sh` (no JACK server there).
+        run on musl with JACK, Qt and PySide6 in the Nura VM now (`tools/vm-test.sh`, 2026-12-14).
         `anton_turn_pot` off screen: done (§17, `ANTON_POT_KNOB_STEPS`, opt-in so the engine's
         one-step-a-detent turns keep working). Found then: on screen a list's knob steps from
         the index its component shows, refreshed by the repaint pass (`ListControl::stepIndex`,

@@ -530,10 +530,11 @@ an.source_unload(0); an.read_log(); an.destroy()
   filled lock-free on the firmware thread as each sample is sent, the oldest dropped when it is
   not read (the overflow flag, a gap in `seq`). Each sample has its lane's slot, `lane_id`
   (`anton_lanes` `id`, never reused in the runtime) and name, the raw value and its time:
-  `time_us` on CLOCK_MONOTONIC (Python's `time.monotonic_ns() // 1000`; JACK's
-  `jack_get_time()` on Linux) as the sender stamped it, a native modulation's sample exactly
-  on the engine's 1 ms grid, a script's `pipe.send` the time of the call; with a JACK client,
-  `jack_frames`, the same time as a JACK frame time (`jack_time_to_frames`). A host
+  `time_us` on CLOCK_MONOTONIC (Python's `time.monotonic_ns() // 1000`; pipewire-jack's
+  `jack_get_time()` too, jackd2's is CLOCK_MONOTONIC_RAW: add the offset, as `jack_frames`
+  does) as the sender stamped it, a native modulation's sample exactly on the engine's 1 ms
+  grid, a script's `pipe.send` the time of the call; with a JACK client, `jack_frames`, the
+  same time as a JACK frame time (`jack_time_to_frames`). A host
   interpolates between them in its own time base. A source's samples go with its lanes when it
   is unloaded or replaced (also those not yet read). `anton_read_lanes` and `lane_rate` are
   unchanged; `anton_stats` `rings.lanes.samples`. Tested in `tests/modulation_test.py`
@@ -699,6 +700,8 @@ tests/presetfiles_test.sh           # the core's preset and state files against 
 tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
                                     # (ALSA; tests/tools/seqtiming.c stamps each event)
 EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running
+tools/vm-test.sh                    # all of them in a throwaway Nura VM (musl, Qt, jackd; local:
+                                    # "Testing in a Nura VM" below)
 ```
 
 A `.sim` script holds control-port commands, `wait MS` and expectations
@@ -724,6 +727,9 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
 - **alpine** (musl, `-DHIRES=OFF`): the headless build and the library; `anton_test.py`,
   `grid_fixtures_test.py`, `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
+
+The Nura VM run (below, `tools/vm-test.sh`) is local, not part of CI: it adds JACK, Qt and
+PySide6 on musl, which the `alpine` job has not.
 
 data/ is not in the repository, so CI runs without the community presets. Two presets of our
 own stand in for them (`tests/fixtures/lanelfo`, LANE LFO: a Lua LFO on a lane, two pages,
@@ -761,6 +767,67 @@ tools/anton_walk.py /tmp/gallery --gallery --epr tests/fixtures/gallery/gallery-
 tools/hires_compare.py data/euclidean3.svg /tmp/hi.png --scale 2 --out /tmp/cmp
                                     # the hi-res frame against the web editor's SVG preview
 ```
+
+### Testing in a Nura VM
+
+`tools/vm-test.sh` runs the suites in a throwaway QEMU VM of zynthian on Nura (postmarketOS on
+Alpine edge, x86_64 under KVM): musl, the Alpine packages, Qt 6.12, PySide6 and Python as on the
+devices, before nura-builds or a device finds a difference. It is local: it needs zynthian-ui's
+base VM on this machine (`$ZYN_VM_BASE/base/base-current`, zynthian-ui's
+`docs/qemu-testing.md`) and only calls zynthian-ui's scripts. GitHub CI keeps its own `alpine`
+job (a container, no JACK server, no Qt).
+
+```sh
+tools/vm-test.sh                      # build this tree in the VM, run every suite
+tools/vm-test.sh anton-jack modulation   # only these suites
+tools/vm-test.sh --apk                # the published anton-ctrl package: the library suites
+                                      # against /usr/lib/libanton.so.1
+tools/vm-test.sh --build --apk        # both in one VM
+tools/vm-test.sh --apk ./anton-ctrl-0.1.0_git...-r0.apk   # a local package (--allow-untrusted)
+tools/vm-test.sh --data               # data/ synced too (local runs only)
+tools/vm-test.sh --keep               # leave the VM for debugging (it says how to remove it)
+```
+
+What it does: `vm_new.sh -c 2 -m 4G anton-vmtest-PID` (a copy-on-write overlay of the base, a
+unique name, 2 vCPUs and 4 GB), zynthian-ui's `test_vm.sh -d DIR setup` on it (the kiosk off,
+Alpine's `jack` unpacked to `/opt/jack` with its libjack first in musl's library path, since it
+conflicts with pipewire-jack, and the `/usr/local/bin/jackd` wrapper), `apk add` of
+`packaging/alpine/APKBUILD`'s makedepends and the test tools, an rsync of the tree (no `.git`,
+no build directories, no data/ without `--data`), `cmake -G Ninja` (HIRES, the window and
+AntonWidget on: the image has Qt 6.12), then the suites in one SSH session on a private
+`jackd --no-realtime -n anton_vmtest -d dummy -r48000 -p256` (`JACK_DEFAULT_SERVER`; the
+driver's values attached: musl's getopt misparses `-r 48000 -p 256`), with Qt on `offscreen`.
+The logs go to `build-vm/NAME/` (each suite's, jackd's, `results.txt`, the tests' work files).
+The VM is removed at the end, also on a failure or Ctrl-C, unless `--keep`.
+
+The suites (`-h` lists them): `run` (tests/run.sh), `anton`, `anton-jack`, `modulation`,
+`pattern`, `presets` (the last three with `--jack`), `widget`, `presetfiles`, `fuzz`,
+`engine`, `jack`, `grid`. With `--apk`: `anton`, `anton-jack`, `modulation`, `pattern`,
+`presets`, `grid` with `--lib /usr/lib/libanton.so.1` (and `ANTON_LIB`), and `widget-lib`
+(`widget_test.py --plugin-only` on the package's `/usr/lib/zynthian/qml/AntonWidget`; the frame
+comparisons need `build/anton --hires`, which the package doesn't ship). They run with the
+tests of the package's own commit (its version's `_git<time>` is the commit's UTC time; `git
+fetch` when the package is newer than the clone; `--apk-tests REF|tree` for others): the tree's
+tests may need newer API than the package has (`anton_read_lane_samples` before API 13), and a
+test the commit doesn't have yet is a SKIP.
+
+Two settings of the VM are not the devices': the suites run with an unlimited memlock limit
+(`--memlock-default` keeps the VM's 8 MB: jackd2's libjack then prints "Cannot lock down ...
+memory area" on stderr, which `anton_test.py`'s quiet-library check counts; the devices use
+pipewire-jack), and the JACK server is jackd2 from `/opt/jack`, whose clock is
+CLOCK_MONOTONIC_RAW, not CLOCK_MONOTONIC (in a VM a second apart minutes after the boot; see
+`anton_read_lane_samples` in `include/anton.h`).
+
+Measured 2026-12-14 (base zynthian-base-20261213-2: Nura edge, musl, Qt 6.12.1, PySide6 6.12.1,
+Python 3.14, jackd2 1.9.22; 2 vCPUs, `--build --apk`): 1145 s in all (the VM, setup and
+packages 1.5 min, the build 3.5 min, the suites 14 min). Every suite passed on the tree except
+`run`; the published package (0.1.0_git20261214172957, e9a6052) passed its library suites,
+`pattern` skipped (not at that commit). Found and fixed: modulation_test's frame-time checks
+assumed JACK's clock was CLOCK_MONOTONIC (jackd2's is the raw one; the library mapped right).
+Open (TODO): two timing-sensitive sims in the 2-vCPU VM. `tests/patterns.sim` failed in 3 of 5
+full `tests/run.sh` runs (alone 6 of 6 passed): the pattern's step on the clock's 18th pulse
+not played when the Stop comes 10 ms later; `tests/mk2api.sim` once: a `midi.at` note 400 ms
+ahead had already arrived when the script checked that it had not.
 
 ## Loading presets
 

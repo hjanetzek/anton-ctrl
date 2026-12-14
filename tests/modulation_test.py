@@ -295,11 +295,35 @@ def jack_probe():
     lib.jack_get_sample_rate.restype = ctypes.c_uint32
     lib.jack_get_sample_rate.argtypes = [ctypes.c_void_p]
     lib.jack_activate.argtypes = [ctypes.c_void_p]
+    lib.jack_last_frame_time.restype = ctypes.c_uint32
+    lib.jack_last_frame_time.argtypes = [ctypes.c_void_p]
     lib.jack_client_close.argtypes = [ctypes.c_void_p]
     client = lib.jack_client_open(b"anton-mt-probe", 1, None)  # JackNoStartServer
     if client:
         lib.jack_activate(client)
     return lib, client
+
+
+def jack_clock(lib):
+    """JACK's clock against CLOCK_MONOTONIC: (its name, jack_get_time() minus
+    CLOCK_MONOTONIC in us, read now). jackd2 reads CLOCK_MONOTONIC_RAW,
+    pipewire-jack CLOCK_MONOTONIC: apart by what NTP has slewed since the boot
+    (a second in a VM minutes after its boot), so time_us goes to
+    jack_time_to_frames with this offset, as the library maps it"""
+    best = None
+    for _ in range(5):
+        before = time.monotonic_ns() // 1000
+        jack_now = lib.jack_get_time()
+        raw = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) // 1000
+        after = time.monotonic_ns() // 1000
+        if best is None or after - before < best[0]:
+            best = (after - before, int(jack_now) - (before + after) // 2, int(jack_now) - raw)
+    _, mono_offset, raw_offset = best
+    if abs(mono_offset) < 1000:
+        return "CLOCK_MONOTONIC", mono_offset
+    if abs(raw_offset) < 1000:
+        return "CLOCK_MONOTONIC_RAW", mono_offset
+    return None, mono_offset
 
 
 def test_samples_jack(an, got):
@@ -309,26 +333,49 @@ def test_samples_jack(an, got):
         return
     try:
         time.sleep(0.2)
-        mono = time.monotonic_ns() // 1000
-        jack_now = lib.jack_get_time()
-        check(abs(int(jack_now) - mono) < 1000,
-              "JACK's clock is CLOCK_MONOTONIC (%d us apart)" % (int(jack_now) - mono))
+        name, offset = jack_clock(lib)
+        check(name is not None, "JACK's clock is CLOCK_MONOTONIC or CLOCK_MONOTONIC_RAW: %s "
+              "(%d us from CLOCK_MONOTONIC)" % (name, offset))
         rate = lib.jack_get_sample_rate(client)
-        recent, _ = read_bursts(an, 0.3)
+        # read every 100 ms for 0.3 s, each read's samples mapped by the test's client right
+        # after it: jack_time_to_frames is the current cycle's timer, so only the reads with
+        # the library's mapping and the test's in the same cycle are compared (another
+        # cycle's estimate differs by a few frames where the period jitters, as in a VM)
+        recent, worst, slope, compared = [], 0, 0.0, 0
+        deadline = time.time() + 0.3
+        while time.time() < deadline or (compared < 2 and time.time() < deadline + 2):
+            time.sleep(0.1)
+            cycle = lib.jack_last_frame_time(client)
+            samples, _ = an.read_lane_samples()
+            _, offset = jack_clock(lib)
+            mine = [lib.jack_time_to_frames(client, s.time_us + offset) for s in samples]
+            recent += samples
+            framed = [s for s in samples if s.jack_frames is not None]
+            if lib.jack_last_frame_time(client) == cycle:
+                compared += 1
+                for s, m in zip(samples, mine):
+                    if s.jack_frames is not None:
+                        worst = max(worst, abs((s.jack_frames - m + 2**31) % 2**32 - 2**31))
+            # one read's samples are mapped with one offset and one cycle's timer: frames
+            # and time_us at the rate, across up to 100 ms, less what JACK's estimate of the
+            # period is off (500 ppm of the span allowed: the dummy driver's in a VM)
+            if framed:
+                first = framed[0]
+                span = framed[-1].time_us - first.time_us
+                slope = max([slope] + [abs(((s.jack_frames - first.jack_frames) % 2**32)
+                                           - (s.time_us - first.time_us) * rate / 1e6)
+                                       - span * rate / 1e6 * 5e-4
+                                       for s in framed])
         framed = [s for s in recent if s.jack_frames is not None]
         check(recent and len(framed) == len(recent),
               "every sample with its JACK frame time (%d of %d)" % (len(framed), len(recent)))
         if not framed:
             return
-        worst = max(abs(((s.jack_frames - lib.jack_time_to_frames(client, s.time_us)) + 2**31)
-                        % 2**32 - 2**31) for s in framed)
-        check(worst <= 2, "the frame times those of jack_time_to_frames(time_us) of the test's "
-              "client (within %d frames)" % worst)
-        first = framed[0]
-        slope = max(abs(((s.jack_frames - first.jack_frames) % 2**32)
-                        - (s.time_us - first.time_us) * rate / 1e6) for s in framed)
-        check(slope <= 2, "the frame times consistent with time_us at %d Hz (within %.1f "
-              "frames)" % (rate, slope))
+        check(worst <= 2 and compared, "the frame times those of jack_time_to_frames(time_us "
+              "+ JACK's offset) of the test's client, mapped after the read in its cycle "
+              "(within %d frames, %d reads)" % (worst, compared))
+        check(slope <= 2, "the frame times of a read consistent with time_us at %d Hz (within "
+              "%.1f frames beyond 500 ppm)" % (rate, slope))
     finally:
         lib.jack_client_close(client)
 
