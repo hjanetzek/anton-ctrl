@@ -1413,6 +1413,21 @@ static void destroyAtExit()
     anton_destroy(rt);
 }
 
+/* Registered again after each load and restore: the firmware's function-local
+ * statics (presetContexts() and others) are made on the firmware thread at
+ * their first use, after anton_create, so they are destroyed at exit before
+ * a handler registered earlier runs, under the still running firmware thread
+ * (a crash in 1 of 10 exits). A handler registered after them runs first.
+ * It's idempotent (the second finds no runtime); capped, as every load would
+ * add one. */
+static void registerExitHook()
+{
+    static std::atomic<int> registered{ 0 };
+    if (registered.fetch_add(1) < 64) {
+        atexit(destroyAtExit);
+    }
+}
+
 ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
 {
     anton_options options;
@@ -1506,7 +1521,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
 
     current = rt;
     static std::once_flag exitHook;
-    std::call_once(exitHook, [] { atexit(destroyAtExit); });
+    std::call_once(exitHook, [] { registerExitHook(); });
     hostSetLogSink(logSink);
     hostCardSetRoot(rt->card.c_str());
     hostEepromSetFile(rt->eeprom.c_str());
@@ -1742,6 +1757,8 @@ ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_
          * thread is not the firmware's: nothing touched) */
         if (result != ANTON_OK && result != ANTON_EDEAD) {
             abandonSlot(rt, slot);
+        } else if (result == ANTON_OK) {
+            registerExitHook();
         }
         rt->busy = false;
     };
@@ -2419,6 +2436,8 @@ ANTON_EXPORT int anton_state_set(anton_runtime *rt, int slot, const char *path, 
     c->done = [rt, slot](int result) {
         if (result != ANTON_OK && result != ANTON_EDEAD) {
             abandonSlot(rt, slot);
+        } else if (result == ANTON_OK) {
+            registerExitHook();
         }
         rt->busy = false;
     };
