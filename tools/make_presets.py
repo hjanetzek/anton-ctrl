@@ -403,7 +403,7 @@ def step_seq():
     grid += [(2, 4, fader(81, "Length", BLUE, 1, 16, 16)),
              (2, 5, choice(82, "Division", BLUE, SEQ_DIVISIONS, SEQ_DIVISIONS.index("1/16"))),
              (3, 0, fader(83, "Swing", BLUE, 0, 75, 0, "fmtPercent")),
-             (3, 1, fader(84, "Transpose", BLUE, -24, 24, 0, "fmtSigned")),
+             (3, 1, fader(84, "Transpose", BLUE, -24, 24, 0, "fmtSemitones")),
              (3, 2, fader(85, "Gate", BLUE, 5, 100, 50, "fmtPercent")),
              (3, 3, fader(86, "Channel", BLUE, 1, 16, 1)),
              (2, 4, fader(87, "Seed", GREEN, 1, 999, 1), 3),

@@ -50,6 +50,10 @@ function fmtSigned(valueObject, value)
     return value == 0 and "0%" or format("%+d%%", value)
 end
 
+function fmtSemitones(valueObject, value)
+    return value == 0 and "0 st" or format("%+d st", value)
+end
+
 function fmtTime(valueObject, value)
     local s = seconds(value)
     if s < 0.1 then
