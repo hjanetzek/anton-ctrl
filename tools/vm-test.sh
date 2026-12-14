@@ -26,13 +26,18 @@ Usage: tools/vm-test.sh [options] [SUITE...]
                 libjack says "Cannot lock down ... memory area" on stderr below what it needs,
                 which anton_test.py'"'"'s quiet-library check counts against the library
   --name NAME   the VM'"'"'s name under $ZYN_VM_BASE (default anton-vmtest-PID)
-  -c CPUS       virtual CPUs (default 2)
+  -c CPUS       virtual CPUs (default 4)
+  --all         every suite (the default set leaves out run, presetfiles and fuzz: the Alpine job of CI
+                runs those on every push)
+  --no-ccache   build without the shared ccache (default: build-vm/ccache on this machine,
+                synced into the VM before the build and back after it)
   -m MEM        memory (default 4G)
   -o DIR        the logs (default build-vm/NAME in this tree)
   -h            this text
 
 SUITE: run (tests/run.sh), anton, anton-jack, modulation, pattern, presets, widget, presetfiles,
-fuzz, engine, jack, grid (default: all of them; with --apk only: anton, anton-jack, modulation,
+fuzz, engine, jack, grid (default: the quick set, all but run, presetfiles and fuzz; --all: all
+of them; with --apk only: anton, anton-jack, modulation,
 pattern, presets, grid, widget-lib). The JACK suites run on a private dummy jackd in the VM
 (jackd --no-realtime -n NAME -d dummy -r48000 -p256: the values attached, musl'"'"'s getopt
 misparses separate ones), JACK_DEFAULT_SERVER set for them.
@@ -52,7 +57,7 @@ repo=$(cd "$here/.." && pwd)
 usage() { printf '%s\n' "$usage_text"; exit "${1:-0}"; }
 die() { echo "vm-test.sh: $*" >&2; exit 2; }
 
-do_build=0 do_apk=0 apk_file='' apk_tests='' sync_data=0 keep=0 name='' cpus=2 mem=4G out='' memlock=1
+do_build=0 do_apk=0 apk_file='' apk_tests='' sync_data=0 keep=0 name='' cpus=4 mem=4G out='' memlock=1 all=0 ccache=1
 while [ $# -gt 0 ]; do
 	case $1 in
 		--build) do_build=1 ;;
@@ -64,6 +69,8 @@ while [ $# -gt 0 ]; do
 		--data) sync_data=1 ;;
 		--keep) keep=1 ;;
 		--memlock-default) memlock=0 ;;
+		--all) all=1 ;;
+		--no-ccache) ccache=0 ;;
 		--name) name=$2; shift ;;
 		-c) cpus=$2; shift ;;
 		-m) mem=$2; shift ;;
@@ -79,11 +86,16 @@ done
 [ -z "$apk_file" ] || apk_file=$(cd "$(dirname "$apk_file")" && pwd)/$(basename "$apk_file")
 
 build_suites="run anton anton-jack modulation pattern presets widget presetfiles fuzz engine jack grid"
+# the quick set: what needs a real Nura system (JACK, PySide6, the libc at run time); the
+# sims, the preset files and the fuzz replay run in the CI's Alpine container on every push
+quick_suites="anton anton-jack modulation pattern presets widget engine jack grid"
 apk_suites="anton anton-jack modulation pattern presets grid widget-lib"
 suites="$*"
 if [ -z "$suites" ]; then
 	suites=
-	[ $do_build = 0 ] || suites=$build_suites
+	if [ $do_build = 1 ]; then
+		if [ $all = 1 ]; then suites=$build_suites; else suites=$quick_suites; fi
+	fi
 	[ $do_apk = 0 ] || suites="${suites:+$suites }$(echo "$apk_suites" | sed 's/[a-z][a-z-]*/apk-&/g')"
 elif [ $do_apk = 1 ]; then
 	# named suites with --apk: the library ones against the package as well
@@ -168,6 +180,7 @@ makedepends=$(sed -n 's/^makedepends="\(.*\)"/\1/p' "$repo/packaging/alpine/APKB
 [ -n "$makedepends" ] || die "no makedepends in packaging/alpine/APKBUILD"
 packages="python3 bash bc rsync"
 [ $do_build = 0 ] || packages="$packages $makedepends qt6-qtsvg-dev linux-headers git"
+[ $do_build = 0 ] || [ $ccache = 0 ] || packages="$packages ccache"
 step "apk add $packages"
 vm "sudo apk add -q $packages" > "$out/apk.log" 2>&1 ||
 	{ tail -n 20 "$out/apk.log" >&2; die "apk add failed (log: $out/apk.log)"; }
@@ -184,14 +197,28 @@ if [ $do_build = 1 ]; then
 	fi
 	# Qt 6 (6.12 in the image: the window, --hires and the AntonWidget module) when its headers
 	# are there, else HIRES=OFF as the package
-	step "build (cmake, ninja)"
-	if ! vm 'cd anton-ctrl && set -e
+	# A ccache shared by the VMs: build-vm/ccache here, synced in before the build and back
+	# after it (the tree's path in the VM is always ~/anton-ctrl, so the entries match)
+	launcher=
+	if [ $ccache = 1 ]; then
+		mkdir -p "$repo/build-vm/ccache"
+		rsync -a -e "ssh $ssh_opts -p $port" "$repo/build-vm/ccache/" user@127.0.0.1:ccache/
+		launcher='-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
+	fi
+	step "build (cmake, ninja$([ $ccache = 0 ] || echo ', ccache'))"
+	if ! vm "cd anton-ctrl && set -e
+		export CCACHE_DIR=\$HOME/ccache CCACHE_MAXSIZE=2G
 		hires=OFF; [ -f /usr/lib/cmake/Qt6Quick/Qt6QuickConfig.cmake ] && hires=ON
-		echo "HIRES=$hires"
-		cmake -S . -B build -G Ninja -DHIRES=$hires
-		cmake --build build' > "$out/build.log" 2>&1; then
+		echo HIRES=\$hires
+		cmake -S . -B build -G Ninja -DHIRES=\$hires $launcher
+		cmake --build build
+		[ -z '$launcher' ] || ccache -s | grep -iE 'hits|misses' || true" > "$out/build.log" 2>&1; then
 		tail -n 30 "$out/build.log" >&2
 		die "the build failed (log: $out/build.log)"
+	fi
+	if [ $ccache = 1 ]; then
+		rsync -a --delete -e "ssh $ssh_opts -p $port" user@127.0.0.1:ccache/ "$repo/build-vm/ccache/"
+		grep -iE 'hits|misses' "$out/build.log" | head -n 3 || true
 	fi
 	grep -E '^HIRES=|warning:' "$out/build.log" | sort | uniq -c | sort -rn | head -n 10 || true
 fi

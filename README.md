@@ -786,17 +786,19 @@ tools/vm-test.sh --apk                # the published anton-ctrl package: the li
                                       # against /usr/lib/libanton.so.1
 tools/vm-test.sh --build --apk        # both in one VM
 tools/vm-test.sh --apk ./anton-ctrl-0.1.0_git...-r0.apk   # a local package (--allow-untrusted)
+tools/vm-test.sh --all                # every suite (default: the quick set, see below)
 tools/vm-test.sh --data               # data/ synced too (local runs only)
 tools/vm-test.sh --keep               # leave the VM for debugging (it says how to remove it)
 ```
 
-What it does: `vm_new.sh -c 2 -m 4G anton-vmtest-PID` (a copy-on-write overlay of the base, a
-unique name, 2 vCPUs and 4 GB), zynthian-ui's `test_vm.sh -d DIR setup` on it (the kiosk off,
+What it does: `vm_new.sh -c 4 -m 4G anton-vmtest-PID` (a copy-on-write overlay of the base, a
+unique name, 4 vCPUs and 4 GB; `-c N` for others), zynthian-ui's `test_vm.sh -d DIR setup` on it (the kiosk off,
 Alpine's `jack` unpacked to `/opt/jack` with its libjack first in musl's library path, since it
 conflicts with pipewire-jack, and the `/usr/local/bin/jackd` wrapper), `apk add` of
 `packaging/alpine/APKBUILD`'s makedepends and the test tools, an rsync of the tree (no `.git`,
 no build directories, no data/ without `--data`), `cmake -G Ninja` (HIRES, the window and
-AntonWidget on: the image has Qt 6.12), then the suites in one SSH session on a private
+AntonWidget on: the image has Qt 6.12; through a ccache shared by the VMs, `build-vm/ccache`
+here, synced in before and back after, `--no-ccache` without), then the suites in one SSH session on a private
 `jackd --no-realtime -n anton_vmtest -d dummy -r48000 -p256` (`JACK_DEFAULT_SERVER`; the
 driver's values attached: musl's getopt misparses `-r 48000 -p 256`), with Qt on `offscreen`.
 The logs go to `build-vm/NAME/` (each suite's, jackd's, `results.txt`, the tests' work files).
@@ -804,7 +806,8 @@ The VM is removed at the end, also on a failure or Ctrl-C, unless `--keep`.
 
 The suites (`-h` lists them): `run` (tests/run.sh), `anton`, `anton-jack`, `modulation`,
 `pattern`, `presets` (the last three with `--jack`), `widget`, `presetfiles`, `fuzz`,
-`engine`, `jack`, `grid`. With `--apk`: `anton`, `anton-jack`, `modulation`, `pattern`,
+`engine`, `jack`, `grid`. The default is the quick set, all but `run`, `presetfiles` and `fuzz`
+(the CI's Alpine job runs those on every push); `--all` runs every suite. With `--apk`: `anton`, `anton-jack`, `modulation`, `pattern`,
 `presets`, `grid` with `--lib /usr/lib/libanton.so.1` (and `ANTON_LIB`), and `widget-lib`
 (`widget_test.py --plugin-only` on the package's `/usr/lib/zynthian/qml/AntonWidget`; the frame
 comparisons need `build/anton --hires`, which the package doesn't ship). They run with the
