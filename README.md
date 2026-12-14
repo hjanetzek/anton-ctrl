@@ -463,7 +463,9 @@ an.source_load(0, "data/Send LFO.eproj", jackname="anton-01")
 an.source_load(1, "data/Euclidean 1.2.eproj", jackname="anton-02")
 an.read_lanes()           # ([(0, "output", -0.94, seq)], overflowed)
 an.read_lane_samples()    # every sample with its time: ([LaneSample(slot, lane_id, name,
-                          #   time_us, jack_frames, value, seq), ...], overflowed)
+                          #   time_us, jack_frames, value, seq, lane_seq, lost), ...], overflowed)
+an.lane_rules([anton.LaneRule(slot=0, name="output", max_rate_hz=100)])  # the reader's lanes
+reader = an.lane_reader([anton.LaneRule(slot=1)]); reader.read()  # a reader of its own
 an.page_view(1)           # 01 52's document of slot 1: controls with bounds, custom, hasPaint
 an.set_value(0, 1, 53, "value"); an.read_values()   # value events, each with its slot
 an.state_get(1, "/tmp/euclid.json"); an.state_set(1, "/tmp/euclid.json")  # slot 0 runs on
@@ -539,6 +541,29 @@ an.source_unload(0); an.read_log(); an.destroy()
   unchanged; `anton_stats` `rings.lanes.samples`. Tested in `tests/modulation_test.py`
   (every sample of two 1 kHz LFOs on the grid with the sine's values, overflow, a Lua LFO,
   teardown, the JACK frames); `tests/modulation_bench.py` measures the ring too.
+- **Lane rules, per-lane continuity, slim samples (API 14):** `anton_lane_rules(rt, rules, n)`
+  sets the reader's lanes and rates, applied in the library as the ring is read (the producer
+  is untouched): each `anton_lane_rule` matches a lane by `lane_id`, or by `slot` (-1: any)
+  and `name` ("": any), the first that matches counts, a lane none matches is left out
+  (`n = 0`, the default: everything); `max_rate_hz` decimates to one sample per point of an
+  even grid on CLOCK_MONOTONIC, the sample nearest each point (none held back). Ids are never
+  reused, so a rule by id stops matching when the source is reloaded; by slot and name it
+  follows the new lane (zynthian's choice). Each sample has `lane_seq`, its number in its
+  lane, and `ANTON_LANE_LOST` in its flags when samples of that lane were lost in an
+  overflow before it (not those a rule left out): a reader restarts only those lanes.
+  `anton_read_lane_samples_slim` hands out `anton_lane_slim` (48 bytes, no name; the names
+  from `anton_lanes` by id); `anton_read_lane_samples` works as in API 13. Python:
+  `read_lane_samples()` uses the slim call (names from a cached `lanes()`, looked up again
+  for a new id), about 0.55 us a sample against 1.1 us before; `lane_rules([...])` with
+  `LaneRule(lane_id, slot, name, max_rate_hz)` or lane ids. **Readers of their own:**
+  `anton_lane_reader_open(rt)` (up to 4 beside the default reader the calls above read), each
+  with its own position in the ring (from the newest sample), its own rules
+  (`anton_lane_reader_rules`) and its own overflow (`anton_lane_reader_read`, the slim
+  samples): one that falls behind loses only its own samples, the producer never waits; Python
+  `an.lane_reader(rules)` → `LaneReader` (`read()`, `rules()`, `close()`). `jack_frames` is
+  mapped through the runtime's own clients with the offset of JACK's clock (CLOCK_MONOTONIC_RAW
+  with jackd2, CLOCK_MONOTONIC with pipewire-jack) measured at each read (anton.h). Tested in
+  `tests/modulation_test.py`.
 - **Pushes by control, page switches (API 12):** `anton_switch_control(slot, control, pot,
   down)` is a knob's push to that control's `setSwitchCallback` on any page (a host showing
   every page at once; `anton_switch_pot` reaches the current page's control on the knob);

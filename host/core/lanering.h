@@ -5,15 +5,23 @@
  *
  * LaneSampleRing: a single producer (the firmware thread: the pipe tap,
  * called from pipe.send and from the modulation engine's tick in the
- * timer "interrupt") and a single consumer at a time (the callers, who
- * take a lock of their own among themselves). The producer never waits,
+ * timer "interrupt") and any number of consumers, each with a cursor of
+ * its own (its read position: API 14's readers; one thread at a time per
+ * cursor, the callers lock among themselves). The producer never waits,
  * never locks and never allocates: it writes the next slot whatever the
- * consumer has read. A consumer that falls more than Capacity samples
- * behind loses the oldest ones (it skips ahead and says how many it lost).
+ * consumers have read, and knows nothing of them. A consumer that falls
+ * more than Capacity samples behind loses the oldest ones (it skips ahead
+ * and says how many it lost); the others lose nothing by it.
  * Each slot is a seqlock of atomics (its number, written last with
  * release; the consumer checks it before and after the copy), so a slot
  * the producer overwrites while it is being read is seen as lost, never
  * torn, and nothing is a data race (TSan).
+ *
+ * Each sample carries its lane's own count (laneSeq, API 14: given by the
+ * tap under the lane table's lock, as the id is), so a reader can tell
+ * which lanes an overflow hit. The selection of lanes and the decimation
+ * (anton_lane_rules) are each reader's, applied as it reads: the producer
+ * does no more for them.
  *
  * LaneClock: the firmware's stamps (micros(), 32 bits, counting from the
  * host's first look at CLOCK_MONOTONIC: host/bsp/hostcore.cpp) as
@@ -34,6 +42,7 @@ extern "C" uint32_t micros(void);
 struct LaneRingSample {
     uint64_t seq;    /* 0, 1, 2 ... over all lanes: the producer's count */
     uint64_t timeUs; /* CLOCK_MONOTONIC, us */
+    uint64_t laneSeq; /* 0, 1, 2 ... the lane's own count (API 14) */
     uint32_t laneId;
     float value;
 };
@@ -45,13 +54,14 @@ public:
     static const size_t Capacity = 8192;
 
     /* the producer (one thread) */
-    void push(uint32_t laneId, float value, uint64_t timeUs)
+    void push(uint32_t laneId, uint64_t laneSeq, float value, uint64_t timeUs)
     {
         const uint64_t n = written.load(std::memory_order_relaxed);
         Slot &slot = slots[n & (Capacity - 1)];
         slot.stamp.store(0, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
         slot.timeUs.store(timeUs, std::memory_order_relaxed);
+        slot.laneSeq.store(laneSeq, std::memory_order_relaxed);
         uint32_t bits;
         memcpy(&bits, &value, sizeof bits);
         slot.idValue.store(((uint64_t)laneId << 32) | bits, std::memory_order_relaxed);
@@ -59,11 +69,25 @@ public:
         written.store(n + 1, std::memory_order_release);
     }
 
-    /* the consumer (one at a time): up to max samples, oldest first; *lost
-     * gets the number of samples skipped since the last read (overwritten
-     * before they were read) */
-    size_t read(LaneRingSample *out, size_t max, uint64_t *lost)
+    /* a consumer's read position and its figures */
+    struct Cursor {
+        uint64_t readPos = 0;
+        uint64_t lostTotal = 0;
+    };
+
+    /* a cursor from now on (the samples written before it not read) */
+    void start(Cursor &cursor) const
     {
+        cursor.readPos = written.load(std::memory_order_acquire);
+        cursor.lostTotal = 0;
+    }
+
+    /* a consumer (one thread at a time per cursor): up to max samples,
+     * oldest first; *lost gets the number of samples skipped since the
+     * cursor's last read (overwritten before they were read) */
+    size_t read(Cursor &cursor, LaneRingSample *out, size_t max, uint64_t *lost) const
+    {
+        uint64_t &readPos = cursor.readPos;
         size_t n = 0;
         uint64_t skipped = 0;
         while (n < max) {
@@ -78,6 +102,7 @@ public:
             const Slot &slot = slots[readPos & (Capacity - 1)];
             const uint64_t before = slot.stamp.load(std::memory_order_acquire);
             const uint64_t timeUs = slot.timeUs.load(std::memory_order_relaxed);
+            const uint64_t laneSeq = slot.laneSeq.load(std::memory_order_relaxed);
             const uint64_t idValue = slot.idValue.load(std::memory_order_relaxed);
             std::atomic_thread_fence(std::memory_order_acquire);
             const uint64_t after = slot.stamp.load(std::memory_order_relaxed);
@@ -90,44 +115,39 @@ public:
             LaneRingSample &sample = out[n++];
             sample.seq = readPos;
             sample.timeUs = timeUs;
+            sample.laneSeq = laneSeq;
             sample.laneId = (uint32_t)(idValue >> 32);
             const uint32_t bits = (uint32_t)idValue;
             memcpy(&sample.value, &bits, sizeof bits);
             readPos++;
         }
-        lostTotal += skipped;
+        cursor.lostTotal += skipped;
         if (lost) {
             *lost = skipped;
         }
         return n;
     }
 
-    /* the consumer's figures */
+    /* the figures (a cursor's: its consumer's thread or under its lock) */
     uint64_t pushed(void) const
     {
         return written.load(std::memory_order_relaxed);
     }
-    uint64_t queued(void) const
+    uint64_t queued(const Cursor &cursor) const
     {
         const uint64_t w = written.load(std::memory_order_relaxed);
-        return w - readPos > Capacity ? Capacity : w - readPos;
-    }
-    uint64_t lostSoFar(void) const
-    {
-        return lostTotal;
+        return w - cursor.readPos > Capacity ? Capacity : w - cursor.readPos;
     }
 
 private:
     struct Slot {
         std::atomic<uint64_t> stamp{ 0 }; /* the sample's number + 1; 0 while written */
         std::atomic<uint64_t> timeUs{ 0 };
+        std::atomic<uint64_t> laneSeq{ 0 };
         std::atomic<uint64_t> idValue{ 0 }; /* the lane id << 32 | the float's bits */
     };
     Slot slots[Capacity];
     std::atomic<uint64_t> written{ 0 };
-    /* the consumer's */
-    uint64_t readPos = 0;
-    uint64_t lostTotal = 0;
 };
 
 class LaneClock

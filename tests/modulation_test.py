@@ -19,6 +19,28 @@ API's errors are tests/modulation.sim's):
   its lane's id not used again; with --jack, the JACK frame times of the
   samples those of a client of the test's own (jack_time_to_frames) and
   on CLOCK_MONOTONIC as JACK's clock is;
+- the reader's rules and the slim samples (API 14): the slim read and the
+  full read (API 13, anton_read_lane_samples) taking turns on the same
+  ring, each sample handed out once, the same lanes, slots, times and
+  values, the names the same (the slim's from anton_lanes by lane_id);
+  each lane's lane_seq consecutive; a filter by id (only those lanes; an
+  id no longer there harmless; n = 0 all again, the samples a rule left
+  out a jump in lane_seq but not lost), by slot and name (it keeps the
+  reloaded source's new lane, the old id does not); decimation of a 1 kHz
+  LFO to 100 a second (about 100 a second, 10 ms apart, each the sample
+  nearest its grid point, its value the sine at its stamp) and to 300 a
+  second beside another lane's every sample; rules refused (65, a rate
+  below 0, a slot of 72); the per-lane continuity: an overflow of the two
+  engine lanes, a Lua lane loaded after it untouched (lane_seq from 0, not
+  lost), the engine lanes' first sample after it lost with the jump;
+- readers of their own (API 14): beside the default reader (read every
+  100 ms, every sample), reader A (slot 3's lane by id, every sample, read
+  every 100 ms) and reader B (slot 7 by slot, at most 50 a second, not
+  read for over the ring's 8192): A and the default complete and alike
+  (the same samples of slot 3), B alone overflowed (its first slot 7
+  sample lost), then about 50 a second; their figures in anton_stats; a
+  fifth reader refused, a closed one's read refused; with --jack, A's
+  frame times those of the default reader for the same samples;
 - teardown with the context: a state restore (the script makes its own
   again: still one per source), an unload (its lane and its modulations
   gone, the other source's running on), a reload;
@@ -276,9 +298,289 @@ def test_samples(an, jack):
               "slot %d: the latest-value table's samples among them (%d of %d)"
               % (slot, inside, len(published)))
     check(ids.get(3) and ids.get(7) and ids[3] != ids[7], "the two lanes' ids apart: %s" % ids)
+    lane_seqs_consecutive(got, "the 2 s of reads")
     if jack:
         test_samples_jack(an, got)
     return ids
+
+
+def lane_seqs_consecutive(samples, what):
+    """each lane's lane_seq consecutive, none lost"""
+    by_lane = {}
+    for s in samples:
+        by_lane.setdefault(s.lane_id, []).append(s)
+    bad = [lane_id for lane_id, mine in by_lane.items()
+           if any(b.lane_seq != a.lane_seq + 1 for a, b in zip(mine, mine[1:]))
+           or any(x.lost for x in mine)]
+    check(by_lane and not bad, "%s: each lane's lane_seq consecutive, none lost (%d lanes%s)"
+          % (what, len(by_lane), ", not: %s" % bad if bad else ""))
+
+
+def test_slim_full(an, ids):
+    print("-- API 14: the slim read and the full read (API 13) taking turns on one ring")
+    import ctypes
+    check(ctypes.sizeof(z.anton_lane_stamped) == 104 and ctypes.sizeof(z.anton_lane_slim) == 48,
+          "anton_lane_stamped's layout as in API 13 (104 bytes), anton_lane_slim 48")
+    an.read_lane_samples()
+    slim, full, overflowed = [], [], False
+    for i in range(16):
+        time.sleep(0.05)
+        if i % 2:
+            got, over = an.read_lane_samples(slim=False)
+            full += got
+        else:
+            got, over = an.read_lane_samples()
+            slim += got
+        overflowed = overflowed or over
+    merged = sorted(slim + full, key=lambda s: s.seq)
+    seqs = [s.seq for s in merged]
+    check(slim and full and not overflowed and all(b == a + 1 for a, b in zip(seqs, seqs[1:])),
+          "%d slim and %d full samples: the ring's seq consecutive over both (each sample "
+          "handed out once, by one call or the other)" % (len(slim), len(full)))
+    names = {(s.lane_id, s.slot, s.name) for s in full}
+    check(names == {(s.lane_id, s.slot, s.name) for s in slim}
+          and names == {(ids[3], 3, "lfo"), (ids[7], 7, "lfo")},
+          "the same lanes, slots and names in both (the slim's names from anton_lanes by "
+          "lane_id): %s" % sorted(names))
+    check(all(s.lane_seq is not None for s in slim) and all(s.lane_seq is None for s in full)
+          and not any(s.lost for s in merged),
+          "lane_seq in the slim samples (the full struct has none), none lost")
+    jumps = []
+    for lane_id in (ids[3], ids[7]):
+        mine = [x for x in slim if x.lane_id == lane_id]
+        theirs = [x.seq for x in full if x.lane_id == lane_id]
+        for a, b in zip(mine, mine[1:]):
+            between = sum(1 for seq in theirs if a.seq < seq < b.seq)
+            if b.lane_seq - a.lane_seq != between + 1:
+                jumps.append((a.lane_seq, b.lane_seq, between))
+    check(not jumps, "the slim samples' lane_seq: consecutive within a read, across a full "
+          "read the number of its samples there (%d not)" % len(jumps))
+    for slot in (3, 7):
+        mine = [s for s in merged if s.slot == slot]
+        gaps = {b.time_us - a.time_us for a, b in zip(mine, mine[1:])}
+        _, worst = sine_fit(mine, 2.0) if mine else (0, 1)
+        check(mine and gaps <= {1000, 2000, 3000} and worst < 1e-5
+              and len({s.jack_frames is None for s in mine}) == 1,
+              "slot %d: one stream through both calls, stamps on the 1 ms grid (gaps %s), "
+              "values the sine (%.2g), jack_frames alike" % (slot, sorted(gaps), worst))
+
+
+def test_lane_rules(an, ids):
+    print("-- API 14: the reader's rules: a filter by id, by slot and name, decimation")
+    L = z.LaneRule
+    an.lane_rules([ids[3]])
+    an.read_lane_samples()
+    got, over = read_bursts(an, 0.5)
+    check(got and not over and {s.lane_id for s in got} == {ids[3]}
+          and len(got) >= 450 / SLOW,
+          "lane_rules([id of slot 3]): only its samples (%d, no overflow: those left out "
+          "count as read)" % len(got))
+    an.lane_rules([987654, ids[7]])
+    an.read_lane_samples()
+    got, over = read_bursts(an, 0.3)
+    check(got and not over and {s.lane_id for s in got} == {ids[7]},
+          "an id no lane has (987654) harmless beside slot 7's: only slot 7's (%d)" % len(got))
+    an.lane_rules([])
+    got, _ = read_bursts(an, 0.3)
+    three = [s for s in got if s.lane_id == ids[3]]
+    check({s.lane_id for s in got} == {ids[3], ids[7]} and three and not three[0].lost
+          and three[0].lane_seq > 0,
+          "n = 0: both lanes again; slot 3's first sample after the rule left it out jumps in "
+          "lane_seq but is not lost")
+    lane_seqs_consecutive([s for s in got if s is not three[0]] if three else got,
+                          "after the rules (but the jump)")
+    an.lane_rules([L(slot=7, name="lfo")])
+    an.read_lane_samples()
+    got, _ = read_bursts(an, 0.3)
+    check(got and {(s.slot, s.name) for s in got} == {(7, "lfo")},
+          "by slot and name (7, \"lfo\"): slot 7's only (%d)" % len(got))
+    an.lane_rules([L(slot=3, name="nothing"), L(slot=12)])
+    an.read_lane_samples()
+    got, _ = read_bursts(an, 0.3)
+    check(not got, "rules that match no lane: none (%d)" % len(got))
+
+    missed0 = modulation_stats(an)["missed"]
+    an.lane_rules([L(lane_id=ids[3], max_rate_hz=100), L(slot=7)])
+    an.read_lane_samples()
+    t0 = time.monotonic_ns() // 1000
+    got, over = read_bursts(an, 2.0)
+    span = (time.monotonic_ns() // 1000 - t0) / 1e6
+    missed = modulation_stats(an)["missed"] - missed0
+    kept = [s for s in got if s.lane_id == ids[3]]
+    seven = [s for s in got if s.lane_id == ids[7]]
+    rate = len(kept) / span
+    check(not over and 95 <= rate <= 102 and len(seven) >= 1900 / SLOW,
+          "slot 3 at max 100/s: %.1f a second (%d in %.2f s); slot 7 beside it every sample "
+          "(%d)" % (rate, len(kept), span, len(seven)))
+    gaps = [b.time_us - a.time_us for a, b in zip(kept, kept[1:])]
+    odd = [g for g in gaps if g != 10000]
+    check(gaps and abs(sum(gaps) / len(gaps) - 10000) < 100 * SLOW
+          and len(odd) <= 2 * missed + (0 if SLOW == 1 else 10),
+          "evenly spaced: 10 ms apart (mean %.3f ms; %d not 10 ms, %d ticks missed)"
+          % (sum(gaps) / max(1, len(gaps)) / 1000, len(odd), missed))
+    off = [min(s.time_us % 10000, 10000 - s.time_us % 10000) for s in kept]
+    far = [d for d in off if d > 500]
+    check(kept and len(far) <= missed + (0 if SLOW == 1 else 10),
+          "each the sample nearest its grid point (a multiple of 10 ms): within 0.5 ms (the "
+          "half of the lane's 1 ms; largest %d us)" % max(off or [0]))
+    _, worst = sine_fit(kept, 2.0) if kept else (0, 1)
+    check(worst < 1e-5, "the values on the 2 Hz sine at their stamps (%.2g)" % worst)
+    lane_seqs_consecutive(seven, "slot 7's every sample beside")
+    check(kept and not any(s.lost for s in kept)
+          and all(1 <= b.lane_seq - a.lane_seq <= (b.time_us - a.time_us) // 1000
+                  for a, b in zip(kept, kept[1:])),
+          "the decimated lane: none lost, lane_seq jumps by the samples left out (one a ms "
+          "but for the ticks the engine missed)")
+
+    an.lane_rules([L(lane_id=ids[3], max_rate_hz=300)])
+    an.read_lane_samples()
+    t0 = time.monotonic_ns() // 1000
+    got, _ = read_bursts(an, 1.0)
+    span = (time.monotonic_ns() // 1000 - t0) / 1e6
+    period = round(1e6 / 300)  # (whole microseconds: the library's grid)
+    off = [abs(s.time_us - round(s.time_us / period) * period) for s in got]
+    check(got and 285 <= len(got) / span <= 305 and max(off) <= 500 + (0 if SLOW == 1 else 1000),
+          "max 300/s (a period of 3333 us, not a whole number of the lane's): %.1f a second, "
+          "each within %.0f us of its grid point" % (len(got) / span, max(off or [0])))
+
+    for rules, what in (([L()] * 65, "65 rules"), ([L(max_rate_hz=-1)], "a rate below 0"),
+                        ([L(slot=72)], "slot 72")):
+        try:
+            an.lane_rules(rules)
+            check(False, "%s refused" % what)
+        except z.AntonError as error:
+            check(error.code == z.ANTON_EINVAL, "%s refused: %s" % (what, error))
+    an.lane_rules([])
+
+
+def test_lane_readers(an, ids, jack):
+    print("-- API 14: readers of their own: A every sample, B decimated and slow")
+    L = z.LaneRule
+    an.read_lane_samples()
+    a = an.lane_reader([L(lane_id=ids[3])])
+    b = an.lane_reader([L(slot=7, max_rate_hz=50)])
+    readers = an.stats()["rings"]["lanes"]["samples"]["readers"]
+    check(len(readers) == 2 and [r["rules"] for r in readers] == [1, 1],
+          "anton_stats: the two readers, a rule each: %s" % readers)
+    default, mine, overflows = [], [], []
+    pushed0 = an.stats()["rings"]["lanes"]["samples"]["pushed"]
+    deadline = time.time() + 30 * SLOW
+    while time.time() < deadline:
+        time.sleep(0.1)
+        got, over = an.read_lane_samples()
+        default += got
+        got, over_a = a.read()
+        mine += got
+        overflows.append((over, over_a))
+        if an.stats()["rings"]["lanes"]["samples"]["pushed"] - pushed0 > 8192 + 1500:
+            break
+    late, over_b = b.read()
+    time.sleep(0.1)
+    got, _ = an.read_lane_samples()
+    default += got
+    got, _ = a.read()
+    mine += got
+    check(not any(o for pair in overflows for o in pair),
+          "the default reader and A, read every 100 ms: no overflow (%d reads)" % len(overflows))
+    check(mine and {s.lane_id for s in mine} == {ids[3]} and not any(s.lost for s in mine),
+          "A: slot 3's samples only (%d), none lost" % len(mine))
+    lane_seqs_consecutive(mine, "A")
+    last = min(mine[-1].seq, default[-1].seq) if mine and default else 0
+    want = [s.seq for s in default if s.lane_id == ids[3] and mine[0].seq <= s.seq <= last] \
+        if mine else []
+    check(want and [s.seq for s in mine if s.seq <= last] == want,
+          "A complete: the same samples of slot 3 as the default reader's (%d)" % len(want))
+    lane_seqs_consecutive(default, "the default reader beside")
+    sevens = [s for s in late if s.lane_id == ids[7]]
+    check(over_b and late and {s.lane_id for s in late} == {ids[7]} and sevens[0].lost
+          and not any(s.lost for s in sevens[1:]),
+          "B, not read for over 8192 samples: overflowed alone, its first sample lost (%d "
+          "samples of slot 7 decimated)" % len(late))
+    readers = an.stats()["rings"]["lanes"]["samples"]["readers"]
+    check(len(readers) == 2 and readers[0]["lost"] == 0 and readers[1]["lost"] > 0
+          and an.stats()["rings"]["lanes"]["samples"]["lost"] == 0 or SLOW > 1,
+          "anton_stats: B's lost its own, A's and the default's none: %s" % readers)
+    b.read()
+    t0 = time.monotonic_ns() // 1000
+    got, over = read_bursts_with(b.read, 1.0)
+    span = (time.monotonic_ns() // 1000 - t0) / 1e6
+    check(not over and 45 <= len(got) / span <= 52 and not any(s.lost for s in got),
+          "B read again: about 50 a second (%.1f), no overflow, none lost" % (len(got) / span))
+    if jack:
+        an.read_lane_samples()
+        a.read()
+        time.sleep(0.2)
+        mine_d, _ = an.read_lane_samples()
+        mine_a, _ = a.read()
+        frames = {s.seq: s.jack_frames for s in mine_d}
+        diffs = [abs(((s.jack_frames - frames[s.seq]) + 2**31) % 2**32 - 2**31)
+                 for s in mine_a if s.seq in frames and s.jack_frames is not None
+                 and frames[s.seq] is not None]
+        check(diffs and len(diffs) == len([s for s in mine_a if s.seq in frames])
+              and max(diffs) <= 2,
+              "--jack: A's frame times those of the default reader's for the same samples "
+              "(each read maps with its own offset: within %d frames)" % max(diffs or [-1]))
+    more = [an.lane_reader(), an.lane_reader()]
+    try:
+        an.lane_reader()
+        check(False, "a fifth reader refused")
+    except z.AntonError as error:
+        check(error.code == z.ANTON_EBUSY, "a fifth reader refused: %s" % error)
+    for reader in more + [b]:
+        reader.close()
+    raw = a.reader
+    a.close()
+    import ctypes
+    n = an.libanton.anton_lane_reader_read(raw, b._pointer, 1, None)
+    check(n == z.ANTON_EINVAL, "a closed reader's read refused (%d)" % n)
+    check(an.stats()["rings"]["lanes"]["samples"]["readers"] == [],
+          "all closed: no readers in anton_stats")
+
+
+def read_bursts_with(read, seconds, interval=0.1):
+    got, overflowed = [], False
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        time.sleep(interval)
+        samples, over = read()
+        got += samples
+        overflowed = overflowed or over
+    return got, overflowed
+
+
+def test_lane_continuity(an, jack):
+    print("-- API 14: an overflow's lanes: the engine's lost, a Lua lane after it not")
+    an.read_lane_samples()
+    time.sleep(0.1)
+    drained, _ = an.read_lane_samples()
+    before = an.stats()["rings"]["lanes"]["samples"]
+    deadline = time.time() + 30 * SLOW
+    while time.time() < deadline:
+        time.sleep(0.25)
+        if an.stats()["rings"]["lanes"]["samples"]["pushed"] - before["pushed"] \
+                > before["capacity"] + 1000:
+            break
+    an.source_load(9, LUALFO, jackname="anton-mt-9" if jack else None, timeout_ms=60000 * SLOW)
+    time.sleep(0.4)
+    samples, overflowed = an.read_lane_samples()
+    lua = [s for s in samples if s.slot == 9]
+    check(overflowed and lua and lua[0].lane_seq == 0 and not any(s.lost for s in lua),
+          "overflowed: the Lua lane loaded after it whole (%d samples, lane_seq from %s, none "
+          "lost)" % (len(lua), lua and lua[0].lane_seq))
+    lane_seqs_consecutive(lua, "the Lua lane")
+    for slot in (3, 7):
+        mine = [s for s in samples if s.slot == slot]
+        last = max((s.lane_seq for s in drained if s.slot == slot), default=None)
+        check(mine and mine[0].lost and last is not None and mine[0].lane_seq > last + 1
+              and not any(s.lost for s in mine[1:]),
+              "slot %d: its first sample lost (lane_seq %d after %s: %s lost), then none"
+              % (slot, mine[0].lane_seq if mine else -1, last,
+                 mine[0].lane_seq - last - 1 if mine and last is not None else "?"))
+        lane_seqs_consecutive(mine[1:], "slot %d after it" % slot)
+    got, over = read_bursts(an, 0.3)
+    check(not over, "read again: no overflow")
+    lane_seqs_consecutive(got, "the next reads")
+    an.source_unload(9, timeout_ms=30000 * SLOW)
 
 
 def jack_probe():
@@ -403,6 +705,17 @@ def test_samples_teardown(an, jack, ids):
     entry = lane(an, 7)
     check(entry is not None and seven == {entry["id"]} and entry["id"] not in ids.values(),
           "slot 7 loaded again: its lane a new id (%s, was %s)" % (seven, ids.get(7)))
+    # API 14: a rule by the old id matches nothing now, one by slot and name the new lane
+    an.lane_rules([ids[7]])
+    an.read_lane_samples()
+    got, _ = read_bursts(an, 0.3)
+    check(not got, "lane_rules([slot 7's old id]): none (the reloaded lane has a new id)")
+    an.lane_rules([z.LaneRule(slot=7, name="lfo")])
+    got, _ = read_bursts(an, 0.3)
+    check(got and {s.lane_id for s in got} == {entry and entry["id"]},
+          "lane_rules([(7, \"lfo\")]): the reloaded lane's samples (id %s)"
+          % {s.lane_id for s in got})
+    an.lane_rules([])
 
 
 def test_teardown(an, log, work, jack):
@@ -605,7 +918,11 @@ def main():
     log = Log(an)
     test_two_sources(an, log, args.jack)
     ids = test_samples(an, args.jack)
+    test_slim_full(an, ids)
+    test_lane_rules(an, ids)
+    test_lane_readers(an, ids, args.jack)
     test_sample_overflow(an)
+    test_lane_continuity(an, args.jack)
     test_lua_samples(an, args.jack)
     test_samples_teardown(an, args.jack, ids)
     test_teardown(an, log, work, args.jack)

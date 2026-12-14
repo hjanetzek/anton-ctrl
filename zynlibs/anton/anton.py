@@ -17,7 +17,10 @@
 #   an.source_load(2, "HARP 2.4.eproj")  # page_view(2)["grid"]: 4 x 2
 #   an.source_ports(1, {"outputs": {"midi1": {"label": "Chain", "to": "chain"}}})
 #   an.read_lanes()  -> [(slot, name, value, seq)]
-#   an.read_lane_samples() -> [LaneSample(slot, lane_id, name, time_us, jack_frames, value, seq)]
+#   an.read_lane_samples() -> [LaneSample(slot, lane_id, name, time_us, jack_frames, value, seq,
+#                                          lane_seq, lost)]
+#   an.lane_rules([LaneRule(slot=0, name="lfo", max_rate_hz=100)])  # the reader's lanes (API 14)
+#   reader = an.lane_reader([LaneRule(slot=1)])  # a reader of its own (API 14): reader.read()
 #   an.page_view(0)  -> dict (01 52's document)
 #   an.widget_watch(1, 7)                # a Lua widget (L3): FRAME_READY events
 #   ops, generation = an.widget_frame(1, 7)   # its display list (bytes)
@@ -36,8 +39,9 @@ import ctypes
 import logging
 import json
 import os
+import struct
 
-ANTON_API_VERSION = 13
+ANTON_API_VERSION = 14
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -162,6 +166,7 @@ class anton_lane_sample(ctypes.Structure):
 
 
 ANTON_LANE_JACK_FRAMES = 1
+ANTON_LANE_LOST = 2  # API 14: samples of this lane lost in the ring before this one
 
 
 class anton_lane_stamped(ctypes.Structure):
@@ -178,10 +183,64 @@ class anton_lane_stamped(ctypes.Structure):
 	]
 
 
+class anton_lane_slim(ctypes.Structure):
+	_fields_ = [
+		("seq", ctypes.c_uint64),
+		("lane_seq", ctypes.c_uint64),
+		("time_us", ctypes.c_uint64),
+		("lane_id", ctypes.c_uint32),
+		("slot", ctypes.c_int32),
+		("value", ctypes.c_float),
+		("jack_frames", ctypes.c_uint32),
+		("flags", ctypes.c_int32),
+		("reserved", ctypes.c_int32),
+	]
+
+
+# anton_lane_slim as struct reads it (48 bytes, no padding)
+_LANE_SLIM = struct.Struct("=QQQIifIii")
+
+
+def _slim_buffer(count):
+	"""room for count anton_lane_slim: the bytes (for struct) and the pointer"""
+	buffer = bytearray(_LANE_SLIM.size * count)
+	return buffer, ctypes.cast((ctypes.c_char * len(buffer)).from_buffer(buffer),
+		ctypes.POINTER(anton_lane_slim))
+
+
+def _rule_array(rules):
+	"""LaneRules (or lane ids) as an anton_lane_rule array and its count"""
+	rules = [LaneRule(lane_id=r) if isinstance(r, int) else LaneRule(*r) for r in rules]
+	array = (anton_lane_rule * max(1, len(rules)))()
+	for entry, rule in zip(array, rules):
+		entry.lane_id = rule.lane_id
+		entry.slot = rule.slot
+		entry.name = _bytes(rule.name or "")
+		entry.max_rate_hz = rule.max_rate_hz
+	return array, len(rules)
+
+
+class anton_lane_rule(ctypes.Structure):
+	_fields_ = [
+		("lane_id", ctypes.c_uint32),
+		("slot", ctypes.c_int32),
+		("name", ctypes.c_char * 64),
+		("max_rate_hz", ctypes.c_float),
+		("reserved", ctypes.c_int32),
+	]
+
+
 # a timestamped lane sample (read_lane_samples): time_us on CLOCK_MONOTONIC
-# (time.monotonic_ns() // 1000), jack_frames its JACK frame time or None
+# (time.monotonic_ns() // 1000), jack_frames its JACK frame time or None;
+# lane_seq its number in its lane, lost: samples of its lane were lost in the
+# ring before it (API 14; the lane's ramp starts again here)
 LaneSample = collections.namedtuple("LaneSample",
-	"slot lane_id name time_us jack_frames value seq")
+	"slot lane_id name time_us jack_frames value seq lane_seq lost")
+
+# a rule of the reader's (lane_rules, API 14): lane_id (not 0: that lane
+# only), else slot (-1: any) and name ("": any); max_rate_hz 0: every sample
+LaneRule = collections.namedtuple("LaneRule", "lane_id slot name max_rate_hz",
+	defaults=(0, -1, "", 0.0))
 
 
 class anton_view_event(ctypes.Structure):
@@ -256,6 +315,8 @@ class anton:
 		self._log = (anton_log_line * self.LOG_RING)()
 		self._lanes = (anton_lane_sample * self.LANES)()
 		self._lane_samples = (anton_lane_stamped * self.LANE_SAMPLES)()
+		self._lane_slim, self._lane_slim_p = _slim_buffer(self.LANE_SAMPLES)
+		self._lane_names = {}
 
 	def _declare(self):
 		lib = self.libanton
@@ -291,6 +352,12 @@ class anton:
 			"anton_read_values": (i, [p, ctypes.POINTER(anton_value_event), i, ctypes.POINTER(i)]),
 			"anton_read_lanes": (i, [p, ctypes.POINTER(anton_lane_sample), i, ctypes.POINTER(i)]),
 			"anton_read_lane_samples": (i, [p, ctypes.POINTER(anton_lane_stamped), i, ctypes.POINTER(i)]),
+			"anton_read_lane_samples_slim": (i, [p, ctypes.POINTER(anton_lane_slim), i, ctypes.POINTER(i)]),
+			"anton_lane_rules": (i, [p, ctypes.POINTER(anton_lane_rule), i]),
+			"anton_lane_reader_open": (p, [p]),
+			"anton_lane_reader_close": (i, [p]),
+			"anton_lane_reader_rules": (i, [p, ctypes.POINTER(anton_lane_rule), i]),
+			"anton_lane_reader_read": (i, [p, ctypes.POINTER(anton_lane_slim), i, ctypes.POINTER(i)]),
 			"anton_read_view": (i, [p, ctypes.POINTER(anton_view_event), i, ctypes.POINTER(i)]),
 			"anton_read_log": (i, [p, ctypes.POINTER(anton_log_line), i, ctypes.POINTER(i)]),
 			"anton_lanes": (i, [p, i, out, i]),
@@ -360,6 +427,7 @@ class anton:
 		if not rt:
 			raise AntonError("anton_create", ANTON_EIO, self.last_error())
 		self.rt = ctypes.c_void_p(rt)
+		self._lane_names = {}
 		return self
 
 	def destroy(self):
@@ -367,6 +435,7 @@ class anton:
 		if self.rt:
 			self.libanton.anton_destroy(self.rt)
 			self.rt = None
+			self._lane_names = {}
 
 	def alive(self):
 		"""True while the runtime runs; False once it is dead (ANTON_EDEAD: the
@@ -485,28 +554,81 @@ class anton:
 		lanes = [(e.slot, _text(e.name), e.value, e.seq) for e in self._lanes[:n]]
 		return lanes, bool(overflow.value)
 
-	def read_lane_samples(self, max_samples=None):
-		"""[LaneSample(slot, lane_id, name, time_us, jack_frames|None, value, seq)],
-		overflowed: every sample of every lane since the last read, oldest first
-		(API 13; the ring holds 8192, overflowed: the oldest were lost).
+	def read_lane_samples(self, max_samples=None, slim=True):
+		"""[LaneSample(slot, lane_id, name, time_us, jack_frames|None, value, seq,
+		lane_seq, lost)], overflowed: every sample of every lane since the last
+		read, oldest first (API 13; the ring holds 8192, overflowed: the oldest
+		were lost), of the lanes and at the rates of lane_rules (API 14).
 		time_us is CLOCK_MONOTONIC in microseconds (time.monotonic_ns() // 1000),
 		the sender's stamp (a native modulation's: its 1 ms grid); jack_frames
-		the JACK frame time of time_us when a JACK client runs. Reads until the
-		ring is empty, or max_samples."""
+		the JACK frame time of time_us when a JACK client runs. lane_seq: the
+		sample's number in its lane; lost: samples of its lane were lost in the
+		ring before it (restart that lane). Reads until the ring is empty, or
+		max_samples. slim (the default): anton_read_lane_samples_slim, the
+		names from lanes() by lane_id (cached, looked up again for an id not
+		seen); slim=False: anton_read_lane_samples (the names from the library,
+		lane_seq None)."""
 		samples, overflowed = [], False
 		while max_samples is None or len(samples) < max_samples:
 			room = self.LANE_SAMPLES if max_samples is None else min(
 				self.LANE_SAMPLES, max_samples - len(samples))
 			overflow = ctypes.c_int(0)
-			n = self._check("anton_read_lane_samples", self.libanton.anton_read_lane_samples(
-				self.rt, self._lane_samples, room, ctypes.byref(overflow)))
+			if slim:
+				n = self._check("anton_read_lane_samples_slim",
+					self.libanton.anton_read_lane_samples_slim(
+						self.rt, self._lane_slim_p, room, ctypes.byref(overflow)))
+				samples += self._slim_samples(self._lane_slim, n)
+			else:
+				n = self._check("anton_read_lane_samples", self.libanton.anton_read_lane_samples(
+					self.rt, self._lane_samples, room, ctypes.byref(overflow)))
+				samples += [LaneSample(e.slot, e.lane_id, _text(e.name), e.time_us,
+					e.jack_frames if e.flags & ANTON_LANE_JACK_FRAMES else None, e.value, e.seq,
+					None, bool(e.flags & ANTON_LANE_LOST))
+					for e in self._lane_samples[:n]]
 			overflowed = overflowed or bool(overflow.value)
-			samples += [LaneSample(e.slot, e.lane_id, _text(e.name), e.time_us,
-				e.jack_frames if e.flags & ANTON_LANE_JACK_FRAMES else None, e.value, e.seq)
-				for e in self._lane_samples[:n]]
 			if n < room:
 				break
 		return samples, overflowed
+
+	def _slim_samples(self, buffer, n):
+		names = self._lane_names
+		view = memoryview(buffer)[:n * _LANE_SLIM.size]
+		# (tuple.__new__: the namedtuple without its Python-level __new__)
+		new = tuple.__new__
+		try:
+			return [new(LaneSample, (slot, lane_id, names[lane_id], time_us,
+				frames if flags & 1 else None, value, seq, lane_seq, flags & 2 != 0))
+				for seq, lane_seq, time_us, lane_id, slot, value, frames, flags, _
+				in _LANE_SLIM.iter_unpack(view)]
+		except KeyError:
+			# a lane not seen yet: the names again (a lane gone since: "")
+			self.lane_names(refresh=True)
+			for row in _LANE_SLIM.iter_unpack(view):
+				names.setdefault(row[3], "")
+			return self._slim_samples(buffer, n)
+
+	def lane_names(self, refresh=False):
+		"""{lane_id: name} of the lanes (cached; refresh: from lanes() again)"""
+		if refresh:
+			for entry in self.lanes():
+				if entry.get("id") is not None:
+					self._lane_names[entry["id"]] = entry["name"]
+		return self._lane_names
+
+	def lane_rules(self, rules=()):
+		"""The reader's lanes and their rates (API 14; anton_lane_rules): a
+		list of LaneRule(lane_id=0, slot=-1, name="", max_rate_hz=0.0) (or of
+		lane ids); a lane takes the first rule that matches it, a lane none
+		matches is left out; [] (the default): every lane, every sample.
+		LaneRule(slot=S, name=N) survives the source's reload (lane ids do not)."""
+		array, count = _rule_array(rules)
+		return self._check("anton_lane_rules", self.libanton.anton_lane_rules(
+			self.rt, array, count))
+
+	def lane_reader(self, rules=()):
+		"""A LaneReader of its own (API 14): its own position in the ring
+		(from now on), its own rules and overflow; up to 4 open."""
+		return LaneReader(self, rules)
 
 	def read_view(self):
 		"""[(slot, kind, page, arg)], overflowed (then re-read the page views)"""
@@ -600,3 +722,58 @@ class anton:
 			self.libanton.anton_free(pointer)
 
 # ******************************************************************************
+
+
+class LaneReader:
+	"""A reader of the timestamped lane samples of its own (API 14,
+	anton_lane_reader_open): its own position in the ring, from the newest
+	sample at its opening, its own rules (LaneRule, as anton.lane_rules) and
+	its own overflow: falling behind loses its own samples only. read() as
+	anton.read_lane_samples() (the slim samples, the names from the anton
+	object's cache). close() (or a with block); up to 4 open at once
+	(AntonError EBUSY). Read it from one thread at a time."""
+
+	def __init__(self, an, rules=()):
+		self.an = an
+		self.reader = an.libanton.anton_lane_reader_open(an.rt)
+		if not self.reader:
+			raise AntonError("anton_lane_reader_open", ANTON_EBUSY, an.last_error())
+		self.reader = ctypes.c_void_p(self.reader)
+		self._buffer, self._pointer = _slim_buffer(an.LANE_SAMPLES)
+		if rules:
+			self.rules(rules)
+
+	def rules(self, rules=()):
+		"""this reader's lanes and rates ([]: every lane, every sample)"""
+		array, count = _rule_array(rules)
+		return self.an._check("anton_lane_reader_rules", self.an.libanton.anton_lane_reader_rules(
+			self.reader, array, count))
+
+	def read(self, max_samples=None):
+		"""[LaneSample], overflowed: this reader's since its last read"""
+		an = self.an
+		samples, overflowed = [], False
+		while max_samples is None or len(samples) < max_samples:
+			room = an.LANE_SAMPLES if max_samples is None else min(
+				an.LANE_SAMPLES, max_samples - len(samples))
+			overflow = ctypes.c_int(0)
+			n = an._check("anton_lane_reader_read", an.libanton.anton_lane_reader_read(
+				self.reader, self._pointer, room, ctypes.byref(overflow)))
+			samples += an._slim_samples(self._buffer, n)
+			overflowed = overflowed or bool(overflow.value)
+			if n < room:
+				break
+		return samples, overflowed
+
+	def close(self):
+		if self.reader is not None:
+			reader, self.reader = self.reader, None
+			if self.an.rt:
+				self.an._check("anton_lane_reader_close",
+					self.an.libanton.anton_lane_reader_close(reader))
+
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *exc):
+		self.close()

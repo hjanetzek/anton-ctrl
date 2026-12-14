@@ -272,6 +272,47 @@ struct LaneEntry {
     uint32_t lastStampUs = 0;
 };
 const int maxLanes = 64;
+const int maxLaneRules = 64;
+/* the lane readers: the default one (anton_read_lane_samples) and up to
+ * four opened (anton_lane_reader_open) */
+const int maxLaneReaders = 5;
+
+/* a reader's own of a lane (API 14), by the lane table's index: the
+ * lane_seq it expects next, whether a sample was lost since the last one
+ * handed out, its rule (resolved once per set of rules, -1: left out) and
+ * the decimation's grid (the next point, the lane's last interval) */
+struct ReaderLane {
+    uint32_t laneId = 0; /* whose: another id there is a new lane */
+    uint64_t nextLaneSeq = 0;
+    bool lostPending = false;
+    uint64_t ruleGen = 0;
+    int rule = -1;
+    bool gridKnown = false;
+    uint64_t nextGridUs = 0;
+    uint64_t lastTimeUs = 0;
+    uint64_t lastIntervalUs = 0;
+};
+
+} // namespace
+
+/* a reader of the timestamped samples (API 14): its own read position in
+ * the ring, its rules, its lanes' state; lock for all of it (its reads,
+ * rules, opening and closing are serialised) */
+struct anton_lane_reader {
+    anton_runtime *rt = nullptr;
+    std::mutex lock;
+    bool open = false;
+    LaneSampleRing::Cursor cursor;
+    uint64_t noLaneSeen = 0; /* anton_runtime::samplesNoLane at its last read */
+    /* none: every lane's every sample */
+    anton_lane_rule rules[maxLaneRules];
+    int ruleCount = 0;
+    uint64_t rulesGen = 1;
+    ReaderLane lanes[maxLanes];
+};
+
+namespace
+{
 
 /* the firmware's limit of presets in memory (Presets::MaxContexts) */
 const int maxSources = 16;
@@ -381,12 +422,15 @@ struct anton_runtime {
     uint32_t lastLaneId = 0; /* lanesLock */
 
     /* the timestamped samples (anton_read_lane_samples): the ring's
-     * producer is the pipe tap (firmware thread, lock-free), its consumer
-     * the caller holding samplesReadLock */
+     * producer is the pipe tap (firmware thread, lock-free), its consumers
+     * the readers, each with its own cursor under its own lock */
     LaneSampleRing laneSamples;
     LaneClock laneClock; /* the pipe tap's */
-    std::mutex samplesReadLock;
-    std::atomic<bool> samplesNoLane{ false }; /* a sample of a 65th lane, not kept */
+    std::atomic<uint64_t> samplesNoLane{ 0 }; /* samples of a 65th lane, not kept */
+    /* the readers (API 14): [0] the default, always open; readersLock for
+     * opening and closing */
+    std::mutex readersLock;
+    anton_lane_reader readers[maxLaneReaders];
 
     /* the firmware thread's */
     SlotState slots[72];
@@ -479,7 +523,7 @@ void noteLaneTiming(LaneEntry &lane, float value, uint32_t stampUs, uint64_t now
 }
 
 uint32_t laneOf(anton_runtime *rt, uint8_t bank, uint8_t bankSlot, const char *name, float value,
-                uint32_t stampUs, uint64_t nowUs);
+                uint32_t stampUs, uint64_t nowUs, uint64_t *laneSeq);
 
 void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint32_t stampUs)
 {
@@ -490,17 +534,19 @@ void pipeTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, uint
     const uint64_t nowUs = monotonicMicros();
     /* the sample with its time to the ring, outside the lock (the lane's id
      * is taken under it) */
-    const uint32_t id = laneOf(rt, bank, bankSlot, name, value, stampUs, nowUs);
+    uint64_t laneSeq = 0;
+    const uint32_t id = laneOf(rt, bank, bankSlot, name, value, stampUs, nowUs, &laneSeq);
     if (id) {
-        rt->laneSamples.push(id, value, rt->laneClock.monotonicOf(stampUs));
+        rt->laneSamples.push(id, laneSeq, value, rt->laneClock.monotonicOf(stampUs));
     } else {
-        rt->samplesNoLane = true;
+        rt->samplesNoLane.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-/* the sample into the lane table: its lane's id, 0 when the table is full */
+/* the sample into the lane table: its lane's id, 0 when the table is full;
+ * *laneSeq the sample's number in its lane (0, 1, 2 ...) */
 uint32_t laneOf(anton_runtime *rt, uint8_t bank, uint8_t bankSlot, const char *name, float value,
-                uint32_t stampUs, uint64_t nowUs)
+                uint32_t stampUs, uint64_t nowUs, uint64_t *laneSeq)
 {
     std::lock_guard<std::mutex> guard(rt->lanesLock);
     LaneEntry *free = nullptr;
@@ -512,7 +558,7 @@ uint32_t laneOf(anton_runtime *rt, uint8_t bank, uint8_t bankSlot, const char *n
             lane.fresh = true;
             lane.min = value < lane.min ? value : lane.min;
             lane.max = value > lane.max ? value : lane.max;
-            lane.samples++;
+            *laneSeq = lane.samples++;
             return lane.id;
         }
         if (!lane.used && !free) {
@@ -534,6 +580,7 @@ uint32_t laneOf(anton_runtime *rt, uint8_t bank, uint8_t bankSlot, const char *n
     free->latest = free->min = free->max = value;
     free->fresh = true;
     free->samples = 1;
+    *laneSeq = 0;
     free->lastArrivalUs = nowUs;
     free->lastStampUs = stampUs;
     free->id = ++rt->lastLaneId;
@@ -1555,6 +1602,10 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     }
 
     anton_runtime *rt = new anton_runtime;
+    for (anton_lane_reader &reader : rt->readers) {
+        reader.rt = rt;
+    }
+    rt->readers[0].open = true; /* the default reader, from the ring's start */
     rt->dir = options.dir;
     while (rt->dir.size() > 1 && rt->dir.back() == '/') {
         rt->dir.pop_back();
@@ -2253,23 +2304,107 @@ ANTON_EXPORT int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, i
  * sample of every lane from the ring, oldest first, with its lane's slot,
  * id and name; the samples of a lane gone (its source unloaded or
  * replaced) are left out. The JACK frames are the times mapped through a
- * running JACK client of the runtime's at the read. --- */
+ * running JACK client of the runtime's at the read. API 14: the reader's
+ * rules (anton_lane_rules) pick the lanes and decimate them as the ring is
+ * read, before anything is converted; each sample its lane_seq and
+ * ANTON_LANE_LOST; the slim samples without the name. --- */
 
-ANTON_EXPORT int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *samples, int max,
-                                         int *overflow)
+namespace
 {
-    if (!rt || rt != current.load() || (!samples && max > 0) || max < 0) {
-        return fail(ANTON_EINVAL, "anton_read_lane_samples: a runtime and room");
+
+/* the rule of the lane (the first that matches), -1: none; no rules: all */
+int laneRuleOf(const anton_lane_reader *reader, const LaneEntry &lane)
+{
+    if (reader->ruleCount == 0) {
+        return maxLaneRules; /* every sample, no decimation */
     }
-    std::lock_guard<std::mutex> reading(rt->samplesReadLock);
+    const int slot = (lane.bank - 1) * 12 + (lane.bankSlot - 1);
+    for (int i = 0; i < reader->ruleCount; i++) {
+        const anton_lane_rule &rule = reader->rules[i];
+        if (rule.lane_id != 0) {
+            if (rule.lane_id == lane.id) {
+                return i;
+            }
+            continue;
+        }
+        if ((rule.slot < 0 || rule.slot == slot)
+            && (rule.name[0] == 0 || strncmp(rule.name, lane.name, sizeof lane.name) == 0)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* the decimation (a rule's max_rate_hz): one sample per point of an evenly
+ * spaced grid (multiples of the period, 1e6 / max_rate_hz us rounded, on
+ * CLOCK_MONOTONIC: the same points for every lane), the one nearest the
+ * point. Decided as each sample is read, none held back: a sample before
+ * the point is kept when the next one (expected one interval of the lane's
+ * later) would be farther from it; the first sample at or after a point is
+ * kept if none was. */
+bool keepOnGrid(ReaderLane &lane, uint64_t t, float maxRateHz)
+{
+    if (lane.lastTimeUs != 0 && t > lane.lastTimeUs) {
+        lane.lastIntervalUs = t - lane.lastTimeUs;
+    }
+    lane.lastTimeUs = t;
+    const uint64_t period = std::max<uint64_t>(1, (uint64_t)llround(1e6 / (double)maxRateHz));
+    if (!lane.gridKnown) {
+        /* the lane's first sample under the rule: the grid point at or after it */
+        lane.gridKnown = true;
+        lane.nextGridUs = (t + period - 1) / period * period;
+    }
+    bool keep = t >= lane.nextGridUs;
+    if (!keep && lane.lastIntervalUs > 0 && t + lane.lastIntervalUs >= lane.nextGridUs) {
+        keep = lane.nextGridUs - t <= t + lane.lastIntervalUs - lane.nextGridUs;
+    }
+    if (keep) {
+        lane.nextGridUs = (t + period / 2) / period * period + period;
+    }
+    return keep;
+}
+
+void fillSample(anton_lane_stamped &out, const LaneRingSample &in, const LaneEntry &lane, int flags)
+{
+    out.seq = in.seq;
+    out.time_us = in.timeUs;
+    out.lane_id = in.laneId;
+    out.slot = (lane.bank - 1) * 12 + (lane.bankSlot - 1);
+    out.value = in.value;
+    out.jack_frames = 0;
+    out.flags = flags;
+    out.reserved = 0;
+    copyText(out.name, sizeof out.name, lane.name);
+}
+
+void fillSample(anton_lane_slim &out, const LaneRingSample &in, const LaneEntry &lane, int flags)
+{
+    out.seq = in.seq;
+    out.lane_seq = in.laneSeq;
+    out.time_us = in.timeUs;
+    out.lane_id = in.laneId;
+    out.slot = (lane.bank - 1) * 12 + (lane.bankSlot - 1);
+    out.value = in.value;
+    out.jack_frames = 0;
+    out.flags = flags;
+    out.reserved = 0;
+}
+
+/* a reader's samples from its position in the ring, its rules applied
+ * (reader->lock held) */
+template <typename Sample>
+int readLaneSamples(anton_lane_reader *reader, Sample *samples, int max, int *overflow)
+{
+    anton_runtime *rt = reader->rt;
     int n = 0;
     bool lost = false;
     LaneRingSample batch[256];
     while (n < max) {
         uint64_t skipped = 0;
-        const size_t got =
-            rt->laneSamples.read(batch, std::min((size_t)(max - n), sizeof batch / sizeof *batch),
-                                 &skipped);
+        /* (more than the room: the rules may leave some out) */
+        const size_t got = rt->laneSamples.read(
+            reader->cursor, batch, std::min((size_t)(max - n), sizeof batch / sizeof *batch),
+            &skipped);
         lost = lost || skipped > 0;
         if (got == 0) {
             break;
@@ -2277,31 +2412,50 @@ ANTON_EXPORT int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *
         /* the lanes they belong to: registered before their samples were
          * pushed, so one not in the table now has gone */
         std::lock_guard<std::mutex> guard(rt->lanesLock);
-        const LaneEntry *last = nullptr;
+        int last = -1;
         for (size_t i = 0; i < got; i++) {
             const LaneRingSample &in = batch[i];
-            if (!last || last->id != in.laneId) {
-                last = nullptr;
-                for (const LaneEntry &lane : rt->lanes) {
-                    if (lane.used && lane.id == in.laneId) {
-                        last = &lane;
+            if (last < 0 || rt->lanes[last].id != in.laneId) {
+                last = -1;
+                for (int l = 0; l < maxLanes; l++) {
+                    if (rt->lanes[l].used && rt->lanes[l].id == in.laneId) {
+                        last = l;
                         break;
                     }
                 }
             }
-            if (!last) {
+            if (last < 0) {
                 continue;
             }
-            anton_lane_stamped &out = samples[n++];
-            out.seq = in.seq;
-            out.time_us = in.timeUs;
-            out.lane_id = in.laneId;
-            out.slot = (last->bank - 1) * 12 + (last->bankSlot - 1);
-            out.value = in.value;
-            out.jack_frames = 0;
-            out.flags = 0;
-            out.reserved = 0;
-            copyText(out.name, sizeof out.name, last->name);
+            const LaneEntry &entry = rt->lanes[last];
+            ReaderLane &lane = reader->lanes[last];
+            if (lane.laneId != entry.id) {
+                lane = ReaderLane();
+                lane.laneId = entry.id;
+            }
+            /* the lane's continuity: a jump in its own count is samples of
+             * it this reader lost in the ring (the rules leave none out of
+             * the count); one older than expected (given before the reader
+             * opened, pushed after) is not */
+            if (in.laneSeq > lane.nextLaneSeq) {
+                lane.lostPending = true;
+            }
+            lane.nextLaneSeq = std::max(lane.nextLaneSeq, in.laneSeq + 1);
+            if (lane.ruleGen != reader->rulesGen) {
+                lane.ruleGen = reader->rulesGen;
+                lane.rule = laneRuleOf(reader, entry);
+                lane.gridKnown = false;
+                lane.lastTimeUs = lane.lastIntervalUs = 0;
+            }
+            if (lane.rule < 0) {
+                continue;
+            }
+            if (lane.rule < reader->ruleCount && reader->rules[lane.rule].max_rate_hz > 0
+                && !keepOnGrid(lane, in.timeUs, reader->rules[lane.rule].max_rate_hz)) {
+                continue;
+            }
+            fillSample(samples[n++], in, entry, lane.lostPending ? ANTON_LANE_LOST : 0);
+            lane.lostPending = false;
         }
     }
 #ifdef HOST_WITH_JACK
@@ -2323,13 +2477,176 @@ ANTON_EXPORT int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *
         }
     }
 #endif
-    if (rt->samplesNoLane.exchange(false)) {
+    const uint64_t noLane = rt->samplesNoLane.load(std::memory_order_relaxed);
+    if (noLane != reader->noLaneSeen) {
+        reader->noLaneSeen = noLane;
         lost = true;
     }
     if (overflow) {
         *overflow = lost ? 1 : 0;
     }
     return deadWhenDrained(rt, n);
+}
+
+int setLaneRules(anton_lane_reader *reader, const anton_lane_rule *rules, int n)
+{
+    if (n > maxLaneRules) {
+        return fail(ANTON_EINVAL, "anton_lane_rules: up to 64 rules");
+    }
+    for (int i = 0; i < n; i++) {
+        const anton_lane_rule &rule = rules[i];
+        if (!(rule.max_rate_hz >= 0 && rule.max_rate_hz <= 1e6f)) {
+            return fail(ANTON_EINVAL, "anton_lane_rules: max_rate_hz 0 (all) or up to 1e6");
+        }
+        if (rule.lane_id == 0 && (rule.slot < -1 || rule.slot >= 72)) {
+            return fail(ANTON_EINVAL, "anton_lane_rules: slot -1 (any) or 0-71");
+        }
+        if (memchr(rule.name, 0, sizeof rule.name) == nullptr) {
+            return fail(ANTON_EINVAL, "anton_lane_rules: a name of up to 63 bytes");
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        reader->rules[i] = rules[i];
+    }
+    reader->ruleCount = n;
+    reader->rulesGen++;
+    return ANTON_OK;
+}
+
+/* an opened reader of the current runtime's, else null */
+anton_lane_reader *openedReader(anton_lane_reader *reader)
+{
+    anton_runtime *rt = current.load();
+    if (!rt || !reader) {
+        return nullptr;
+    }
+    for (int i = 1; i < maxLaneReaders; i++) {
+        if (reader == &rt->readers[i]) {
+            return reader;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+/* --- the timestamped lane samples (API 13; host/core/lanering.h): every
+ * sample of every lane from the ring, oldest first, with its lane's slot,
+ * id and name; the samples of a lane gone (its source unloaded or
+ * replaced) are left out. The JACK frames are the times mapped through a
+ * running JACK client of the runtime's at the read. API 14: the readers,
+ * each with its own position in the ring and its own rules
+ * (anton_lane_rules: the lanes and their decimation, applied as the ring
+ * is read, before anything is converted); the default reader's calls
+ * (anton_read_lane_samples, _slim, anton_lane_rules) and the opened ones
+ * (anton_lane_reader_*); each sample its lane_seq and ANTON_LANE_LOST. --- */
+
+ANTON_EXPORT int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *samples, int max,
+                                         int *overflow)
+{
+    if (!rt || rt != current.load() || (!samples && max > 0) || max < 0) {
+        return fail(ANTON_EINVAL, "anton_read_lane_samples: a runtime and room");
+    }
+    std::lock_guard<std::mutex> guard(rt->readers[0].lock);
+    return readLaneSamples(&rt->readers[0], samples, max, overflow);
+}
+
+ANTON_EXPORT int anton_read_lane_samples_slim(anton_runtime *rt, anton_lane_slim *samples, int max,
+                                              int *overflow)
+{
+    if (!rt || rt != current.load() || (!samples && max > 0) || max < 0) {
+        return fail(ANTON_EINVAL, "anton_read_lane_samples_slim: a runtime and room");
+    }
+    std::lock_guard<std::mutex> guard(rt->readers[0].lock);
+    return readLaneSamples(&rt->readers[0], samples, max, overflow);
+}
+
+ANTON_EXPORT int anton_lane_rules(anton_runtime *rt, const anton_lane_rule *rules, int n)
+{
+    if (!rt || rt != current.load() || n < 0 || (!rules && n > 0)) {
+        return fail(ANTON_EINVAL, "anton_lane_rules: a runtime and the rules");
+    }
+    std::lock_guard<std::mutex> guard(rt->readers[0].lock);
+    return setLaneRules(&rt->readers[0], rules, n);
+}
+
+ANTON_EXPORT anton_lane_reader *anton_lane_reader_open(anton_runtime *rt)
+{
+    if (!rt || rt != current.load()) {
+        fail(ANTON_EINVAL, "anton_lane_reader_open: a runtime");
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> opening(rt->readersLock);
+    for (int i = 1; i < maxLaneReaders; i++) {
+        anton_lane_reader &reader = rt->readers[i];
+        std::lock_guard<std::mutex> guard(reader.lock);
+        if (reader.open) {
+            continue;
+        }
+        reader.rt = rt;
+        reader.ruleCount = 0;
+        reader.rulesGen++;
+        reader.noLaneSeen = rt->samplesNoLane.load(std::memory_order_relaxed);
+        /* from now on: each lane's count as it is now, the ring's position
+         * taken under the same lock (a sample counted before it and pushed
+         * after is older than expected: not lost) */
+        std::lock_guard<std::mutex> lanes(rt->lanesLock);
+        for (int l = 0; l < maxLanes; l++) {
+            reader.lanes[l] = ReaderLane();
+            if (rt->lanes[l].used) {
+                reader.lanes[l].laneId = rt->lanes[l].id;
+                reader.lanes[l].nextLaneSeq = rt->lanes[l].samples;
+            }
+        }
+        rt->laneSamples.start(reader.cursor);
+        reader.open = true;
+        return &reader;
+    }
+    fail(ANTON_EBUSY, "anton_lane_reader_open: 4 readers open already");
+    return nullptr;
+}
+
+ANTON_EXPORT int anton_lane_reader_close(anton_lane_reader *reader)
+{
+    anton_lane_reader *r = openedReader(reader);
+    if (!r) {
+        return fail(ANTON_EINVAL, "anton_lane_reader_close: a reader of the runtime's");
+    }
+    std::lock_guard<std::mutex> opening(r->rt->readersLock);
+    std::lock_guard<std::mutex> guard(r->lock);
+    if (!r->open) {
+        return fail(ANTON_EINVAL, "anton_lane_reader_close: not open");
+    }
+    r->open = false;
+    return ANTON_OK;
+}
+
+ANTON_EXPORT int anton_lane_reader_rules(anton_lane_reader *reader, const anton_lane_rule *rules,
+                                         int n)
+{
+    anton_lane_reader *r = openedReader(reader);
+    if (!r || n < 0 || (!rules && n > 0)) {
+        return fail(ANTON_EINVAL, "anton_lane_reader_rules: a reader and the rules");
+    }
+    std::lock_guard<std::mutex> guard(r->lock);
+    if (!r->open) {
+        return fail(ANTON_EINVAL, "anton_lane_reader_rules: not open");
+    }
+    return setLaneRules(r, rules, n);
+}
+
+ANTON_EXPORT int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, int max,
+                                        int *overflow)
+{
+    anton_lane_reader *r = openedReader(reader);
+    if (!r || (!samples && max > 0) || max < 0) {
+        return fail(ANTON_EINVAL, "anton_lane_reader_read: a reader and room");
+    }
+    std::lock_guard<std::mutex> guard(r->lock);
+    if (!r->open) {
+        return fail(ANTON_EINVAL, "anton_lane_reader_read: not open");
+    }
+    return readLaneSamples(r, samples, max, overflow);
 }
 
 namespace
@@ -2703,12 +3020,26 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                    + ",\"overflows\":" + std::to_string(rt->lanesOverflows);
         }
         {
-            /* the timestamped samples' ring (API 13) */
-            std::lock_guard<std::mutex> guard(rt->samplesReadLock);
-            out += ",\"samples\":{\"pushed\":" + std::to_string(rt->laneSamples.pushed())
-                   + ",\"queued\":" + std::to_string(rt->laneSamples.queued())
-                   + ",\"lost\":" + std::to_string(rt->laneSamples.lostSoFar())
-                   + ",\"capacity\":" + std::to_string(LaneSampleRing::Capacity) + "}}}";
+            /* the timestamped samples' ring (API 13): the default reader's
+             * figures; API 14 "readers", the opened ones' */
+            std::lock_guard<std::mutex> opening(rt->readersLock);
+            for (int i = 0; i < maxLaneReaders; i++) {
+                anton_lane_reader &reader = rt->readers[i];
+                std::lock_guard<std::mutex> guard(reader.lock);
+                const std::string figures =
+                    "\"queued\":" + std::to_string(rt->laneSamples.queued(reader.cursor))
+                    + ",\"lost\":" + std::to_string(reader.cursor.lostTotal)
+                    + ",\"rules\":" + std::to_string(reader.ruleCount);
+                if (i == 0) {
+                    out += ",\"samples\":{\"pushed\":" + std::to_string(rt->laneSamples.pushed())
+                           + "," + figures
+                           + ",\"capacity\":" + std::to_string(LaneSampleRing::Capacity)
+                           + ",\"readers\":[";
+                } else if (reader.open) {
+                    out += std::string(out.back() == '[' ? "" : ",") + "{" + figures + "}";
+                }
+            }
+            out += "]}}}";
         }
         uint64_t taken = 0, dropped = 0, sysexTaken = 0, sysexDropped = 0;
         hostMidiTaggedStats(&taken, &dropped);
