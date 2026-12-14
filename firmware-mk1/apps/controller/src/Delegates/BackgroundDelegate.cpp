@@ -284,6 +284,26 @@ bool BackgroundDelegate::switchPage(uint8_t pageId, uint8_t controlSetId)
     return (true);
 }
 
+bool BackgroundDelegate::switchPageNext(void)
+{
+    for (int i = currentPageId + 1; i <= NR_OF_PAGES; i++) {
+        if (preset.getPage((uint8_t)i).isToBeDisplayed()) {
+            return (switchPage((uint8_t)i));
+        }
+    }
+    return (false);
+}
+
+bool BackgroundDelegate::switchPagePrev(void)
+{
+    for (int i = currentPageId - 1; i > 0; i--) {
+        if (preset.getPage((uint8_t)i).isToBeDisplayed()) {
+            return (switchPage((uint8_t)i));
+        }
+    }
+    return (false);
+}
+
 bool BackgroundDelegate::switchControlSet(uint8_t controlSetId)
 {
     if (controlSetId > 2) {

@@ -318,6 +318,10 @@ struct SlotState {
     uint32_t viewHash = 0;
     int viewPage = -1;
     bool wasShown = false;
+    /* the current page last reported (PAGE_SWITCHED), -1 none yet; the
+     * preset loads it was taken for (a load sets it again, silently) */
+    int reportedPage = -1;
+    unsigned pageLoads = 0;
     /* the loads seen to have run their onReady (the transport's joins) */
     unsigned readyLoads = 0;
 };
@@ -376,7 +380,6 @@ struct anton_runtime {
     bool subscribed = false;
     uint64_t nextLaneFlushUs = 0;
     uint64_t nextHashMs = 0;
-    int lastViewPage = -1; /* the screen's, from 7E 62 */
     std::atomic<int> foregroundSlot{ 0 }; /* 1-72, 0: none */
 
     /* the Lua widgets: the frames (widgetsLock) and, the firmware thread's,
@@ -754,6 +757,19 @@ void refreshDefaultMap(anton_runtime *rt, int slot)
              (unsigned)ports, describePortRoutes(state.route).c_str());
 }
 
+/* firmware thread: the current page of the source in slot is page, as the
+ * window (7E 62) or the poll sees it; PAGE_SWITCHED once for each change,
+ * whichever of the two sees it first, on screen or not (none for the first
+ * sight of a preset: a load) */
+void notePage(anton_runtime *rt, int slot, int page)
+{
+    SlotState &state = rt->slots[slot];
+    if (state.reportedPage >= 0 && page != state.reportedPage) {
+        pushView(rt, slot, ANTON_VIEW_PAGE_SWITCHED, page, 0);
+    }
+    state.reportedPage = page;
+}
+
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
 {
     anton_runtime *rt = current;
@@ -814,21 +830,15 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
     if (shown < 1 || !rt->slots[shown - 1].source) {
         return;
     }
+    const int shownPage = std::max(0, rt->slots[shown - 1].reportedPage);
     if (kind == 0x62) {
         const int page = message[6];
-        if (page != rt->lastViewPage) {
-            if (rt->lastViewPage >= 0) {
-                pushView(rt, shown - 1, ANTON_VIEW_PAGE_SWITCHED, page, 0);
-            }
-            rt->lastViewPage = page;
-        }
+        notePage(rt, shown - 1, page);
         pushView(rt, shown - 1, ANTON_VIEW_CHANGED, page, 0);
     } else if (kind == 0x60) {
-        pushView(rt, shown - 1, ANTON_VIEW_ROW_CHANGED, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
-                 message[6]);
+        pushView(rt, shown - 1, ANTON_VIEW_ROW_CHANGED, shownPage, message[6]);
     } else if (kind == 0x61 && length >= 9) {
-        pushView(rt, shown - 1, ANTON_VIEW_SELECTION, rt->lastViewPage > 0 ? rt->lastViewPage : 0,
-                 message[6] | (message[7] << 7));
+        pushView(rt, shown - 1, ANTON_VIEW_SELECTION, shownPage, message[6] | (message[7] << 7));
     }
     (void)cable;
 }
@@ -862,23 +872,25 @@ void pollViews(anton_runtime *rt)
             state.wasShown = isShown;
             state.viewHash = 0;
             state.viewPage = -1;
-            if (isShown) {
-                rt->lastViewPage = -1;
-            }
-        }
-        if (isShown) {
-            continue;
         }
         uint32_t hash = 0;
         int page = 0;
         if (!hostViewState(slot + 1, &hash, &page)) {
             continue;
         }
+        /* the current page, on screen too (the window's 7E 62 may come
+         * later, or have come while the slot moved on or off the screen) */
+        const unsigned loads = hostPresetLoads(slot + 1);
+        if (loads != state.pageLoads) {
+            state.pageLoads = loads;
+            state.reportedPage = -1;
+        }
+        notePage(rt, slot, page);
+        if (isShown) {
+            continue;
+        }
         if (hash != state.viewHash) {
             const bool first = state.viewPage < 0;
-            if (!first && page != state.viewPage) {
-                pushView(rt, slot, ANTON_VIEW_PAGE_SWITCHED, page, 0);
-            }
             if (!first) {
                 pushView(rt, slot, ANTON_VIEW_CHANGED, page, 0);
             }
@@ -2046,6 +2058,36 @@ ANTON_EXPORT int anton_switch_pot(anton_runtime *rt, int slot, int pot, int down
             return self.failWith(ANTON_EREFUSED, "the push was refused");
         }
         return ANTON_OK;
+    });
+    return submit(rt, c, timeout_ms);
+}
+
+ANTON_EXPORT int anton_switch_control(anton_runtime *rt, int slot, int control, int pot, int down,
+                                     int timeout_ms)
+{
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    if (control <= 0 || control >= 0x4000 || pot < 1 || pot > 12) {
+        return fail(ANTON_EINVAL, "control 1-16383, pot 1-12");
+    }
+    CommandPtr c = command([slot, control, pot, down](Command &self) {
+        const int result = hostWidgetSwitch(slot + 1, control, pot - 1, down != 0);
+        switch (result) {
+            case 0:
+                return ANTON_OK;
+            case -1:
+                return self.failWith(ANTON_EREFUSED, "no control " + std::to_string(control)
+                                                      + " in slot " + std::to_string(slot));
+            case -3:
+                return self.failWith(ANTON_EINVAL, "pot " + std::to_string(pot)
+                                                    + " is not one of control "
+                                                    + std::to_string(control) + "'s inputs");
+            default:
+                return self.failWith(ANTON_EREFUSED, "control " + std::to_string(control)
+                                                      + " has no switch callback");
+        }
     });
     return submit(rt, c, timeout_ms);
 }

@@ -33,6 +33,7 @@
 #include "Model/Preset.h"
 #include "ChangeAccumulator.h"
 #include "settings.h"
+#include "Model/SurfaceOrigin.h"
 
 #include <map>
 #include <string.h>
@@ -736,5 +737,29 @@ int hostWidgetPot(int slot, int controlId, int pot, int event, int delta)
     }
     runPotCallback(*control, (uint8_t)pot, kind,
                    kind == LuaPotEvent::change ? (int16_t)delta : (int16_t)0);
+    return 0;
+}
+
+int hostWidgetSwitch(int slot, int controlId, int pot, bool down)
+{
+    const Control *control = findControl(slot, controlId);
+    if (!control) {
+        return -1;
+    }
+    bool input = false;
+    for (const auto &entry : control->inputs) {
+        if (entry.getPotId() == pot) {
+            input = true;
+        }
+    }
+    if (!input) {
+        return -3;
+    }
+    if (!hasSwitchCallback(*control)) {
+        return -2;
+    }
+    /* as a knob's push (hostSurfaceSwitchPot), whatever page it is on */
+    SurfaceOrigin::Scope origin(SurfaceOrigin::sysex);
+    runSwitchCallback(*control, (uint8_t)pot, down);
     return 0;
 }

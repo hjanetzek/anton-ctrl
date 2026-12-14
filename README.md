@@ -522,6 +522,15 @@ an.source_unload(0); an.read_log(); an.destroy()
   the same pattern step as the sources that started at a bar, on the same pulses); a timebase
   master whose tick stalls within the beat (stock zynseq) is interpolated from the frames
   (where in the beat a roll starts: from its `JackBBTFrameOffset` when it sets one).
+- **Pushes by control, page switches (API 12):** `anton_switch_control(slot, control, pot,
+  down)` is a knob's push to that control's `setSwitchCallback` on any page (a host showing
+  every page at once; `anton_switch_pot` reaches the current page's control on the knob);
+  `ANTON_EINVAL` for a pot that is not one of its inputs, `ANTON_EREFUSED` without a switch
+  callback; the control port's `switchControl SLOT CONTROL POT 0|1` the same.
+  `ANTON_VIEW_PAGE_SWITCHED` comes exactly once for each change of a source's current page,
+  on screen or not, also when a script switches (`pages.display`, `commands.run("switchPage"`,
+  `"switchPageNext"`, `"switchPagePrev")`, which a script in the background now runs on its
+  own source), within 100 ms (anton.h, the view events).
 - **Mini presets (API 11; docs/mini-plan.md):** a project's mini layout loads as an Electra
   One Mini preset (`"targetDevice":"mini"`, the Mini's own pots: 1-4 the upper row of knobs,
   5-8 the lower, 9-12 the four context buttons, switches only), drawn scaled on the

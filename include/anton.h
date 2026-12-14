@@ -4,7 +4,17 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 11 (this version): the Electra One Mini's presets (docs/mini-plan.md):
+ * API 12 (this version): anton_switch_control, a knob push to a control by
+ * its id on any page (anton_switch_pot reaches the current page's only);
+ * ANTON_VIEW_PAGE_SWITCHED's semantics pinned down (see the view events):
+ * exactly one per change of a source's current page, whoever made it (a
+ * script's pages.display, commands.run("switchPage"...), on screen or in
+ * the background), across the source's moves on and off the screen; a
+ * script's commands.run of the page and control-set commands acts on its
+ * own source (it acted on the source on screen), switchPageNext and
+ * switchPagePrev also in the background.
+ *
+ * API 11: the Electra One Mini's presets (docs/mini-plan.md):
  * a project's layout chosen per slot before the load (anton_source_layout:
  * "auto", "mk2", "mini"); a Mini preset keeps the Mini's pot numbers and its
  * page view reports the Mini's 4 x 2 grid ("grid", "buttons": its context
@@ -214,7 +224,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 11
+#define ANTON_API_VERSION 12
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -627,9 +637,37 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  * colour, variant, visibility, bounds), so a change made any way (Lua,
  * SysEx, any page) is seen; no hooks in the setters. A group change of the
  * source on screen's current page also gives the window's CHANGED (7E 62).
- * Values are not part of them: those are value events. */
+ * Values are not part of them: those are value events.
+ *
+ * ANTON_VIEW_PAGE_SWITCHED (semantics fixed in API 12): the current page
+ * of the source in slot changed; page is the new current page's id (1-12),
+ * arg 0. Exactly one for each change, whoever made it: a script's
+ * pages.display(id[, set]), commands.run("switchPage", id),
+ * commands.run("switchPageNext"/"switchPagePrev") (all of them act on the
+ * script's own source, on screen or in the background), from any callback
+ * (a value function, a switch, pot or touch callback, a timer, schedule);
+ * on screen also the touch screen, the page menu and SysEx. None
+ * when nothing changes: pages.display of the current page, a control-set
+ * switch (pages.setActiveControlSet: ANTON_VIEW_CHANGED only), a host's
+ * anton_page_view of another page (it never changes the current page), a
+ * push by anton_switch_control; changes that undo each other between two
+ * looks (pages.display(3) then (1) in one callback) give none, a page
+ * passed through on the way may be skipped: the event says where the source
+ * is now, not each step. None for a load either (anton_source_load, a
+ * reload, anton_state_set): its page is the one anton_pages reports after
+ * the load's CONTROLS_CHANGED. Moving a source on or off the screen
+ * (anton_source_foreground) gives none by itself, and a switch made just
+ * before or after the move is reported once. Latency: on screen the window's
+ * event (7E 62, at most every 50 ms) or the poll, whichever comes first,
+ * typically 20-50 ms; in the background the ten-a-second poll, at most 100
+ * ms after the script's switch (plus the firmware pass it ran in). The
+ * event comes before the ANTON_VIEW_CHANGED for the same page. When it
+ * arrives, anton_page_view(slot, 0) (page 0: the current page) and
+ * anton_pages' "current" already report the new page; poll anton_pages for
+ * the current page at any time (and after an overflow of this ring). */
 #define ANTON_VIEW_CHANGED 1          /* re-read the page view of page */
-#define ANTON_VIEW_PAGE_SWITCHED 2    /* the current page is now page */
+#define ANTON_VIEW_PAGE_SWITCHED 2    /* the current page is now page
+                                      (below) */
 #define ANTON_VIEW_CONTROLS_CHANGED 3 /* the preset's controls or groups
                                       changed (Lua renamed, recoloured,
                                       hid, moved, re-ranged; a load):
@@ -897,6 +935,21 @@ int anton_touch_control(anton_runtime *rt, int slot, int control, int event, flo
  * whether the script set knob or touch callbacks (API 4). */
 int anton_pot_control(anton_runtime *rt, int slot, int control, int pot, int event, int delta,
                    int timeout_ms);
+/* API 12: a push (down 1) or release (0) of the control's knob pot to the
+ * callback its script gave control:setSwitchCallback, as anton_switch_pot
+ * hands it over ({type = 1 pressed or 3 released, id = pot - 1, valueId =
+ * that input's value, delta = 0}), but to the control named, on any page of
+ * the source (anton_switch_pot reaches the control on that knob of the
+ * current page only), on screen or not, in its slot's context; the current
+ * page does not change. pot 1-12 is one of the control's inputs (the page
+ * view's "inputs"[].potId; a Mini preset's context button's is its 9-12).
+ * Nothing else happens: no value changes. ANTON_EINVAL: the pot is not one
+ * of the control's inputs (or out of 1-12, the control out of 1-16383);
+ * ANTON_EREFUSED: no such control, or it has no switch callback (as
+ * anton_pot_control; the page view's "hasSwitchCallback" says beforehand).
+ * A caller that queues (timeout_ms 0) learns neither. */
+int anton_switch_control(anton_runtime *rt, int slot, int control, int pot, int down,
+                      int timeout_ms);
 
 #ifdef __cplusplus
 }

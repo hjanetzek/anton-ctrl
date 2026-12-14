@@ -84,6 +84,16 @@
   turning its control; anton_source_layout's refusals; with data/, HARP's
   two layouts chosen (mk2 6 x 6, mini 4 x 2) and its keyboard's knob
   switch (a push on knob 3: the Config page);
+- switch callbacks by control and script page switches (API 12, the
+  pageswitch fixture, tests/fixtures/pageswitch): anton_switch_control
+  reaches a page-2 control while page 1 is current (anton_switch_pot the
+  current page's), its refusals; ANTON_VIEW_PAGE_SWITCHED for each way a
+  script switches pages (pages.display, commands.run switchPage,
+  switchPageNext, switchPagePrev, from a timer), exactly one with the slot
+  and page within 200 ms, in the background and on screen, the current
+  page view then on it; none for a page view of another page, a display of
+  the current page, a control-set switch or a switch undone at once; none
+  lost across the moves on and off the screen;
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
@@ -999,6 +1009,19 @@ def test_mini(an, work):
     ok, text = expect_error(z.ANTON_EINVAL, an.switch_pot, slot, 13, True)
     check(ok, "anton_switch_pot: pot 13 refused (%s)" % text)
     an.switch_pot(slot, 1, True)  # no switch callback: nothing, no error
+    # by control (API 12): a context button's pot and SCOPE's second input
+    an.read_log()
+    an.switch_control(slot, 11, 11, True)
+    an.switch_control(slot, 11, 11, False)
+    an.switch_control(slot, 3, 8, True)
+    lines = lua_lines(an, "mini switch", 2)
+    time.sleep(0.3)
+    lines += [line[2] for line in an.read_log()[0] if "mini switch" in line[2]]
+    check([l.split("mini switch ")[1] for l in lines]
+          == ["11 type 1 id 10 value value", "11 type 3 id 10 value value", "3 type 1 id 7 value b"],
+          "anton_switch_control: MODE's context button 3 (pot 11), SCOPE's pot 8: %s" % lines)
+    ok, text = expect_error(z.ANTON_EINVAL, an.switch_control, slot, 11, 3, True)
+    check(ok, "anton_switch_control: pot 3 is not MODE's (%s)" % text)
     # a context button is a switch only; the lower row's knob 5 turns WAVE
     an.read_values()
     an.turn_pot(slot, 9, 16, z.ANTON_POT_KNOB_STEPS)
@@ -1051,6 +1074,160 @@ def test_mini(an, work):
     check(wait_for(lambda: an.pages(slot)["current"] == 7, 2),
           "a push on knob 3: the Mini's first Config page (7): %s" % an.pages(slot)["current"])
     an.source_layout(slot, "auto")
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+
+
+PAGESWITCH = HERE / "fixtures" / "pageswitch" / "pageswitch.epr"
+
+
+def test_page_switches(an, work):
+    """anton_switch_control (API 12): a knob push to a control of any page;
+    ANTON_VIEW_PAGE_SWITCHED for every way a script switches its pages, in
+    the background and on screen: exactly one, with the slot and the page,
+    soon, the current page view then on it; none for a host's page views of
+    other pages, nor for a switch that changes nothing."""
+    print("-- switch callbacks by control, script page switches (tests/fixtures/pageswitch)")
+    slot = 47
+    an.read_log()
+    an.source_load(slot, PAGESWITCH, timeout_ms=60000 * SLOW)
+    check(an.pages(slot)["current"] == 1, "loaded on page 1")
+    view = {c["id"]: c for c in an.page_view(slot, 1)["controls"]}
+    view.update({c["id"]: c for c in an.page_view(slot, 2)["controls"]})
+    check(view[2]["hasSwitchCallback"] and view[4]["hasSwitchCallback"]
+          and not view[3]["hasSwitchCallback"], "hasSwitchCallback: SW1 (page 1), SW2 (page 2)")
+
+    def switches(expected, seconds=2):
+        lines = []
+
+        def poll():
+            lines.extend(l[2].split("ps switch ")[1] for l in an.read_log()[0]
+                         if "ps switch " in l[2])
+            return len(lines) >= expected
+        wait_for(poll, seconds)
+        time.sleep(0.1)
+        poll()
+        return lines
+
+    def events(seconds):
+        found = []
+        deadline = time.time() + seconds * SLOW
+        while time.time() < deadline:
+            found += [e for e in an.read_view()[0] if e[0] == slot]
+            time.sleep(0.01)
+        return found
+
+    def no_page_switch(where):
+        time.sleep(0.25)
+        got = [e for e in events(0.3) if e[1] == z.ANTON_VIEW_PAGE_SWITCHED]
+        check(not got and an.pages(slot)["current"] == 1,
+              "%s: no PAGE_SWITCHED, still page 1: %s" % (where, got))
+
+    def pushes(where):
+        an.read_log()
+        an.read_view()
+        an.switch_control(slot, 4, 2, True)
+        an.switch_control(slot, 4, 2, False)
+        an.switch_pot(slot, 2, True)
+        got = switches(3)
+        check(got == ["4 type 1 id 1 value value page 1", "4 type 3 id 1 value value page 1",
+                      "2 type 1 id 1 value value page 1"],
+              "%s: SW2 of page 2 pushed and let go by id while page 1 is current, the "
+              "page's knob 2 (SW1) by anton_switch_pot: %s" % (where, got))
+        for what, code, call in (
+                ("a pot that is no input of SW2", z.ANTON_EINVAL,
+                 lambda: an.switch_control(slot, 4, 5, True)),
+                ("pot 13", z.ANTON_EINVAL, lambda: an.switch_control(slot, 4, 13, True)),
+                ("no switch callback (PLAIN)", z.ANTON_EREFUSED,
+                 lambda: an.switch_control(slot, 3, 3, True)),
+                ("no control 99", z.ANTON_EREFUSED, lambda: an.switch_control(slot, 99, 1, True))):
+            ok, text = expect_error(code, call)
+            check(ok, "%s: anton_switch_control, %s: %s (%s)" % (where, what, code, text))
+        an.page_view(slot, 2)
+        an.page_view(slot, 3)
+        no_page_switch("%s: pushes by id, page views of pages 2 and 3" % where)
+
+    # value of CMD: the way (tens: 1 pages.display, 2 commands.run
+    # switchPage, 3 switchPageNext, 4 switchPagePrev, 5 pages.display from
+    # a timer, 6 pages.display twice), the page (units); the page after it
+    ways = ((12, 2, "pages.display(2)"), (23, 3, "commands.run(\"switchPage\", 3)"),
+            (40, 2, "commands.run(\"switchPagePrev\")"), (30, 3, "commands.run(\"switchPageNext\")"),
+            (51, 1, "pages.display(1) from schedule.after"), (62, 2, "pages.display(2) twice"),
+            (81, 2, "pages.display of the current page"),
+            (71, 2, "pages.setActiveControlSet (no page switch)"),
+            (93, 2, "pages.display(3) and back to 1"))
+
+    def script_switches(where):
+        latencies = []
+        page = an.pages(slot)["current"]
+        an.read_view()
+        for value, expected, what in ways:
+            an.read_view()
+            t = time.time()
+            # way 9 goes back to page 1: on page 2 that is a switch to 1
+            if value == 93:
+                expected = 1
+            an.set_value(slot, 1, value, "value")
+            arrived = []
+
+            def poll():
+                arrived.extend(e for e in an.read_view()[0] if e[0] == slot)
+                return any(e[1] == z.ANTON_VIEW_PAGE_SWITCHED for e in arrived)
+            if expected != page:
+                wait_for(poll, 1)
+                latency = time.time() - t
+                arrived += events(0.25)
+            else:
+                arrived += events(0.4)
+                latency = None
+            switched = [e for e in arrived if e[1] == z.ANTON_VIEW_PAGE_SWITCHED]
+            if expected != page:
+                latencies.append(latency)
+                check(switched == [(slot, z.ANTON_VIEW_PAGE_SWITCHED, expected, 0)]
+                      and latency < 0.2 * SLOW,
+                      "%s: %s: one PAGE_SWITCHED to page %d in %.0f ms: %s"
+                      % (where, what, expected, latency * 1000, switched))
+            else:
+                check(not switched, "%s: %s: no PAGE_SWITCHED: %s" % (where, what, switched))
+            current = an.page_view(slot, 0)["page"]["id"]
+            check(current == expected and an.pages(slot)["current"] == expected,
+                  "%s: %s: the current page view and anton_pages on page %d: %d"
+                  % (where, what, expected, current))
+            page = expected
+        # back to page 1 for the next round
+        if page != 1:
+            an.set_value(slot, 1, 11, "value")
+            wait_for(lambda: an.pages(slot)["current"] == 1, 1)
+        an.set_value(slot, 1, 0, "value")
+        an.set_value(slot, 5, 0, "value")
+        time.sleep(0.3)
+        an.read_view()
+        return latencies
+
+    pushes("background")
+    latencies = script_switches("background")
+    print("     background latencies: %s ms" % [round(l * 1000) for l in latencies])
+
+    # on screen
+    an.source_foreground(slot, timeout_ms=10000 * SLOW)
+    time.sleep(0.3)
+    got = [e for e in events(0.2) if e[1] == z.ANTON_VIEW_PAGE_SWITCHED]
+    check(not got, "brought on screen on page 1: no PAGE_SWITCHED: %s" % got)
+    pushes("on screen")
+    latencies = script_switches("on screen")
+    print("     on screen latencies: %s ms" % [round(l * 1000) for l in latencies])
+
+    # a switch right after the moves on and off the screen is not lost
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    an.set_value(slot, 1, 12, "value")
+    got = [e for e in events(0.5) if e[1] == z.ANTON_VIEW_PAGE_SWITCHED]
+    check(got == [(slot, z.ANTON_VIEW_PAGE_SWITCHED, 2, 0)],
+          "off screen again, at once to page 2: one PAGE_SWITCHED: %s" % got)
+    an.source_foreground(slot, timeout_ms=10000 * SLOW)
+    an.set_value(slot, 5, 11, "value")
+    got = [e for e in events(0.5) if e[1] == z.ANTON_VIEW_PAGE_SWITCHED]
+    check(got == [(slot, z.ANTON_VIEW_PAGE_SWITCHED, 1, 0)],
+          "on screen again, at once back to page 1: one PAGE_SWITCHED: %s" % got)
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
     an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
@@ -2465,6 +2642,8 @@ def main():
         test_mini(an, work)
     if GROUPS.exists():
         test_groups(an, work)
+    if PAGESWITCH.exists():
+        test_page_switches(an, work)
     if WATCHDOG.exists():
         test_lua_watchdog(an, work)
     have_data = SEND_LFO.exists() and EUCLIDEAN.exists()

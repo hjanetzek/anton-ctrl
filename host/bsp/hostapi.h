@@ -306,6 +306,11 @@ int hostWidgetTouch(int slot, int controlId, int type, int x, int y, int id);
  * changes, the rest is banked until the touch up). 0; -1; -2 no callback
  * for it; -3 not one of the control's knobs */
 int hostWidgetPot(int slot, int controlId, int pot, int event, int delta);
+/* a push (down) or release of the control's knob pot (0-11, one of its
+ * inputs) to its setSwitchCallback, on any page, the source on screen or
+ * not: the knob events' table as hostSurfaceSwitchPot gives it. 0; -1; -2
+ * no switch callback; -3 not one of the control's knobs */
+int hostWidgetSwitch(int slot, int controlId, int pot, bool down);
 /* a script asked for a control's repaint (control:repaint(), any context):
  * the hook is called on the firmware thread; null for none */
 typedef void (*HostWidgetRepaintHook)(int slot, int controlId);

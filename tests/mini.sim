@@ -61,5 +61,12 @@ expect log lua: mini switch 11 type 3 id 10 value value
 potSwitch 5 1
 potSwitch 9 1
 expect reply potSwitch 13 1 = ^error
+# by control (switchControl SLOT CONTROL POT 0|1, anton_switch_control):
+# SCOPE's pot 8 let go; a pot that is not its input, a control without a
+# switch callback refused
+switchControl 1 3 8 0
+expect log lua: mini switch 3 type 3 id 7 value b
+expect reply switchControl 1 3 5 1 = ^error: switchControl: pot 5 is not one of control 3's inputs
+expect reply switchControl 1 1 1 1 = ^error: switchControl: control 1 has no switch callback
 # the scaled rendering on this screen
 expect screenshot mini-test
