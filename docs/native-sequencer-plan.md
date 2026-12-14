@@ -125,3 +125,20 @@ S1 and S3a's capture are independent; S2 improves S1 and everything else; S3b ne
 3. Capture's handling of notes crossing the loop end and of sustained notes at the start.
 4. Whether S4 (zynseq as the player) replaces S1 in zynthian or both stay (Anton everywhere,
    zynseq inside zynthian).
+
+## 7. Decisions (the owner, 2026-12-14)
+
+- **The engine's patterns are the sequencer, everywhere:** the same presets must work in
+  Anton standalone and in zynthian, so the native pattern engine gets all the features over
+  time (parameter locks, more generators, …). zynseq export (S3) stays a convenience; a zynseq
+  live link (S4) is not the main path.
+- **S1 starts with notes:** per step note, velocity, gate, probability, ratchet (1-4), micro
+  timing, tie; up to 64 steps; divisions 1/1 … 1/32 including triplets and dotted; swing.
+  Parameter locks (per-step CCs) come after S1.
+- **First presets:** a step sequencer and a Euclidean drummer in `presets/Sequencer/`.
+- **Before S1:** look into the TSan join check (a source joining a rolling transport whose
+  master's tick stalls fails one check under TSan, also before recent changes): a test timing
+  issue or a real race in the transport follower S1 depends on.
+- **Folded into S1:** All Notes Off / All Sound Off (CC 120, 123-127) clear the engine's held
+  notes (legato envelopes, arpeggiators); background sources get their `pages.onChange` /
+  `events.onPageChange` callbacks (sequencer presets repaint on page changes).
