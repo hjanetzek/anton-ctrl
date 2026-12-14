@@ -1696,6 +1696,9 @@ ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_
             /* the old preset ends (its onExit may persist), then the new
              * files, then the new preset */
             hostSlotReplaced(self.slot + 1);
+            /* the old preset's lanes go with it: the ring and anton_lanes
+             * speak of the new one only */
+            dropLanes(rt, self.slot);
             installStaged(rt, self.slot, false, nullptr);
             hostRequestMapRestore(self.slot + 1, "");
             rt->slots[self.slot].readyLoads = hostPresetLoads(self.slot + 1);
@@ -2358,6 +2361,7 @@ ANTON_EXPORT int anton_state_set(anton_runtime *rt, int slot, const char *path, 
             /* the old preset ends (its onExit may persist), then the
              * state's files, then the preset with the state's values */
             hostSlotReplaced(self.slot + 1);
+            dropLanes(rt, self.slot);
             installStaged(rt, self.slot, true, &self.mapFile);
             hostRequestMapRestore(self.slot + 1, self.mapFile.c_str());
             rt->slots[self.slot].readyLoads = hostPresetLoads(self.slot + 1);

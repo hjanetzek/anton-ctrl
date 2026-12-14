@@ -306,6 +306,29 @@ def ccs(events, number, rolling_only=False):
             if len(d) == 3 and d[0] == 0xB0 and d[1] == number and (rolling or not rolling_only)]
 
 
+def test_replaced(an, work):
+    """A preset loaded or restored into a slot that held another: the ring
+    hands out only the new preset's lanes (it kept the old one's last samples
+    after a load: electra-engine, 2026-12-14)."""
+    print("-- a slot's preset replaced: no samples of the old one's lanes")
+    slot = 20
+    an.source_load(slot, PRESETS / "Basic_LFO.eproj", timeout_ms=60000)
+    time.sleep(0.3)
+    an.state_get(slot, str(work / "replaced-lfo.json"))
+    for target, old, new, how in (("Random", "LFO", "Random", "load"),
+                                  ("restore", "Random", "LFO", "state set")):
+        time.sleep(0.3)  # the old preset's samples in the ring, unread
+        if how == "load":
+            an.source_load(slot, PRESETS / (target + ".eproj"), timeout_ms=60000)
+        else:
+            an.state_set(slot, str(work / "replaced-lfo.json"), timeout_ms=60000)
+        seen = collect(an, 0.5)
+        names = sorted(name for (s, name) in seen if s == slot)
+        check(names == [new],
+              "after a %s: only the new preset's lane \"%s\" (%s)" % (how, new, names))
+    an.source_unload(slot, timeout_ms=30000)
+
+
 def test_jack_cc(an):
     print("-- JACK: the MIDI CC outputs; Steps synced to a timebase master")
     # Basic LFO: Send CC on (CC 1, channel 1): the sine as 0..127
@@ -361,6 +384,7 @@ def main():
     test_envelope(an, args.jack)
     if args.jack:
         test_jack_cc(an)
+    test_replaced(an, work)
     test_widgets(an, log)
     test_without_engine(an, work, log)
     for slot, *_ in EXPECT:
