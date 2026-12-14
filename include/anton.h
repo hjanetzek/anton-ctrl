@@ -659,12 +659,15 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  * sample the exact time on the engine's 1 ms grid it was computed for
  * (consecutive samples of a lane exactly 1000 apart, unless the engine
  * missed a tick: anton_stats "modulation" "missed"), a script's
- * pipe.send the time of the call. On Linux JACK's own clock (jack_get_time,
- * jackd2 and pipewire-jack) is CLOCK_MONOTONIC too, so time_us can be
- * handed to jack_time_to_frames by the host's own client.
+ * pipe.send the time of the call. JACK's own clock (jack_get_time) is not
+ * always CLOCK_MONOTONIC: pipewire-jack's is, jackd2's on Linux is
+ * CLOCK_MONOTONIC_RAW, apart from it by what NTP has slewed since the boot
+ * (a second in a VM minutes after its boot). A host mapping time_us itself
+ * adds the offset, jack_get_time() minus CLOCK_MONOTONIC read together, as
+ * the library does for jack_frames.
  * jack_frames (flags & ANTON_LANE_JACK_FRAMES): time_us as a JACK frame
  * time (jack_time_to_frames of one of the runtime's running JACK clients,
- * mapped at the read; wraps at 2^32 as jack_nframes_t does); none without
+ * mapped at the read with the offset of JACK's clock taken then; wraps at 2^32 as jack_nframes_t does); none without
  * a JACK client. A sample's frame minus the jack_last_frame_time() of a
  * process cycle is its offset into that cycle (negative: in the past).
  *

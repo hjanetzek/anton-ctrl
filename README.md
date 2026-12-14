@@ -530,10 +530,11 @@ an.source_unload(0); an.read_log(); an.destroy()
   filled lock-free on the firmware thread as each sample is sent, the oldest dropped when it is
   not read (the overflow flag, a gap in `seq`). Each sample has its lane's slot, `lane_id`
   (`anton_lanes` `id`, never reused in the runtime) and name, the raw value and its time:
-  `time_us` on CLOCK_MONOTONIC (Python's `time.monotonic_ns() // 1000`; JACK's
-  `jack_get_time()` on Linux) as the sender stamped it, a native modulation's sample exactly
-  on the engine's 1 ms grid, a script's `pipe.send` the time of the call; with a JACK client,
-  `jack_frames`, the same time as a JACK frame time (`jack_time_to_frames`). A host
+  `time_us` on CLOCK_MONOTONIC (Python's `time.monotonic_ns() // 1000`; pipewire-jack's
+  `jack_get_time()` too, jackd2's is CLOCK_MONOTONIC_RAW: add the offset, as `jack_frames`
+  does) as the sender stamped it, a native modulation's sample exactly on the engine's 1 ms
+  grid, a script's `pipe.send` the time of the call; with a JACK client, `jack_frames`, the
+  same time as a JACK frame time (`jack_time_to_frames`). A host
   interpolates between them in its own time base. A source's samples go with its lanes when it
   is unloaded or replaced (also those not yet read). `anton_read_lanes` and `lane_rate` are
   unchanged; `anton_stats` `rings.lanes.samples`. Tested in `tests/modulation_test.py`

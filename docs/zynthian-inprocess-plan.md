@@ -1467,10 +1467,12 @@ before, by the tap); the sample goes into the ring after the lock is let go.
 missed during a stall leaves a whole-ms gap, `anton_stats` `modulation.missed`), a script's
 `pipe.send` the time of the call. The firmware's stamps are `micros()` (32 bits, from the
 host's first look at the monotonic clock); the tap learns the offset (the smallest difference
-of paired readings, exact) and unwraps. On Linux JACK's clock (`jack_get_time`, jackd2 and
-pipewire-jack) is CLOCK_MONOTONIC as well, so zynthian's own client can pass `time_us` to
-`jack_time_to_frames`; the library also does it at the read with one of its running clients
-(`jack_frames`, a `jack_nframes_t` that wraps at 2^32). A sample's offset into a process
+of paired readings, exact) and unwraps. JACK's clock (`jack_get_time`) is CLOCK_MONOTONIC
+with pipewire-jack, but CLOCK_MONOTONIC_RAW with jackd2 on Linux (apart by what NTP has slewed
+since the boot: a second in the Nura VM minutes after its boot, `tools/vm-test.sh`), so
+zynthian's own client passes `time_us` plus the offset (`jack_get_time()` minus
+CLOCK_MONOTONIC, read together) to `jack_time_to_frames`; the library does that at the read
+with one of its running clients (`jack_frames`, a `jack_nframes_t` that wraps at 2^32). A sample's offset into a process
 cycle is `jack_frames - jack_last_frame_time(client)`.
 
 **Teardown:** the samples of a lane gone (its source unloaded, another preset loaded or a
@@ -1493,8 +1495,9 @@ them, the lanes' ids apart; the ring overflowing when not read (8192 kept, the o
 `seq` after the gap); a Lua LFO's `pipe.send` samples (lualfo, 10 ms apart, each the script's
 sine at its stamp within about 1e-3: its phase is of schedule.now(), whole ms); an unloaded source's samples gone, also those queued, a new
 id when it is loaded again; with `--jack` every sample with its frame time, equal to
-`jack_time_to_frames(time_us)` of the test's own client within a frame, and JACK's clock
-CLOCK_MONOTONIC. `tests/modulation_bench.py` reads the ring every 100 ms during each window.
+`jack_time_to_frames(time_us + offset)` of the test's own client within two frames (mapped
+right after the read, in the same JACK cycle), and JACK's clock CLOCK_MONOTONIC or
+CLOCK_MONOTONIC_RAW. `tests/modulation_bench.py` reads the ring every 100 ms during each window.
 
 **Measured** (`tests/modulation_bench.py --jack`, 5 s windows, the ring read every 100 ms; x86):
 the engine LFO's samples complete on the 1 ms grid idle and with screen switches (100.00%,

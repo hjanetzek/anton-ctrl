@@ -1146,8 +1146,9 @@ bool jackMidiFramesAt(const uint64_t *monotonicUs, uint32_t *frames, size_t coun
         if (!self->client || self->shutDown) {
             continue;
         }
-        /* jack_get_time is CLOCK_MONOTONIC with jackd2 and pipewire-jack;
-         * the offset taken anyway, as process() does */
+        /* jack_get_time is CLOCK_MONOTONIC with pipewire-jack but
+         * CLOCK_MONOTONIC_RAW with jackd2 (apart by NTP's slewing since the
+         * boot, a second in a VM): the offset, as process() takes it */
         const int64_t offset = (int64_t)monotonicMicros() - (int64_t)jack_get_time();
         for (size_t i = 0; i < count; i++) {
             frames[i] = jack_time_to_frames(self->client,
