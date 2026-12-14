@@ -666,6 +666,7 @@ tests/anton_test.py                 # libanton.so through its Python wrapper (ab
 tests/modulation_test.py --jack     # the modulation engine through the library (docs/modulation.md)
 tests/modulation_bench.py --jack    # a modulation's lane and CC: rate, jitter, steps (Lua vs engine)
 tests/presets_test.py --jack        # the shipped modulation presets (presets/README.md) through the library
+tests/grid_fixtures_test.py         # zynthian's Grid test presets and their recorded page views
 tests/fuzz_replay.sh                # the fuzz harnesses' regression inputs (docs/fuzzing.md)
 tests/presetfiles_test.sh           # the core's preset and state files against the Python
                                     # tools', byte for byte (every preset in data/; build/presetfiles)
@@ -690,11 +691,12 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
 - **arch** (Arch Linux: current GCC, Qt 6.12, PySide6, jack2): the full build; `tests/run.sh`
   (the window's scripts on Qt's offscreen platform), `pipes.sh`, `engine_test.py`,
   `jack_test.py` and `anton_test.py --jack` against `jackd -d dummy`, `widget_test.py`,
-  `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `tools/rename_gate.py`.
+  `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `grid_fixtures_test.py`,
+  `tools/rename_gate.py`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.
 - **alpine** (musl, `-DHIRES=OFF`): the headless build and the library; `anton_test.py`,
-  `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
+  `grid_fixtures_test.py`, `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
 
 data/ is not in the repository, so CI runs without the community presets: what needs them
