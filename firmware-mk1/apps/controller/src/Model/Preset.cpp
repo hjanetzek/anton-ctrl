@@ -1373,6 +1373,8 @@ Control Preset::parseControl(JsonObject jControl)
 /** Parse an array of Control inputs
  *
  */
+static bool emptyArray(File &file);
+
 void Preset::parseInputs(File &file,
                          size_t startPosition,
                          size_t endPosition,
@@ -1386,7 +1388,8 @@ void Preset::parseInputs(File &file,
         return;
     }
 
-    if (findElement(file, "\"inputs\"", ARRAY, endPosition)) {
+    if (findElement(file, "\"inputs\"", ARRAY, endPosition)
+        && !emptyArray(file)) {
         do {
             size_t valueStartPosition = file.position();
             inputs.push_back(
@@ -1400,6 +1403,24 @@ void Preset::parseInputs(File &file,
         std::copy(inputs.begin(), inputs.end(), run);
         control.inputs = Span<Input>(run, inputs.size());
     }
+}
+
+/** After findElement(..., ARRAY): true when the array is empty ("[]", with
+ *  any whitespace inside), its ']' consumed. A do-while over the elements
+ *  would otherwise parse one element from the ']' (an "inputs": [] gave a
+ *  bogus input and "deserializeJson() failed: NoMemory").
+ */
+static bool emptyArray(File &file)
+{
+    int c;
+    while ((c = file.peek()) == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        file.read();
+    }
+    if (c == ']') {
+        file.read();
+        return (true);
+    }
+    return (false);
 }
 
 /** Parse an individual Control input

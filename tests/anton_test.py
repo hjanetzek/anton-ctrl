@@ -967,6 +967,35 @@ def view_events_of(an, slot, kind, seconds):
     return found
 
 
+def test_empty_inputs(an, work):
+    """A control with "inputs": [] has no knob, and the parser doesn't read a
+    bogus input from the ']' (it logged "deserializeJson() failed: NoMemory")."""
+    print("-- a control with an empty inputs list")
+    epr = work / "empty-inputs.epr"
+    epr.write_text('{"version":2,"name":"EMPTY INPUTS","pages":[{"id":1,"name":"P"}],'
+                   '"devices":[{"id":1,"name":"D","port":1,"channel":1}],'
+                   '"controls":[{"id":1,"type":"fader","name":"NO KNOB","pageId":1,'
+                   '"controlSetId":1,"bounds":[20,28,146,56],"inputs":[  ],'
+                   '"values":[{"id":"value","min":0,"max":127,"message":{"deviceId":1,'
+                   '"type":"cc7","parameterNumber":1,"min":0,"max":127}}]},'
+                   '{"id":2,"type":"fader","name":"KNOB","pageId":1,"controlSetId":1,'
+                   '"bounds":[187,28,146,56],"inputs":[{"potId":2,"valueId":"value"}],'
+                   '"values":[{"id":"value","min":0,"max":127,"message":{"deviceId":1,'
+                   '"type":"cc7","parameterNumber":2,"min":0,"max":127}}]}]}')
+    an.read_log()
+    slot = 43
+    an.source_load(slot, str(epr), timeout_ms=60000 * SLOW)
+    log = [t for _, _, t in an.read_log()[0]]
+    view = an.page_view(slot)
+    controls = {c["id"]: c for c in view["controls"]}
+    check(not any("NoMemory" in t or "deserializeJson" in t for t in log)
+          and controls[1]["inputs"] == [] and controls[2]["inputs"]
+          and controls[2]["inputs"][0]["potId"] == 2,
+          "\"inputs\": [] gives no input and no parse error: %s / %s"
+          % (controls[1]["inputs"], [t for t in log if "deserialize" in t][:2]))
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+
+
 def test_lua_watchdog(an, work):
     """The Lua watchdog (API 7, on by default at 250 ms): a preset's endless
     loop is cut short with a Lua error, logged as a warning naming the slot
@@ -2772,6 +2801,7 @@ def main():
         test_groups(an, work)
     if PAGESWITCH.exists():
         test_page_switches(an, work)
+    test_empty_inputs(an, work)
     if WATCHDOG.exists():
         test_lua_watchdog(an, work)
     if not have_community():
