@@ -423,6 +423,7 @@ namespace
         for (uint8_t q = 0; q < MaxPatterns; q++) {
             Pattern &other = patterns[q];
             if (other.used && (other.owner == p.owner) && (other.channel == e.channel)
+                && (other.port == p.port) && (other.interfaceMask == p.interfaceMask)
                 && isSounding(other, e.note)) {
                 dropOffs(q, e.note);
                 const uint64_t stamp = timed ? stampFor(e.us) : now;
@@ -1540,6 +1541,12 @@ namespace
         static Pattern copy;
         copy = *p;
         readOptions(L, 2, context, copy);
+        lua_getfield(L, 2, "steps");
+        const bool newData = lua_istable(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "notes");
+        const bool newNotes = !lua_isnil(L, -1);
+        lua_pop(L, 1);
         const uint64_t now = transport_micros64();
         __disable_irq();
         const bool outputChanged = (copy.channel != p->channel) || (copy.port != p->port)
@@ -1549,12 +1556,6 @@ namespace
         const bool started = copy.playing && !p->playing;
         const bool regrid = (copy.stepBeats != p->stepBeats) || (copy.swing != p->swing);
         const bool shorter = copy.length < p->length;
-        lua_getfield(L, 2, "steps");
-        const bool newData = lua_istable(L, -1);
-        lua_pop(L, 1);
-        lua_getfield(L, 2, "notes");
-        const bool newNotes = !lua_isnil(L, -1);
-        lua_pop(L, 1);
         if (outputChanged || muted || stopped) {
             flush(index, now);
         } else if (newData || newNotes || shorter) {
