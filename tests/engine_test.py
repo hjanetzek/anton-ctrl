@@ -13,9 +13,13 @@ as a zynthian engine"), without JACK (tests/jack_test.py has that):
   instance gives the same values, the same Lua data and the same behaviour
   (the pipe's name from the data, the LFO's frequency from the values), a
   pinned preset pinned again;
-- with data/ (the community presets): the same round trip with Send LFO and
-  Euclidean 1.2 (whose state is larger than a datagram: state get FILE), and
-  Send LFO's LFO at the expected rate and shape.
+- an LFO preset's and a step grid preset's round trips: LANE LFO's LFO at
+  its rate and shape, its data written as a preset writes it and read back
+  at a reload, the same LFO after a restore; STEP GRID's state (larger than
+  a datagram: state get FILE), the same screen after a restore. Both are
+  ours (tests/fixtures/lanelfo, tests/fixtures/stepgrid; made for CI, which
+  has no data/); with data/ (or $ANTON_DATA, the community presets) the same
+  with Send LFO and Euclidean 1.2 as well.
 
     PORT=5830 tests/engine_test.py          (uses PORT .. PORT+9)
     ANTON=build-asan/anton tests/engine_test.py
@@ -40,10 +44,24 @@ import anton_png  # noqa: E402
 ANTON = Path(os.environ.get("ANTON", REPO / "build" / "anton")).resolve()
 PORT = int(os.environ.get("PORT", "5830"))
 WORK = Path(os.environ.get("WORK", HERE / "build" / "engine"))
-DATA = REPO / "data"
+DATA = Path(os.environ.get("ANTON_DATA", REPO / "data"))
 SLOW = "asan" in str(ANTON) or "tsan" in str(ANTON)
 SOURCE = REPO / "tests/fixtures/engine/source.epr"
 SENDER = REPO / "tests/fixtures/pipes/sender.epr"
+# The LFO and step grid presets the round trips run on: ours always (they
+# are about Anton's state, lanes and screen, which CI must cover), the
+# community's with data/ as well. An LFO: its file, name, stem, its data as
+# its own Config would persist it; a step grid: its file, name, stem, the Lua
+# call that persists its patterns.
+LFOS = [{"path": REPO / "tests/fixtures/lanelfo/lanelfo.epr", "name": "LANE LFO",
+         "stem": "lanelfo", "config": {"pipeName": "wobble", "label": "the tests' LFO"}},
+        {"path": DATA / "Send LFO.eproj", "name": "Send LFO", "stem": "sendlfo",
+         "config": {"pipeName": "wobble", "output": 1, "channel": 3, "controller": 7,
+                    "bits14": False, "ccRate": 0, "send": False, "synced": False}}]
+GRIDS = [{"path": REPO / "tests/fixtures/stepgrid/stepgrid.epr", "name": "STEP GRID",
+          "stem": "stepgrid", "persist": "saveBank()"},
+         {"path": DATA / "Euclidean 1.2.eproj", "name": "Euclidean 1.2", "stem": "euclidean",
+          "persist": "persistPatternState()"}]
 
 failures = []
 processes = []
@@ -322,26 +340,34 @@ def test_state_pinned():
     five.quit()
 
 
-def test_send_lfo():
-    print("-- Send LFO (data/)")
-    # the control port's load takes a path without spaces
-    eproj = WORK / "sendlfo.eproj"
-    shutil.copy(DATA / "Send LFO.eproj", eproj)
-    lfo = Instance("sendlfo", PORT + 5, "--load", eproj)
-    check(lfo("contexts") == "context 1 1 foreground Send LFO", "loaded: %s" % lfo("contexts"))
+def copy_preset(path, stem):
+    """the preset (and its .lua) copied to WORK: the control port's load
+    takes a path without spaces"""
+    copy = WORK / (stem + path.suffix)
+    shutil.copy(path, copy)
+    if path.with_suffix(".lua").exists():
+        shutil.copy(path.with_suffix(".lua"), copy.with_suffix(".lua"))
+    return copy
+
+
+def test_send_lfo(preset):
+    name, stem = preset["name"], preset["stem"]
+    print("-- %s (%s)" % (name, preset["path"].name))
+    eproj = copy_preset(preset["path"], stem)
+    lfo = Instance(stem, PORT + 5, "--load", eproj)
+    check(lfo("contexts") == "context 1 1 foreground %s" % name, "loaded: %s" % lfo("contexts"))
     samples = lfo_of(lfo, PORT + 7, "output", 4.0)
     rate = len(samples) / 4.0
-    check(40 <= rate <= 55, "Send LFO's 50 samples a second arrive: %.1f/s" % rate)
+    check(40 <= rate <= 55, "%s's 50 samples a second arrive: %.1f/s" % (name, rate))
     listing = lfo("lanes list") or ""
     check(re.match(r"^lane 1 1 output sent \d+ min -0\.9\d* max 0\.9\d* range -1\.\.1", listing)
-          is not None, "Send LFO's lane is -1..1: %s" % listing)
+          is not None, "%s's lane is -1..1: %s" % (name, listing))
     f, a, rms = fit_sine(samples)
     check(f > 0.15 and a > 0.9 and rms < 0.08,
-          "Send LFO's LFO is a sine (SINE, the default): %.2f Hz, amplitude %.2f, rms %.3f" % (
-              f, a, rms))
+          "%s's LFO is a sine (SINE, the default): %.2f Hz, amplitude %.2f, rms %.3f" % (
+              name, f, a, rms))
     # its data as its Config page would write it, read back at a reload
-    config = {"pipeName": "wobble", "output": 1, "channel": 3, "controller": 7, "bits14": False,
-              "ccRate": 0, "send": False, "synced": False}
+    config = preset["config"]
     lfo("lua 1 persistJson(json.encode(%s))" % (
         "{" + ",".join("%s=%s" % (k, json.dumps(v)) for k, v in config.items()) + "}"))
     time.sleep(0.3)
@@ -350,15 +376,15 @@ def test_send_lfo():
     lfo("pot 1 20")
     lfo("pot 2 -9")
     time.sleep(0.5)
-    saved = state_of(lfo, WORK / "sendlfo.json")
+    saved = state_of(lfo, WORK / ("%s.json" % stem))
     before = lfo_of(lfo, PORT + 7, "wobble", 4.0)
     lfo.quit()
     check(saved is not None and json.loads(saved["presets"][0]["data"]) == config,
           "the data in the state")
-    other = Instance("sendlfo2", PORT + 6)
-    reply = restore(other, WORK / "sendlfo.json")
+    other = Instance(stem + "2", PORT + 6)
+    reply = restore(other, WORK / ("%s.json" % stem))
     check(reply.startswith("ok state restored foreground 1"), "state set: %s" % reply)
-    same_presets(saved, state_of(other, WORK / "sendlfo-again.json"), "Send LFO round trip")
+    same_presets(saved, state_of(other, WORK / ("%s-again.json" % stem)), "%s round trip" % name)
     check((other("lanes list") or "").startswith("lane 1 1 wobble"),
           "the pipe's name from the data: %s" % other("lanes list"))
     after = lfo_of(other, PORT + 7, "wobble", 4.0)
@@ -369,33 +395,34 @@ def test_send_lfo():
     other.quit()
 
 
-def test_euclidean():
-    print("-- Euclidean 1.2 (data/)")
-    eproj = DATA / "Euclidean 1.2.eproj"
-    eu = Instance("euclidean", PORT + 5, "--load", eproj)
-    check(eu("contexts") == "context 1 1 foreground Euclidean 1.2", "loaded: %s" % eu("contexts"))
+def test_euclidean(preset):
+    name, stem = preset["name"], preset["stem"]
+    print("-- %s (%s)" % (name, preset["path"].name))
+    eproj = copy_preset(preset["path"], stem)
+    eu = Instance(stem, PORT + 5, "--load", eproj)
+    check(eu("contexts") == "context 1 1 foreground %s" % name, "loaded: %s" % eu("contexts"))
     for pot, steps in ((1, 12), (2, -20), (3, 30), (7, 15)):
         eu("pot %d %d" % (pot, steps))
     time.sleep(0.5)
-    eu("lua 1 persistPatternState()")
+    eu("lua 1 %s" % preset["persist"])
     time.sleep(1)
     reply = eu("state get") or ""
     check(reply.startswith("error: state get: the state is ") and "state get FILE" in reply,
           "inline: too large for a datagram: %s" % reply[:90])
-    saved = state_of(eu, WORK / "euclidean.json")
-    eu("screenshot %s" % (WORK / "euclidean-before.png"))
+    saved = state_of(eu, WORK / ("%s.json" % stem))
+    eu("screenshot %s" % (WORK / ("%s-before.png" % stem)))
     eu.quit()
     check(saved is not None and saved["presets"][0]["data"] is not None,
-          "the state has Euclidean's data (%d bytes)" % len(json.dumps(saved)))
-    other = Instance("euclidean2", PORT + 6)
-    reply = restore(other, WORK / "euclidean.json")
+          "the state has %s's data (%d bytes)" % (name, len(json.dumps(saved))))
+    other = Instance(stem + "2", PORT + 6)
+    reply = restore(other, WORK / ("%s.json" % stem))
     check(reply.startswith("ok state restored foreground 1"), "state set: %s" % reply)
-    same_presets(saved, state_of(other, WORK / "euclidean-again.json"), "Euclidean round trip")
+    same_presets(saved, state_of(other, WORK / ("%s-again.json" % stem)), "%s round trip" % name)
     time.sleep(1)
-    other("screenshot %s" % (WORK / "euclidean-after.png"))
+    other("screenshot %s" % (WORK / ("%s-after.png" % stem)))
     other.quit()
-    a = anton_png.read(str(WORK / "euclidean-before.png"))
-    b = anton_png.read(str(WORK / "euclidean-after.png"))
+    a = anton_png.read(str(WORK / ("%s-before.png" % stem)))
+    b = anton_png.read(str(WORK / ("%s-after.png" % stem)))
     count, box = anton_png.compare(a, b, tolerance=8)
     check(count == 0, "the same screen after the restore (%d pixels differ, %s)" % (count, box))
 
@@ -413,16 +440,22 @@ def main():
         one.quit()
         test_state_pinned()
         test_alsa_name()
-        if (DATA / "Send LFO.eproj").exists() and (DATA / "Euclidean 1.2.eproj").exists():
-            test_send_lfo()
-            if "tsan" in str(ANTON):
+        for preset in LFOS:
+            if preset["path"].exists():
+                test_send_lfo(preset)
+        for preset in GRIDS:
+            if not preset["path"].exists():
+                continue
+            if "tsan" in str(ANTON) and preset["path"].suffix == ".eproj":
                 # Lua's error() longjmps out of a pcall, which ThreadSanitizer
                 # cannot follow ("can't find longjmp buf"); Euclidean does it
+                # (STEP GRID does not)
                 print("skip: Euclidean under ThreadSanitizer (Lua's longjmp)")
             else:
-                test_euclidean()
-        else:
-            print("SKIP Send LFO and Euclidean: no data/")
+                test_euclidean(preset)
+        if not all(p["path"].exists() for p in LFOS + GRIDS):
+            print("SKIP Send LFO and Euclidean 1.2 (LANE LFO and STEP GRID ran): no %s "
+                  "(set ANTON_DATA)" % DATA)
     finally:
         for instance in processes:
             instance.quit()

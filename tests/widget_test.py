@@ -8,12 +8,13 @@ libanton.so, as zynthian will run them:
   NEEDED Qt libraries are libQt6*.so.6 sonames only, and in the process every
   libQt6 is mapped once, from PySide's own Qt (the system's here; with
   --python a venv's PySide6 wheel runs the same check in a child);
-- frames recorded by the library: Euclidean's PATTERNS (and its QUICK MODE),
-  every widget of the gallery's custom page (every graphics.* call), the
-  widget fixture's PIXELS (the op cap's bitmap);
+- frames recorded by the library: a step grid's PATTERNS (and its QUICK
+  MODE: STEP GRID's, tests/fixtures/stepgrid, and Euclidean 1.2's with
+  data/), every widget of the gallery's custom page (every graphics.* call),
+  the widget fixture's PIXELS (the op cap's bitmap);
 - each replayed by the item (an offscreen QQuickView at device pixel ratio 2,
-  grabbed) and by the Python replayer at the same size and ratio:
-  Euclidean's grid at 300 x 120, the others at their own logical size;
+  grabbed) and by the Python replayer at the same size and ratio: the step
+  grids at 300 x 120, the others at their own logical size;
 - both compared with each other and with the emulator's hi-res render of the
   same control (build/anton --hires 2, cropped from the frame at the
   control's bounds, scaled to the item's pixels where the size differs).
@@ -23,16 +24,16 @@ libanton.so, as zynthian will run them:
   drawn as the unit draws it, a space per byte - the item, the Python
   replayer and the emulator each draw UTF8 exactly as they draw ASCII, the
   same text with spaces;
-- an unknown op in a frame skipped by the item (and the picture unchanged);
-  clip, save and restore (a list made by hand); a theme replacing the
-  palette's colours;
+- an unknown op in a step grid's frame skipped by the item (and the picture
+  unchanged); clip, save and restore (a list made by hand); a theme
+  replacing the palette's colours;
 - a mouse click on the item: touched(Down, Up, Click) in the frame's logical
   coordinates.
 
 The images go to tests/build/widgets/ (NAME-item.png, NAME-python.png,
-NAME-hires.png). Euclidean comes from data/ (or $ANTON_DATA); without it the
-frames of the repository's fixtures are checked and Euclidean's parts (its
-frames, the unknown op, the theme, the click) are reported as SKIP.
+NAME-hires.png). The step grid checks run on STEP GRID (ours, made for CI:
+tools/make_ci_fixtures.py) always and on Euclidean 1.2 too when data/ (or
+$ANTON_DATA) has it; without it Euclidean's part is reported as SKIP.
 
     tests/widget_test.py [--lib build/libanton.so] [--qml build/qml]
                          [--anton build/anton] [--python VENV/bin/python]
@@ -55,6 +56,13 @@ import anton_widget as zw  # noqa: E402
 
 DATA = Path(os.environ.get("ANTON_DATA", REPO / "data"))
 EUCLIDEAN = DATA / "Euclidean 1.2.eproj"
+STEPGRID = HERE / "fixtures" / "stepgrid" / "stepgrid.epr"
+# the step grids: slot, preset, PATTERNS' logical size, and a point of a
+# hit of channel 1 filled in BLUE (palette 3) there
+GRIDS = [{"slot": 1, "path": EUCLIDEAN, "name": "Euclidean", "size": (981, 416),
+          "blue": (190, 26)},  # channel 1's fifth step
+         {"slot": 5, "path": STEPGRID, "name": "STEP GRID", "size": (981, 416),
+          "blue": (91, 52)}]   # channel 1's first step
 GALLERY = HERE / "fixtures" / "gallery" / "gallery-custom.epr"
 WIDGETS = HERE / "fixtures" / "widgets" / "widgets.epr"
 TEXT = HERE / "fixtures" / "widgets" / "text.epr"
@@ -278,10 +286,11 @@ def main():
     for python in args.python:
         print("-- the module under %s" % python)
         venv_check(python, args.qml)
-    euclidean = EUCLIDEAN.exists()
-    if not euclidean:
-        print("SKIP Euclidean's frames: no %s (set ANTON_DATA)" % EUCLIDEAN)
-    presets = ([(1, EUCLIDEAN)] if euclidean else []) + [(2, GALLERY), (3, WIDGETS), (4, TEXT)]
+    grids = [g for g in GRIDS if g["path"].exists()]
+    if not EUCLIDEAN.exists():
+        print("SKIP Euclidean's frames, unknown op, theme and touches: no %s (set ANTON_DATA); "
+              "STEP GRID's run" % EUCLIDEAN)
+    presets = [(g["slot"], g["path"]) for g in grids] + [(2, GALLERY), (3, WIDGETS), (4, TEXT)]
 
     OUT.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="widget-test-"))
@@ -291,7 +300,8 @@ def main():
     for slot, preset in presets:
         an.source_load(slot, preset)
     cases = []  # (name, slot, control, bounds, size)
-    names_of = {1: ("PATTERNS", "QUICK MODE"), 3: ("PIXELS", "PAD")}
+    names_of = {3: ("PIXELS", "PAD")}
+    names_of.update({g["slot"]: ("PATTERNS", "QUICK MODE") for g in grids})
     for slot, names in ((slot, names_of.get(slot)) for slot, _ in presets):
         for c in an.page_view(slot)["controls"]:
             if c["hasPaint"] and (names is None or c["name"] in names):
@@ -303,7 +313,7 @@ def main():
         an.request_paint(slot, control)
         frames[name] = an.widget_frame(slot, control)[0]
         (OUT / ("%s.json" % name)).write_text(zw.to_json(frames[name], indent=1))
-    check(len(frames) == (14 if euclidean else 12) and zw.decode(frames["3-pixels"]).bitmap,
+    check(len(frames) == 12 + 2 * len(grids) and zw.decode(frames["3-pixels"]).bitmap,
           "%d frames recorded (PIXELS as a bitmap)" % len(frames))
     an.destroy()
 
@@ -353,10 +363,8 @@ def main():
               "\"\u00dcBER\") drawn exactly as ASCII (the same with a space per byte): mean %.3f, "
               "off %.2f%%" % (label, difference[0], 100 * difference[1]))
 
-    if euclidean:
-        euclidean_checks(app, renderer, frames)
-    else:
-        print("SKIP an unknown op, a theme, touches (Euclidean's PATTERNS)")
+    for grid in grids:
+        grid_checks(app, renderer, frames, grid)
     clip_checks(renderer)
 
     shutil.rmtree(work, ignore_errors=True)
@@ -365,11 +373,12 @@ def main():
     return 1 if failures else 0
 
 
-def euclidean_checks(app, renderer, frames):
-    """The unknown op, a theme and touches on Euclidean's PATTERNS."""
+def grid_checks(app, renderer, frames, grid):
+    """The unknown op, a theme and touches on a step grid's PATTERNS."""
     from PySide6 import QtCore, QtTest
-    print("-- an unknown op")
-    data = frames["1-patterns"]
+    width, height = grid["size"]
+    print("-- an unknown op (%s)" % grid["name"])
+    data = frames["%d-patterns" % grid["slot"]]
     unknown = (0x7E).to_bytes(2, "little") + b"\0\0" + (8).to_bytes(4, "little") + bytes(8)
     patched = data[:16] + unknown + data[16:]
     plain = renderer.render(data, 300, 120)
@@ -378,34 +387,36 @@ def euclidean_checks(app, renderer, frames):
           and len(zw.decode(patched).unknown) == 1,
           "op 0x7E skipped by the item (unknownOps 1, the same picture) and the decoder")
 
-    print("-- a theme")
+    print("-- a theme (%s)" % grid["name"])
     theme = {zw.PALETTE_BACKGROUND: "#203040", 3: "#00ff00"}
     renderer.item.setProperty("theme", {str(k): v for k, v in theme.items()})
     themed = renderer.render(data, 300, 120)
     python = zw.render(data, 300, 120, DPR, palette=theme, background="black")
     renderer.item.setProperty("theme", {})
-    themed.save(str(OUT / "1-patterns-themed-item.png"))
-    # channel 1's fifth step is a hit, filled in BLUE (logical 190, 26)
-    cell = themed.pixelColor(round(190 * 300 / 981 * DPR), round(26 * 120 / 416 * DPR)).name()
+    themed.save(str(OUT / ("%d-patterns-themed-item.png" % grid["slot"])))
+    # a hit of channel 1, filled in BLUE
+    bx, by = grid["blue"]
+    cell = themed.pixelColor(round(bx * 300 / width * DPR), round(by * 120 / height * DPR)).name()
     check(compare(themed, python)[0] < 0.5 and cell == "#00ff00" and compare(themed, plain)[0] > 0,
           "theme {BACKGROUND: #203040, BLUE: #00ff00}: channel 1's blue drawn %s, item and "
           "Python alike" % cell)
 
-    print("-- touches")
+    print("-- touches (%s)" % grid["name"])
     renderer.render(data, 300, 120)
     renderer.touches.clear()
     QtTest.QTest.mouseClick(renderer.view, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier,
                             QtCore.QPoint(150, 60))
     app.processEvents()
     events = [(e, round(x, 1), round(y, 1)) for e, x, y, _ in renderer.touches]
-    want_x, want_y = round(150 * 981 / 300, 1), round(60 * 416 / 120, 1)
+    want_x, want_y = round(150 * width / 300, 1), round(60 * height / 120, 1)
     check([e[0] for e in events] == [1, 3, 5]
           and all(abs(x - want_x) < 1 and abs(y - want_y) < 1 for _, x, y in events),
           "a click at (150, 60) of 300 x 120: touched %s, at the control's (%.1f, %.1f)"
           % (events, want_x, want_y))
     renderer.item.setProperty("preserveAspect", True)
     point = renderer.item.toLogical(150, 60)
-    check(abs(point.x() - 490.5) < 1 and abs(point.y() - 208) < 1,
+    renderer.item.setProperty("preserveAspect", False)
+    check(abs(point.x() - width / 2) < 1 and abs(point.y() - height / 2) < 1,
           "preserveAspect: the centre maps to the centre (%.1f, %.1f)" % (point.x(), point.y()))
 
 
