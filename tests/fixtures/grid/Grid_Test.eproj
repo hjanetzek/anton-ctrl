@@ -1,0 +1,1685 @@
+{
+ "schemaVersion": 3,
+ "presetVersion": 1,
+ "targetDevice": "mk2",
+ "id": "anton-grid-test",
+ "name": "Grid Test",
+ "description": "A test preset for zynthian's Grid layout: empty rows and pages, wide and tall controls, groups, pads, lists, formatters, a hidden control, a Lua widget and a lane.",
+ "lua": "-- Grid Test: a test preset for zynthian's Grid layout (tests/fixtures/grid,\n-- made by tools/make_grid_presets.py: edit that, not this). Its page views are\n-- recorded in grid-test-pages-native.json.\n--\n-- Page 1's Scope is a Lua widget (a paint callback); Tune, Rate and Depth have\n-- Lua formatters; RATE, DEPTH and SHAPE drive an LFO of Anton's modulation\n-- engine on the lane \"Grid LFO\" (-1..1; no control is modulated, so the\n-- page views hold still).\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal DEV = 1\nlocal SCOPE, RATE, DEPTH, SHAPE = 5, 9, 10, 11\nlocal SHAPES = { \"sine\", \"triangle\", \"square\" }\nlocal lfo = nil\n\nlocal function param(id, low)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (low or 0)\nend\n\nfunction fmtTune(valueObject, value)\n    return value == 0 and \"0 st\" or string.format(\"%+d st\", value)\nend\n\nfunction fmtRate(valueObject, value)\n    return string.format(\"%.1f Hz\", value / 10)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or string.format(\"%+d%%\", value)\nend\n\nlocal function options()\n    return { shape = SHAPES[param(SHAPE) + 1], rate = param(RATE, 1) / 10,\n             depth = param(DEPTH, -100) / 100, bipolar = true }\nend\n\nfunction onLfo(valueObject, value)\n    if lfo then\n        lfo:set(options())\n    end\nend\n\nlocal function paintScope(c)\n    local b = c:getBounds()\n    graphics.setColor(0x529DEC)\n    graphics.drawRect(0, 0, b[3], b[4])\n    graphics.drawLine(0, b[4] // 2, b[3] - 1, b[4] // 2)\nend\n\nfunction preset.onReady()\n    controls.get(SCOPE):setPaintCallback(paintScope)\n    if modulation then\n        local o = options()\n        o.target = { pipe = \"Grid LFO\" }\n        lfo = modulation.lfo(o)\n    end\nend\n",
+ "routerLua": "",
+ "devices": [
+  {
+   "id": 1,
+   "name": "Controls",
+   "port": 1,
+   "channel": 1,
+   "instrumentId": "generic-controls"
+  }
+ ],
+ "tiles": [
+  {
+   "reference": 1,
+   "type": "fader",
+   "name": "Hidden",
+   "color": "FFFFFF",
+   "visible": false,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-1",
+   "deviceId": 1
+  },
+  {
+   "reference": 2,
+   "type": "fader",
+   "name": "Wide",
+   "color": "529DEC",
+   "visible": true,
+   "span": 2,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 64,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-2",
+   "deviceId": 1
+  },
+  {
+   "reference": 3,
+   "type": "list",
+   "name": "Wave",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 3,
+     "defaultValue": 2,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 3
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Sine"
+      },
+      {
+       "value": 1,
+       "label": "Triangle"
+      },
+      {
+       "value": 2,
+       "label": "Saw"
+      },
+      {
+       "value": 3,
+       "label": "Square"
+      }
+     ]
+    }
+   ],
+   "id": "grid_test-3",
+   "deviceId": 1
+  },
+  {
+   "reference": 4,
+   "type": "fader",
+   "name": "Tune",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": -24,
+     "max": 24,
+     "defaultValue": 7,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 48
+     },
+     "formatter": "fmtTune"
+    }
+   ],
+   "id": "grid_test-4",
+   "deviceId": 1
+  },
+  {
+   "reference": 5,
+   "type": "custom",
+   "name": "Scope",
+   "color": "529DEC",
+   "visible": true,
+   "vspan": 1,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 32,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-5",
+   "deviceId": 1
+  },
+  {
+   "reference": 6,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Trigger",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 6,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-6",
+   "deviceId": 1
+  },
+  {
+   "reference": 7,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Hold",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "on",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 7,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-7",
+   "deviceId": 1
+  },
+  {
+   "reference": 8,
+   "type": "fader",
+   "name": "Sweep",
+   "color": "03A598",
+   "visible": true,
+   "span": 3,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 100,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 8,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-8",
+   "deviceId": 1
+  },
+  {
+   "reference": 9,
+   "type": "fader",
+   "name": "Rate",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 100,
+     "defaultValue": 20,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 9,
+      "min": 0,
+      "max": 99
+     },
+     "formatter": "fmtRate",
+     "function": "onLfo"
+    }
+   ],
+   "id": "grid_test-9",
+   "deviceId": 1
+  },
+  {
+   "reference": 10,
+   "type": "fader",
+   "name": "Depth",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": -100,
+     "max": 100,
+     "defaultValue": -50,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 10,
+      "min": 0,
+      "max": 200
+     },
+     "formatter": "fmtSigned",
+     "function": "onLfo"
+    }
+   ],
+   "id": "grid_test-10",
+   "deviceId": 1
+  },
+  {
+   "reference": 11,
+   "type": "list",
+   "name": "Shape",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 2,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 11,
+      "min": 0,
+      "max": 2
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Sine"
+      },
+      {
+       "value": 1,
+       "label": "Triangle"
+      },
+      {
+       "value": 2,
+       "label": "Square"
+      }
+     ],
+     "function": "onLfo"
+    }
+   ],
+   "id": "grid_test-11",
+   "deviceId": 1
+  },
+  {
+   "reference": 20,
+   "type": "fader",
+   "name": "R1 C1",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 20,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-20",
+   "deviceId": 1
+  },
+  {
+   "reference": 21,
+   "type": "fader",
+   "name": "R1 C2",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 21,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-21",
+   "deviceId": 1
+  },
+  {
+   "reference": 22,
+   "type": "fader",
+   "name": "R1 C3",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 22,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-22",
+   "deviceId": 1
+  },
+  {
+   "reference": 23,
+   "type": "fader",
+   "name": "R1 C4",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 23,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-23",
+   "deviceId": 1
+  },
+  {
+   "reference": 24,
+   "type": "fader",
+   "name": "R1 C5",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 24,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-24",
+   "deviceId": 1
+  },
+  {
+   "reference": 25,
+   "type": "fader",
+   "name": "R1 C6",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 25,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-25",
+   "deviceId": 1
+  },
+  {
+   "reference": 26,
+   "type": "fader",
+   "name": "R2 C1",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 26,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-26",
+   "deviceId": 1
+  },
+  {
+   "reference": 27,
+   "type": "fader",
+   "name": "R2 Wide",
+   "color": "03A598",
+   "visible": true,
+   "span": 2,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 27,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-27",
+   "deviceId": 1
+  },
+  {
+   "reference": 28,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "R2 Pad",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 28,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-28",
+   "deviceId": 1
+  },
+  {
+   "reference": 29,
+   "type": "fader",
+   "name": "R3 C1",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 29,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-29",
+   "deviceId": 1
+  },
+  {
+   "reference": 30,
+   "type": "fader",
+   "name": "R3 C2",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 30,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-30",
+   "deviceId": 1
+  },
+  {
+   "reference": 31,
+   "type": "fader",
+   "name": "R3 C3",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 31,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-31",
+   "deviceId": 1
+  },
+  {
+   "reference": 32,
+   "type": "fader",
+   "name": "R3 C4",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 32,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-32",
+   "deviceId": 1
+  },
+  {
+   "reference": 33,
+   "type": "list",
+   "name": "R4 List",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 2,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 33,
+      "min": 0,
+      "max": 2
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "One"
+      },
+      {
+       "value": 1,
+       "label": "Two"
+      },
+      {
+       "value": 2,
+       "label": "Three"
+      }
+     ]
+    }
+   ],
+   "id": "grid_test-33",
+   "deviceId": 1
+  },
+  {
+   "reference": 34,
+   "type": "fader",
+   "name": "R4 C6",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 34,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-34",
+   "deviceId": 1
+  },
+  {
+   "reference": 40,
+   "type": "list",
+   "name": "Clock",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 1,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 40,
+      "min": 0,
+      "max": 1
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Internal"
+      },
+      {
+       "value": 1,
+       "label": "External"
+      }
+     ]
+    }
+   ],
+   "id": "grid_test-40",
+   "deviceId": 1
+  },
+  {
+   "reference": 41,
+   "type": "fader",
+   "name": "Tempo",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 40,
+     "max": 240,
+     "defaultValue": 120,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 41,
+      "min": 0,
+      "max": 200
+     }
+    }
+   ],
+   "id": "grid_test-41",
+   "deviceId": 1
+  },
+  {
+   "reference": 42,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Send",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 42,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-42",
+   "deviceId": 1
+  },
+  {
+   "reference": 43,
+   "type": "list",
+   "name": "Slide",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 2,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 43,
+      "min": 0,
+      "max": 2
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "Off"
+      },
+      {
+       "value": 1,
+       "label": "On"
+      },
+      {
+       "value": 2,
+       "label": "Legato"
+      }
+     ]
+    }
+   ],
+   "id": "grid_test-43",
+   "deviceId": 1
+  },
+  {
+   "reference": 44,
+   "type": "fader",
+   "name": "Porta",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 44,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-44",
+   "deviceId": 1
+  },
+  {
+   "reference": 45,
+   "type": "fader",
+   "name": "Bend",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 24,
+     "defaultValue": 2,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 45,
+      "min": 0,
+      "max": 24
+     }
+    }
+   ],
+   "id": "grid_test-45",
+   "deviceId": 1
+  },
+  {
+   "reference": 46,
+   "type": "fader",
+   "name": "Vel Low",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 46,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-46",
+   "deviceId": 1
+  },
+  {
+   "reference": 47,
+   "type": "fader",
+   "name": "Vel High",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 127,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 47,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-47",
+   "deviceId": 1
+  },
+  {
+   "reference": 48,
+   "type": "fader",
+   "name": "Seed 1",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 48,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-48",
+   "deviceId": 1
+  },
+  {
+   "reference": 49,
+   "type": "fader",
+   "name": "Seed 2",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 49,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-49",
+   "deviceId": 1
+  },
+  {
+   "reference": 50,
+   "type": "fader",
+   "name": "Seed 3",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 50,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-50",
+   "deviceId": 1
+  },
+  {
+   "reference": 51,
+   "type": "fader",
+   "name": "Seed 4",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 51,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-51",
+   "deviceId": 1
+  },
+  {
+   "reference": 52,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Regen",
+   "color": "03A598",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 52,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-52",
+   "deviceId": 1
+  },
+  {
+   "reference": 53,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Play",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 53,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-53",
+   "deviceId": 1
+  },
+  {
+   "reference": 54,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Stop",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 54,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-54",
+   "deviceId": 1
+  },
+  {
+   "reference": 55,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Cont",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 55,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-55",
+   "deviceId": 1
+  },
+  {
+   "reference": 56,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Reset",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 56,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-56",
+   "deviceId": 1
+  },
+  {
+   "reference": 80,
+   "type": "fader",
+   "name": "Last",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 127,
+     "defaultValue": 0,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 80,
+      "min": 0,
+      "max": 127
+     }
+    }
+   ],
+   "id": "grid_test-80",
+   "deviceId": 1
+  },
+  {
+   "reference": 81,
+   "type": "pad",
+   "mode": "toggle",
+   "name": "Last Pad",
+   "color": "F45C51",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 81,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "grid_test-81",
+   "deviceId": 1
+  },
+  {
+   "reference": 100,
+   "type": "label",
+   "name": "Voice",
+   "color": "529DEC",
+   "span": 4,
+   "id": "grid_test-100"
+  },
+  {
+   "reference": 101,
+   "type": "label",
+   "name": "Widget",
+   "color": "529DEC",
+   "id": "grid_test-101"
+  },
+  {
+   "reference": 102,
+   "type": "label",
+   "name": "Sweep",
+   "color": "03A598",
+   "span": 3,
+   "id": "grid_test-102"
+  },
+  {
+   "reference": 103,
+   "type": "label",
+   "name": "Lane",
+   "color": "C44795",
+   "span": 3,
+   "vspan": 2,
+   "id": "grid_test-103"
+  },
+  {
+   "reference": 110,
+   "type": "label",
+   "name": "Part",
+   "color": "F45C51",
+   "span": 2,
+   "id": "grid_test-110"
+  },
+  {
+   "reference": 111,
+   "type": "label",
+   "name": "Two rows",
+   "color": "03A598",
+   "span": 4,
+   "vspan": 2,
+   "id": "grid_test-111"
+  },
+  {
+   "reference": 120,
+   "type": "label",
+   "name": "Clock",
+   "color": "FFFFFF",
+   "span": 6,
+   "id": "grid_test-120"
+  },
+  {
+   "reference": 121,
+   "type": "label",
+   "name": "Voice",
+   "color": "529DEC",
+   "span": 6,
+   "id": "grid_test-121"
+  },
+  {
+   "reference": 122,
+   "type": "label",
+   "name": "Gap",
+   "color": "FFFFFF",
+   "span": 6,
+   "id": "grid_test-122"
+  },
+  {
+   "reference": 123,
+   "type": "label",
+   "name": "Seed",
+   "color": "03A598",
+   "span": 6,
+   "id": "grid_test-123"
+  },
+  {
+   "reference": 124,
+   "type": "label",
+   "name": "Transport",
+   "color": "F49500",
+   "span": 6,
+   "id": "grid_test-124"
+  }
+ ],
+ "categories": [],
+ "layouts": [
+  {
+   "id": "mk2-6x6",
+   "targetDevice": "mk2",
+   "name": "6x6",
+   "slots": [
+    {
+     "id": 6,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-1"
+     }
+    },
+    {
+     "id": 25,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-100"
+     }
+    },
+    {
+     "id": 29,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-101"
+     }
+    },
+    {
+     "id": 31,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-2"
+     }
+    },
+    {
+     "id": 33,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-3"
+     }
+    },
+    {
+     "id": 34,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-4"
+     }
+    },
+    {
+     "id": 35,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-5"
+     }
+    },
+    {
+     "id": 38,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-102"
+     }
+    },
+    {
+     "id": 42,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-6"
+     }
+    },
+    {
+     "id": 43,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-7"
+     }
+    },
+    {
+     "id": 44,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-8"
+     }
+    },
+    {
+     "id": 48,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-103"
+     }
+    },
+    {
+     "id": 54,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-9"
+     }
+    },
+    {
+     "id": 55,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-10"
+     }
+    },
+    {
+     "id": 66,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-11"
+     }
+    },
+    {
+     "id": 74,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-110"
+     }
+    },
+    {
+     "id": 78,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-20"
+     }
+    },
+    {
+     "id": 79,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-21"
+     }
+    },
+    {
+     "id": 80,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-22"
+     }
+    },
+    {
+     "id": 81,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-23"
+     }
+    },
+    {
+     "id": 82,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-24"
+     }
+    },
+    {
+     "id": 83,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-25"
+     }
+    },
+    {
+     "id": 84,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-111"
+     }
+    },
+    {
+     "id": 90,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-26"
+     }
+    },
+    {
+     "id": 91,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-27"
+     }
+    },
+    {
+     "id": 93,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-28"
+     }
+    },
+    {
+     "id": 102,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-29"
+     }
+    },
+    {
+     "id": 103,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-30"
+     }
+    },
+    {
+     "id": 104,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-31"
+     }
+    },
+    {
+     "id": 105,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-32"
+     }
+    },
+    {
+     "id": 114,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-33"
+     }
+    },
+    {
+     "id": 119,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-34"
+     }
+    },
+    {
+     "id": 144,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-120"
+     }
+    },
+    {
+     "id": 150,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-40"
+     }
+    },
+    {
+     "id": 151,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-41"
+     }
+    },
+    {
+     "id": 153,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-42"
+     }
+    },
+    {
+     "id": 156,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-121"
+     }
+    },
+    {
+     "id": 162,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-43"
+     }
+    },
+    {
+     "id": 163,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-44"
+     }
+    },
+    {
+     "id": 164,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-45"
+     }
+    },
+    {
+     "id": 165,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-46"
+     }
+    },
+    {
+     "id": 166,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-47"
+     }
+    },
+    {
+     "id": 168,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-122"
+     }
+    },
+    {
+     "id": 180,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-123"
+     }
+    },
+    {
+     "id": 186,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-48"
+     }
+    },
+    {
+     "id": 187,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-49"
+     }
+    },
+    {
+     "id": 188,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-50"
+     }
+    },
+    {
+     "id": 189,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-51"
+     }
+    },
+    {
+     "id": 191,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-52"
+     }
+    },
+    {
+     "id": 204,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-124"
+     }
+    },
+    {
+     "id": 210,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-53"
+     }
+    },
+    {
+     "id": 211,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-54"
+     }
+    },
+    {
+     "id": 212,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-55"
+     }
+    },
+    {
+     "id": 213,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-56"
+     }
+    },
+    {
+     "id": 354,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-80"
+     }
+    },
+    {
+     "id": 355,
+     "tile": {
+      "type": "ref",
+      "tileId": "grid_test-81"
+     }
+    }
+   ],
+   "pages": {
+    "1": {
+     "id": "1",
+     "name": "Main"
+    },
+    "2": {
+     "id": "2",
+     "name": "Ends"
+    },
+    "3": {
+     "id": "3",
+     "name": "Setup"
+    },
+    "4": {
+     "id": "4",
+     "name": "Empty"
+    },
+    "5": {
+     "id": "5",
+     "name": "Tail"
+    }
+   }
+  }
+ ],
+ "firstPageId": 1
+}

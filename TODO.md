@@ -704,6 +704,14 @@ DrivenByMoss. The emulator side:
         `tests/jack_test.py`; docs/zynthian-page-model.md §12. Open: the first beat or two of
         a roll come a period early on pipewire (it repeats frame 0); the firmware's snapshots
         are not in the state; `load FILE` takes no spaces.
+  - [x] Test presets for zynthian's Grid tests with recorded page views (2026-12-14, branch
+        `gridtest`; `tests/fixtures/grid/README.md`): Grid Test (mk2: empty rows 3 and 5 as
+        Acid Machine's setup page, empty rows at the ends, an empty page, spans, a tall widget,
+        groups, pads, a list, formatters, a hidden control, a lane) and Grid Test Mini (4 x 2,
+        context buttons, switch callbacks); `tools/record_page_views.py`,
+        `tools/make_grid_presets.py`, `tests/grid_fixtures_test.py` (CI). Open on zynthian's
+        side: copying them into its tests; with the empty-row fix an empty page still shows
+        the slot's screen 0 (page 1); native 4 x 2 pages for the Mini recording.
 - [ ] **Chains as groups** (`docs/zynthian-integration.md` §2.4, decided 2026-11-24): mk2 mode
       vs DAW mode (zynthian first); a group = the whole chain (MIDI processors, engine, audio
       FX, mixer strip) plus Electra One sequencer and modulation presets (pinned by default),
