@@ -66,6 +66,11 @@ struct TransportPosition {
      * the beats the position was set to by the last of them */
     uint32_t epoch = 0;
     double epochBeats = 0;
+    /* micros64 of the last of them (when it arrived), and of the last
+     * counted clock before it: a step due before it still plays (its
+     * pulse came first), one after it does not */
+    uint64_t epochUs = 0;
+    uint64_t epochPulseUs = 0;
     /* after Start or Continue, until the next Clock: the first Clock is
      * the position itself (the downbeat after Start, the Song Position
      * after Continue), not a pulse on from it; meanwhile the position

@@ -245,6 +245,8 @@ uint64_t transport_micros64(bool inInterrupt)
     return (wide);
 }
 
+void (*transportBeforeEpoch)(PresetContext &context, uint64_t atUs) = nullptr;
+
 namespace
 {
     /* the tempo of the clock the context follows, 0 for none known */
@@ -311,6 +313,16 @@ namespace
         }
         const float bpm = followedBpm(context);
         __disable_irq();
+        if (type != MidiMessage::Type::Clock) {
+            /* a Clock before it in the same pass (a stall: both handled
+             * together, no interrupt between) is not lost: what it made due
+             * is made before the position moves */
+            if (transportBeforeEpoch) {
+                transportBeforeEpoch(context, now);
+            }
+            p.epochUs = now;
+            p.epochPulseUs = p.pulseUs;
+        }
         if (bpm > 0) {
             p.pulseLengthUs = 60000000.0f / (24.0f * bpm);
         }

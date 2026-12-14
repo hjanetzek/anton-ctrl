@@ -111,6 +111,13 @@ double transport_beatsAt(const PresetContext &context,
                          bool *rolling,
                          float *bpm,
                          bool inInterrupt = false);
+/* Called by the follower (main loop, interrupts masked) before a Start,
+ * Continue, Stop or Song Position changes the context's position, with the
+ * message's arrival (micros64): what was due before it under the old
+ * position is made first, whether or not the interrupt ran since the last
+ * Clock (the modulation engine's patterns: luaPattern.cpp
+ * pattern_beforeEpoch). nullptr: none. */
+extern void (*transportBeforeEpoch)(PresetContext &context, uint64_t atUs);
 /* A copy of the context's transport position (TransportPosition,
  * luaTransportState.h), taken whole: interrupts masked unless
  * @p inInterrupt. */

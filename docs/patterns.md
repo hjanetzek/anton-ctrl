@@ -116,9 +116,26 @@ note goes when due, from the interrupt (within its 250 µs).
 is the downbeat (the Song Position) itself, not a pulse on from it (the position held one pulse
 early before: synced LFOs too), and until it comes the position holds; every Start, Continue,
 Stop and Song Position counts an epoch: a pattern starts over from that position (the step there
-plays, late if the message was handled late), drops what it had made and not sent, ends a tied
-note. A pattern made or started while rolling starts at the next step. While stopped nothing
-plays.
+plays, late if the message was handled late), drops the note ons it had made for after the
+message and not sent, ends a tied note. A pattern made or started while rolling starts at the next
+step. While stopped nothing plays.
+
+**A step before a Stop** (decided 2026-12-14): a step whose clock pulse (or JACK transport
+position) arrived before the Stop still plays: its note on goes out at its onset (late, when the
+Stop was taken in late), and the note offs at the Stop end it, a short note ending with the stop.
+Only the steps whose onset comes after the Stop's arrival are dropped. The same before a Start,
+Continue or Song Position (a relocation while rolling): the steps due before it play, then the
+pattern starts over from the new position. This does not depend on when the main loop or the
+interrupt get to the messages: after a stall the last Clock and the Stop are often taken in
+together, with no interrupt between them, so the follower (`followPosition`, luaTransport.cpp)
+calls the engine before it moves the position (`transportBeforeEpoch` → `pattern_beforeEpoch`):
+the steps on the last pulse, and those whose onset comes before the message (at most a pulse on,
+as the Stop's own position), are made then, their lateness measured against the last pulse's
+arrival; a step made ahead from the pulse before (reckoned a pulse's length after it) whose own
+pulse came earlier than that has its note on moved to that pulse's time; the interrupt sends what
+was due before the message (`TransportPosition::epochUs`, `epochPulseUs`) before the offs. With
+the timed output a step made ahead within the lookahead may already have gone out before a Stop
+arrives; its off then follows at once (tests/patterns.sim: `stoppass`, `spppass`, `contpass`).
 
 **Note offs, guaranteed.** Every note on sent is remembered (a bit a note) until its off is sent:
 at its gate's end; at once (after whatever went ahead) on `p:stop()`, `mute`, `remove()`,

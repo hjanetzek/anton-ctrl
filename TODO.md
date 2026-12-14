@@ -511,16 +511,27 @@ callbacks run from the 1 ms task and wait for the end of a paint.
       /opt/jack), the tree built there or the published package installed, every suite on a
       private dummy jackd; local, not CI. Found: jackd2's clock is CLOCK_MONOTONIC_RAW, not
       CLOCK_MONOTONIC (the docs and modulation_test.py said otherwise; the library mapped right).
-- [ ] `tests/patterns.sim` in the Nura VM (2 vCPUs): in 3 of 5 full `tests/run.sh` runs (alone 6
+- [x] `tests/patterns.sim` in the Nura VM (2 vCPUs): in 3 of 5 full `tests/run.sh` runs (alone 6
       of 6 passed) the pattern's fourth sixteenth, on the clock's 18th pulse, was not played
       before the Stop 10 ms later (play=3,3 instead of 4,4), and the tied note of the next part
-      neither (bytransport=0,0). Likely the last Clock and the Stop taken in by the main loop in
-      one pass when the VM stalls, so `advance()` sees the transport stopped before the pulse's
-      step is made (luaPattern.cpp). Should a pulse that came before the Stop still play its
-      step (its off at the Stop)? Or the sim's timing loosened. Check on the Duet.
-- [ ] `tests/mk2api.sim:38` once in the VM: the `midi.at(now + 400)` note had arrived before
+      neither (bytransport=0,0). Fixed 2026-12-14, three causes: (1) the test sent 18 clocks,
+      pulses 0-17 since the first Clock is the downbeat, so the fourth step was never clocked:
+      made ahead from pulse 17, due just as the Stop came, a race (now 19 clocks); (2) the engine:
+      a Clock and the Stop taken in in one pass (a stall) left no interrupt between them, and a
+      step made ahead whose pulse came earlier than reckoned counted as after the Stop: both
+      dropped a step whose pulse came first. Now such a step plays (docs/patterns.md "A step
+      before a Stop"): the follower has the engine catch up before the position moves
+      (`pattern_beforeEpoch`), also before a Start, Continue or Song Position; reproduced by
+      tests/patterns.sim's `send port1 F8 FC` (stoppass, spppass, contpass: 3 ons before);
+      (3) bytransport: a pattern made a while into a pause of the (still rolling) clock between
+      the test's parts has the steps of the 6 pulses the engine holds on skipped as late; the
+      part starts the transport first now. On 2 pinned CPUs with 3 busy loops and two full
+      suites in parallel: the old build and sim failed 2 of 10 (play=3,3; bytransport=0,0),
+      the new 20 of 20 passed.
+- [x] `tests/mk2api.sim:38` once in the VM: the `midi.at(now + 400)` note had arrived before
       `expect no port1 90 3C` was checked (a stall of 400 ms between the send and the check).
-      Timing of the test under load, not of the scheduler.
+      Timing of the test under load, not of the scheduler: the note is held 1.5 s now (same
+      checks, over a second of margin for a stall).
 - [ ] `tools/vm-test.sh --apk` runs the tests of the package's commit; the published package
       lags the tree (no `anton_read_lane_samples` in 0.1.0_git20261214172957), so the tree's
       library suites against a package need a package of the tree (`--apk FILE`).

@@ -73,11 +73,16 @@ expect ctrl F0 00 21 45 7F 00 ~ prob=truetruetrue,0,1000,0
 send ctrl F0 00 21 45 08 0D 'local p = modulation.pattern{steps = 8, note = 48, velocity = 90} p:set{step = 3, note = 50, ratchet = 2} p:set{division = "1/8T", swing = 0.2, transpose = -12} local g = p:get() local s3 = p:get(3) p:fill(modulation.euclid{hits = 3, steps = 8}) local f = p:get() p:clear() local c = p:get() p:remove() print("get=" .. g.steps .. "," .. string.format("%.4f,%.2f", g.division, g.swing) .. "," .. g.transpose .. "," .. s3.note .. s3.ratchet .. tostring(s3.active) .. "," .. tostring(g.data[1].active) .. "," .. shape(f.data) .. f.data[1].note .. f.data[1].velocity .. "," .. shape(c.data))' F7
 expect ctrl F0 00 21 45 7F 00 ~ get=8,0.3333,0.20,-12,502true,false,x..x..x.4890,........
 # --- playback: MIDI clock into Port 1 (10 ms a pulse, 250 BPM) ---
-# 18 clocks after Start: the four sixteenths at pulses 0, 6, 12, 18, each
-# with its note off (its gate's end, or the Stop's)
+# 19 clocks after Start (pulses 0 to 18: the first is the downbeat): the
+# four sixteenths at pulses 0, 6, 12, 18, each with its note off (its
+# gate's end, or the Stop's). The fourth's pulse comes before the Stop, so
+# it plays (with 18 clocks it was made ahead from pulse 17, due as the Stop
+# came: a race a loaded machine lost)
 send ctrl F0 00 21 45 08 0D 'modulation.noteLog() main = modulation.pattern{steps = {60, 62, 64, 65}, division = "1/16", device = 1} print("made=" .. tostring(main))' F7
 expect ctrl F0 00 21 45 7F 00 ~ made=Pattern 4 steps
 send port1 FA
+send port1 F8
+wait 10
 send port1 F8
 wait 10
 send port1 F8
@@ -122,6 +127,139 @@ expect port1 90 3C 64
 expect port1 80 3C 00
 expect port1 90 41 64
 expect port1 80 41 00
+# the last Clock and the Stop handled in one pass (as after a stall of the
+# firmware thread: both in the input together, no tick between; 20 ms a
+# pulse here, so the step on pulse 18 is not made ahead from the pulse
+# before): the step on that pulse still plays, ended by the Stop; the same
+# before a Song Position while rolling (it plays, then the new position's
+# step), and before Stop, Song Position and Continue in one pass
+send port1 FA
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8 FC
+wait 50
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs, hang = drain() print("stoppass=" .. ons .. "," .. offs .. "," .. hang .. "," .. onsOf(log) .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ stoppass=4,4,0,60@1 62@2 64@3 65@4,0
+send port1 FA
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8 F2 00 00
+wait 20
+send port1 FC
+wait 50
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs, hang = drain() print("spppass=" .. ons .. "," .. offs .. "," .. hang .. "," .. onsOf(log) .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ spppass=5,5,0,60@1 62@2 64@3 65@4 60@1,0
+send port1 FA
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8
+wait 20
+send port1 F8 FC F2 00 00 FB
+wait 20
+send port1 FC
+wait 50
+send ctrl F0 00 21 45 08 0D 'local log, ons, offs, hang = drain() print("contpass=" .. ons .. "," .. offs .. "," .. hang .. "," .. onsOf(log) .. "," .. modulation.stats().sounding)' F7
+expect ctrl F0 00 21 45 7F 00 ~ contpass=5,5,0,60@1 62@2 64@3 65@4 60@1,0
 # a note that sounds on (tied to itself) ended each way, the clock rolling:
 # p:stop(), mute, remove, its step edited away, its channel changed, All
 # Notes Off on its channel (it plays on: the next step's note again)
@@ -319,7 +457,12 @@ send port1 F8
 wait 10
 send ctrl F0 00 21 45 08 0D 'rt:remove() local log = modulation.noteLog() local on, double = {}, 0 for _, e in ipairs(log) do if e.velocity > 0 then if on[e.note] then double = double + 1 end on[e.note] = true else on[e.note] = nil end end print("retrigger=" .. tostring(rawlen(log) >= 10) .. "," .. double .. "," .. modulation.stats().sounding)' F7
 expect ctrl F0 00 21 45 7F 00 ~ retrigger=true,0,0
-# the transport stopping with a tied note sounding
+# the transport stopping with a tied note sounding (started again first:
+# the clock has paused since the part before, still rolling, and a pattern
+# made a while into such a pause, the clock held up to 6 pulses on, takes
+# the steps there as late and skips them, on a loaded machine the one this
+# part plays)
+send port1 FA
 send ctrl F0 00 21 45 08 0D 'main = modulation.pattern{steps = {{note = 74, tie = true}}, device = 1}' F7
 send port1 F8
 wait 10
