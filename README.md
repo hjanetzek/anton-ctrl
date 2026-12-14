@@ -708,11 +708,21 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   `grid_fixtures_test.py`, `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
 
-data/ is not in the repository, so CI runs without the community presets: what needs them
-prints a SKIP line (`engine_test.py`'s Send LFO and Euclidean, `anton_test.py`'s and
-`widget_test.py`'s parts with Send LFO or Euclidean; `presetfiles_test.py` checks the fixtures
-only); everything on the repository's fixtures runs. Not in CI: `alsa.sh`, `timing.sh` and
-`engine_test.py`'s ALSA part (no sequencer in a container), `realworld.sh` (data/ only), TSan.
+data/ is not in the repository, so CI runs without the community presets. Two presets of our
+own stand in for them (`tests/fixtures/lanelfo`, LANE LFO: a Lua LFO on a lane, two pages,
+persisted data, for Send LFO; `tests/fixtures/stepgrid`, STEP GRID: a Lua widget step grid with
+touch and knob callbacks, played on the transport, four pages, a persisted pattern bank, for
+Euclidean 1.2; their layouts made by `tools/make_ci_fixtures.py`). The checks of Anton's own
+code that used Send LFO and Euclidean run on them always (`anton_test.py`'s lanes, page views,
+values, state round trips, two sources, Lua widgets, paint purity, the join, the load block,
+log levels, no python3 and the quiet child; `widget_test.py`'s step grid frames, unknown op,
+theme and click; `engine_test.py`'s round trips), and on the community presets as well where
+data/ has them, so a local run keeps exercising the real ones. What stays data/-only and prints
+a SKIP line in CI: Send LFO and Euclidean themselves beside our fixtures, Euclidean's own groups
+and impure-call count, HARP's two layouts, Acid Machine's and Key Zones' port maps, and
+`presetfiles_test.py`'s data/ presets (it checks the fixtures and presets/). Not in CI:
+`alsa.sh`, `timing.sh` and `engine_test.py`'s ALSA part (no sequencer in a container),
+`realworld.sh` (data/ only), TSan.
 
 **Packages (nura-builds, arch-builds):** a push to `testing` or `main` whose tests pass
 dispatches hjanetzek/nura-builds (Alpine: `packaging/alpine/APKBUILD`, secret

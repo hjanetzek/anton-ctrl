@@ -495,10 +495,13 @@ callbacks run from the 1 ms task and wait for the end of a paint.
       the branch `packaged` (`tools/nura-dispatch.sh`). Fires once nura-builds' workflows
       `anton-ctrl-testing.yml` / `anton-ctrl-release.yml` and the secret
       `ZYNTHIAN_NURA_DISPATCH_TOKEN` are there (without the secret the jobs pass with a notice).
-- [ ] Our own fixtures for what CI skips: a preset with a Lua widget grid like Euclidean's
+- [x] Our own fixtures for what CI skips: a preset with a Lua widget grid like Euclidean's
       PATTERNS (widget_test's unknown op, theme and click; anton_test's purity, load block,
       log levels and the join), one with lanes and pages like Send LFO (anton_test's and
-      engine_test's state round trips, two sources). Written by us, not copies of data/.
+      engine_test's state round trips, two sources). Written by us, not copies of data/:
+      `tests/fixtures/stepgrid` (STEP GRID) and `tests/fixtures/lanelfo` (LANE LFO), their
+      layouts by `tools/make_ci_fixtures.py`; the checks run on them always and on the
+      community presets too with data/ (README "CI").
 - [ ] Not in CI: `alsa.sh`, `timing.sh`, `engine_test.py`'s ALSA part (no sequencer in a
       container: snd-seq-dummy on a VM runner?), TSan, the libFuzzer build (`-DFUZZ=ON`, clang).
 

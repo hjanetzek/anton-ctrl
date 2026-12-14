@@ -5,17 +5,21 @@
 
 - a runtime in a temporary instance directory; the calls' errors (no source,
   a second runtime, the L3 calls);
-- Send LFO (data/): its lane read from the lane table, its range, the page
+- an LFO preset (LANE LFO, tests/fixtures/lanelfo; with data/ Send LFO as
+  well): its lane read from the lane table, its range, the page
   view (bounds, custom/hasPaint) and the pages; a value set, stepped, reset
   and a knob turned, each read back as a value event; the active value; the
   view events; on the firmware's screen and off it;
-- state round trips with Send LFO and Euclidean 1.2: in the same runtime
-  (state get, values changed, state set, state get: the same) and into a
-  fresh runtime in a child process (one runtime per process);
-- two sources at once, Send LFO in slot 2 and Euclidean in slot 5 (each on
-  its own JACK client with --jack): page views, pages, knobs, lanes, value
-  and view events per slot without crosstalk, the state of one restored
-  with the other undisturbed, one unloaded with the other running on;
+- state round trips with it and a step grid preset (STEP GRID,
+  tests/fixtures/stepgrid; with data/ Euclidean 1.2 as well): in the same
+  runtime (state get, values changed, state set, state get: the same) and
+  into a fresh runtime in a child process (one runtime per process);
+  Euclidean's own groups (data/ only);
+- two sources at once, the LFO in slot 2 and the step grid in slot 5 (each
+  on its own JACK client with --jack): page views, pages, knobs, lanes,
+  value and view events per slot without crosstalk, the state of one
+  restored with the other undisturbed, one unloaded with the other running
+  on;
 - with --jack, the engine fixture (tests/fixtures/engine) in slots 10-12:
   each source's MIDI out only on its client, a CC into one client reaching
   only its context, two sources following the shared JACK transport
@@ -23,25 +27,25 @@
   joining it at the next bar (Song Position + Continue for it alone, no
   clock before), a master whose tick
   stalls within the beat;
-- Lua widgets (L3): the widget fixture (tests/fixtures/widgets) and
-  Euclidean as two sources: a paint recorded as a display list (header,
+- Lua widgets (L3): the widget fixture (tests/fixtures/widgets) and a step
+  grid as two sources: a paint recorded as a display list (header,
   palette indexes, text with the firmware's glyph positions), the op cap's
   bitmap, the visible set (re-recorded on a value change and on repaint(),
   at most at the rate; nothing when not watched), touches and knobs through
   the callbacks (read back from the frame and the value events), errors,
-  FRAME_READY with each source's slot, a touch toggling one of Euclidean's
+  FRAME_READY with each source's slot, a touch toggling one of the grid's
   steps (STEP mode) and its channel, an unknown op skipped by the decoder,
   the frames gone with the source;
-- paint purity (API 5): the suite's paints so far (Send LFO, Euclidean, the
-  widget fixture) and every widget of every page of Euclidean painted,
-  touched and turned make no impure call (EUCLIDEAN_IMPURE_CALLS, the
-  survey's finding); the impure fixture (tests/fixtures/widgets/impure.*:
+- paint purity (API 5): the suite's paints so far (the LFOs, the step
+  grids, the widget fixture) and every widget of every page of a step grid
+  painted, touched and turned make no impure call (Euclidean's:
+  EUCLIDEAN_IMPURE_CALLS, the survey's finding); the impure fixture (tests/fixtures/widgets/impure.*:
   another control's value set, MIDI sent, the timer's period changed from a
   paint) warned (one ANTON_LOG_WARNING per API with the Lua line, anton_stats
   widgets.impure counted, the calls done), refused and off in child
   runtimes (refused: skipped, the paint still drawn to its end); its pure
   widget (its own repaint included) nothing;
-- L4 feedback (API 4): with --jack, two Euclidean sources at 100 BPM, the
+- L4 feedback (API 4): with --jack, two step grid sources at 100 BPM, the
   second restored while the transport rolls (a master 200 frames into the
   bar, and one whose tick stalls): every note of the joined source within
   3 ms of the running source's and on the same pattern step; SysEx for the
@@ -50,16 +54,17 @@
   runtime in a child (a reboot let through by ANTON_TEST_SYSEX_THROUGH):
   anton_alive 0, the rings drained then ANTON_EDEAD, the log readable, anton_destroy
   closing both JACK clients. Without JACK: anton_alive; the log levels of a
-  Euclidean load (no errors, its probes at debug), print() at ANTON_LOG_LUA, a
+  step grid's load (no errors, its probes at debug), print() at ANTON_LOG_LUA, a
   Lua error at ANTON_LOG_ERROR;
-- groups: Euclidean's frames in its page views (bounds, cells,
+- groups: with data/, Euclidean's frames in its page views (bounds, cells,
   spans); the groups fixture (tests/fixtures/groups), whose script renames,
   recolours, hides, moves and re-varies its groups from a value function:
   the page view follows and ANTON_VIEW_CONTROLS_CHANGED comes for its slot, in
   the background and on screen;
 - no python3 (a child runtime, PATH led by a poisoned python3 that records
-  its runs and fails, tools_dir pointing at it): Send LFO, Euclidean and the
-  engine fixture load and their states round-trip in-process
+  its runs and fails, tools_dir pointing at it): the LFO and step grid
+  presets, the engine fixture and the Mini project load and their states
+  round-trip in-process
   (host/linux/presetfiles.cpp), no child process made (SIGCHLD counted),
   python3 never run, a broken preset refused with the reason in the log;
 - a preset's power commands (commands.run "sleep", "reboot"; child
@@ -103,10 +108,11 @@
 
 A sanitizer build of the library needs its runtime loaded first: the test
 runs itself again with LD_PRELOAD set (the library's NEEDED libasan or
-libtsan, from gcc -print-file-name). The presets come from data/ (or
-$ANTON_DATA); without them those parts are skipped (one SKIP line) and the
-parts on the repository's fixtures still run. --jack: also JACK
-clients for the sources (needs a JACK server).
+libtsan, from gcc -print-file-name). The community presets come from data/
+(or $ANTON_DATA); our fixtures stand in for them (see "Which preset a check
+runs on" below), so without data/ only the parts about those presets
+themselves are skipped (SKIP lines). --jack: also JACK clients for the
+sources (needs a JACK server).
 """
 import argparse
 import json
@@ -128,6 +134,54 @@ import anton_widget as zw  # noqa: E402
 DATA = Path(os.environ.get("ANTON_DATA", REPO / "data"))
 SEND_LFO = DATA / "Send LFO.eproj"
 EUCLIDEAN = DATA / "Euclidean 1.2.eproj"
+
+# Which preset a check runs on. data/ (the community presets) is never
+# published, so CI has none; our own fixtures (tools/make_ci_fixtures.py)
+# stand in for them: LANE LFO (tests/fixtures/lanelfo: a Lua LFO on a lane,
+# two pages, persisted data) for Send LFO, STEP GRID (tests/fixtures/stepgrid:
+# a Lua widget step grid played on the transport, four pages, a persisted
+# pattern bank) for Euclidean 1.2.
+#   - A check of Anton's own code (lanes, page views, values, state round
+#     trips, two sources, widgets and touches, paint purity, the join, the
+#     load block, log levels, no python3, the quiet child) runs on our
+#     fixture always, and on the community preset as well when data/ has it,
+#     so a local run keeps exercising the real presets.
+#   - Where the second preset is incidental (the watchdog's other source), it
+#     is our fixture alone.
+#   - What is about a community preset itself stays data/-only: Euclidean's
+#     own groups (its Modulation and Config frames), its impure-call count as
+#     the survey found it (EUCLIDEAN_IMPURE_CALLS), HARP's two layouts, Acid
+#     Machine's and Key Zones' port maps.
+LANELFO = HERE / "fixtures" / "lanelfo" / "lanelfo.epr"
+STEPGRID = HERE / "fixtures" / "stepgrid" / "stepgrid.epr"
+# an LFO preset: its file, its name, a stem for the work files
+LANE_LFO_PRESET = {"path": LANELFO, "name": "LANE LFO", "stem": "lanelfo"}
+SEND_LFO_PRESET = {"path": SEND_LFO, "name": "Send LFO", "stem": "sendlfo"}
+# a step grid preset: its file, name and stem; its first page; a modulation
+# card (a widget filling its own background with black: id, name); its clock
+# source control and the value for MIDI clock; channel 1's pulses control;
+# how many widgets it has at least; whether its own groups are checked
+STEP_GRID_PRESET = {"path": STEPGRID, "name": "STEP GRID", "stem": "stepgrid",
+                    "page": "Patterns", "card": (71, "CH1 MOD"), "clock": (3, 1),
+                    "pulses": 11, "widgets": 12, "groups": False}
+EUCLIDEAN_PRESET = {"path": EUCLIDEAN, "name": "Euclidean 1.2", "stem": "euclidean",
+                    "page": "Patterns", "card": (136, "CH1 MOD"), "clock": (2, 1),
+                    "pulses": 15, "widgets": 20, "groups": True}
+
+
+def have_community():
+    """data/ has Send LFO and Euclidean 1.2"""
+    return SEND_LFO.exists() and EUCLIDEAN.exists()
+
+
+def lfo_presets():
+    """LANE LFO, and Send LFO with data/"""
+    return [LANE_LFO_PRESET] + ([SEND_LFO_PRESET] if have_community() else [])
+
+
+def grid_presets():
+    """STEP GRID, and Euclidean 1.2 with data/"""
+    return [STEP_GRID_PRESET] + ([EUCLIDEAN_PRESET] if have_community() else [])
 
 failures = []
 SLOW = 1
@@ -277,7 +331,8 @@ def run_child(lib, mode, args):
     elif mode == "quiet":
         # the library's whole life, for the check that it writes nothing to
         # stdout or stderr
-        an.create(str(work / "instance-quiet"), transport=z.ANTON_TRANSPORT_INTERNAL,
+        an.create(str(work / ("instance-quiet-%s" % Path(args[1]).stem)),
+                  transport=z.ANTON_TRANSPORT_INTERNAL,
                   timeout_ms=120000)
         # a fresh card: its creation logs no errors (no setup file is routine)
         result["createErrors"] = [line[2] for line in an.read_log()[0]
@@ -462,11 +517,12 @@ def test_errors(an):
     check(an.libanton.anton_alive(None) == z.ANTON_EINVAL, "anton_alive(NULL): EINVAL")
 
 
-def test_send_lfo(an, work, lib, jack):
-    print("-- Send LFO")
+def test_send_lfo(an, work, lib, jack, lfo):
+    name = lfo["name"]
+    print("-- %s (%s)" % (name, lfo["path"].name))
     jackname = "anton-test" if jack else None
     t = time.time()
-    an.source_load(0, SEND_LFO, jackname=jackname, timeout_ms=60000 * SLOW)
+    an.source_load(0, lfo["path"], jackname=jackname, timeout_ms=60000 * SLOW)
     check(True, "loaded in %.2f s" % (time.time() - t))
 
     # lanes: the table's latest sample, its sequence number growing
@@ -478,8 +534,8 @@ def test_send_lfo(an, work, lib, jack):
     deadline = time.time() + 3.0
     while time.time() < deadline:
         got, overflow = an.read_lanes()
-        for slot, name, value, seq in got:
-            if name == "output":
+        for slot, lane, value, seq in got:
+            if lane == "output":
                 samples.append(value)
                 seqs.append(seq)
         time.sleep(0.01)
@@ -597,47 +653,84 @@ def test_send_lfo(an, work, lib, jack):
     an.set_value(0, 1, target, "value")
     an.turn_pot(0, 2, -9)
     time.sleep(0.3)
-    saved_path = work / "sendlfo.json"
+    stem = lfo["stem"]
+    saved_path = work / ("%s.json" % stem)
     an.state_get(0, saved_path)
     saved = json.loads(saved_path.read_text())
     check(saved["format"] == "electra-state" and [p["slot"] for p in saved["presets"]] == [1]
-          and saved["presets"][0]["name"] == "Send LFO", "state_get: Send LFO in slot 1")
+          and saved["presets"][0]["name"] == name, "state_get: %s in slot 1" % name)
     an.set_value(0, 1, target - 7, "value")
     an.turn_pot(0, 2, 15)
     time.sleep(0.3)
     t = time.time()
     an.state_set(0, saved_path, timeout_ms=60000 * SLOW)
     check(True, "state_set in %.2f s" % (time.time() - t))
-    an.state_get(0, work / "sendlfo-again.json")
-    same_state(saved, json.loads((work / "sendlfo-again.json").read_text()),
-               "Send LFO round trip (same runtime)")
+    an.state_get(0, work / ("%s-again.json" % stem))
+    same_state(saved, json.loads((work / ("%s-again.json" % stem)).read_text()),
+               "%s round trip (same runtime)" % name)
     now = next(c for c in an.page_view(0)["controls"] if c["id"] == 1)["values"][0]["value"]
     check(now == target, "the restored value shows: %s" % now)
-    status, out, err = child(lib, "restore", [work, saved_path, work / "sendlfo-child.json"])
+    status, out, err = child(lib, "restore", [work, saved_path, work / ("%s-child.json" % stem)])
     check(status == 0, "the fresh runtime restored it (exit %d) %s" % (status, err[-2000:]))
     if status == 0:
-        same_state(saved, json.loads((work / "sendlfo-child.json").read_text()),
-                   "Send LFO round trip (fresh runtime)")
+        same_state(saved, json.loads((work / ("%s-child.json" % stem)).read_text()),
+                   "%s round trip (fresh runtime)" % name)
         lanes = json.loads((work / "child-restore.json").read_text())["lanes"]
         check([l["name"] for l in lanes] == ["output"], "its lane: %s" % lanes)
 
 
-def test_euclidean(an, work, lib):
-    print("-- Euclidean 1.2")
+def test_euclidean(an, work, lib, grid, lfo):
+    name = grid["name"]
+    print("-- %s (%s)" % (name, grid["path"].name))
     t = time.time()
-    an.source_load(0, EUCLIDEAN, timeout_ms=60000 * SLOW)
-    check(True, "loaded in place of Send LFO in %.2f s" % (time.time() - t))
+    an.source_load(0, grid["path"], timeout_ms=60000 * SLOW)
+    check(True, "loaded in place of %s in %.2f s" % (lfo["name"], time.time() - t))
     pages = an.pages(0)
     check(len(pages["pages"]) >= 1, "pages: %s" % [p["name"] for p in pages["pages"]])
     view = an.page_view(0)
     painted = [c["id"] for c in view["controls"] if c["hasPaint"]]
     check(painted and all(c["custom"] for c in view["controls"] if c["hasPaint"]),
           "Custom controls with a paint callback (the step grids): %s" % painted)
-    # its groups: the Modulation page's frames, cells and spans as
-    # the controls' (a frame is in the row of the controls it holds, a label
-    # bar in the row it heads); the Patterns page has none
     check(view["page"]["id"] == 1 and view["groups"] == [],
           "page view groups: none on Patterns (%s)" % view["groups"])
+    if grid["groups"]:
+        euclidean_groups(an)
+    for pot, steps in ((1, 12), (2, -20), (3, 30), (7, 15)):
+        an.turn_pot(0, pot, steps)
+    time.sleep(0.5)
+    # Euclidean writes its pattern state (its Lua data) when it ends: a load
+    # in its place ends it (the new one recalls it), so the state has it
+    # (a restore no longer does: the state's files replace what the old
+    # preset wrote at its end; tests/engine_test.py calls
+    # persistPatternState() over the control port for the same reason).
+    # STEP GRID persists its bank at its first load.
+    an.source_load(0, grid["path"], timeout_ms=60000 * SLOW)
+    time.sleep(0.5)
+    stem = grid["stem"]
+    saved_path = work / ("%s.json" % stem)
+    an.state_get(0, saved_path, timeout_ms=30000 * SLOW)
+    saved = json.loads(saved_path.read_text())
+    check(saved["presets"][0]["name"] == name and saved["presets"][0]["lua"]
+          and saved["presets"][0]["data"],
+          "state_get: %s with its script and data (%d bytes)" % (name, len(saved_path.read_text())))
+    for pot, steps in ((1, -5), (3, -10)):
+        an.turn_pot(0, pot, steps)
+    time.sleep(0.3)
+    an.state_set(0, saved_path, timeout_ms=60000 * SLOW)
+    an.state_get(0, work / ("%s-again.json" % stem), timeout_ms=30000 * SLOW)
+    same_state(saved, json.loads((work / ("%s-again.json" % stem)).read_text()),
+               "%s round trip (same runtime)" % name)
+    status, out, err = child(lib, "restore", [work, saved_path, work / ("%s-child.json" % stem)])
+    check(status == 0, "the fresh runtime restored it (exit %d) %s" % (status, err[-2000:]))
+    if status == 0:
+        same_state(saved, json.loads((work / ("%s-child.json" % stem)).read_text()),
+                   "%s round trip (fresh runtime)" % name)
+
+
+def euclidean_groups(an):
+    """Euclidean's own groups: the Modulation page's frames, cells and spans
+    as the controls' (a frame is in the row of the controls it holds, a
+    label bar in the row it heads); the Patterns page has none"""
     mod = an.page_view(0, 6)
     groups = {g["id"]: g for g in mod["groups"]}
     dest = groups.get(621, {})
@@ -665,34 +758,6 @@ def test_euclidean(an, work, lib):
               for g in config),
           "page view groups: Config's PATTERN CONTROLS spans two rows: %s"
           % [(g["name"], g["span"]) for g in config])
-    for pot, steps in ((1, 12), (2, -20), (3, 30), (7, 15)):
-        an.turn_pot(0, pot, steps)
-    time.sleep(0.5)
-    # Euclidean writes its pattern state (its Lua data) when it ends: a load
-    # in its place ends it (the new one recalls it), so the state has it
-    # (a restore no longer does: the state's files replace what the old
-    # preset wrote at its end; tests/engine_test.py calls
-    # persistPatternState() over the control port for the same reason)
-    an.source_load(0, EUCLIDEAN, timeout_ms=60000 * SLOW)
-    time.sleep(0.5)
-    saved_path = work / "euclidean.json"
-    an.state_get(0, saved_path, timeout_ms=30000 * SLOW)
-    saved = json.loads(saved_path.read_text())
-    check(saved["presets"][0]["name"] == "Euclidean 1.2" and saved["presets"][0]["lua"]
-          and saved["presets"][0]["data"],
-          "state_get: Euclidean with its script and data (%d bytes)" % len(saved_path.read_text()))
-    for pot, steps in ((1, -5), (3, -10)):
-        an.turn_pot(0, pot, steps)
-    time.sleep(0.3)
-    an.state_set(0, saved_path, timeout_ms=60000 * SLOW)
-    an.state_get(0, work / "euclidean-again.json", timeout_ms=30000 * SLOW)
-    same_state(saved, json.loads((work / "euclidean-again.json").read_text()),
-               "Euclidean round trip (same runtime)")
-    status, out, err = child(lib, "restore", [work, saved_path, work / "euclidean-child.json"])
-    check(status == 0, "the fresh runtime restored it (exit %d) %s" % (status, err[-2000:]))
-    if status == 0:
-        same_state(saved, json.loads((work / "euclidean-child.json").read_text()),
-                   "Euclidean round trip (fresh runtime)")
 
 
 # --- L2: several sources in one runtime ---
@@ -755,14 +820,15 @@ def notes_on(events):
     return [(t, d[1]) for t, _, d in events if len(d) == 3 and d[0] & 0xF0 == 0x90 and d[2] > 0]
 
 
-def test_two_sources(an, work, jack):
-    print("-- two sources: Send LFO in slot 2, Euclidean in slot 5")
+def test_two_sources(an, work, jack, lfo_preset, grid):
+    lfo_name, grid_name = lfo_preset["name"], grid["name"]
+    print("-- two sources: %s in slot 2, %s in slot 5" % (lfo_name, grid_name))
     lfo, euclid = 2, 5
     names = {lfo: "an-lfo", euclid: "an-euclid"} if jack else {lfo: None, euclid: None}
     an.read_view()
     an.read_values()
-    an.source_load(lfo, SEND_LFO, jackname=names[lfo], timeout_ms=60000 * SLOW)
-    an.source_load(euclid, EUCLIDEAN, jackname=names[euclid], timeout_ms=60000 * SLOW)
+    an.source_load(lfo, lfo_preset["path"], jackname=names[lfo], timeout_ms=60000 * SLOW)
+    an.source_load(euclid, grid["path"], jackname=names[euclid], timeout_ms=60000 * SLOW)
     stats = an.stats()
     check([(s["slot"], s["loaded"], s["foreground"]) for s in stats["sources"]]
           == [(lfo, True, False), (euclid, True, False)],
@@ -779,10 +845,10 @@ def test_two_sources(an, work, jack):
 
     # page views and pages per slot
     a, b = an.page_view(lfo), an.page_view(euclid)
-    check(a["page"]["name"] == "LFO" and b["page"]["name"] == "Patterns",
+    check(a["page"]["name"] == "LFO" and b["page"]["name"] == grid["page"],
           "page views per slot: %s / %s" % (a["page"], b["page"]))
     check([p["name"] for p in an.pages(lfo)["pages"]] == ["LFO", "Config"]
-          and "Patterns" in [p["name"] for p in an.pages(euclid)["pages"]],
+          and grid["page"] in [p["name"] for p in an.pages(euclid)["pages"]],
           "anton_pages per slot")
     check(any(k["controlId"] for k in a["knobs"]) and any(k["controlId"] for k in b["knobs"]),
           "the knobs of a source in the background: %s" % a["knobs"][:2])
@@ -796,10 +862,10 @@ def test_two_sources(an, work, jack):
     changed = {e[0] for e in view_events if e[1] == z.ANTON_VIEW_CONTROLS_CHANGED}
     check({lfo, euclid} <= changed, "controls changed for both slots: %s" % sorted(changed))
 
-    # lanes: Send LFO's, slot 2
+    # lanes: the LFO's, slot 2
     lanes = wait_for(lambda: [l for l in an.read_lanes()[0] if l[1] == "output"], 3)
-    check(lanes and all(l[0] == lfo for l in lanes), "Send LFO's lane is slot %d's: %s"
-          % (lfo, lanes[:1]))
+    check(lanes and all(l[0] == lfo for l in lanes), "%s's lane is slot %d's: %s"
+          % (lfo_name, lfo, lanes[:1]))
     listing = an.lanes(lfo)
     check([l["name"] for l in listing] == ["output"] and an.lanes(euclid) == [],
           "anton_lanes per slot: %s" % listing)
@@ -827,11 +893,11 @@ def test_two_sources(an, work, jack):
     an.state_get(lfo, saved)
     state = json.loads(saved.read_text())
     check([p["slot"] for p in state["presets"]] == [lfo + 1]
-          and state["presets"][0]["name"] == "Send LFO" and state["presets"][0]["pinned"],
-          "state_get(%d): Send LFO alone, pinned" % lfo)
+          and state["presets"][0]["name"] == lfo_name and state["presets"][0]["pinned"],
+          "state_get(%d): %s alone, pinned" % (lfo, lfo_name))
     an.state_get(euclid, work / "two-euclid.json")
     check([p["name"] for p in json.loads((work / "two-euclid.json").read_text())["presets"]]
-          == ["Euclidean 1.2"], "state_get(%d): Euclidean alone" % euclid)
+          == [grid_name], "state_get(%d): %s alone" % (euclid, grid_name))
     an.set_value(lfo, 1, target - 9, "value")
     euclid_view = an.page_view(euclid)
     euclid_control = next(c for c in euclid_view["controls"]
@@ -864,7 +930,7 @@ def test_two_sources(an, work, jack):
     an.source_unload(lfo, timeout_ms=30000 * SLOW)
     ok, text = expect_error(z.ANTON_ENOSOURCE, an.page_view, lfo)
     check(ok, "slot %d unloaded: ENOSOURCE" % lfo)
-    check(an.page_view(euclid)["page"]["name"] == "Patterns", "slot %d runs on" % euclid)
+    check(an.page_view(euclid)["page"]["name"] == grid["page"], "slot %d runs on" % euclid)
     an.read_values()
     an.turn_pot(euclid, 2, -2)
     check(collect_values(an, 2, lambda e: e[0] == euclid), "slot %d still answers" % euclid)
@@ -903,8 +969,7 @@ def test_lua_watchdog(an, work):
     print("-- the Lua watchdog (tests/fixtures/watchdog)")
     slot, other = 41, 42
     an.source_load(slot, WATCHDOG, timeout_ms=60000 * SLOW)
-    if SEND_LFO.exists():
-        an.source_load(other, SEND_LFO, timeout_ms=60000 * SLOW)
+    an.source_load(other, LANELFO, timeout_ms=60000 * SLOW)
     check(an.stats()["luaWatchdog"]["limitMs"] == 250, "on by default: 250 ms")
     an.read_log()
     an.set_value(slot, 1, 2, "value")
@@ -929,12 +994,10 @@ def test_lua_watchdog(an, work):
     check(an.alive() == 1, "the runtime is alive")
     view = an.page_view(slot, timeout_ms=10000)
     check(view and view.get("controls"), "the looping source answers its page view")
-    if SEND_LFO.exists():
-        lanes = [l for l in an.read_lanes()[0] if l[0] == other]
-        check(lanes, "the other source's lane kept running (%d samples)" % len(lanes))
+    lanes = [l for l in an.read_lanes()[0] if l[0] == other]
+    check(lanes, "the other source's lane kept running (%d samples)" % len(lanes))
     an.source_unload(slot, timeout_ms=30000 * SLOW)
-    if SEND_LFO.exists():
-        an.source_unload(other, timeout_ms=30000 * SLOW)
+    an.source_unload(other, timeout_ms=30000 * SLOW)
 
 
 def lua_lines(an, needle, seconds=2):
@@ -1345,11 +1408,11 @@ def cell_ops(dl, x, y):
     return found
 
 
-def test_widgets(an, work):
-    print("-- Lua widgets (L3): the widget fixture in slot 20, Euclidean in slot 21")
+def test_widgets(an, work, grids):
+    print("-- Lua widgets (L3): the widget fixture in slot 20, %s in slot 21"
+          % " then ".join(g["name"] for g in grids))
     wslot, eslot = 20, 21
     an.source_load(wslot, WIDGETS, timeout_ms=60000 * SLOW)
-    an.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
     view = an.page_view(wslot)
     check({c["id"]: (c["custom"], c["hasPaint"]) for c in view["controls"]}
           == {1: (True, True), 2: (True, True), 3: (True, False)},
@@ -1539,16 +1602,36 @@ def test_widgets(an, work):
     check(len(skipped.unknown) == 1 and [o.name for o in skipped.ops if o.name != "unknown"]
           == [o.name for o in known.ops], "an unknown op (0x7F, 12 bytes) skipped by its length")
 
-    # two sources: FRAME_READY carries each one's slot
-    print("-- Lua widgets: Euclidean beside the fixture")
+    for i, grid in enumerate(grids):
+        pgen2, patterns = grid_widgets(an, work, grid, wslot, eslot)
+        if i < len(grids) - 1:
+            an.source_unload(eslot, timeout_ms=30000 * SLOW)
+
+    # the frames go with the source
+    an.source_unload(wslot, timeout_ms=30000 * SLOW)
+    check(an.widget_frame(wslot, 2) == (b"", 0), "unloaded: its frames are gone")
+    check(frame_of(an, eslot, patterns["id"])[1] >= pgen2, "the other source's stay")
+    check(an.stats()["widgets"]["watched"] == 2, "its widgets left the visible set")
+    an.source_unload(eslot, timeout_ms=30000 * SLOW)
+    check(an.stats()["widgets"]["watched"] == 0, "none watched")
+
+
+def grid_widgets(an, work, grid, wslot, eslot):
+    """A step grid's widgets beside the widget fixture (in wslot): PATTERNS
+    and QUICK MODE; FRAME_READY carries each source's slot; the theme's
+    BACKGROUND; a touch toggling a step and a channel. Its frame generation
+    after the touches and PATTERNS' page view entry."""
+    name = grid["name"]
+    print("-- Lua widgets: %s beside the fixture" % name)
+    an.source_load(eslot, grid["path"], timeout_ms=60000 * SLOW)
     view = an.page_view(eslot)
     patterns = next(c for c in view["controls"] if c["name"] == "PATTERNS")
     quick = next(c for c in view["controls"] if c["name"] == "QUICK MODE")
     check(patterns["hasTouchCallback"] and patterns["hasPotCallback"],
-          "Euclidean's PATTERNS: touch and knob callbacks (%s, %s)"
-          % (patterns["hasTouchCallback"], patterns["hasPotCallback"]))
-    check(patterns["hasPaint"] and quick["hasPaint"], "Euclidean's PATTERNS and QUICK MODE "
-          "are widgets: %s, %s" % (patterns["bounds"], quick["bounds"]))
+          "%s's PATTERNS: touch and knob callbacks (%s, %s)"
+          % (name, patterns["hasTouchCallback"], patterns["hasPotCallback"]))
+    check(patterns["hasPaint"] and quick["hasPaint"], "%s's PATTERNS and QUICK MODE "
+          "are widgets: %s, %s" % (name, patterns["bounds"], quick["bounds"]))
     an.read_view()
     an.widget_watch(eslot, patterns["id"])
     an.widget_watch(eslot, quick["id"])
@@ -1563,16 +1646,17 @@ def test_widgets(an, work):
     pdl, pgen, pdata = frame_of(an, eslot, patterns["id"])
     check(pdl and (pdl.width, pdl.height) == tuple(patterns["bounds"][2:]),
           "PATTERNS: %d x %d, %d ops" % (pdl.width, pdl.height, len(pdl.ops)))
-    (work / "widgets" / "euclidean-patterns.edl").write_bytes(pdata)
+    (work / "widgets" / ("%s-patterns.edl" % grid["stem"])).write_bytes(pdata)
     # a widget's own background, filled with a literal 0x000000, is tagged
     # BACKGROUND (16) like the CLEAR, so a host's theme can remap it
-    # (CH1 MOD's card painter: setColor(opts.bgColor or 0x000000) + fillRect)
-    an.request_paint(eslot, 136, timeout_ms=10000)
-    mdl, _, _ = frame_of(an, eslot, 136)
+    # (CH1 MOD's card painter: setColor(0x000000) + fillRect)
+    card, card_name = grid["card"]
+    an.request_paint(eslot, card, timeout_ms=10000)
+    mdl, _, _ = frame_of(an, eslot, card)
     blacks = [op.fields["palette"] for op in (mdl.ops if mdl else [])
               if op.name == "setColor" and op.fields["argb"] & 0xFFFFFF == 0]
     check(blacks and all(p == zw.PALETTE_BACKGROUND for p in blacks),
-          "CH1 MOD's black (its own background) as palette BACKGROUND: %s" % blacks[:5])
+          "%s's black (its own background) as palette BACKGROUND: %s" % (card_name, blacks[:5]))
     # a panel: the first drawing a dark fill covering the whole control
     # (PATTERNS fills itself with 0x101010) is tagged BACKGROUND too; a lit
     # accent colour is not
@@ -1614,14 +1698,8 @@ def test_widgets(an, work):
           and not any(e[0] == wslot for e in values),
           "a tap on channel 1's label: its en1 value toggled, slot %d's event: %s"
           % (eslot, [e[:4] for e in values if e[2] == "en1"]))
-
-    # the frames go with the source
-    an.source_unload(wslot, timeout_ms=30000 * SLOW)
-    check(an.widget_frame(wslot, 2) == (b"", 0), "unloaded: its frames are gone")
-    check(frame_of(an, eslot, patterns["id"])[1] >= pgen2, "the other source's stay")
-    check(an.stats()["widgets"]["watched"] == 2, "its widgets left the visible set")
-    an.source_unload(eslot, timeout_ms=30000 * SLOW)
-    check(an.stats()["widgets"]["watched"] == 0, "none watched")
+    an.widget_watch(wslot, 2, False)
+    return pgen2, patterns
 
 
 def purity_lines(log, slot):
@@ -1635,23 +1713,32 @@ def fixture_line(text):
     return next(i + 1 for i, line in enumerate(lines) if text in line)
 
 
-def test_purity(an, work, lib):
+def test_purity(an, work, lib, grids):
     print("-- paint purity (API 5): warn (the default) here, refuse and off in children")
     impure = an.stats()["widgets"]["impure"]
     painted = {(e["slot"], e["control"]): e["paints"] for e in impure["painted"]}
     check(impure["mode"] == "warn" and impure["total"] == 0 and impure["byControl"] == []
           and impure["paints"] > 0,
-          "the suite so far (Send LFO, Euclidean, the widget fixture: %d paints of %d widgets) "
-          "made no impure call: %s" % (impure["paints"], len(painted),
+          "the suite so far (%s, the widget fixture: %d paints of %d widgets) "
+          "made no impure call: %s" % (", ".join(p["name"] for p in lfo_presets() + grids),
+                                       impure["paints"], len(painted),
                                        {k: impure[k] for k in ("total", "byApi")}))
     check(painted.get((20, 2), 0) > 0 and painted.get((20, 1), 0) > 0,
           "the widget fixture painted (pure): PIXELS %d, PAD %d"
           % (painted.get((20, 1), 0), painted.get((20, 2), 0)))
 
-    # Euclidean: every widget of every page painted, its touch widgets
-    # touched and its knob widgets turned
+    for grid in grids:
+        grid_purity(an, grid)
+    impure_fixture(an, work, lib)
+
+
+def grid_purity(an, grid):
+    """A step grid: every widget of every page painted, its touch widgets
+    touched and its knob widgets turned; no impure call (Euclidean: as the
+    survey found)"""
+    name = grid["name"]
     eslot = 23
-    an.source_load(eslot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    an.source_load(eslot, grid["path"], timeout_ms=60000 * SLOW)
     widgets = []
     for page in an.pages(eslot)["pages"]:
         for c in an.page_view(eslot, page["id"])["controls"]:
@@ -1670,14 +1757,19 @@ def test_purity(an, work, lib):
     impure = an.stats()["widgets"]["impure"]
     mine = [e for e in impure["byControl"] if e["slot"] == eslot]
     paints = sum(e["paints"] for e in impure["painted"] if e["slot"] == eslot)
-    check(len(widgets) >= 20 and paints >= 2 * len(widgets),
-          "Euclidean: %d widgets on %d pages, %d paints" % (len(widgets),
-                                                            len(an.pages(eslot)["pages"]), paints))
-    check(sum(e["count"] for e in mine) == EUCLIDEAN_IMPURE_CALLS,
-          "Euclidean's paints: %d impure calls, as the survey found: %s"
-          % (EUCLIDEAN_IMPURE_CALLS, mine))
+    check(len(widgets) >= grid["widgets"] and paints >= 2 * len(widgets),
+          "%s: %d widgets on %d pages, %d paints" % (name, len(widgets),
+                                                     len(an.pages(eslot)["pages"]), paints))
+    expected = EUCLIDEAN_IMPURE_CALLS if grid is EUCLIDEAN_PRESET else 0
+    check(sum(e["count"] for e in mine) == expected,
+          "%s's paints: %d impure calls%s: %s"
+          % (name, expected, ", as the survey found" if grid is EUCLIDEAN_PRESET else "", mine))
     an.source_unload(eslot, timeout_ms=30000 * SLOW)
 
+
+def impure_fixture(an, work, lib):
+    """the impure fixture (tests/fixtures/widgets/impure.*), warned here,
+    refused and off in child runtimes"""
     # the impure fixture, warned: logged once per API, counted, the calls
     # go ahead
     slot = 22
@@ -1886,23 +1978,25 @@ def test_transport(an, work):
           "all three unloaded: no client, no follower")
 
 
-def test_join_euclidean(an, work):
+def test_join_euclidean(an, work, preset):
     """L4 feedback: a source restored while the transport rolls joins it on
     the running source's grid and pattern step (Euclidean ignores Song
-    Position, so the join is at a bar), also when the roll began a fraction
-    of a pulse into the bar (the first Clock after Start is the bar's)."""
+    Position, so the join is at a bar; STEP GRID continues from it), also
+    when the roll began a fraction of a pulse into the bar (the first Clock
+    after Start is the bar's)."""
     a, b = 13, 14
     bpm = 100.0
     sixteenth = 60.0 / bpm / 4
-    an.source_load(a, EUCLIDEAN, jackname="an-ea", jack_out=z.ANTON_JACK_OUT_MERGE,
+    an.source_load(a, preset["path"], jackname="an-ea", jack_out=z.ANTON_JACK_OUT_MERGE,
                    timeout_ms=60000 * SLOW)
-    an.set_value(a, 2, 1)   # CLK SRC: MIDI Clock (MIDI IO port 1, the clock port)
-    an.set_value(a, 15, 5)  # channel 1: 5 pulses in 16 steps, x..x..x..x..x... (irregular)
-    state = work / "euclid-join.json"
+    an.set_value(a, *preset["clock"])  # its clock source: MIDI Clock (Euclidean: on MIDI IO
+    #                                  port 1, the clock port)
+    an.set_value(a, preset["pulses"], 5)  # channel 1: 5 pulses in 16 steps (irregular)
+    state = work / ("%s-join.json" % preset["stem"])
     an.state_get(a, str(state), timeout_ms=10000 * SLOW)
     for label, extra in (("a master 200 frames into the bar", []),
                          ("a master whose tick stalls (stock zynseq)", ["--stall"])):
-        print("-- the join, Euclidean in slots %d and %d at %g BPM: %s" % (a, b, bpm, label))
+        print("-- the join, %s in slots %d and %d at %g BPM: %s" % (preset["name"], a, b, bpm, label))
         stats0 = an.stats()["jack"]
         master = JackTest("an-ea", "--master", bpm, *extra, "0.2:locate=200", "0.5:start",
                           seconds=11)
@@ -1910,7 +2004,7 @@ def test_join_euclidean(an, work):
         time.sleep(3.3 * SLOW)
         # as the engine adds a processor with a saved state: a load (its JACK
         # client), then the state (CLK SRC external from the start)
-        an.source_load(b, EUCLIDEAN, jackname="an-eb", jack_out=z.ANTON_JACK_OUT_MERGE,
+        an.source_load(b, preset["path"], jackname="an-eb", jack_out=z.ANTON_JACK_OUT_MERGE,
                        timeout_ms=60000 * SLOW)
         an.state_set(b, str(state), timeout_ms=60000 * SLOW)
         _, ev_a, acts, err_a = master.result()
@@ -2050,20 +2144,20 @@ def test_knob_steps(an, work):
     an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
-def test_load_block(an, work):
+def test_load_block(an, work, grid):
     """The firmware thread's stalls while a preset loads (anton_stats firmware
     longestStallMs, lastLoadBlockMs)."""
-    print("-- the firmware thread's longest stall during a load")
+    print("-- the firmware thread's longest stall during a load (%s)" % grid["name"])
     before = an.stats()["firmware"]
     slot = 33
-    an.source_load(slot, EUCLIDEAN, timeout_ms=60000 * SLOW)
+    an.source_load(slot, grid["path"], timeout_ms=60000 * SLOW)
     after = an.stats()["firmware"]
     check(after["loadsMeasured"] == before["loadsMeasured"] + 1
           and 0 < after["lastLoadBlockMs"] <= after["longestStallMs"]
           and after["longestLoadBlockMs"] >= after["lastLoadBlockMs"],
-          "Euclidean's load: the longest stall %.1f ms (the runtime's longest %.1f ms, the "
+          "%s's load: the longest stall %.1f ms (the runtime's longest %.1f ms, the "
           "longest of %d loads, unloads and restores %.1f ms)"
-          % (after["lastLoadBlockMs"], after["longestStallMs"], after["loadsMeasured"],
+          % (grid["name"], after["lastLoadBlockMs"], after["longestStallMs"], after["loadsMeasured"],
              after["longestLoadBlockMs"]))
     an.source_unload(slot, timeout_ms=30000 * SLOW)
     check(an.stats()["firmware"]["loadsMeasured"] == before["loadsMeasured"] + 2,
@@ -2189,39 +2283,11 @@ def test_tempo_change_phase(an, work):
     an.source_unload(slot, timeout_ms=30000 * SLOW)
 
 
-def test_log_levels(an, work):
-    print("-- log levels: a Euclidean load's routine lines are debug; Lua's print is Lua's; "
+def test_log_levels(an, work, grids):
+    print("-- log levels: a step grid's load's routine lines are debug; Lua's print is Lua's; "
           "a Lua error is an error")
-    import threading
-    lines, stop = [], []
-
-    def drain():
-        while not stop:
-            lines.extend(an.read_log()[0])
-            time.sleep(0.002)
-        lines.extend(an.read_log()[0])
-    an.read_log()
-    reader = threading.Thread(target=drain)
-    reader.start()
-    an.source_load(16, EUCLIDEAN, timeout_ms=60000 * SLOW)
-    time.sleep(1)
-    stop.append(True)
-    reader.join()
-    levels = {}
-    for level, _, _ in lines:
-        levels[level] = levels.get(level, 0) + 1
-    probes = [level for level, _, text in lines if "getControl: control does not exist" in text]
-    check(levels.get(z.ANTON_LOG_ERROR, 0) == 0 and probes
-          and all(level == z.ANTON_LOG_DEBUG for level in probes)
-          and levels.get(z.ANTON_LOG_DEBUG, 0) >= 100,
-          "Euclidean's load: no error lines, %d debug (its %d control probes): %s%s"
-          % (levels.get(z.ANTON_LOG_DEBUG, 0), len(probes), levels,
-             [text for level, _, text in lines if level <= z.ANTON_LOG_WARNING][:4]))
-    routine = [(level, text) for level, _, text in lines
-               if level in (z.ANTON_LOG_INFO, z.ANTON_LOG_HOST)]
-    check(not routine, "Euclidean's load: no info/host lines (routine output is debug): %s"
-          % routine[:5])
-    an.source_unload(16, timeout_ms=30000 * SLOW)
+    for grid in grids:
+        grid_log_levels(an, grid)
     bad = work / "bad.lua"
     bad.write_text("print('fixture print')\n"
                    "function preset.onReady()\n  error('fixture error')\nend\n")
@@ -2239,6 +2305,42 @@ def test_log_levels(an, work):
     check(failed and all(level == z.ANTON_LOG_ERROR for level in failed),
           "the Lua error: ANTON_LOG_ERROR %s" % [t for _, _, t in log if "fixture error" in t])
     an.source_unload(17, timeout_ms=30000 * SLOW)
+
+
+def grid_log_levels(an, grid):
+    """A step grid's load: no errors, its control probes at debug, no
+    info/host lines"""
+    import threading
+    name = grid["name"]
+    lines, stop = [], []
+
+    def drain():
+        while not stop:
+            lines.extend(an.read_log()[0])
+            time.sleep(0.002)
+        lines.extend(an.read_log()[0])
+    an.read_log()
+    reader = threading.Thread(target=drain)
+    reader.start()
+    an.source_load(16, grid["path"], timeout_ms=60000 * SLOW)
+    time.sleep(1)
+    stop.append(True)
+    reader.join()
+    levels = {}
+    for level, _, _ in lines:
+        levels[level] = levels.get(level, 0) + 1
+    probes = [level for level, _, text in lines if "getControl: control does not exist" in text]
+    check(levels.get(z.ANTON_LOG_ERROR, 0) == 0 and probes
+          and all(level == z.ANTON_LOG_DEBUG for level in probes)
+          and levels.get(z.ANTON_LOG_DEBUG, 0) >= 100,
+          "%s's load: no error lines, %d debug (its %d control probes): %s%s"
+          % (name, levels.get(z.ANTON_LOG_DEBUG, 0), len(probes), levels,
+             [text for level, _, text in lines if level <= z.ANTON_LOG_WARNING][:4]))
+    routine = [(level, text) for level, _, text in lines
+               if level in (z.ANTON_LOG_INFO, z.ANTON_LOG_HOST)]
+    check(not routine, "%s's load: no info/host lines (routine output is debug): %s"
+          % (name, routine[:5]))
+    an.source_unload(16, timeout_ms=30000 * SLOW)
 
 
 def test_dead(lib, work):
@@ -2300,9 +2402,11 @@ def test_no_python(lib, work, jack):
         path.write_text("#!/bin/sh\necho \"$0 $*\" >> '%s'\nexit 99\n" % marker)
         path.chmod(0o755)
     (child_work / "not-a-preset.epr").write_text("{ this is not json")
-    presets = [(name, str(path)) for name, path in (("Send LFO", SEND_LFO),
-                                                     ("Euclidean", EUCLIDEAN),
-                                                     ("engine fixture", FIXTURE)) if path.exists()]
+    # our fixtures (.epr and .lua; the Mini fixture a project, .eproj),
+    # and the community projects with data/
+    presets = [(p["name"], str(p["path"])) for p in lfo_presets() + grid_presets()]
+    presets += [(name, str(path)) for name, path in (("engine fixture", FIXTURE),
+                                                     ("Mini fixture", MINI)) if path.exists()]
     env = {"PATH": "%s:%s" % (poison, os.environ.get("PATH", ""))}
     status, out, err = child(lib, "nopython", [child_work, "1" if jack else "0",
                                                json.dumps(presets)], env=env)
@@ -2646,10 +2750,13 @@ def main():
         test_page_switches(an, work)
     if WATCHDOG.exists():
         test_lua_watchdog(an, work)
-    have_data = SEND_LFO.exists() and EUCLIDEAN.exists()
-    if have_data:
-        test_send_lfo(an, work, lib, args.jack)
-        test_euclidean(an, work, lib)
+    if not have_community():
+        # our fixtures stand in for them below (LANE LFO, STEP GRID)
+        print("SKIP Send LFO and Euclidean 1.2 beside our fixtures, Euclidean's own groups and "
+              "impure-call count: no %s (set ANTON_DATA)" % DATA)
+    for lfo, grid in zip(lfo_presets(), grid_presets()):
+        test_send_lfo(an, work, lib, args.jack, lfo)
+        test_euclidean(an, work, lib, grid, lfo)
         print("-- unload")
         an.source_unload(0, timeout_ms=30000 * SLOW)
         ok, text = expect_error(z.ANTON_ENOSOURCE, an.page_view, 0)
@@ -2659,40 +2766,31 @@ def main():
         if args.jack:
             ports = jack_ports("^anton-test:")
             check(ports == ([], []), "its JACK client is gone: %s" % (ports,))
-        test_two_sources(an, work, args.jack)
-    else:
-        # the repository's fixtures still run below; what needs Send LFO or
-        # Euclidean (not in the repository) is skipped
-        print("SKIP Send LFO, Euclidean, two sources, the join, Lua widgets with Euclidean, "
-              "purity, the load block, log levels, no python3, the quiet child: no %s "
-              "(set ANTON_DATA)" % DATA)
+        test_two_sources(an, work, args.jack, lfo, grid)
     if args.jack and FIXTURE.exists():
         test_midi_per_source(an, work)
         test_transport(an, work)
-        if have_data:
-            test_join_euclidean(an, work)
+        for grid in grid_presets():
+            test_join_euclidean(an, work, grid)
         test_sysex_ignored(an, work)
         if INPUTS.exists():
             test_inputs_per_source(an, work)
         test_tempo_change_phase(an, work)
     if INPUTS.exists():
         test_knob_steps(an, work)
-    if have_data:
-        test_load_block(an, work)
+    for grid in grid_presets():
+        test_load_block(an, work, grid)
     if WIDGETS.exists():
-        if have_data:
-            test_widgets(an, work)
+        test_widgets(an, work, grid_presets())
         test_text_beyond_ascii(an, work)
-        if have_data:
-            test_purity(an, work, lib)
-    if have_data and FIXTURE.exists():
-        test_log_levels(an, work)
+        test_purity(an, work, lib, grid_presets())
+    if FIXTURE.exists():
+        test_log_levels(an, work, grid_presets())
     if PORTMAP.exists():
         test_port_map(an, work, args.jack)
     if ACID.exists() or KEY_ZONES.exists():
         test_port_map_presets(an, work, args.jack)
-    if have_data:
-        test_no_python(lib, work, args.jack)
+    test_no_python(lib, work, args.jack)
     test_power_commands(lib, work)
     if args.jack and FIXTURE.exists():
         test_dead(lib, work)
@@ -2704,9 +2802,9 @@ def main():
           and "use-after-free" not in err,
           "a child ends without anton_destroy while a modulation runs: exit %d, "
           "%d lane samples, stderr %r" % (status, noexit.get("lanes", 0), err[-1500:]))
-    if have_data:
-        print("-- the log, quiet")
-        status, out, err = child(lib, "quiet", [work, SEND_LFO])
+    for lfo in lfo_presets():
+        print("-- the log, quiet (%s)" % lfo["name"])
+        status, out, err = child(lib, "quiet", [work, lfo["path"]])
         check(status == 0 and out == "" and err == "",
               "a whole life in a child process writes nothing to stdout or stderr "
               "(exit %d, stdout %r, stderr %r)" % (status, out[-500:], err[-2000:]))

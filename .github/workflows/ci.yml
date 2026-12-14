@@ -9,8 +9,10 @@
 #   alpine  Alpine (musl, zynthian's targets' libc), -DHIRES=OFF: headless and
 #           the library, zynthian's Grid test presets
 #
-# Without data/ (the community presets, never published) the tests that need
-# them print SKIP lines; everything on the repository's fixtures runs.
+# Without data/ (the community presets, never published) our own fixtures
+# (tests/fixtures/lanelfo, tests/fixtures/stepgrid) stand in for Send LFO and
+# Euclidean 1.2; what is about the community presets themselves prints SKIP
+# lines; everything on the repository's fixtures runs.
 # On a push to testing or main, after the tests, nura-builds packages the commit
 # (tools/nura-dispatch.sh).
 name: CI
@@ -85,6 +87,8 @@ jobs:
         run: tests/grid_fixtures_test.py
       - name: tools/rename_gate.py
         run: tools/rename_gate.py
+      - name: tools/make_ci_fixtures.py --check (the CI fixtures' layouts are what it makes)
+        run: tools/make_ci_fixtures.py --check
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@v6
