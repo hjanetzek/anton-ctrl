@@ -72,6 +72,11 @@ void schedule_run(lua_State *L, uint32_t now);
  */
 struct PresetContext;
 void schedule_reset(PresetContext &context);
+/* the keys held on the preset's input (the host: its context's own; the
+ * unit: everyone's), in the order they were pressed: the modulation
+ * engine's arpeggiator (luaPattern.cpp) */
+class HeldNotes;
+const HeldNotes &schedule_heldNotes(lua_State *L);
 
 /**
  * @brief One incoming MIDI message, for the held notes and whatever

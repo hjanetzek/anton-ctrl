@@ -708,6 +708,11 @@ static void dispatchContext(lua_State *L,
     }
 }
 
+const HeldNotes &schedule_heldNotes(lua_State *L)
+{
+    return (heldNotesOf(L));
+}
+
 void schedule_onMidiMessage(MidiInput midiInput,
                             uint8_t channel,
                             MidiMessage::Type type,

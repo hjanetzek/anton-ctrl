@@ -514,6 +514,83 @@ A handle that goes out of scope does not stop its modulation (as a timer keeps r
 the transport is stopped it runs on at the last tempo, and jumps to the transport's position at
 the next Start, Continue or Song Position.
 
+A synced modulation's clock: the first Clock after Start (or Continue) is the downbeat (the Song
+Position) itself; until it comes the position holds there. All Notes Off, All Sound Off and the
+mode messages (CC 120, 123-127) on its channel let a note-triggered envelope's held notes go (it
+is released).
+
+#### Note patterns — `apps/controller/src/Lua/luaPattern.cpp`
+
+Step sequences of notes the engine plays from its interrupt, phase-locked to the preset's
+transport (they play while it rolls), with no Lua per step: the script makes them and changes
+them, the engine draws each step's probability, places its ratchets, micro timing and swing, holds
+its ties and sends every note at its time (on the host's JACK output up to `LOOKAHEAD` ms early,
+stamped, so a stall of the firmware thread does not move it). Design and figures:
+docs/patterns.md in the host build.
+
+| Function | |
+| --- | --- |
+| `pattern(options)` | a `Pattern` (16 a preset, 64 in all) |
+| `euclid{hits, steps, rotate, note, velocity, gate}` | steps: `hits` spread evenly over `steps` (Bjorklund: E(3, 8) is `x..x..x.`), rotated right; rests `false` |
+| `random{steps, density, seed, notes, velocity, gate}` | steps: each a hit with probability `density`, its note one of `notes` (or `note`), `velocity` a number or `{low, high}`; the same seed, the same steps |
+| `arp{mode, octaves, gate, velocity, seed, channel, notes}` | steps: the notes held on the preset's input (or `notes`), `mode` `"up"`, `"down"`, `"updown"`, `"downup"`, `"order"` (as pressed), `"random"` (by the seed), over 1-4 `octaves`; empty when nothing is held |
+| `noteLog()` | the notes the preset's patterns sent since the last call: `{t, at, note, velocity, channel, step, timed}` (`t` when it went, `at` its time, ms on the `schedule.now()` clock; velocity 0 an off) |
+| `LOOKAHEAD` | how far ahead (ms) notes go out on a timed output |
+
+Options of `pattern` and `set` (each optional):
+
+| Option | | Default |
+| --- | --- | --- |
+| `steps` | the length (1-64), or the steps as a list (its length the pattern's) | 16 rests |
+| `notes` | the steps sparse: `{ {step = 1, note = 36, ...}, ... }` | |
+| `division` | a step: `"1/1"` .. `"1/64"`, triplets `"1/8T"`, dotted `"1/4."`, or beats | `"1/16"` |
+| `swing` | every second step later by this part of a step, 0-0.75, or `"50%"` .. `"87.5%"` | 0 |
+| `channel` | 1-16 | the device's, else 1 |
+| `device` | a device of the preset: its port, interfaces and channel | every interface, port 1 |
+| `target` | `{device = id}` or `{port = PORT_1 \| PORT_2 [, interface = MIDI_IO \| USB_DEV \| USB_HOST]}` | |
+| `transpose`, `octave` | added to every note | 0 |
+| `mute` | the steps run on without notes | `false` |
+| `playing` | `false`: made stopped | `true` |
+| `seed` | probability's draws | 1 |
+| `note`, `velocity`, `gate` | the defaults of a step that does not give them | 60, 100, 0.5 |
+| `onStep` | `function(step, bar)`, from the main loop, at most once a step while it plays | |
+
+A step is a note number, `false` (a rest) or a table: `note` (0-127), `velocity` (`vel`, 1-127;
+0 a rest), `gate` (a part of the step, 0-1), `probability` (`prob`, 0-1, drawn each time it
+comes), `ratchet` (1-4 notes in the step), `offset` (micro timing, -0.5 .. 0.5 step), `tie` (its
+note holds into the next step: no new note on when that one plays the same note, else it ends
+just after that one's note on), `active` (`false`: a rest that keeps its data).
+
+Methods of a `Pattern`:
+
+| Method | |
+| --- | --- |
+| `set{step = i, ...}` | step i: the fields given (a `note` makes it play); `true`, `false` when removed |
+| `set(options)` | the pattern's options, as `pattern` takes them |
+| `fill(steps)` | the steps from a list (a generator's), the length its length; an empty list: every step a rest |
+| `clear()` | every step a rest |
+| `start()`, `stop()` | stop ends its notes; start goes on from the next step |
+| `remove()` | ends it (`modulation.stopAll()` removes the preset's patterns too) |
+| `isPlaying()` | |
+| `position()` | the step the transport is at (1-based), the bar, the beats |
+| `get([i])` | the options, `sounding` and `data` (the steps); or step i |
+| `render(from, count [, bpm])` | the events of steps `from` .. (counted from the transport's beat 0) on a transport from beat 0 at `bpm` (120): `{beat, note, velocity, step}`, offs velocity 0 |
+
+Every note on gets its note off: at its gate's end, and at once when the pattern stops, is muted,
+removed or edited away from it, its channel or output changes, the transport stops, the preset
+ends or is suspended, or All Notes Off (CC 120, 123-127) arrives on its channel. A note on of a
+note the preset's patterns already sound on that channel sends its off first. The calls with a
+side effect are refused in a paint callback (paint purity); the generators, `get`, `position`,
+`render` are pure. `modulation.stats()` adds `patterns`, `allPatterns`, `sounding`, `notes`,
+`noteOffs`, `timedNotes`, `lateUs` (`stats(true)` starts it again), `gapUs`, `lateNotes`,
+`skipped`.
+
+```lua
+local kick = modulation.pattern{ steps = modulation.euclid{ hits = 3, steps = 8 }, note = 36,
+                                 device = 1, division = "1/16" }
+kick:set{ step = 4, probability = 0.5, ratchet = 2 }
+```
+
 ### `midi.portName`, `midi.portRoute` — `src/Lua/luaMidi.cpp`
 
 What the host made of the unit's MIDI outputs (the library's port map, `anton_source_ports`;

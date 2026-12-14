@@ -379,11 +379,21 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
     }
 #endif
 #ifdef HOST_WITH_JACK
+    /* a note of the engine's patterns, stamped ahead: at its frame */
+    const uint64_t at = hostMidiOutputTime();
     if (midiJack && port < hostMidiHostPort1) {
-        jackMidiSend(port, message, length);
+        if (at) {
+            jackMidiSendAt(port, message, length, at);
+        } else {
+            jackMidiSend(port, message, length);
+        }
     } else if (midiJack && port >= hostMidiHostOut1) {
         /* the USB HOST ports as such: the client's usbhost1, usbhost2 */
-        jackMidiSend(hostMidiPorts + port - hostMidiHostOut1, message, length);
+        if (at) {
+            jackMidiSendAt(hostMidiPorts + port - hostMidiHostOut1, message, length, at);
+        } else {
+            jackMidiSend(hostMidiPorts + port - hostMidiHostOut1, message, length);
+        }
     }
 #endif
     for (auto &entry : outputTaps) {
@@ -391,6 +401,34 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
             tap(port, cable, message, length);
         }
     }
+}
+
+/* the timed output (hostMidiTimedCheck): the standalone's JACK client, or
+ * the library's (midiSetTimedTap); never with ALSA, which sends at once */
+static std::atomic<bool (*)(int)> timedTap{ nullptr };
+
+static bool timedCheck(int tag)
+{
+    if (midiAlsa) {
+        return false;
+    }
+    if (midiJack) {
+        return true;
+    }
+    bool (*tap)(int) = timedTap.load();
+    return tap && tap(tag);
+}
+
+static struct TimedCheck {
+    TimedCheck()
+    {
+        hostMidiTimedCheck = timedCheck;
+    }
+} timedCheckSet;
+
+void midiSetTimedTap(bool (*available)(int tag))
+{
+    timedTap = available;
 }
 
 void midiPoll(void)

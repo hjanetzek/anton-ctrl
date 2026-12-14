@@ -57,3 +57,7 @@ int midiPortByName(const char *name);
 /* what the firmware sends, also to this (the control port's vmidi log, the
  * library's events): complete messages, firmware thread. Up to four. */
 void midiAddOutputTap(HostMidiSink tap);
+/* the library: whether the source with tag (1-72) takes stamped messages
+ * (its JACK client; hostMidiTimedCheck), its output tap reading
+ * hostMidiOutputTime() */
+void midiSetTimedTap(bool (*available)(int tag));

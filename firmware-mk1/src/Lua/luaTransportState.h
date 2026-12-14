@@ -61,6 +61,16 @@ struct TransportPosition {
      * modulation runs on at the last tempo) */
     double stoppedBeats = 0;
     uint64_t stoppedUs = 0;
+    /* counts every Start, Continue, Stop and Song Position (a pattern of
+     * the engine starts over from the new position: luaPattern.cpp), and
+     * the beats the position was set to by the last of them */
+    uint32_t epoch = 0;
+    double epochBeats = 0;
+    /* after Start or Continue, until the next Clock: the first Clock is
+     * the position itself (the downbeat after Start, the Song Position
+     * after Continue), not a pulse on from it; meanwhile the position
+     * holds there */
+    bool awaitingClock = false;
 };
 
 struct TransportState {

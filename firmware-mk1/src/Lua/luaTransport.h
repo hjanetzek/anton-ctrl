@@ -111,4 +111,10 @@ double transport_beatsAt(const PresetContext &context,
                          bool *rolling,
                          float *bpm,
                          bool inInterrupt = false);
-
+/* A copy of the context's transport position (TransportPosition,
+ * luaTransportState.h), taken whole: interrupts masked unless
+ * @p inInterrupt. */
+struct TransportPosition;
+void transport_position(const PresetContext &context,
+                        TransportPosition &out,
+                        bool inInterrupt = false);

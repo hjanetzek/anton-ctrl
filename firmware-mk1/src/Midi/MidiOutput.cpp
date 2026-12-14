@@ -30,6 +30,8 @@
 
 uint8_t midiOwnerTag = 0;
 uint8_t midiInTarget = 0;
+uint32_t midiInArrivalMicros = 0;
+bool midiInArrivalKnown = false;
 uint64_t midiInWaiting[2] = { 0, 0 };
 
 MidiOutput::Hold MidiOutput::hold = nullptr;

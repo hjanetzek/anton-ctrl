@@ -75,7 +75,12 @@ Continue, Stop, Song Position (6 pulses a sixteenth), Clock (24 a quarter note w
 The library's JACK transport follower feeds the same messages (its frame-accurate clock, and
 its tempo for the pulse length), as does MIDI clock on a port. The position at time `t` is the
 pulses counted plus the time since the last at the clock's tempo, at most one pulse on (a clock
-that stops holds there). A synced modulation is phase-locked to the counted pulses, so a tempo
+that stops holds there). A pulse's time is when it arrived (the MIDI interrupt read it, or the
+JACK frame the library delivers it for), not when the main loop took it in; the first Clock after
+Start (Continue) is the downbeat (the Song Position) itself, and until it comes the position holds
+there (before S1 the downbeat counted as pulse 1: synced modulations ran a pulse early). Every
+Start, Continue, Stop and Song Position counts an epoch (the note patterns start over from the new
+position: docs/patterns.md). A synced modulation is phase-locked to the counted pulses, so a tempo
 change keeps it on the beat (a tempo × time integration would drift). While the transport is
 stopped a synced modulation runs on from where it stopped at the last tempo (120 BPM before any
 clock), and jumps to the position at the next Start, Continue or Song Position.
@@ -115,7 +120,13 @@ each: a number held on two channels counts once). With `legato = true` a note on
 held does not start a new attack (the envelope goes on in its attack, decay or sustain, at the
 first note's velocity) and only the last held note's note off releases it; a note after all were
 let go, or after `:release()`, starts it again. `legato` can be changed with `set` while notes are
-held (they are kept either way). `:trigger()` and `:release()` ignore the notes.
+held (they are kept either way). `:trigger()` and `:release()` ignore the notes. All Notes Off, All Sound
+Off and the mode messages (CC 120, 123-127) on the envelope's channel let its held notes go and
+release it.
+
+**Note patterns** (S1, docs/patterns.md): `modulation.pattern` and the generators `euclid`,
+`random`, `arp`: step sequences of notes the same interrupt plays, phase-locked to the
+transport, with every note's off guaranteed.
 
 **Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
 `stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,

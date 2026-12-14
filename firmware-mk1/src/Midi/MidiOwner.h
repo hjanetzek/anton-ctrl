@@ -71,6 +71,36 @@ private:
     uint8_t saved;
 };
 
+/* micros() when the message being handled (processMidi) arrived - read
+ * from its input by the MIDI interrupt, or the host's own time for it
+ * (hostMidiInTaggedAt: the JACK frame it was due at) - and whether there is
+ * one: the transport follower stamps its pulses with it, not with when the
+ * main loop got round to them (luaTransport.cpp followPosition) */
+extern uint32_t midiInArrivalMicros;
+extern bool midiInArrivalKnown;
+
+class MidiInArrivalScope
+{
+public:
+    explicit MidiInArrivalScope(uint32_t micros)
+        : savedMicros(midiInArrivalMicros), savedKnown(midiInArrivalKnown)
+    {
+        midiInArrivalMicros = micros;
+        midiInArrivalKnown = true;
+    }
+    ~MidiInArrivalScope()
+    {
+        midiInArrivalMicros = savedMicros;
+        midiInArrivalKnown = savedKnown;
+    }
+    MidiInArrivalScope(const MidiInArrivalScope &) = delete;
+    MidiInArrivalScope &operator=(const MidiInArrivalScope &) = delete;
+
+private:
+    uint32_t savedMicros;
+    bool savedKnown;
+};
+
 /** For as long as it lives, the message handled reaches only @p tag's
  *  context (0: every one). */
 class MidiInTargetScope
