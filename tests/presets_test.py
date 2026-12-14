@@ -37,6 +37,14 @@
   step on; Euclid Drums' four voices on channel 10, each hit on its
   Euclidean step (kick E(4,16), snare E(2,16) rotated 4, hat E(7,16), perc
   E(3,8) rotated 2), on the grid; a transpose turned moves the notes.
+- the Mini layouts (anton_source_layout "mini") of the Sequencer bank:
+  their pages (the 4 x 2 grid on each, at most eight shown controls on pots
+  1-8, Prev and Next on the context buttons), the same patterns (with
+  --jack: the same notes on the same steps, the transpose), the knob pushes
+  (switch_pot, switch_control: a step on or off, its knobs grey; a voice
+  muted), the context buttons pushed and pressed as pads (Random, Clear,
+  Mute, Prev, Next), Chance's selected step, a Mini state restored as the
+  Mini's, the widgets recorded, no impure call, no error.
 
 The screens are tests/presets.sim's (tests/run.sh), with the modulations
 stopped for deterministic pixels.
@@ -470,7 +478,10 @@ def test_jack_cc(an):
 SEQ_NOTES = [36, 36, 48, 36, 39, 36, 43, 46, 36, 36, 48, 36, 41, 39, 43, 34]
 SEQ_OFF = {3, 11}  # 0-based: steps 4 and 12
 SEQ_SLOT, DRUMS_SLOT = 5, 6
-SEQ_JACK = {SEQ_SLOT: "anton-pt-seq", DRUMS_SLOT: "anton-pt-drums"}
+# the Mini layouts of the Sequencer bank
+MSEQ_SLOT, MDRUMS_SLOT = 7, 8
+SEQ_JACK = {SEQ_SLOT: "anton-pt-seq", DRUMS_SLOT: "anton-pt-drums",
+            MSEQ_SLOT: "anton-pt-seqm", MDRUMS_SLOT: "anton-pt-drumsm"}
 
 
 def euclid(hits, steps, rotate):
@@ -530,6 +541,236 @@ def test_sequencer_pages(an, jack):
           % stats["patterns"])
 
 
+MINI_GRID = {"columns": 4, "rows": 2, "device": "mini"}
+
+
+def control_of(an, slot, control):
+    """a control of any page of the source in slot: (page, the control)"""
+    for page in an.pages(slot)["pages"]:
+        for c in an.page_view(slot, page["id"])["controls"]:
+            if c["id"] == control:
+                return page["id"], c
+    return None, None
+
+
+def values_of(an, slot, control):
+    _, c = control_of(an, slot, control)
+    return [v["value"] for v in c["values"]] if c else []
+
+
+def push(an, slot, control=None, pot=None):
+    """a knob push and its letting go: switch_control (any page), or
+    switch_pot (the current page's) when control is None"""
+    if control is None:
+        an.switch_pot(slot, pot, True)
+        an.switch_pot(slot, pot, False)
+    else:
+        an.switch_control(slot, control, pot, True)
+        an.switch_control(slot, control, pot, False)
+    time.sleep(0.25)
+
+
+def press(an, slot, control):
+    """a momentary pad pressed and let go (anton_set_value)"""
+    an.set_value(slot, control, 1)
+    time.sleep(0.15)
+    an.set_value(slot, control, 0)
+    time.sleep(0.25)
+
+
+def check_mini_views(an, slot, key, names):
+    """a Mini layout's pages: their names, the 4 x 2 grid on each, at most 8
+    shown controls in it and the knobs 1-8 theirs, the context buttons
+    (Prev, Next on each, pads with a switch callback, pots 9-12)"""
+    pages = an.pages(slot)
+    listed = [p["name"] for p in pages["pages"]]
+    views = [an.page_view(slot, p["id"]) for p in pages["pages"]]
+    grids = all(v["grid"] == MINI_GRID for v in views)
+    inside, buttons = True, True
+    for view in views:
+        shown = [c for c in view["controls"] if c["visible"] and not c["button"]]
+        inside = inside and len(shown) <= 8 and all(
+            1 <= c["cell"]["row"] <= 2 and c["cell"]["row"] + c["span"]["rows"] - 1 <= 2
+            and 1 <= c["cell"]["column"] and c["cell"]["column"] + c["span"]["columns"] - 1 <= 4
+            and all(1 <= i["potId"] <= 8 for i in c.get("inputs", []))
+            for c in shown)
+        by_slot = {b["slot"]: b for b in view["buttons"]}
+        named = {c["id"]: c for c in view["controls"]}
+        nav = [named.get(by_slot[k]["controlId"], {}) for k in (3, 4)]
+        buttons = buttons and [c.get("name") for c in nav] == ["Prev", "Next"] and all(
+            c["type"] == "pad" and c["hasSwitchCallback"] and c["button"]
+            and c["inputs"][0]["potId"] == 8 + c["button"]
+            for c in view["controls"] if c["button"])
+    check(pages["device"] == "mini" and listed == names and grids and inside and buttons,
+          "%s (Mini): pages %s, each the 4 x 2 grid (%s) with at most 8 shown controls on pots "
+          "1-8 (%s) and Prev, Next on the context buttons (pots 11, 12, switch callbacks: %s)"
+          % (key, listed, grids, inside, buttons))
+    return views
+
+
+def test_sequencer_mini(an, jack, log, work):
+    print("-- the Sequencer bank's Mini layouts (anton_source_layout \"mini\")")
+    for slot, key in ((MSEQ_SLOT, "Step_Seq"), (MDRUMS_SLOT, "Euclid_Drums")):
+        an.source_layout(slot, "mini")
+        an.source_load(slot, SEQUENCER / (key + ".eproj"),
+                       jackname=SEQ_JACK[slot] if jack else None, timeout_ms=60000)
+    views = check_mini_views(an, MSEQ_SLOT, "Step Seq",
+                             ["Notes 1-8", "Notes 9-16", "Vel 1-8", "Vel 9-16", "Chance", "Setup"])
+    notes = {c["name"]: c for v in views[:2] for c in v["controls"] if not c["button"]}
+    vels = {c["name"]: c for v in views[2:4] for c in v["controls"] if not c["button"]}
+    chance = {c["name"]: c for c in views[4]["controls"]}
+    setup = {c["name"]: c for c in views[5]["controls"]}
+    widget = chance.get("Steps", {})
+    check(all(notes.get(str(i), {}).get("hasSwitchCallback") for i in range(1, 17))
+          and all(vels.get("Vel %d" % i, {}).get("hasSwitchCallback") for i in range(1, 17))
+          and [notes[str(i)]["values"][0]["value"] for i in range(1, 17)] == SEQ_NOTES
+          and widget.get("hasPaint") and widget.get("span") == {"columns": 4, "rows": 1}
+          and {"Step", "Prob", "Ratch", "Seed"} <= set(chance)
+          and {"Length", "Division", "Swing", "Transpose", "Gate", "Channel"} <= set(setup)
+          and not any(c["visible"] for n, c in {**chance, **setup}.items()
+                      if n in ("Probability", "Ratchets", "On")),
+          "Step Seq (Mini): the 16 notes and velocities eight a page with switch callbacks, "
+          "the notes as the mk2's; Chance its widget over the row, Step, Prob, Ratch, Seed; "
+          "Setup; the steps' on, probabilities and ratchets hidden")
+    views = check_mini_views(an, MDRUMS_SLOT, "Euclid Drums",
+                             ["Kick", "Snare", "Hat", "Perc", "Setup"])
+    voices = []
+    for view in views[:4]:
+        names = {c["name"]: c for c in view["controls"]}
+        voices.append(all(names.get(n, {}).get("hasSwitchCallback")
+                          for n in ("Hits", "Steps", "Rotate", "Note", "Vel", "Prob"))
+                      and names.get("Ring", {}).get("hasPaint")
+                      and names.get("Mute", {}).get("button") == 1)
+    setup = {c["name"]: c for c in views[4]["controls"]}
+    check(all(voices) and {"Division", "Swing", "Channel", "Seed"} <= set(setup)
+          and setup.get("Rings", {}).get("hasPaint")
+          and setup["Rings"]["span"] == {"columns": 4, "rows": 1},
+          "Euclid Drums (Mini): a voice a page (its six knobs with switch callbacks, its ring, "
+          "its Mute button), Setup with the four rings: %s" % voices)
+    stats = an.stats()["modulation"]
+    check(not an.lanes(MSEQ_SLOT) and not an.lanes(MDRUMS_SLOT),
+          "the Mini layouts: no lanes, their patterns made (%d in all)" % stats["patterns"])
+
+    if jack:
+        # the same notes as the mk2 layout's, on the grid, before anything is changed
+        test_sequencer_jack(an, MSEQ_SLOT, MDRUMS_SLOT, 284, "mini")
+
+    print("-- the Mini's pushes and context buttons")
+    slot = MSEQ_SLOT
+    before = values_of(an, slot, 294)
+    push(an, slot, pot=1)  # Notes 1-8 shown: step 1's knob
+    after = values_of(an, slot, 294)
+    _, note1 = control_of(an, slot, 201)
+    check(before[:4] == [1, 1, 1, 0] and after[:4] == [0, 1, 1, 0]
+          and note1["color"] == "5A5A5A",
+          "Step Seq: a push on step 1's knob (switch_pot 1) turns it off, its knob grey "
+          "(on %s -> %s, %s)" % (before[:4], after[:4], note1["color"]))
+    push(an, slot, 220, 4)  # Vel 4 (page 3, not shown): step 4 on
+    after = values_of(an, slot, 294)
+    _, vel4 = control_of(an, slot, 220)
+    check(after[:4] == [0, 1, 1, 1] and vel4["color"] == "F49500",
+          "Step Seq: a push on Vel 4 (switch_control, another page) turns step 4 on (%s)"
+          % after[:4])
+    an.set_value(slot, 288, 8)  # Chance: step 8 selected
+    time.sleep(0.3)
+    sel = (values_of(an, slot, 289), values_of(an, slot, 293))
+    an.set_value(slot, 289, 30)
+    an.set_value(slot, 293, 3)
+    time.sleep(0.3)
+    check(sel == ([50], [1]) and values_of(an, slot, 291)[7] == 30
+          and values_of(an, slot, 292)[7] == 3,
+          "Step Seq: Chance's Prob and Ratch are the selected step's (step 8: %s), turned "
+          "they are its (%s, %s)" % (sel, values_of(an, slot, 291)[7],
+                                     values_of(an, slot, 292)[7]))
+    push(an, slot, 288, 5)  # a push on Step: step 8 off
+    check(values_of(an, slot, 294)[7] == 0, "Step Seq: a push on Step turns step 8 off")
+    an.set_value(slot, 289, 50)
+    an.set_value(slot, 293, 1)
+    push(an, slot, 288, 5)
+    an.set_value(slot, 288, 1)
+    time.sleep(0.3)
+    old = [values_of(an, slot, 201 + i)[0] for i in range(16)]
+    push(an, slot, pot=9)  # Random
+    new = [values_of(an, slot, 201 + i)[0] for i in range(16)]
+    root = min(old) - min(old) % 12
+    scale = {root + d for d in (0, 3, 5, 7, 10, 12, 15, 17, 19, 22)}
+    check(new != old and set(new) <= scale,
+          "Step Seq: Random (button 1 pushed) new notes, a minor pentatonic from %d (%s)"
+          % (root, new))
+    press(an, slot, 301)  # Clear pressed as a pad (page 1's)
+    cleared = values_of(an, slot, 294)
+    push(an, slot, 305, 10)  # Clear pushed (page 2's): all on again
+    check(cleared == [0] * 16 and values_of(an, slot, 294) == [1] * 16,
+          "Step Seq: Clear (a pad pressed) every step off, pushed again every step on")
+    for i, n in enumerate(SEQ_NOTES):
+        an.set_value(slot, 201 + i, n)
+    for i in (3, 11):
+        push(an, slot, 201 + i, 1 + i % 8 if i < 8 else 1 + (i - 8))
+    turned = [an.pages(slot)["current"]]
+    push(an, slot, pot=12)  # Next
+    turned.append(an.pages(slot)["current"])
+    press(an, slot, 307)  # page 2's Next, as a pad
+    turned.append(an.pages(slot)["current"])
+    push(an, slot, 310, 11)  # page 3's Prev
+    turned.append(an.pages(slot)["current"])
+    push(an, slot, 306, 11)  # page 2's Prev
+    turned.append(an.pages(slot)["current"])
+    push(an, slot, 302, 11)  # page 1's Prev: round to the last
+    turned.append(an.pages(slot)["current"])
+    check(turned == [1, 2, 3, 2, 1, 6] and values_of(an, slot, 294)
+          == [0 if i in SEQ_OFF else 1 for i in range(16)],
+          "Step Seq: Next and Prev (pushed, pressed) turn the pages, round: %s" % turned)
+
+    # a state saved under the Mini layout comes back as the Mini's (it
+    # carries its converted preset), with the values the pushes set
+    push(an, slot, 201, 1)
+    on = values_of(an, slot, 294)
+    state = work / "step-seq-mini.json"
+    an.state_get(slot, str(state))
+    an.state_set(11, str(state), timeout_ms=60000)
+    time.sleep(0.3)
+    check(an.pages(11)["device"] == "mini" and on[0] == 0 and values_of(an, 11, 294) == on
+          and values_of(an, 11, 201) == values_of(an, slot, 201),
+          "Step Seq (Mini): a state saved and restored into another slot is the Mini's, its "
+          "steps' on and notes kept (%s)" % values_of(an, 11, 294)[:4])
+    an.source_unload(11, timeout_ms=30000)
+    push(an, slot, 201, 1)
+
+    slot = MDRUMS_SLOT
+    muted = []
+    push(an, slot, pot=2)  # Kick's Steps knob
+    muted.append(values_of(an, slot, 300)[0])
+    push(an, slot, 214, 2)  # Hat's Steps knob (page 3)
+    muted.append(values_of(an, slot, 308)[0])
+    push(an, slot, 300, 9)  # Kick's Mute button pushed: plays again
+    muted.append(values_of(an, slot, 300)[0])
+    an.set_value(slot, 308, 0)  # Hat's Mute as a pad
+    time.sleep(0.25)
+    muted.append(values_of(an, slot, 308)[0])
+    push(an, slot, pot=12)
+    check(muted == [1, 1, 0, 0] and an.pages(slot)["current"] == 2,
+          "Euclid Drums: a push on a voice's knob mutes it (its Mute pad shows it), its Mute "
+          "button pushed or pressed lets it play again; Next: %s" % muted)
+
+    for slot, widget, key in ((MSEQ_SLOT, 290, "Step Seq"), (MDRUMS_SLOT, 241, "Kick's ring"),
+                              (MDRUMS_SLOT, 245, "the rings")):
+        an.widget_watch(slot, widget, True)
+        an.request_paint(slot, widget)
+        time.sleep(0.3)
+        data, generation = an.widget_frame(slot, widget)
+        decoded = anton_widget.decode(data) if data else None
+        ops = decoded.ops if decoded else []
+        texts = [op.fields.get("text", "") for op in ops if op.name == "text"]
+        check(generation >= 1 and len(ops) > 20 and texts,
+              "Mini %s: its widget recorded (%d ops, %s)" % (key, len(ops), texts[:2]))
+        an.widget_watch(slot, widget, False)
+    stats = an.stats()
+    check(stats["widgets"]["impure"]["total"] == 0,
+          "paint purity: no impure call (%s)" % stats["widgets"]["impure"]["byApi"])
+    errors = [t for level, _, t in log.take() if level == z.ANTON_LOG_ERROR]
+    check(not errors, "no error lines in the log: %s" % errors[:3])
+
+
 def grid_offsets(onsets, rate, bpm, step, latency_step=None):
     """the onsets' offsets (ms) from the step grid, the latency (a constant:
     found on the latency_step grid as the one that puts most of them
@@ -559,10 +800,11 @@ def note_ons(events, channel):
             if rolling and len(d) == 3 and d[0] == 0x90 + channel - 1 and d[2] > 0]
 
 
-def test_sequencer_jack(an):
-    print("-- the Sequencer bank under a JACK timebase master (120 BPM)")
-    rec = jacktest(SEQ_JACK[DRUMS_SLOT], seconds=5.0)
-    master = jacktest(SEQ_JACK[SEQ_SLOT], "--master", 120, "--bbt-offset", "0.2:locate=0",
+def test_sequencer_jack(an, seq_slot=SEQ_SLOT, drums_slot=DRUMS_SLOT, transpose=84,
+                        layout="mk2"):
+    print("-- the Sequencer bank under a JACK timebase master (120 BPM, the %s layout)" % layout)
+    rec = jacktest(SEQ_JACK[drums_slot], seconds=5.0)
+    master = jacktest(SEQ_JACK[seq_slot], "--master", 120, "--bbt-offset", "0.2:locate=0",
                       "0.5:start", seconds=5.0)
     rate, events = jack_events(master)
     _, drums = jack_events(rec)
@@ -599,15 +841,15 @@ def test_sequencer_jack(an):
           "Euclid Drums: %d hits on channel 10 of %s within %.3f ms of the grid, each on its "
           "voice's Euclidean step %s" % (len(hits), voices, dspread, misplaced[:4]))
     # a transpose turned: the notes an octave up
-    an.set_value(SEQ_SLOT, 84, 12)
+    an.set_value(seq_slot, transpose, 12)
     time.sleep(0.2)
-    master = jacktest(SEQ_JACK[SEQ_SLOT], "--master", 120, "0.2:locate=0", "0.5:start",
+    master = jacktest(SEQ_JACK[seq_slot], "--master", 120, "0.2:locate=0", "0.5:start",
                       seconds=2.5)
     _, events = jack_events(master)
     notes = set(n for _, n in note_ons(events, 1))
     check(notes and min(notes) >= min(SEQ_NOTES) + 12,
           "Step Seq transposed +12: the notes an octave up (%s)" % sorted(notes))
-    an.set_value(SEQ_SLOT, 84, 0)
+    an.set_value(seq_slot, transpose, 0)
 
 
 def main():
@@ -637,11 +879,12 @@ def main():
     test_sequencer_pages(an, args.jack)
     if args.jack:
         test_sequencer_jack(an)
+    test_sequencer_mini(an, args.jack, log, work)
     test_widgets(an, log)
     test_without_engine(an, work, log)
     for slot, *_ in EXPECT:
         an.source_unload(slot, timeout_ms=30000)
-    for slot in (SEQ_SLOT, DRUMS_SLOT):
+    for slot in (SEQ_SLOT, DRUMS_SLOT, MSEQ_SLOT, MDRUMS_SLOT):
         an.source_unload(slot, timeout_ms=30000)
     an.destroy()
     print("%d failure(s)" % len(failures))

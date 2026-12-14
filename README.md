@@ -617,7 +617,9 @@ an.source_unload(0); an.read_log(); an.destroy()
   `timing` (the samples' intervals and stamps since the last call, before the throttle) and
   `declared` (the range a modulation declares for its lane, the lane's `range` from the
   start). Five modulation presets ship with the library (`presets/Automation`: Basic LFO,
-  Dual LFO, Envelope, Steps, Random; presets/README.md). The
+  Dual LFO, Envelope, Steps, Random; presets/README.md), and two note sequencers
+  (`presets/Sequencer`: Step Seq, Euclid Drums), these with an Electra One Mini layout too
+  (`anton_source_layout(slot, "mini")`: 4 x 2 pages, knob pushes, context buttons). The
   timer interrupts (the clock, MIDI in, the engine) preempt a preset's Lua, its collector and
   its parse, as on the unit.
 - **No python3, no child processes:** a load's and a state restore's files are checked and
@@ -691,8 +693,8 @@ tests/jack_test.py                  # the JACK MIDI client and JACK transport (n
 tests/anton_test.py                 # libanton.so through its Python wrapper (above)
 tests/modulation_test.py --jack     # the modulation engine through the library (docs/modulation.md)
 tests/modulation_bench.py --jack    # a modulation's lane, its timestamped samples and CC: rate, jitter, steps (Lua vs engine)
-tests/presets_test.py --jack        # the shipped modulation presets (presets/README.md) through the library
-tests/grid_fixtures_test.py         # zynthian's Grid test presets and their recorded page views
+tests/presets_test.py --jack        # the shipped presets (presets/README.md), each layout, through the library
+tests/grid_fixtures_test.py         # zynthian's Grid test presets and the shipped presets' recorded page views
 tests/fuzz_replay.sh                # the fuzz harnesses' regression inputs (docs/fuzzing.md)
 tests/presetfiles_test.sh           # the core's preset and state files against the Python
                                     # tools', byte for byte (every preset in data/; build/presetfiles)
