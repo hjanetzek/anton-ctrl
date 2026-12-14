@@ -51,6 +51,12 @@ void pattern_register(lua_State *L);
 /** From the engine's interrupt (modulation_tick, every 250 us): the steps
  *  coming up made into notes, the notes due sent. */
 void pattern_tick(uint64_t now);
+/** From the transport follower (main loop, interrupts masked:
+ *  transportBeforeEpoch, luaTransport.h), before a Start, Continue, Stop or
+ *  Song Position that arrived at @p atUs moves @p context's position: its
+ *  patterns' steps due before it made (the last Clock's step plays,
+ *  whether or not the interrupt ran since). */
+void pattern_beforeEpoch(PresetContext &context, uint64_t atUs);
 /** The main loop's part (modulation_run): the onStep callbacks. */
 void pattern_run(void);
 /** A context's patterns end, their notes off (its state is about to
