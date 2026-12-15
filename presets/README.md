@@ -156,6 +156,10 @@ Mini's encoders; `anton_switch_pot`, or `anton_switch_control` for a control on 
 reaches the controls' switch callbacks; the context buttons are pads with a switch callback,
 so a host can push them or press them as pads (`anton_set_value`), the same either way.
 **Prev** and **Next** (buttons 3 and 4 of every page) turn the pages, round.
+The context buttons are coloured by role, the same in every preset, so they tell apart when a
+host maps them onto a pad grid (zynthian on a pad controller, lit from the page view's `"color"`):
+Prev and Next blue (529DEC), Multi green (03A598, the colour of a selected step), Clear red
+(F45C51), Close white; Trigger green and Euclid Drums' Mutes the colour of their voice.
 
 | Preset | Mini pages | Context buttons | A push on a knob |
 | --- | --- | --- | --- |

@@ -133,8 +133,8 @@ def mini_buttons(first, pages, left, right=None):
                 tile = make(page, ref + column)
                 if tile is not None:
                     out.append((page, "button", column, tile))
-        out.append((page, "button", 2, button(ref + 2, "Prev", WHITE, PREV)))
-        out.append((page, "button", 3, button(ref + 3, "Next", WHITE, NEXT)))
+        out.append((page, "button", 2, button(ref + 2, "Prev", BLUE, PREV)))
+        out.append((page, "button", 3, button(ref + 3, "Next", BLUE, NEXT)))
     return out
 
 
@@ -484,7 +484,7 @@ def step_seq():
     details = step_details(DNOTE)
     grid += [(4, c, t, 4) for c, t in enumerate(details[:6])]
     grid += [(5, 0, details[6], 4), (5, 1, details[7], 4),
-             (5, 4, pad(MULTI, "Multi", WHITE, function="onMulti"), 4),
+             (5, 4, pad(MULTI, "Multi", GREEN, function="onMulti"), 4),
              (5, 5, pad(CLOSE, "Close", WHITE, mode="momentary", function="onClose"), 4),
              (3, 0, scope(99, BLUE, 6, 0, "Steps"), 4)]
     labels += [(3, 0, label(98, "Steps", BLUE, 6), 4), (4, 0, label(97, "Step", GREEN, 6), 4)]
@@ -557,7 +557,7 @@ def step_seq_mini(mk2):
     # Vel, Gate, Prob; Ratch, Micro, Tie, Step; the buttons Multi and Close
     details = step_details(390, name=False)
     grid += [(7, k // 4, k % 4, t) for k, t in enumerate(details)]
-    grid += [(7, "button", 0, button(332, "Multi", WHITE, MULTI, mode="toggle",
+    grid += [(7, "button", 0, button(332, "Multi", GREEN, MULTI, mode="toggle",
                                      function="onMulti")),
              (7, "button", 1, button(333, "Close", WHITE, CLOSE, function="onClose"))]
     labels = [(5, 0, 0, label(400, "Steps", BLUE, 4)), (5, 1, 0, label(401, "Step", GREEN, 3)),
@@ -575,9 +575,9 @@ def step_seq_mini(mk2):
             labels.append((1 + page, 0, 0, label(407 + page, "Steps", ORANGE, 4)))
     # the buttons: Multi (the detail page's Multi too: one parameter; on, taps
     # pick steps), Clear (the picked ones, else all), Prev, Next
-    grid += mini_buttons(300, 8, [lambda page, ref: button(ref, "Multi", WHITE, MULTI,
+    grid += mini_buttons(300, 8, [lambda page, ref: button(ref, "Multi", GREEN, MULTI,
                                                            mode="toggle", function="onMulti"),
-                                  lambda page, ref: button(ref, "Clear", WHITE, CLEAR)])
+                                  lambda page, ref: button(ref, "Clear", RED, CLEAR)])
     return {"pages": ["Steps 1-8", "Steps 9-16", "Notes 1-8", "Notes 9-16", "Vel 1-8",
                       "Vel 9-16", "Chance", "Setup", "Step"], "detail": ["Step"],
             "grid": grid, "labels": labels}

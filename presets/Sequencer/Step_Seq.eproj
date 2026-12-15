@@ -3516,7 +3516,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -5896,7 +5896,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -5920,7 +5920,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -5944,7 +5944,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -5968,7 +5968,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -5992,7 +5992,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -6016,7 +6016,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -6040,7 +6040,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6064,7 +6064,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6088,7 +6088,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -6112,7 +6112,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -6136,7 +6136,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6160,7 +6160,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6184,7 +6184,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -6208,7 +6208,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -6232,7 +6232,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6256,7 +6256,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6280,7 +6280,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -6304,7 +6304,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -6328,7 +6328,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6352,7 +6352,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6376,7 +6376,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -6400,7 +6400,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -6424,7 +6424,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6448,7 +6448,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6472,7 +6472,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -6496,7 +6496,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -6520,7 +6520,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6544,7 +6544,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6568,7 +6568,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
@@ -6592,7 +6592,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Clear",
-   "color": "FFFFFF",
+   "color": "F45C51",
    "visible": true,
    "values": [
     {
@@ -6616,7 +6616,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6640,7 +6640,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -6664,7 +6664,7 @@
    "type": "pad",
    "mode": "toggle",
    "name": "Multi",
-   "color": "FFFFFF",
+   "color": "03A598",
    "visible": true,
    "values": [
     {
