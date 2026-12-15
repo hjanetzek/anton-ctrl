@@ -643,6 +643,22 @@ DrivenByMoss. The emulator side:
         sources: Step Seq about 0.5 ms, CARTESIAN 3 ms (was 0.8 and 6: the structure hashed
         once a source now, not twice); the per-page hashes about 5 us a source.
         `anton_test.py` `test_view_pages`, `presets_test.py` `test_step_pads_pages`.
+  - [x] Push-based view events (2026-12-15, branch `wip/viewpush`; API next, numbered at
+        the merge; docs/controller-host-plan.md §3): a hook in the setters
+        (`controlViewHook`, Control.h: a control's colour, variant, name, visibility,
+        bounds, control set, page; Lua's group setters; the active value) marks the page,
+        the library looks at the marked source between two passes and pushes
+        `ANTON_VIEW_CHANGED` (or CONTROLS_CHANGED) from the same hashes as the poll (no
+        duplicate between them); at most one per page per `view_coalesce_ms` (default 5,
+        trailing edge); the poll stays the catch-all. `anton_set_value` brings the map pass
+        forward (`ParameterMap::passSoon`): a pad's value function at the next pass, not up
+        to 25 ms later. Measured: a script's setColor to the reader 0.0-0.3 ms (background
+        and on screen); Step Seq's pad press to CHANGED for the Steps page about 1 ms (both
+        layouts; was 15-120); a script recolouring every ms for 1 s: 188-198 CHANGED a
+        second, the last state reported. `anton_test.py` `test_view_push`,
+        `presets_test.py` `test_step_pads_pages`.
+  - [ ] zynthian: drop the 0.1 s page-view throttle for the push-based view events (or
+        keep a few ms of coalescing): the library coalesces (5 ms) already.
   - [ ] zynthian: Step Seq's pads on its pad controller (presets/README.md "Step Seq's pads
         for a host": `anton_set_value` 1 down, 0 up; the light from the control's colour,
         re-read on `ANTON_VIEW_CHANGED` and the source's value events).

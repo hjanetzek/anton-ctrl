@@ -1,6 +1,6 @@
 # Hardware controllers on Anton: implementation plan
 
-Status: plan (2026-12-15). Goal (the owner): drive pad and encoder controllers (first the
+Status: plan (2026-12-15); Phase A done (branch `wip/viewpush`, §3). Goal (the owner): drive pad and encoder controllers (first the
 Maschine JAM) from Anton directly, for development (fast feedback without zynthian or a device)
 and for standalone use; and get controller feedback well under the ~100-250 ms it takes today.
 
@@ -40,6 +40,38 @@ poll, zynthian's throttle) plus Python passes and the core's tick.
 Order: A, then B, then C only if standalone use asks for it (B settles the mapping first).
 
 ## 3. Phase A: push-based view events (API 17)
+
+**Status: done** (2026-12-15, branch `wip/viewpush`; "API next" in anton.h, numbered at the
+merge). As built, differences from the plan below:
+- The hook (`controlViewHook`, firmware Control.h; null on a unit) is called by the
+  control setters with the control's preset (its context gives the slot) and page; a
+  group has no preset pointer, so Lua's group setters call it (`luaGroup.cpp`), and the
+  active value from Lua's `setActiveValueId` and `anton_set_active_value`/`step`
+  (hostsurface.cpp). The host's side (hostsurface.cpp `hostSetViewMark`) maps the
+  preset to its slot; the library `fetch_or`s a page bit, a structure bit, a "forced"
+  bit (an active value on screen, which the hashes leave to the window).
+- The "tick" is the library's between-passes hook on the firmware thread (1 kHz and
+  more, right after the pass the setter ran in); there is no separate engine thread.
+  The marks are swapped out (`exchange`) and the marked source's page views compared
+  with the poll's stored hashes (one function for both, `viewSlot`): the hook reports
+  only what really changed, the poll later finds nothing new (no duplicate), and the
+  ordering is the poll's (CONTROLS_CHANGED, OVERLAY, PAGE_SWITCHED, then CHANGED).
+- Coalescing per page (and per source for CONTROLS_CHANGED), `view_coalesce_ms`
+  (anton_options, default 5; -1 none), trailing edge: a change inside the window is held
+  (its hash kept, its mark set again) and reported at its end.
+- Not in the plan, needed for the pad: `anton_set_value` ran its value function at the
+  firmware's map pass (every 25 ms); it now brings the pass forward
+  (`ParameterMap::passSoon`), so the pad's recolour runs at the next pass.
+- On screen the current page's CHANGED may come twice (the hook's and the window's
+  7E 62, up to 50 ms later): suppressing the window's would need the on-screen active
+  values in the hashes; one re-read is harmless.
+
+Measured (plain build): a script's `setColor` to the host's `anton_read_view` 0.0-0.3 ms
+(background and on screen, any page); Step Seq's pad, `anton_set_value` to CHANGED for the
+Steps page about 1 ms, both layouts (API 16: 15-120 ms); a script recolouring a page every
+millisecond for 1 s: 188-198 CHANGED a second for it, the last state reported 0.5-3 ms after
+the last recolour; a control-set switch (no hook) still from the poll, at most 100 ms.
+Tests: `anton_test.py` `test_view_push`, `presets_test.py` `test_step_pads_pages`.
 
 **The change.**
 - `Control::setColour`, `setVariant`, `setVisible`, `setName`, the bounds and the input
@@ -177,7 +209,7 @@ instead of zctrls.
 
 | Phase | Content | Who | Depends on |
 |---|---|---|---|
-| A | push-based view events, API 17 | anton-ctrl agent | API 16 released |
+| A | push-based view events, API 17 (done, `wip/viewpush`) | anton-ctrl agent | API 16 released |
 | A' | zynthian drops its throttle for API >= 17 | electra-engine | A |
 | B1 | provider + DBM core in process, the JAM simulator, mk2 pages | anton-ctrl agent | decision 1, 3 |
 | B2 | Mini packing, the detail page, Step Seq's pads | anton-ctrl agent | B1 |
