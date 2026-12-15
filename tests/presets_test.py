@@ -1469,6 +1469,7 @@ def test_step_pads(an, jack, log, work):
 PAGES_CURRENT = {"mk2": 2, "mini": 3}
 PAGES_ON = {"mk2": lambda i: (33 + i, "value"), "mini": lambda i: (294, "on%d" % (i + 1))}
 PAGES_CHANGED = {"mk2": [1], "mini": [1, 5]}
+PAGES_PAD = {"mk2": 171, "mini": 471}
 
 
 def test_step_pads_pages(an, log, work):
@@ -1546,6 +1547,29 @@ def test_step_pads_pages(an, log, work):
                       % (name, where, step + 1, "on" if on else "off", current,
                          PAGES_CHANGED[layout], took * 1000, mine, got, step + 1, before,
                          after))
+            # a tap on step 2's pad (the hardware's press and release): the
+            # step toggles on the release, by the script's parameterMap.set,
+            # whose value function runs at the next pass too: CHANGED for the
+            # Steps page within 20 ms of the release (was a map pass, 25 ms)
+            pad = PAGES_PAD[layout] + 1
+            for _ in range(2):
+                before = pad_colors(an, slot, layout)[1]
+                an.set_value(slot, pad, 1, "value")
+                time.sleep(0.05)
+                an.read_view()
+                started = time.monotonic()
+                an.set_value(slot, pad, 0, "value")
+                got = []
+                while 1 not in got and time.monotonic() - started < 0.5:
+                    got += [e[2] for e in an.read_view()[0]
+                            if e[0] == slot and e[1] == z.ANTON_VIEW_CHANGED]
+                    time.sleep(0.0002)
+                took = time.monotonic() - started
+                time.sleep(0.3)
+                after = pad_colors(an, slot, layout)[1]
+                check(1 in got and took < 0.02 and after != before,
+                      "%s %s: a tap on step 2's pad: CHANGED for the Steps page %.1f ms after "
+                      "the release, pad %s -> %s" % (name, where, took * 1000, before, after))
             an.read_view()
             idle = changed(slot, 1.0)
             check(not idle, "%s %s: idle again 1 s: no CHANGED (%s)" % (name, where, idle))
