@@ -41,7 +41,7 @@ import json
 import os
 import struct
 
-ANTON_API_VERSION = 16
+ANTON_API_VERSION = 17
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -145,6 +145,7 @@ class anton_options(ctypes.Structure):
 		("widget_rate", ctypes.c_int),
 		("paint_purity", ctypes.c_int),
 		("lua_watchdog_ms", ctypes.c_int),
+		("view_coalesce_ms", ctypes.c_int),
 	]
 
 
@@ -408,13 +409,14 @@ class anton:
 	def create(self, directory, transport=ANTON_TRANSPORT_JACK, lane_rate=200, model="mk2",
 			clock_port=ANTON_PORT_DIN1, timeout_ms=30000, tools_dir=None, log_trace=False,
 			widget_op_cap=4096, widget_rate=30, paint_purity=ANTON_PAINT_PURITY_WARN,
-			lua_watchdog_ms=250):
+			lua_watchdog_ms=250, view_coalesce_ms=5):
 		"""The runtime (one per process, created once): starts the firmware and
 		waits until it runs. directory: the instance directory (card, EEPROM).
 		paint_purity: ANTON_PAINT_PURITY_OFF, _WARN or _REFUSE (anton.h
 		"Paint purity"). lua_watchdog_ms: a main-loop pass's budget for a
 		preset's Lua before the call running over gets a Lua error (250; -1:
-		off)."""
+		off). view_coalesce_ms: the view events a setter's change pushes, at
+		most one look at a source per this many ms (5; -1: none)."""
 		options = anton_options()
 		self.libanton.anton_options_init(ctypes.byref(options))
 		self._keep = [_bytes(directory), _bytes(model), _bytes(tools_dir)]
@@ -428,6 +430,7 @@ class anton:
 		options.widget_rate = widget_rate
 		options.paint_purity = paint_purity
 		options.lua_watchdog_ms = lua_watchdog_ms
+		options.view_coalesce_ms = view_coalesce_ms
 		rt = self.libanton.anton_create(ctypes.byref(options))
 		if not rt:
 			raise AntonError("anton_create", ANTON_EIO, self.last_error())

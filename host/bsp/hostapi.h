@@ -275,6 +275,13 @@ bool hostSwitchPreset(int slot);
  * visibility, bounds, inputs, ranges, overlays; not their values); 0 for
  * none */
 uint32_t hostStructureHash(int slot);
+/* the view hook (firmware/Model/Control.h: controlViewHook): mark(slot
+ * 1-72, page, what) called on the firmware thread when a control's or a
+ * group's setter (a colour, a variant, a name, visibility, bounds, inputs),
+ * a script's or the host's active value changed what a page view shows;
+ * what 0 a look (colour, variant), 1 the structure, 2 the active value.
+ * nullptr: none (the default) */
+void hostSetViewMark(void (*mark)(int slot, int page, int what));
 /* the pages hostViewState hashes one by one: 1-12 ([0] unused) */
 static const int hostViewPages = 13;
 /* what the slot's page views show besides the values, as hashes: hash the

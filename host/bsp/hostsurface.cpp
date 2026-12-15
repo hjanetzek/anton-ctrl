@@ -277,21 +277,30 @@ bool hostSurfaceSetValue(int slot, int controlId, const char *valueId, int kind,
         : (kind == 1) ? MainDelegate::SurfaceValueChange::step
                       : MainDelegate::SurfaceValueChange::reset;
     const char *id = (valueId && valueId[0]) ? valueId : nullptr;
+    bool changed = false;
     if (onScreen(*context)) {
-        return (context->delegate->changeSurfaceValue((uint16_t)controlId, id, change, amount));
+        changed = context->delegate->changeSurfaceValue((uint16_t)controlId, id, change, amount);
+    } else {
+        const Control &control = context->preset->getControl((uint16_t)controlId);
+        if (!control.isValid() || control.values.empty()) {
+            return (false);
+        }
+        changed = applySurfaceValueChange(*context->map, control,
+                                          backgroundActiveIndex(*context, control), id, change,
+                                          amount);
     }
-    const Control &control = context->preset->getControl((uint16_t)controlId);
-    if (!control.isValid() || control.values.empty()) {
-        return (false);
+    /* its value function (a pad's script recolouring its page) at the next
+     * pass, not up to 25 ms later: with the view hook, a pad pressed on a
+     * host's controller lights a few ms after the press */
+    if (changed) {
+        ParameterMap::passSoon();
     }
-    return (applySurfaceValueChange(*context->map, control,
-                                    backgroundActiveIndex(*context, control), id, change,
-                                    amount));
+    return (changed);
 }
 
 /* in the background: a value of a multi-value control of the current page
  * (the window's MultiValue handles; here any of its values) */
-bool hostSurfaceSetActiveValue(int slot, int controlId, const char *valueId)
+static bool setActiveValueOf(int slot, int controlId, const char *valueId)
 {
     PresetContext *context = contextWithPreset(slot);
     if (!context || controlId <= 0 || controlId >= 0x4000 || !valueId) {
@@ -322,7 +331,7 @@ bool hostSurfaceSetActiveValue(int slot, int controlId, const char *valueId)
     return (true);
 }
 
-bool hostSurfaceStepActiveValue(int slot, int controlId, int direction)
+static bool stepActiveValueOf(int slot, int controlId, int direction)
 {
     PresetContext *context = contextWithPreset(slot);
     if (!context || controlId <= 0 || controlId >= 0x4000 || direction == 0) {
@@ -341,6 +350,56 @@ bool hostSurfaceStepActiveValue(int slot, int controlId, int direction)
                       % count;
     activeValuesOf(*context)[control.getId()] = (uint8_t)index;
     return (true);
+}
+
+/* the active value changed: its page marked (hostSetViewMark) */
+static void activeValueChanged(int slot, int controlId)
+{
+    PresetContext *context = contextWithPreset(slot);
+    if (context && controlViewHook) {
+        const Control &control = context->preset->getControl((uint16_t)controlId);
+        if (control.isValid()) {
+            controlViewHook(context->preset, control.getPageId(), ControlView::active);
+        }
+    }
+}
+
+bool hostSurfaceSetActiveValue(int slot, int controlId, const char *valueId)
+{
+    const bool changed = setActiveValueOf(slot, controlId, valueId);
+    if (changed) {
+        activeValueChanged(slot, controlId);
+    }
+    return (changed);
+}
+
+bool hostSurfaceStepActiveValue(int slot, int controlId, int direction)
+{
+    const bool changed = stepActiveValueOf(slot, controlId, direction);
+    if (changed) {
+        activeValueChanged(slot, controlId);
+    }
+    return (changed);
+}
+
+/* --- the view hook (Control.h: controlViewHook) --- */
+
+static void (*viewMark)(int slot, int page, int what) = nullptr;
+
+/* firmware thread: a preset's control or group changed what a page view
+ * shows; its context's slot (1-72) told */
+static void viewChangedHook(const Preset *preset, uint8_t pageId, uint8_t what)
+{
+    const PresetContext *context = preset->context;
+    if (viewMark && context) {
+        viewMark(contextTag(*context), pageId, what);
+    }
+}
+
+void hostSetViewMark(void (*mark)(int slot, int page, int what))
+{
+    viewMark = mark;
+    controlViewHook = mark ? viewChangedHook : nullptr;
 }
 
 namespace

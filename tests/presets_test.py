@@ -1472,8 +1472,13 @@ PAGES_CHANGED = {"mk2": [1], "mini": [1, 5]}
 
 
 def test_step_pads_pages(an, log, work):
+    """API next (push-based view events): a pad pressed by anton_set_value
+    while another page is current: CHANGED for the Steps page under 20 ms
+    after the press (the value function at the next pass, the view hook's
+    CHANGED right after it), in the background and on screen, both
+    layouts"""
     print("-- Step Seq's pads while another page is current: CHANGED for the Steps page "
-          "(background and on screen)")
+          "within 20 ms of the press (background and on screen)")
     project = json.loads((SEQUENCER / "Step_Seq.eproj").read_text(encoding="utf-8"))
     for layout, slot in DETAIL_SLOTS.items():
         lua = project["lua"] + ("\nlocal viewsReady = preset.onReady\nfunction preset.onReady()"
@@ -1515,25 +1520,29 @@ def test_step_pads_pages(an, log, work):
                 control, value_id = PAGES_ON[layout](step)
                 before = pad_colors(an, slot, layout)[step]
                 an.read_view()
-                started = time.time()
+                started = time.monotonic()
                 an.set_value(slot, control, on, value_id)
                 got = []
                 while (not set(PAGES_CHANGED[layout]) <= set(got)
-                       and time.time() - started < 0.5):
-                    got += changed(slot, 0.01)
-                took = time.time() - started
+                       and time.monotonic() - started < 0.5):
+                    got += [e[2] for e in an.read_view()[0]
+                            if e[0] == slot and e[1] == z.ANTON_VIEW_CHANGED]
+                    time.sleep(0.0002)
+                took = time.monotonic() - started
                 got += changed(slot, 0.3)
                 after = pad_colors(an, slot, layout)[step]
                 others = sorted(set(got) - {current})
-                # the current page's: the Mini's note recoloured there, exactly one
+                # the current page's: the Mini's note recoloured there, one (on
+                # screen the hook's and the window's 7E 62 may both come)
                 mine = got.count(current)
-                check(others == PAGES_CHANGED[layout] and took < 0.3
+                check(others == PAGES_CHANGED[layout] and took < 0.02
                       and after == (PAD_ON if on else PAD_OFF) and after != before
-                      and len(got) <= 2 * len(PAGES_CHANGED[layout]) + 1
-                      and mine == (1 if layout == "mini" else 0)
+                      and len(got) <= 2 * len(PAGES_CHANGED[layout]) + 2
+                      and (mine == 0 if layout != "mini" else
+                           mine == 1 or (mine == 2 and where == "on screen"))
                       and an.pages(slot)["current"] == current,
                       "%s %s: step %d %s by its On (page %d current): CHANGED for pages %s "
-                      "after %.0f ms, %d for the current page (%s), pad %d %s -> %s"
+                      "after %.1f ms, %d for the current page (%s), pad %d %s -> %s"
                       % (name, where, step + 1, "on" if on else "off", current,
                          PAGES_CHANGED[layout], took * 1000, mine, got, step + 1, before,
                          after))

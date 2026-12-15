@@ -33,9 +33,11 @@
  * the MIDI output's owner tag says whose, hostMidiOutputOwner) and the
  * screen's 7E 60-7E 62 (the window's, for the source on screen) are taken
  * from what the firmware sends on its control port (a MIDI output tap)
- * into the value and view rings; the view events of the sources in the
- * background, and "controls changed" of every source, come from hashes of
- * their page views polled ten times a second.
+ * into the value and view rings; the other view events, and "controls
+ * changed" of every source, come from hashes of their page views: looked
+ * at right after a pass whose setters marked the source (the view hook,
+ * hostSetViewMark: pushViewChanges), and polled ten times a second as the
+ * catch-all.
  * MIDI out: the same tap sends each message to the JACK client of the
  * source that sent it (its owner tag), filtered by that client's jack_out;
  * the firmware's own (no owner) goes to the client of the source on
@@ -377,6 +379,10 @@ struct SlotState {
     unsigned pageLoads = 0;
     /* the detail page last reported open (ANTON_VIEW_OVERLAY), 0 none */
     int reportedDetail = 0;
+    /* the coalescing (view_coalesce_ms): when each page's CHANGED, and
+     * CONTROLS_CHANGED, may be pushed again */
+    uint64_t pageOpenUs[hostViewPages] = {};
+    uint64_t structureOpenUs = 0;
     /* the loads seen to have run their onReady (the transport's joins) */
     unsigned readyLoads = 0;
 };
@@ -448,6 +454,13 @@ struct anton_runtime {
     uint64_t nextLaneFlushUs = 0;
     uint64_t nextHashMs = 0;
     std::atomic<int> foregroundSlot{ 0 }; /* 1-72, 0: none */
+    /* the view hook's marks (hostSetViewMark), a slot's: viewStructure,
+     * viewLook(page), viewForced(page); set by the setters (fetch_or),
+     * taken by pushViewChanges (exchange); the firmware thread's both, but
+     * atomic: a setter may run on another thread one day */
+    std::atomic<uint32_t> viewMarks[72] = {};
+    uint64_t viewCoalesceUs = 5000;
+    uint64_t viewHookLooks = 0, viewHookEvents = 0;
 
     /* the Lua widgets: the frames (widgetsLock) and, the firmware thread's,
      * the watched and dirty ones */
@@ -707,6 +720,34 @@ void pushView(anton_runtime *rt, int slot, int kind, int page, int arg)
     rt->view.push(event);
 }
 
+/* the view hook's marks (anton_runtime::viewMarks) */
+const uint32_t viewStructure = 1u;
+inline uint32_t viewLook(int page)
+{
+    return (page >= 1 && page < 16) ? 1u << page : 0;
+}
+inline uint32_t viewForced(int page)
+{
+    return (page >= 1 && page < 16) ? 1u << (16 + page) : 0;
+}
+
+/* firmware thread (hostSetViewMark): a setter changed what a page view of
+ * the slot (1-72) shows */
+void viewMark(int slot, int page, int what)
+{
+    anton_runtime *rt = current;
+    if (!rt || slot < 1 || slot > 72) {
+        return;
+    }
+    uint32_t marks = viewLook(page);
+    if (what == 1) {
+        marks |= viewStructure;
+    } else if (what == 2) {
+        marks |= viewForced(page);
+    }
+    rt->viewMarks[slot - 1].fetch_or(marks, std::memory_order_relaxed);
+}
+
 /* --- the Lua widgets (firmware thread) --- */
 
 /* a watched widget has something new to show */
@@ -963,25 +1004,44 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
     (void)cable;
 }
 
-/* ten times a second: each source's controls ("controls changed"); for
- * the ones in the background what the page view of their current page
- * shows (the window tells the screen's, 7E 62); for every source, on screen
- * too, what the page views of its other pages show (a script recolouring
- * the controls of a page not shown: CHANGED for that page) */
-void pollViews(anton_runtime *rt)
+/* one source's view events, from what its page views show now against what
+ * was last reported (one set of hashes for both callers, so neither repeats
+ * the other's event):
+ *   - the poll (marks 0), ten times a second: the controls ("controls
+ *     changed"); in the background what the page view of the current page
+ *     shows (the window tells the screen's, 7E 62); on screen too what the
+ *     page views of the other pages show (a script recolouring the controls
+ *     of a page not shown: CHANGED for that page);
+ *   - the view hook's marks (pushViewChanges), right after the pass a
+ *     setter ran in: the same, the structure only when marked, and on
+ *     screen also the current page's looks and a forced page (an active
+ *     value on screen, which the hashes leave to the window). Nothing
+ *     before the poll has seen a load (its CONTROLS_CHANGED says it all).
+ * The coalescing (view_coalesce_ms): a page is reported at most once per
+ * window (CONTROLS_CHANGED likewise); a change inside its window is held
+ * (its hash kept, its mark set again) and reported when the window ends,
+ * so the last change always is. */
+void viewSlot(anton_runtime *rt, int slot, uint32_t marks, uint64_t now)
 {
+    SlotState &state = rt->slots[slot];
     const int shown = rt->foregroundSlot;
-    for (int slot = 0; slot < 72; slot++) {
-        SlotState &state = rt->slots[slot];
-        if (!state.source) {
-            continue;
-        }
+    const bool hooked = marks != 0;
+    /* a load or a restore (of the same preset too: its controls are the
+     * file's again): CONTROLS_CHANGED says it all */
+    const unsigned loads = hostPresetLoads(slot + 1);
+    const bool loaded = loads != state.pageLoads;
+    if (hooked && (loaded || !state.pagesKnown)) {
+        return;
+    }
+    if (!hooked) {
         refreshDefaultMap(rt, slot);
-        /* a load or a restore (of the same preset too: its controls are
-         * the file's again): CONTROLS_CHANGED says it all */
-        const unsigned loads = hostPresetLoads(slot + 1);
-        const bool loaded = loads != state.pageLoads;
-        uint32_t structure = hostStructureHash(slot + 1);
+    }
+    uint32_t held = 0; /* the marks set again: changes inside their window */
+    uint32_t structure = state.structureHash;
+    if (hooked && (marks & viewStructure) && now < state.structureOpenUs) {
+        held |= viewStructure;
+    } else if (!hooked || (marks & viewStructure)) {
+        structure = hostStructureHash(slot + 1);
         if (structure != state.structureHash || (loaded && structure)) {
             /* overlays made or changed (a script's overlays.create, a
              * load): those in the unit's port vocabulary relabelled */
@@ -991,58 +1051,119 @@ void pollViews(anton_runtime *rt)
             state.structureHash = structure;
             if (structure) {
                 pushView(rt, slot, ANTON_VIEW_CONTROLS_CHANGED, 0, 0);
+                state.structureOpenUs = now + rt->viewCoalesceUs;
             }
         }
-        if (loaded) {
-            /* no PAGE_SWITCHED, no CHANGED for it: the hashes taken again */
-            state.pageLoads = loads;
-            state.reportedPage = -1;
-            state.pagesKnown = false;
-            state.viewPage = -1;
+    }
+    if (loaded) {
+        /* no PAGE_SWITCHED, no CHANGED for it: the hashes taken again */
+        state.pageLoads = loads;
+        state.reportedPage = -1;
+        state.pagesKnown = false;
+        state.viewPage = -1;
+    }
+    const bool isShown = shown == slot + 1;
+    if (isShown != state.wasShown) {
+        state.wasShown = isShown;
+        state.viewHash = 0;
+        state.viewPage = -1;
+        state.activesKnown = false;
+    }
+    uint32_t hash = 0;
+    int page = 0;
+    uint32_t looks[hostViewPages];
+    uint32_t actives[hostViewPages];
+    if (!hostViewState(slot + 1, structure, &hash, &page, looks, actives)) {
+        return;
+    }
+    /* the current page, on screen too (the window's 7E 62 may come
+     * later, or have come while the slot moved on or off the screen) */
+    noteDetail(rt, slot);
+    notePage(rt, slot, page);
+    /* the pages, after the PAGE_SWITCHED: one CHANGED per page whose view
+     * changed (the current page's: on screen the window's and the hook's,
+     * in the background the hash's) */
+    const bool known = state.pagesKnown;
+    for (int other = 1; other < hostViewPages; other++) {
+        const bool lookChanged = looks[other] != state.pageLooks[other];
+        const bool activeChanged = state.activesKnown && actives[other] != state.pageActives[other];
+        const bool forced = hooked && isShown && (marks & viewForced(other));
+        bool changed = false;
+        if (other != page) {
+            changed = lookChanged || activeChanged || forced;
+        } else if (isShown) {
+            changed = hooked && (lookChanged || forced);
+        } else {
+            changed = hash != state.viewHash && state.viewPage >= 0;
         }
-        const bool isShown = shown == slot + 1;
-        if (isShown != state.wasShown) {
-            state.wasShown = isShown;
-            state.viewHash = 0;
-            state.viewPage = -1;
-            state.activesKnown = false;
-        }
-        uint32_t hash = 0;
-        int page = 0;
-        uint32_t looks[hostViewPages];
-        uint32_t actives[hostViewPages];
-        if (!hostViewState(slot + 1, structure, &hash, &page, looks, actives)) {
-            continue;
-        }
-        /* the current page, on screen too (the window's 7E 62 may come
-         * later, or have come while the slot moved on or off the screen) */
-        noteDetail(rt, slot);
-        notePage(rt, slot, page);
-        /* the other pages, after the PAGE_SWITCHED (the current page's
-         * CHANGED is the window's on screen, the hash's below in the
-         * background): one CHANGED per page whose view changed */
-        for (int other = 1; other < hostViewPages; other++) {
-            if (other != page && state.pagesKnown
-                && (looks[other] != state.pageLooks[other]
-                    || (state.activesKnown && actives[other] != state.pageActives[other]))) {
-                pushView(rt, slot, ANTON_VIEW_CHANGED, other, 0);
+        if (known && changed) {
+            if (now < state.pageOpenUs[other]) {
+                /* inside its window: reported when it ends */
+                held |= viewLook(other) | (forced ? viewForced(other) : 0);
+                continue;
+            }
+            pushView(rt, slot, ANTON_VIEW_CHANGED, other, 0);
+            state.pageOpenUs[other] = now + rt->viewCoalesceUs;
+            if (hooked) {
+                rt->viewHookEvents++;
             }
         }
-        memcpy(state.pageLooks, looks, sizeof looks);
-        memcpy(state.pageActives, actives, sizeof actives);
-        state.pagesKnown = true;
-        state.activesKnown = true;
-        if (isShown) {
-            continue;
-        }
-        if (hash != state.viewHash) {
-            const bool first = state.viewPage < 0;
-            if (!first) {
-                pushView(rt, slot, ANTON_VIEW_CHANGED, page, 0);
-            }
+        state.pageLooks[other] = looks[other];
+        state.pageActives[other] = actives[other];
+        if (other == page && !isShown) {
             state.viewHash = hash;
             state.viewPage = page;
         }
+    }
+    state.pagesKnown = true;
+    state.activesKnown = true;
+    if (held) {
+        rt->viewMarks[slot].fetch_or(held, std::memory_order_relaxed);
+    }
+}
+
+/* ten times a second: every source's view events, from its hashes (the
+ * catch-all: a SysEx change, the window's, whatever has no hook) */
+void pollViews(anton_runtime *rt)
+{
+    const uint64_t now = monotonicMicros();
+    for (int slot = 0; slot < 72; slot++) {
+        if (rt->slots[slot].source) {
+            viewSlot(rt, slot, 0, now);
+        }
+    }
+}
+
+/* every pass (the engine's tick, 1 kHz and more): the sources the view hook
+ * marked looked at, so a setter's change is reported right after the pass
+ * it ran in; a page at most once per view_coalesce_ms (a change inside its
+ * window waits for its end: the last change is always reported) */
+void pushViewChanges(anton_runtime *rt)
+{
+    uint64_t now = 0;
+    for (int slot = 0; slot < 72; slot++) {
+        uint32_t marks = rt->viewMarks[slot].load(std::memory_order_relaxed);
+        if (!marks) {
+            continue;
+        }
+        SlotState &state = rt->slots[slot];
+        if (!now) {
+            now = monotonicMicros();
+        }
+        /* a look when one of the marked has its window open */
+        bool due = (marks & viewStructure) && now >= state.structureOpenUs;
+        for (int page = 1; page < hostViewPages && !due; page++) {
+            due = (marks & (viewLook(page) | viewForced(page))) && now >= state.pageOpenUs[page];
+        }
+        if (!due) {
+            continue;
+        }
+        marks = rt->viewMarks[slot].exchange(0, std::memory_order_acquire);
+        if (!marks || !state.source) {
+            continue;
+        }
+        rt->viewHookLooks++;
+        viewSlot(rt, slot, marks, now);
     }
 }
 
@@ -1166,6 +1287,7 @@ void betweenPasses(void)
     pollJoins(rt);
     pollWidgets(rt);
 
+    pushViewChanges(rt);
     const uint64_t now = monotonicMillis();
     if (now >= rt->nextHashMs) {
         rt->nextHashMs = now + 100;
@@ -1536,6 +1658,7 @@ ANTON_EXPORT void anton_options_init(anton_options *options)
     options->widget_rate = 30;
     options->paint_purity = ANTON_PAINT_PURITY_WARN;
     options->lua_watchdog_ms = 250;
+    options->view_coalesce_ms = 5;
 }
 
 ANTON_EXPORT int anton_api_version(void)
@@ -1640,6 +1763,13 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     if (options.widget_rate == 0) {
         options.widget_rate = 30;
     }
+    if (options.view_coalesce_ms == 0) {
+        options.view_coalesce_ms = 5;
+    }
+    if (options.view_coalesce_ms < -1 || options.view_coalesce_ms > 1000) {
+        fail(ANTON_EINVAL, "view_coalesce_ms: 1-1000, 0 (the default: 5) or -1 (none)");
+        return nullptr;
+    }
     if (options.lua_watchdog_ms == 0) {
         options.lua_watchdog_ms = 250;
     }
@@ -1685,6 +1815,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     rt->logTrace = options.log_trace != 0;
     rt->widgetOpCap = options.widget_op_cap < 0 ? 0 : options.widget_op_cap;
     rt->widgetIntervalMs = 1000 / options.widget_rate;
+    rt->viewCoalesceUs = options.view_coalesce_ms < 0 ? 0 : 1000 * (uint64_t)options.view_coalesce_ms;
     rt->createdMs = monotonicMillis();
     clearCardPresets(rt->card);
 
@@ -1697,6 +1828,9 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     hostSetRamModel(HostRamModel::Unlimited);
     hostSetControllerModel(model);
     hostSetRestartHandler(onRestart);
+    /* the setters' marks (pushViewChanges); left installed after
+     * anton_destroy (viewMark finds no runtime then) */
+    hostSetViewMark(viewMark);
     /* a preset's commands.run("reboot") or "sleep" refused: they would end
      * or stall every source in the caller's process */
     /* test only (tests/anton_test.py test_power_commands): allowed,
@@ -3087,7 +3221,10 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                + ",\"overflows\":" + std::to_string(lost) + "}";
         rt->view.figures(&queued, &lost);
         out += ",\"view\":{\"queued\":" + std::to_string(queued)
-               + ",\"overflows\":" + std::to_string(lost) + "}";
+               + ",\"overflows\":" + std::to_string(lost)
+               + ",\"hookLooks\":" + std::to_string(rt->viewHookLooks)
+               + ",\"hookEvents\":" + std::to_string(rt->viewHookEvents)
+               + ",\"coalesceMs\":" + std::to_string(rt->viewCoalesceUs / 1000) + "}";
         rt->log.figures(&queued, &lost);
         out += ",\"log\":{\"queued\":" + std::to_string(queued)
                + ",\"overflows\":" + std::to_string(lost) + "}";

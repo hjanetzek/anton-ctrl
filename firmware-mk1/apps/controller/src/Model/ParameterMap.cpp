@@ -81,6 +81,13 @@ void ParameterMap::runPasses(void)
     }
 }
 
+void ParameterMap::passSoon(void)
+{
+    if (mapPassTaskAdded) {
+        mapPassTask.forceNextIteration();
+    }
+}
+
 ParameterMap::ParameterMap()
     : lastRead(nullptr), lastReadHash(0), enabled(false), onReadyPending(false)
 {

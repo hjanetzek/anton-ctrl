@@ -4,7 +4,25 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 16 (this version): view events for every page: ANTON_VIEW_CHANGED for a
+ * API 17 (this version): push-based view events:
+ * ANTON_VIEW_CHANGED pushed right after the firmware pass a change ran in,
+ * no longer up to 100 ms later: a hook in the setters (a control's colour,
+ * variant, name, visibility, bounds, inputs, page, control set; a group's;
+ * the active value by a script or anton_set_active_value) marks the page,
+ * and the library looks at a marked source between two passes (1 kHz and
+ * more): CHANGED for each page whose view changed (CONTROLS_CHANGED for the
+ * structure), typically 0.1-1 ms after the script's call, for every source,
+ * on screen and in the background. At most one per page per
+ * view_coalesce_ms (anton_options, default 5: at most 200 a second per
+ * page; the last change always reported, at the end of its window). The
+ * ten-a-second poll stays as the catch-all (SysEx, the window, anything
+ * without a hook) and sends nothing the hook already reported. A value set
+ * by anton_set_value (step, reset) runs its value function at the next
+ * pass instead of the map pass's up to 25 ms later: a pad pressed through
+ * it lights (CHANGED for its page) about 1 ms after the call.
+ * anton_stats' "view": "hookLooks", "hookEvents", "coalesceMs".
+ *
+ * API 16: view events for every page: ANTON_VIEW_CHANGED for a
  * change of what the page view of any page shows, not only the current
  * page's: a control's colour or variant on any page (a script's
  * setColor on its Steps page while another is current), in the background
@@ -269,7 +287,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 16
+#define ANTON_API_VERSION 17
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -354,6 +372,14 @@ typedef struct {
                               a warning naming the slot and the function,
                               counted in anton_stats "luaWatchdog". Default
                               250; -1: off; 0: the default */
+    /* API 17 (push-based view events; an older caller's struct_size
+     * leaves the default) */
+    int view_coalesce_ms;  /* the view events a setter's change pushes: at
+                              most one look at a source per this many ms
+                              (the last change always reported, at the
+                              end of the window), default 5 (at most 200
+                              ANTON_VIEW_CHANGED per page per second);
+                              -1: none (every pass); 0: the default */
 } anton_options;
 
 /* anton_options.paint_purity */
@@ -556,7 +582,9 @@ int anton_detail_close(anton_runtime *rt, int slot, int timeout_ms);
 /* 14 55: value value_id (NULL: the control's active value) of control set to
  * a display value (rounded; a list's: an overlay item's value), as a fader
  * on the surface: the MIDI goes out, the value's function and callbacks
- * run, a value event follows. */
+ * run, a value event follows. API 17: the value's function runs at the
+ * firmware's next pass (not at the map pass, up to 25 ms later), so what it
+ * recolours is reported (ANTON_VIEW_CHANGED) about 1 ms after the call. */
 int anton_set_value(anton_runtime *rt, int slot, int control, const char *value_id,
                  double display_value, int timeout_ms);
 /* the same by steps (a relative value takes only steps) */
@@ -894,10 +922,25 @@ int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, 
                            int *overflow);
 
 /* view events: what the page views of the source in slot show has
- * changed. The source on screen's current page: the window's events
- * (7E 60-7E 62) at once. Everything else from page views polled ten times
- * a second, for every source (no hooks in the setters, so a change made any
- * way - Lua, SysEx, a host's call - is seen):
+ * changed. Three sources, one set of hashes (none repeats another's event,
+ * the window's aside):
+ *   - the view hook (API 17): the setters a script or a call runs (a
+ *     control's colour, variant, name, visibility, bounds, inputs, page,
+ *     control set; a group's label, colour, variant, visibility, bounds;
+ *     the active value by a script or anton_set_active_value) mark their
+ *     page; right after the firmware pass they ran in (between two passes,
+ *     1 kHz and more) the library compares the marked source's page views
+ *     with what it last reported and pushes the events below. Latency: about
+ *     one pass (typically 0.1-1 ms after the script's call; measured
+ *     0.0-0.3 ms from a script's setColor to the caller's anton_read_view);
+ *     a pad pressed by anton_set_value: about 1 ms from the call (its value
+ *     function runs at the next pass);
+ *   - the window's events (7E 60-7E 62) at once, for the source on screen's
+ *     current page (at most every 50 ms);
+ *   - the ten-a-second poll, for every source: the catch-all for a change
+ *     without a hook (SysEx, the window's touch, a control-set switch, a
+ *     page switch, a detail page shown), at most 100 ms after it.
+ * What they report:
  *   - the current page of a source in the background: CHANGED for it when
  *     its structure, page, control set, detail page shown, or its
  *     controls' colours, variants or active values changed;
@@ -905,23 +948,27 @@ int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, 
  *     detail pages among them): CHANGED with that page when its controls'
  *     colours or variants changed (in the background their active values
  *     too), e.g. a script recolouring the pads of its Steps page while the
- *     Notes page is current. At most one per page per poll, however many
- *     changes the poll saw; none for the current page of the source on
- *     screen (the window's). Latency: at most 100 ms after the change (plus
- *     the firmware pass it ran in), on screen as in the background;
+ *     Notes page is current. On screen the current page's CHANGED is the
+ *     window's and the hook's (colours, variants, an active value);
  *   - CONTROLS_CHANGED: a hash of the preset's structure (every page's
  *     pages, controls - names, visibility, bounds, inputs, ranges, overlays
  *     - and groups - label, colour, variant, visibility, bounds) changed, or
  *     the source was loaded or restored (of the same preset too). A load or
- *     restore gives no CHANGED from the poll (nor PAGE_SWITCHED; on
- *     screen the window's may come): its CONTROLS_CHANGED says re-read
- *     everything; later changes (a script's onReady recolouring after it)
- *     give CHANGED as usual.
+ *     restore gives no CHANGED (nor PAGE_SWITCHED; on screen the window's
+ *     may come): its CONTROLS_CHANGED, from the poll, says re-read
+ *     everything (the hook stays silent for the source until then);
+ *     later changes (a script's onReady recolouring after it) give CHANGED
+ *     as usual.
+ * Floods: at most one CHANGED per page, and one CONTROLS_CHANGED per
+ * source, per view_coalesce_ms (anton_options, default 5 ms: at most 200 a
+ * second per page, measured 190-198 for a script recolouring every
+ * millisecond); a change inside the window is reported when it ends, so
+ * the last state always is. However many changes a page had, one CHANGED.
  * A group change is CONTROLS_CHANGED (and, on the source on screen's
  * current page, the window's CHANGED, 7E 62). A page switch gives its
  * PAGE_SWITCHED before any CHANGED for the same page. A page's CHANGED may
- * come twice for one change around a page switch on screen (the window's
- * and the poll's); re-reading is harmless. Values are not part of them:
+ * come twice for one change on screen (the window's and the hook's or the
+ * poll's); re-reading is harmless. Values are not part of them:
  * those are value events.
  *
  * ANTON_VIEW_PAGE_SWITCHED (semantics fixed in API 12): the current page
@@ -1052,7 +1099,9 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
 /* JSON (anton_free): {"api","version","firmware":{"running","passes",
  * "longestPassUs","load","shownSlot","longestStallMs","lastLoadBlockMs",
  * "longestLoadBlockMs","loadsMeasured"},"rings":{"values":{"queued",
- * "overflows"},"view":{...},"log":{...},"lanes":{"count","overflows","samples":{"pushed",
+ * "overflows"},"view":{... and (API 17) "hookLooks" (the view hook's
+ * looks at a marked source), "hookEvents" (the events they pushed),
+ * "coalesceMs"},"log":{...},"lanes":{"count","overflows","samples":{"pushed",
  * "queued","lost","capacity"} (API 13: the timestamped samples' ring)}},
  * "midiIn":{"tagged","dropped","sysex","sysexDropped","sysexIgnored"},
  * "jack":{"running","clients","xruns",

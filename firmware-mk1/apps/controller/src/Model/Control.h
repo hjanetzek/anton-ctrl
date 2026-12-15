@@ -250,4 +250,16 @@ public:
     Span<Input> inputs;
 };
 
-
+/**
+ * @brief The host's view hook (ANTON_HOST's library; nullptr on the unit):
+ * something a page view shows changed, of a control or group of @p preset on
+ * page @p pageId. @p what: ControlView::look (a colour, a variant),
+ * ControlView::structure (a name, visibility, bounds, inputs, the page or
+ * control set, a group's), ControlView::active (the active value). Called by
+ * the setters below, Lua's group setters and active value; the host marks
+ * the page and reports it (ANTON_VIEW_CHANGED) a few ms later.
+ */
+namespace ControlView {
+enum : uint8_t { look = 0, structure = 1, active = 2 };
+}
+extern void (*controlViewHook)(const Preset *preset, uint8_t pageId, uint8_t what);

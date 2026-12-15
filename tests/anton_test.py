@@ -1099,6 +1099,198 @@ def test_view_pages(an, work):
     an.read_view()
 
 
+VIEWPUSH_LUA = """
+-- anton_test.py (test_view_push): STEP (control 1, page 1) recolours FAR
+-- (control 3, page 3: 1, 3), HERE (control 2, page 1: 2), each stamped on
+-- the data pipe "stamp" (CLOCK_MONOTONIC, the moment of the setColor) just
+-- before; 6/7 switch page 1's control set (no setter: the poll's alone);
+-- 5 floods: FAR recoloured every millisecond for 1 s (schedule.every),
+-- then its last colour, 0xFFFF00, stamped with 99
+local stamp = nil
+local flood = nil
+local function mark(value)
+    if not stamp then
+        stamp = pipe.acquire("stamp")
+    end
+    pipe.send(stamp, value)
+end
+function onStep(valueObject, value)
+    if value == 1 then
+        mark(value)
+        controls.get(3):setColor(0xFF0000)
+    elseif value == 2 then
+        mark(value)
+        controls.get(2):setColor(0x00FF00)
+    elseif value == 3 then
+        mark(value)
+        controls.get(3):setColor(0x0000FF)
+    elseif value == 4 then
+        mark(value)
+        controls.get(2):setColor(0xF49500)
+    elseif value == 6 then
+        pages.setActiveControlSet(2)
+    elseif value == 7 then
+        pages.setActiveControlSet(1)
+    elseif value == 5 and not flood then
+        local started = schedule.now()
+        local n = 0
+        mark(50)
+        flood = schedule.every(1, function()
+            n = n + 1
+            if schedule.now() - started >= 1000 then
+                schedule.cancel(flood)
+                flood = nil
+                mark(99)
+                controls.get(3):setColor(0xFFFF00)
+                print("flood " .. n)
+            else
+                controls.get(3):setColor(n % 2 == 0 and 0x00FFFF or 0xFF00FF)
+            end
+        end)
+    end
+end
+"""
+
+
+def test_view_push(an, work):
+    """Push-based view events (API next): a setter's change (a script's
+    recolour of page 3 while page 1 is current) reaches the host as
+    ANTON_VIEW_CHANGED a few ms after the script's call (the library's next
+    pass plus view_coalesce_ms, not the poll's 100 ms), in the background
+    and on screen; a change without a hook (a control-set switch) still by
+    the ten-a-second poll; none when idle; a flood (a script recolouring
+    every millisecond for 1 s) at most one CHANGED per page per 5 ms, the
+    last state reported. The script stamps each change on a data pipe
+    (CLOCK_MONOTONIC), so the latency is from its call, not from the
+    host's set_value (whose value function waits for the map pass)."""
+    print("-- push-based view events (a setter's change within a few ms)")
+    epr = work / "viewpush.epr"
+    epr.write_text(viewpages_epr())
+    lua = work / "viewpush.lua"
+    lua.write_text(VIEWPUSH_LUA)
+    slot = 45
+    an.source_load(slot, str(epr), str(lua), timeout_ms=60000 * SLOW)
+    time.sleep(0.4)
+    check(an.stats()["rings"]["view"]["coalesceMs"] == 5, "view_coalesce_ms: 5 (the default)")
+    an.read_lane_samples()
+
+    def drain():
+        return [e for e in an.read_view()[0] if e[0] == slot]
+
+    def stamps():
+        return [(s.value, s.time_us / 1e6) for s in an.read_lane_samples()[0]
+                if s.slot == slot and s.name == "stamp"]
+
+    def latency(value, page):
+        """ms from the script's stamp to the CHANGED for page seen (the
+        reader spinning)"""
+        drain()
+        stamps()
+        an.set_value(slot, 1, value, "value")
+        started = time.monotonic()
+        seen = None
+        while time.monotonic() - started < 0.5 * SLOW:
+            if any(e[1] == z.ANTON_VIEW_CHANGED and e[2] == page for e in drain()):
+                seen = time.monotonic()
+                break
+            time.sleep(0.0002)
+        marks = [t for v, t in stamps() if v == value]
+        return (seen - marks[0]) * 1000 if seen and marks else None
+
+    for where in ("in the background", "on screen"):
+        if where == "on screen":
+            an.source_foreground(slot, timeout_ms=10000 * SLOW)
+            time.sleep(0.4)
+        an.set_value(slot, 1, 0, "value")
+        time.sleep(0.3)
+        drain()
+        time.sleep(1.0)
+        idle = [e for e in drain() if e[1] == z.ANTON_VIEW_CHANGED]
+        check(not idle, "%s: idle 1 s, no CHANGED: %s" % (where, idle))
+        took = []
+        for value in (1, 3, 1, 3, 1, 3):
+            took.append(latency(value, 3))
+            time.sleep(0.03 + 0.01 * len(took))
+        check(all(ms is not None and ms < 15 * SLOW for ms in took),
+              "%s: page 3 recoloured while page 1 is current: CHANGED for page 3 within 15 ms "
+              "of the script's call: %s ms" % (where, [ms and round(ms, 1) for ms in took]))
+        time.sleep(0.3)
+        took = []
+        for value in (2, 4):
+            took.append(latency(value, 1))
+            time.sleep(0.05)
+        check(all(ms is not None and ms < 15 * SLOW for ms in took),
+              "%s: the current page's control recoloured: its CHANGED within 15 ms: %s ms"
+              % (where, [ms and round(ms, 1) for ms in took]))
+        time.sleep(0.3)
+        late = [e for e in drain() if e[1] == z.ANTON_VIEW_CHANGED and e[2] != 1]
+        check(not late, "%s: no other page's CHANGED after them: %s" % (where, late))
+        an.set_value(slot, 1, 0, "value")
+
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    time.sleep(0.4)
+    print("-- a change without a hook (a control-set switch): the poll's")
+    for value in (6, 7):
+        drain()
+        hooked = an.stats()["rings"]["view"]["hookEvents"]
+        an.set_value(slot, 1, value, "value")
+        started = time.monotonic()
+        seen = wait_for(lambda: any(e[1] == z.ANTON_VIEW_CHANGED and e[2] == 1
+                                    for e in drain()), 0.5)
+        ms = (time.monotonic() - started) * 1000
+        check(seen and ms < 150 * SLOW and an.stats()["rings"]["view"]["hookEvents"] == hooked,
+              "pages.setActiveControlSet(%d) in the background: CHANGED for page 1 from the "
+              "poll within 150 ms of the call: %.0f ms (hook events %d -> %d)"
+              % (value - 5, ms, hooked, an.stats()["rings"]["view"]["hookEvents"]))
+
+    for where in ("in the background", "on screen"):
+        print("-- a flood %s: a script recolouring page 3 every ms for 1 s" % where)
+        if where == "on screen":
+            an.source_foreground(slot, timeout_ms=10000 * SLOW)
+        an.set_value(slot, 1, 0, "value")
+        time.sleep(0.4)
+        drain()
+        stamps()
+        an.read_log()
+        an.set_value(slot, 1, 5, "value")
+        events = []
+        marks = []
+        deadline = time.monotonic() + 1.5 * SLOW
+        while time.monotonic() < deadline and not any(v == 99 for v, _ in marks):
+            events += [(time.monotonic(), e) for e in drain()]
+            marks += stamps()
+            time.sleep(0.001)
+        settle = time.monotonic() + 0.03 * SLOW
+        while time.monotonic() < settle:
+            events += [(time.monotonic(), e) for e in drain()]
+            time.sleep(0.0002)
+        marks += stamps()
+        lines = lua_lines(an, "flood ", 1)
+        began = [t for v, t in marks if v == 50]
+        ended = [t for v, t in marks if v == 99]
+        flood = [t for t, e in events if e[1] == z.ANTON_VIEW_CHANGED and e[2] == 3]
+        other = [e for t, e in events if e[1] != z.ANTON_VIEW_CHANGED or e[2] not in (1, 3)]
+        colour = next(c["color"] for c in an.page_view(slot, 3)["controls"] if c["id"] == 3)
+        runs = int(lines[0].split("flood ")[1]) if lines else 0
+        span = (ended[0] - began[0]) if began and ended else 1
+        check(runs > 300 and began and ended
+              and 50 < len(flood) <= 2 + 200 * span,
+              "%s: %d recolours in %.2f s: %d CHANGED for page 3 (%.0f/s, at most 200/s)"
+              % (where, runs, span, len(flood), len(flood) / span))
+        check(not other, "%s: the flood: no other event: %s" % (where, other[:5]))
+        check(flood and ended and flood[-1] >= ended[0] and colour == "FFFF00",
+              "%s: the flood's last state reported: a CHANGED %s the last recolour, page 3 "
+              "shows it (%s)" % (where, "%.1f ms after" % ((flood[-1] - ended[0]) * 1000)
+                                 if flood and ended else "none after", colour))
+        time.sleep(0.3 * SLOW)
+        after = [e for e in drain() if e[1] == z.ANTON_VIEW_CHANGED and e[2] == 3]
+        check(not after, "%s: after the flood: no CHANGED from the poll (the hook reported "
+              "the last state): %s" % (where, after))
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.read_view()
+
+
 def test_empty_inputs(an, work):
     """A control with "inputs": [] has no knob, and the parser doesn't read a
     bogus input from the ']' (it logged "deserializeJson() failed: NoMemory")."""
@@ -3146,6 +3338,7 @@ def main():
         test_page_switches(an, work)
     test_empty_inputs(an, work)
     test_view_pages(an, work)
+    test_view_push(an, work)
     if DETAIL.exists():
         test_detail_pages(an, work)
     if WATCHDOG.exists():
