@@ -53,13 +53,15 @@ def fader(ref, name, color, lo, hi, default, formatter=None, function="onParam",
             "values": [value], "low": lo}
 
 
-def choice(ref, name, color, items, default, function="onParam", param=None):
+def choice(ref, name, color, items, default, function="onParam", param=None, formatter=None):
     value = {"id": "value", "min": 0, "max": len(items) - 1, "defaultValue": default,
              "function": function,
              "message": {"type": "virtual", "deviceId": 1,
                          "parameterNumber": ref if param is None else param, "min": 0,
                          "max": len(items) - 1},
              "textValues": [{"value": i, "label": label} for i, label in enumerate(items)]}
+    if formatter:
+        value["formatter"] = formatter
     return {"reference": ref, "type": "list", "name": name, "color": color, "visible": True,
             "values": [value]}
 
@@ -375,6 +377,13 @@ STEP_SEL, PROB_SEL, RATCH_SEL = 110, 111, 112
 RANDOM, CLEAR, PREV, NEXT = 120, 121, 126, 127
 DARK = "5A5A5A"
 
+# Step Seq's step details: each step's own gate (0: the pattern's Gate,
+# 1-100 %; 128 added when the step is tied) and micro timing (-50..50 % of
+# a step), held by hidden controls (a step i: base + i); the detail page's
+# controls (its parameters; the mk2's references) and its page
+SGATE, MICRO = 130, 150
+DNOTE, DVEL, DGATE, DPROB, DRATCH, DMICRO, DTIE, MULTI, CLOSE, DSTEP = range(190, 200)
+
 
 def tiles_of(grid):
     return {entry[2]["reference"]: entry[2] for entry in grid}
@@ -383,9 +392,41 @@ SEQ_OFF = (4, 12)
 SEQ_HALF = (8, 16)
 
 
+def step_details(ref, name=True):
+    """the detail page's controls (Step Seq's step details): Note, Velocity,
+    Gate, Probability, Ratchet, Micro, Tie and Step, references from ref
+    (+ 0..6, 9), their parameters 190-196 and 199; the mk2's names whole,
+    the Mini's short"""
+    def r(param):
+        return ref + param - DNOTE
+    return [fader(r(DNOTE), "Note", BLUE, 0, 127, 60, "fmtDNote", "onDetail", param=DNOTE),
+            fader(r(DVEL), "Velocity" if name else "Vel", ORANGE, 0, 127, 100, "fmtDVel",
+                  "onDetail", param=DVEL),
+            fader(r(DGATE), "Gate", BLUE, 0, 100, 0, "fmtDGate", "onDetail", param=DGATE),
+            fader(r(DPROB), "Probability" if name else "Prob", GREEN, 0, 100, 100, "fmtDProb",
+                  "onDetail", param=DPROB),
+            fader(r(DRATCH), "Ratchet" if name else "Ratch", GREEN, 1, 4, 1, "fmtDRatch",
+                  "onDetail", param=DRATCH),
+            fader(r(DMICRO), "Micro", BLUE, -50, 50, 0, "fmtDMicro", "onDetail", param=DMICRO),
+            choice(r(DTIE), "Tie", BLUE, ["Off", "On"], 0, function="onDetail", param=DTIE,
+                   formatter="fmtDTie"),
+            fader(r(DSTEP), "Step", GREEN, 1, 16, 1, "fmtDStep", "onDetailStep", param=DSTEP)]
+
+
+def step_stores(gates_ref, micro_ref):
+    """the hidden controls of the steps' own gates (and ties) and micro
+    timing, sixteen values each"""
+    return (store(gates_ref, "Gates", [("gate%d" % (i + 1), SGATE + i + 1, 0, 228, 0)
+                                       for i in range(16)]),
+            store(micro_ref, "Micro", [("micro%d" % (i + 1), MICRO + i + 1, -50, 50, 0)
+                                       for i in range(16)]))
+
+
 def step_seq():
     """sixteen steps over three pages: the notes (and the pattern's
-    options, the widget), velocity and on, probability and ratchets"""
+    options, the widget), velocity and on, probability and ratchets; a
+    detail page (Step: a step's or the selected steps' details, shown over
+    the Notes page on a long press on the widget)"""
     grid, labels = [], []
     for i in range(16):
         row, column = divmod(i, 6)
@@ -414,8 +455,22 @@ def step_seq():
               (0, 0, label(106, "Probability", GREEN, 6), 3),
               (2, 4, label(107, "Random", GREEN, 2), 3),
               (3, 0, label(108, "Ratchets", GREEN, 6), 3)]
+    # the steps' own gates and micro timing: hidden, on Chance's empty cells
+    gates, micro = step_stores(95, 96)
+    grid += [(2, 5, gates, 3), (5, 4, micro, 3)]
+    # the detail page (4): its controls in rows 3 and 4 (control set 2),
+    # Multi and Close; the widget again where it is on Notes, so the panel
+    # holds it (a touch on it is the panel's)
+    details = step_details(DNOTE)
+    grid += [(2, c, t, 4) for c, t in enumerate(details[:6])]
+    grid += [(3, 0, details[6], 4), (3, 1, details[7], 4),
+             (3, 4, pad(MULTI, "Multi", WHITE, function="onMulti"), 4),
+             (3, 5, pad(CLOSE, "Close", WHITE, mode="momentary", function="onClose"), 4),
+             (4, 0, scope(99, BLUE, 6, 1, "Steps"), 4)]
+    labels += [(2, 0, label(97, "Step", GREEN, 6), 4), (4, 0, label(98, "Steps", BLUE, 6), 4)]
     return {
-        "name": "Step Seq", "pages": ["Notes", "Velocity", "Chance"],
+        "name": "Step Seq", "pages": ["Notes", "Velocity", "Chance", "Step"],
+        "detail": ["Step"],
         "sources": ["mini.lua", "sequencer.lua", "step_seq.lua"],
         "description": "A 16-step note sequencer played by Anton's engine on the transport's "
                        "steps: each step's note, velocity, on, probability and ratchets; the "
@@ -461,11 +516,23 @@ def step_seq_mini(mk2):
                                              for i in range(16)])))
     grid += mini_buttons(300, 6, [lambda page, ref: button(ref, "Random", WHITE, RANDOM),
                                   lambda page, ref: button(ref, "Clear", WHITE, CLEAR)])
+    # the steps' own gates and micro timing: hidden, under the widget and on
+    # Setup's last cell
+    gates, micro = step_stores(295, 296)
+    grid += [(5, 0, 3, gates), (6, 1, 3, micro)]
+    # the detail page (7): Note, Vel, Gate, Prob; Ratch, Micro, Tie, Step;
+    # the buttons Multi and Close
+    details = step_details(390, name=False)
+    grid += [(7, k // 4, k % 4, t) for k, t in enumerate(details)]
+    grid += [(7, "button", 0, button(324, "Multi", WHITE, MULTI, mode="toggle",
+                                     function="onMulti")),
+             (7, "button", 1, button(325, "Close", WHITE, CLOSE, function="onClose"))]
     labels = [(5, 0, 0, label(400, "Steps", BLUE, 4)), (5, 1, 0, label(401, "Step", GREEN, 3)),
               (5, 1, 3, label(402, "Random", GREEN, 1)), (6, 0, 0, label(403, "Pattern", BLUE, 4)),
-              (6, 1, 0, label(404, "Play", BLUE, 2))]
-    return {"pages": ["Notes 1-8", "Notes 9-16", "Vel 1-8", "Vel 9-16", "Chance", "Setup"],
-            "grid": grid, "labels": labels}
+              (6, 1, 0, label(404, "Play", BLUE, 2)), (7, 0, 0, label(405, "Step", GREEN, 4)),
+              (7, 1, 0, label(406, "Timing", BLUE, 4))]
+    return {"pages": ["Notes 1-8", "Notes 9-16", "Vel 1-8", "Vel 9-16", "Chance", "Setup",
+                      "Step"], "detail": ["Step"], "grid": grid, "labels": labels}
 
 
 # kick, snare, hat, perc: hits, steps, rotate, note, velocity, probability
@@ -624,20 +691,26 @@ def project(key, spec):
                                                    "tileId": tile["id"]}})
         return sorted(slots, key=lambda s: s["id"])
 
-    def pages_of(names):
-        return {str(i + 1): {"id": str(i + 1), "name": name} for i, name in enumerate(names)}
+    def pages_of(names, detail=()):
+        pages = {str(i + 1): {"id": str(i + 1), "name": name} for i, name in enumerate(names)}
+        for page in pages.values():
+            if page["name"] in detail:
+                # a detail page: shown over the current page (pages.showDetail),
+                # left out of the page navigation
+                page["detail"] = True
+        return pages
 
     layouts = [{
         "id": "mk2-6x6", "targetDevice": "mk2", "name": "6x6",
         "slots": slots_of(spec["grid"], spec["labels"], mk2_slot),
-        "pages": pages_of(spec.get("pages", [spec.get("page")])),
+        "pages": pages_of(spec.get("pages", [spec.get("page")]), spec.get("detail", ())),
     }]
     mini = spec.get("mini")
     if mini:
         layouts.append({
             "id": "mini-4x2", "targetDevice": "mini", "name": "4x2",
             "slots": slots_of(mini["grid"], mini["labels"], mini_slot),
-            "pages": pages_of(mini["pages"]),
+            "pages": pages_of(mini["pages"], mini.get("detail", ())),
         })
     refs = [t["reference"] for t in tiles]
     if len(refs) != len(set(refs)):

@@ -77,14 +77,33 @@ unit (no `modulation.pattern`) a preset shows "Needs Anton" and does nothing els
 
 | Preset | Pages | Controls |
 | --- | --- | --- |
-| Step Seq | Notes, Velocity, Chance | sixteen steps: each its note (Notes), velocity and on pad (Velocity), probability and ratchets (1-4, Chance); Length (1-16), Division (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), Swing, Transpose (±24), Gate, Channel (Notes); Seed for the probabilities (Chance) |
+| Step Seq | Notes, Velocity, Chance; the detail page Step | sixteen steps: each its note (Notes), velocity and on pad (Velocity), probability and ratchets (1-4, Chance); Length (1-16), Division (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), Swing, Transpose (±24), Gate, Channel (Notes); Seed for the probabilities (Chance); a step's details (Step, over Notes: below) |
 | Euclid Drums | Rhythm, Setup | four voices (Kick 36, Snare 38, Hat 42, Perc 39 by default), a row each: Hits, Steps (1-32), Rotate, Note, Vel, Prob; Division, Swing, Channel (10), Seed and a mute a voice (Setup) |
 
 Notes:
 
 - **Step Seq**: a step with its pad off, or velocity 0, is a rest; a velocity of 100 and up is
   drawn bright. The bars are the notes' heights, their solid part the probability, ticks above
-  them the ratchets. A step's change ends only that step's sounding note.
+  them the ratchets, a line on to the next step a tie. A step's change ends only that step's
+  sounding note.
+- **Step Seq's step details** (an Anton extension, `pages.showDetail`; on a unit without it a
+  tap only toggles): a **tap** on a step of the widget turns it on or off; a **long press**
+  (held 500 ms) opens the detail page **Step** over the Notes page with that step selected.
+  While it shows, a tap on a step selects it instead, and with **Multi** on adds it to the
+  selection or removes it (the last one stays); the widget marks the selected steps (the
+  note's name in green, a bar under it). The detail's controls are the selected steps':
+  **Note**, **Velocity** (0: a rest), **Gate** (the step's own length, 1-100 %; 0, "Pat",
+  the pattern's Gate), **Probability**, **Ratchet** (1-4), **Micro** (timing, -50..50 % of a
+  step), **Tie** (the note held into the next step: legato, or one note on through it when
+  that plays the same note), and **Step** (the step shown; turned: that step selected, with
+  Multi on only shown; pushed: added or removed). With several selected, a control whose
+  steps differ shows "mixed"; a change sets the value on every selected step (absolute) and
+  the pattern plays it at once. **Close**, a tap outside the panel, the host's back button
+  or a page switch closes it and clears the selection; taps toggle again. The mk2's panel
+  holds the detail's knobs (rows 3-4, control set 2: knobs 1-8, Multi and Close on 11 and
+  12) and a copy of the widget (rows 5-6), so taps on the steps stay inside it. The steps'
+  own gate, tie and micro timing have no other control (hidden, kept with the preset's
+  values); the Notes, Velocity and Chance pages edit the rest as before.
 - **Euclid Drums**: each voice is a pattern of its own length (polymeters: a voice of 8 steps
   against one of 16), its hits spread evenly over its steps (Bjorklund: 4 of 16 on the beats, 7
   of 16 `x..x.x.x..x.x.x.`) and rotated to the right; probability per voice, drawn by the seed
@@ -106,7 +125,7 @@ so a host can push them or press them as pads (`anton_set_value`), the same eith
 
 | Preset | Mini pages | Context buttons | A push on a knob |
 | --- | --- | --- | --- |
-| Step Seq | Notes 1-8, Notes 9-16 (each step's note), Vel 1-8, Vel 9-16, Chance (the widget across the row; Step, Prob, Ratch: the step selected and its probability and ratchets; Seed), Setup (Length, Division, Swing, Transpose, Gate, Channel) | Random (new notes: a minor pentatonic over two octaves from the lowest note's C), Clear (every step off; again: every step on), Prev, Next | a step's note or velocity, or Step: that step on or off (its knobs grey while off) |
+| Step Seq | Notes 1-8, Notes 9-16 (each step's note), Vel 1-8, Vel 9-16, Chance (the widget across the row; Step, Prob, Ratch: the step selected and its probability and ratchets; Seed), Setup (Length, Division, Swing, Transpose, Gate, Channel); the detail page Step (Note, Vel, Gate, Prob; Ratch, Micro, Tie, Step) | Random (new notes: a minor pentatonic over two octaves from the lowest note's C), Clear (every step off; again: every step on), Prev, Next; on the detail page Multi, Close | a step's note or velocity, or Step: that step on or off when let go (its knobs grey while off); held 500 ms: the step's details (the detail page, that step selected). On the detail page: Step (Multi on: that step added or removed), Tie (on or off) |
 | Basic LFO | LFO (Shape, Rate, Sync, Division; Depth, Offset and the scope over two cells), More (Phase, Width, Retrig; Send CC, CC Num, CC Ch) | Prev, Next | Sync, Send CC: on or off |
 | Dual LFO | LFO 1, LFO 1 More, LFO 2, LFO 2 More (each LFO as Basic LFO's two pages; a scope on each LFO's first, both drawn) | Prev, Next | Sync, Send CC: on or off |
 | Envelope | Envelope (Attack, Decay, Sustain, Release; the scope across the row), Notes (Velocity, Channel, Legato; Send CC, CC Num, CC Ch) | Trigger (held: the attack to the sustain, let go: the release), Prev, Next | Legato, Send CC: on or off |
@@ -116,6 +135,13 @@ so a host can push them or press them as pads (`anton_set_value`), the same eith
 
 Notes:
 
+- **Step Seq's step details on the Mini** (no touch): a push held 500 ms on a step's knob
+  (Notes, Vel, or Chance's Step for the step it shows) opens the detail page with that
+  step selected; a shorter push toggles the step when let go, as before. The detail's
+  knobs are the steps' details as on the mk2 (above); its Step knob chooses the step
+  (Multi off: selects it; Multi on: a push adds or removes it), the buttons Multi and Close
+  (pushed or pressed). Chosen over an "Edit" context button: the buttons are taken (Random,
+  Clear, Prev, Next), and the held push names the step itself.
 - **The steps' on, probabilities and ratchets** (Step Seq) have no knob of their own on the
   Mini: they are the values of three hidden controls (Probability, Ratchets under the widget
   on Chance, On on Setup), kept with the preset's values as the mk2's pads and faders are.
@@ -126,7 +152,7 @@ Notes:
   page, or under a scope).
 - **The widgets** are drawn for the Mini's cells (the scopes' drawing fits two cells or a
   row as it fits the mk2's row): Step Seq's sixteen steps across a row (the
-  selected step's note in green, underlined), Euclid Drums' rings across two cells (a
+  selected step's note in green, underlined; while the detail shows, the detail's selection), Euclid Drums' rings across two cells (a
   voice's page: its own ring lit with its name and count, the others dark) or a row (Setup).
   Paints are pure (no impure call), as the mk2's.
 - **Values and states are per layout.** A state carries the converted preset: one saved

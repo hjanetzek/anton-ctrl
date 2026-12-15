@@ -611,14 +611,26 @@ DrivenByMoss. The emulator side:
         `LONG`/`ANTON_TOUCH_LONG` (also the AntonWidget item), the page view's `overlay`,
         `ANTON_VIEW_OVERLAY`, the knobs on the panel, `anton_detail_close`;
         `tests/fixtures/detail`, `tests/detail-page.sim`, `test_detail_pages`.
-  - [ ] S1b-2 (presets): Step Seq reworked: short press on/off, long press into detail mode,
-        selection and Multi, the detail page (Note, Velocity, Gate, Probability, Ratchet,
-        Micro timing, Tie, Multi, Close).
+  - [x] S1b-2 (2026-12-15, branch `s1b2`; presets only): Step Seq's widget: a tap toggles a
+        step, a long press opens the detail page Step (mk2 page 4, Mini page 7) with it
+        selected; while it shows a tap selects, with Multi on adds or removes; Note, Velocity,
+        Gate, Probability, Ratchet, Micro, Tie and Step set on every selected step ("mixed"
+        where they differ), into the pattern at once; Multi, Close; every close clears the
+        selection. The Mini: a push held 500 ms on a step's knob (a short one still toggles,
+        now when let go); the Step knob and its push choose the steps. New per-step gate (0:
+        the pattern's), tie and micro timing (hidden stores). `presets_test.py`
+        `test_step_details`, `presets.sim` (`presets-step-seq-detail`,
+        `presets-step-seq-mini-detail`).
   - [ ] S1b-3 (zynthian-ui, electra-engine): the overlay drawn over the Grid page from
         `overlay` and the detail page's view, the encoders on it, `ANTON_TOUCH_LONG` from its
-        own long press on a widget cell, the back button through `anton_detail_close`.
+        own long press on a widget cell, the back button through `anton_detail_close`. Step
+        Seq's detail page holds a copy of the widget (a widget cell in the panel: its taps
+        forwarded as on the page); a Mini source's held push needs nothing new (switch down,
+        hold, up).
   - [ ] Later: a detail page as a Lua call too (`page:setDetail`), a panel title or close
-        button drawn by the firmware, a Mini push held mapped to `LONG`.
+        button drawn by the firmware, a Mini push held mapped to `LONG` (Step Seq times its
+        own with `schedule.after`); Step Seq's relative edits (velocity, micro timing moved
+        by the same amount on every selected step).
 
 - [ ] **MIDI ports that mean something in zynthian** (`docs/port-map-plan.md`):
   - [x] P1 (2026-12-08, API 10): `anton_source_ports` - per source each output (`midi1`,
