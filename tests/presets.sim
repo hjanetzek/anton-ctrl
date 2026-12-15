@@ -55,6 +55,11 @@ expect log preset loaded: name='Step Seq'
 wait 500
 lua 1 local s = modulation.stats() print("stepseq=" .. s.patterns)
 expect log lua: stepseq=1
+# the pads' colours at the load: the steps' state (13-16 on with Length 16;
+# row 3 is control set 2, drawn dimmed while set 1 is the active one, as
+# the Notes page's faders 13-16)
+lua 1 print(string.format("pads=%06X %06X %06X", controls.get(171):getColor(), controls.get(174):getColor(), controls.get(183):getColor()))
+expect log lua: pads=F49500 5A5A5A F49500
 expect screenshot presets-step-seq
 # Step Seq's Steps page (the first) and its step details (S1b-2): a touch
 # held on step 3's pad shows the detail page over the Steps page, its panel

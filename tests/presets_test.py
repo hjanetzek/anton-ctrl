@@ -1391,6 +1391,25 @@ def test_step_pads(an, jack, log, work):
               == colors_of([0 if i in SEQ_OFF or i == 6 else 1 for i in range(16)]),
               "%s: closed, the pads show the steps again; a tap toggles (step 7 off)" % name)
         press(an, slot, pad(7))
+        # a state restored (step 2 off, Length 12) into another slot: the
+        # pads' colours are the restored steps' from the start
+        press(an, slot, pad(2))
+        an.set_value(slot, LENGTH_CONTROL[layout], 12)
+        time.sleep(0.3)
+        state = work / ("step-seq-pads-%s.json" % layout)
+        an.state_get(slot, str(state))
+        an.source_layout(11, layout)
+        an.state_set(11, str(state), timeout_ms=60000)
+        time.sleep(0.5)
+        restored = pad_colors(an, 11, layout)
+        want = colors_of([0 if i in SEQ_OFF or i == 1 else 1 for i in range(16)], 12)
+        an.source_unload(11, timeout_ms=30000)
+        press(an, slot, pad(2))
+        an.set_value(slot, LENGTH_CONTROL[layout], 16)
+        time.sleep(0.3)
+        check(restored == want and steps_on(an, slot, layout)[1] == 1,
+              "%s: a state restored (step 2 off, Length 12) shows its steps on the pads at "
+              "once: %s" % (name, restored))
         if layout == "mini":
             # the Mini's push on a pad's knob: as a press of the pad
             push(an, slot, pad(2), 2)
