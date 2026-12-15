@@ -684,7 +684,8 @@ the SysEx API, the C API, the display-list replayers), built with clang in their
 (`cmake -S . -B build-fuzz -G Ninja -DFUZZ=ON -DCMAKE_C_COMPILER=clang
 -DCMAKE_CXX_COMPILER=clang++`), seeded by `tests/fuzz/seeds.sh`, run by `tests/fuzz/run.sh
 TARGET SECONDS JOBS`; the inputs of the bugs they found are replayed by `tests/fuzz_replay.sh`
-in the normal builds (`build/fuzz_replay`).
+in the normal builds (`build/fuzz_replay`). The long fuzz runs are CI's ("Long runs" below),
+not a local step.
 
 The widgets are drawn by the `AntonWidget` QML module (`build/qml/AntonWidget`, a
 `QQuickPaintedItem` in C++, public Qt API only, built against Qt 6.12 with `-DWIDGET=ON`, the
@@ -786,7 +787,61 @@ a SKIP line in CI: Send LFO and Euclidean themselves beside our fixtures, Euclid
 and impure-call count, HARP's two layouts, Acid Machine's and Key Zones' port maps, and
 `presetfiles_test.py`'s data/ presets (it checks the fixtures and presets/). Not in CI:
 `alsa.sh`, `timing.sh` and `engine_test.py`'s ALSA part (no sequencer in a container),
-`realworld.sh` (data/ only), TSan.
+`realworld.sh` (data/ only). Fuzzing, TSan and the repeated runs of the timing-sensitive suites
+are the long runs' (below), not every push's.
+
+### Long runs (fuzzing, stress, TSan)
+
+`.github/workflows/long.yml` holds what takes too long for every push. Nothing of it runs
+locally by default (`tests/fuzz/run.sh` and `tests/stress.sh` stay for running by hand); start it
+on GitHub:
+
+- **the label `long-ci` on a pull request to main**: adding it starts a run, and every push to
+  the pull request runs it again while the label is on (a newer push cancels the older run);
+- **by hand**: Actions → Long runs → Run workflow, or
+  `gh workflow run long.yml --ref BRANCH -f fuzz_seconds=1800 -f stress_repeats=20`;
+- **weekly** (Monday 03:17 UTC, on main): the fuzz targets only, 20 minutes each, which grows
+  the corpora every pull request's run starts from.
+
+| input (workflow_dispatch) | default | |
+| --- | --- | --- |
+| `fuzz_seconds` | 900 | per target (at most 5 h: a job has 6); 0: no fuzzing |
+| `fuzz_targets` | all six | of `staging load midi sysexapi api display` |
+| `fuzz_jobs` | 2 | libFuzzer processes per target (a runner: 4 CPUs, 16 GB) |
+| `stress_repeats` | 10 | runs of each stress suite; 0: none |
+| `stress_suites` | all five | of `anton modulation pattern presets run` |
+| `loaded` | on | each suite also with stress-ng busy on every CPU |
+| `tsan_repeats` | 2 | runs of each library suite under TSan; 0: none |
+
+The label and the schedule take the defaults (the `env` block at the top of the workflow).
+The jobs, in parallel:
+
+- **fuzz** (one per target; Arch, clang, `-DFUZZ=ON`): seeded by `tests/fuzz/seeds.sh` from our
+  fixtures and presets (no data/; `fuzz_api` loads `tests/fixtures/stepgrid`, Step Seq and
+  `tests/fixtures/lanelfo` where data/'s Euclidean, CARTESIAN and Send LFO are missing), the
+  corpus restored from the Actions cache (`fuzz-corpus-TARGET-*`: the pull request's own
+  newest, else main's), `tests/fuzz/run.sh TARGET SECONDS JOBS`, the corpus minimized
+  (`merge.sh`) and saved again. A crash, leak, timeout or out-of-memory fails the job: the
+  summary lists each input with the sanitizer's `SUMMARY` line and the commands to reproduce
+  it, the inputs and logs are the artifact `fuzz-findings-TARGET` (docs/fuzzing.md "Findings
+  from CI").
+- **stress** (one per suite and load; the `arch` job's container and JACK server):
+  `anton_test.py --jack`, `modulation_test.py --jack`, `pattern_test.py --jack`,
+  `presets_test.py --jack` and `tests/run.sh`, each `stress_repeats` times through
+  `tests/stress.sh`, which runs them all to the end and writes a pass count and a table of the
+  failed checks (numbers folded, so one flaky gap is one row) with how often and in which runs
+  to the job summary; the runs' logs are the artifact `stress-SUITE-LOAD` when one failed. A
+  failure of an idle suite fails the run; the loaded ones (stress-ng) report their counts but
+  do not fail it (they are for the margins).
+- **tsan** (`-DSANITIZE_THREAD=ON`, `build-tsan/libanton.so`): the four library suites with
+  `--jack`, `tsan_repeats` times each, with `tests/anton-tsan.supp`; a race ends a run with its
+  `SUMMARY: ThreadSanitizer` line, counted like a failed check.
+
+Not in the long runs: `tests/timing.sh` (and `alsa.sh`): they need the ALSA sequencer
+(`/dev/snd/seq`), which GitHub's runners' containers do not have.
+
+`tests/stress.sh` by hand: `tests/stress.sh -n 20 pattern -- tests/pattern_test.py --jack`
+(output and summary in `tests/build/stress/`).
 
 **Packages (nura-builds, arch-builds):** a push to `testing` or `main` whose tests pass
 dispatches hjanetzek/nura-builds (Alpine: `packaging/alpine/APKBUILD`, secret

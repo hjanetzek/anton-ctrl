@@ -551,8 +551,11 @@ callbacks run from the 1 ms task and wait for the end of a paint.
 - [ ] `tools/vm-test.sh --apk` runs the tests of the package's commit; the published package
       lags the tree (no `anton_read_lane_samples` in 0.1.0_git20261214172957), so the tree's
       library suites against a package need a package of the tree (`--apk FILE`).
+- [x] Fuzzing, TSan and repeated runs of the timing-sensitive suites in CI (2026-12-15):
+      `.github/workflows/long.yml` (README "Long runs"), on the label `long-ci`, by hand and
+      weekly (fuzzing); none of it locally by default.
 - [ ] Not in CI: `alsa.sh`, `timing.sh`, `engine_test.py`'s ALSA part (no sequencer in a
-      container: snd-seq-dummy on a VM runner?), TSan, the libFuzzer build (`-DFUZZ=ON`, clang).
+      container: snd-seq-dummy on a VM runner?).
 
 ## Surface link (`docs/surface-link.md`)
 
@@ -679,8 +682,8 @@ DrivenByMoss. The emulator side:
   - [ ] Not fuzzed: the JACK process callback and its event rings (`jackmidi.cpp` before
         `midiFromOutsideTagged`), JACK transport input, the Qt Quick item's event handling
         (`AntonWidget.cpp` beyond the replayer), concurrency (TSan of the harnesses).
-  - [ ] Run the harnesses before each release (`tests/fuzz/run.sh`, an hour each; corpora
-        kept in `build-fuzz/corpus`); `load` was still finding firmware bugs until its last
+  - [ ] Run the harnesses before each release (the long runs in CI by hand, an hour per
+        target: docs/fuzzing.md "Long runs"; the corpora in the Actions cache); `load` was still finding firmware bugs until its last
         fix, and `sysexapi` timed out twice on a state it could not replay alone (the harness
         prints the firmware thread's stack on the next one).
   - [ ] The drawing code's other float-to-integer conversions (the fuzzer found two in

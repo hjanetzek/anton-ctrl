@@ -6,7 +6,38 @@ or the firmware takes the zynthian UI down. Crash isolation is replaced by sanit
 runs before release. This page is how the fuzz harnesses are built and run, what they cover,
 and what they found (§18 of the plan has the summary).
 
-## Build
+## Long runs: in CI
+
+The fuzz runs are CI's, not a local step: `.github/workflows/long.yml` (README "Long runs")
+runs every target in a job of its own for 15 minutes (2 processes each). Start it with the
+label **`long-ci` on a pull request** to main (every push re-runs it while the label is on), or
+by hand (Actions → Long runs → Run workflow; `gh workflow run long.yml --ref BRANCH -f
+fuzz_seconds=3600 -f fuzz_targets="load sysexapi"`); a weekly run on main fuzzes 20 minutes
+per target. The corpora live in the Actions cache (`fuzz-corpus-TARGET-RUNID`; a run starts
+from its pull request's newest, else main's, adds the seeds, and saves the minimized result),
+so they grow from run to run. Before a release: a run by hand with an hour or more per target.
+Locally only `tests/fuzz_replay.sh` (the regressions, in every CI run too) is routine.
+
+### Findings from CI
+
+A target that finds a crash, a leak, a timeout or an out-of-memory fails its job. Its summary
+(the run's page, below the jobs) lists each input (`artifacts/TARGET/crash-SHA1`, ...), the
+sanitizers' `SUMMARY` lines and the harness's own words (a hang outside Lua, a dead runtime), and
+the commands to reproduce; the inputs and every process's log are the artifact
+`fuzz-findings-TARGET` (30 days). Slow inputs (`slow-unit-*`, over 30 s) are in the logs only and
+do not fail the job. To reproduce:
+
+```sh
+gh run download RUN_ID -R hjanetzek/anton-ctrl -n fuzz-findings-load -D /tmp/fuzz-load
+build-asan/fuzz_replay load /tmp/fuzz-load/artifacts/load/crash-...   # any build's fuzz_replay
+build-fuzz/fuzz_load /tmp/fuzz-load/artifacts/load/crash-...          # libFuzzer's, as in CI
+FUZZ_VERBOSE=1 build-asan/fuzz_replay load FILE                       # with the runtime's log
+```
+
+The logs (`logs/TARGET-N.log`) hold the stack of each finding. Once fixed, the input goes to
+`tests/fuzz/regressions/TARGET/` under a name that says what it was ("Regressions" below).
+
+## Build (by hand)
 
 clang with libFuzzer, in its own build directory (the normal builds are unaffected):
 
@@ -14,7 +45,7 @@ clang with libFuzzer, in its own build directory (the normal builds are unaffect
 cmake -S . -B build-fuzz -G Ninja -DFUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 cmake --build build-fuzz            # -> build-fuzz/fuzz_{staging,load,midi,sysexapi,api,display}
 tests/fuzz/seeds.sh                 # seed corpora and dictionaries (build-fuzz/corpus, dict)
-tests/fuzz/run.sh api 3600 4        # a target for an hour, four processes
+tests/fuzz/run.sh api 60            # a target for a minute (the long runs are CI's)
 ```
 
 `-DFUZZ=ON` builds everything (the firmware, the core, the harnesses) with
@@ -44,7 +75,7 @@ slots, `ANTON_TRANSPORT_INTERNAL`, no JACK clients.
 | `load` | a preset loaded the library's way: `anton_source_load` (staging, then `Presets::parseInto`, the script's main chunk and `onReady`) or `anton_state_set` (preset, script, Lua data, performance, values); then pages, page views, `anton_state_get`, on screen (the firmware draws it), its widgets painted; unloaded. Slot 40 | a mode byte, the file, the script |
 | `midi` | arbitrary MIDI into two sources' inputs as their JACK clients hand it over (`midiFromOutsideTagged`: events of any size, running status, SysEx assembled across events, partial and malformed messages; the tagged rings, the MIDI interrupt, the router, `processMidi`, the SysEx handlers, the devices' patch responses, every `midi.on*` callback). `tests/fuzz/presets/midi` (slot 50) and `tests/fixtures/inputs` (51) | per event a header byte (port, tag, length class), the bytes |
 | `sysexapi` | the firmware's SysEx dispatcher: Electra SysEx into a source's Port 1/2, let through to the SysEx API (the library drops it there; the standalone's CTRL port and the unit take it): uploads, requests, removals, Lua execution, surface calls, runtime updates. The reboot and update-mode system calls are left out | per message a length byte (and the port), the bytes after `F0 00 21 45` |
-| `api` | the C API as a caller could use it: up to 48 calls chosen by the input (`FuzzedDataProvider`): `anton_page_view`/`anton_pages` with any page, `anton_set_value`/`anton_step_value`/`anton_reset_value` with any control, value id and display value (NaN, infinities, huge), `anton_turn_pot`/`anton_touch_pot`, active values, `anton_touch_control`/`anton_pot_control` with any coordinates, events and pots, `anton_request_paint`/`anton_widget_watch`/`anton_widget_frame`, foreground switches, the rings with odd sizes, `anton_lanes`, `anton_stats`, state round trips, null pointers; any slot, queued (timeout 0) now and then. Sources: Euclidean 1.2, CARTESIAN 1.0, Send LFO (`data/`), the widget fixtures `widgets` and `text`, `groups`, `surface-view` | structured |
+| `api` | the C API as a caller could use it: up to 48 calls chosen by the input (`FuzzedDataProvider`): `anton_page_view`/`anton_pages` with any page, `anton_set_value`/`anton_step_value`/`anton_reset_value` with any control, value id and display value (NaN, infinities, huge), `anton_turn_pot`/`anton_touch_pot`, active values, `anton_touch_control`/`anton_pot_control` with any coordinates, events and pots, `anton_request_paint`/`anton_widget_watch`/`anton_widget_frame`, foreground switches, the rings with odd sizes, `anton_lanes`, `anton_stats`, state round trips, null pointers; any slot, queued (timeout 0) now and then. Sources: Euclidean 1.2, CARTESIAN 1.0, Send LFO (`data/`; without it, as in CI, `tests/fixtures/stepgrid`, `presets/Sequencer/Step_Seq.eproj`, `tests/fixtures/lanelfo`), the widget fixtures `widgets` and `text`, `groups`, `surface-view` | structured |
 | `display` | the C++ display-list replayer (`host/widget/AntonReplay`, the AntonWidget item's) into a QImage, no QQuickItem (QGuiApplication on the offscreen platform) | a byte choosing the target rect, the list |
 
 `tests/fuzz/display_py_random.py` does the same for the Python decoder and replayer
@@ -71,7 +102,7 @@ firmware's parser sees it.
 ## Corpora and dictionaries
 
 `tests/fuzz/seeds.sh [BUILD]` fills `BUILD/corpus/TARGET` (kept across runs) from the presets
-in `data/` and the test fixtures (.epr with their .lua, .eproj), the states `anton_state_get`
+in `data/` (when there; CI has none), the shipped presets (`presets/`) and the test fixtures (.epr with their .lua, .eproj), the states `anton_state_get`
 writes for the `api` target's sources and the display lists their widgets record (`fuzz_api`
 with `FUZZ_SEED_DIR`), MIDI and Electra SysEx made there (notes, controllers, running status,
 NRPN, a SysEx split across events, the fixture's patch response; the SysEx API's requests, a
