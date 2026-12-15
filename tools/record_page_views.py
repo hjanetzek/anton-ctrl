@@ -7,6 +7,7 @@ documents, one a page, written on one line).
     tools/record_page_views.py PRESET [-o OUT.json] [--layout auto|mk2|mini]
     tools/record_page_views.py PRESET... -d DIR [--layout ...]
     tools/record_page_views.py PRESET -o OUT.json --check
+    tools/record_page_views.py PRESET -o OUT.json --hold-step N [--check]
 
 PRESET: an editor project (.eproj) or a preset (.epr, its .lua beside it).
 Without -o or -d the recording goes to stdout. With -d each preset's file is
@@ -29,6 +30,12 @@ values move by themselves (a modulation driving a control) cannot be
 recorded; one that only feeds lanes can (lanes are not in page views). The
 errors the library logs while loading (Lua errors) are printed; --strict
 fails on them.
+
+--hold-step N (Step Seq, presets/README.md): after the load, step N's pad
+(the momentary pad named N) held past the script's hold time
+(anton_set_value 1, HOLD_SECONDS, 0), so the detail page shows with step N
+selected; recorded instead of every page: [the current page's view (its
+"overlay" the detail), the detail page's own view], once they hold still.
 """
 import argparse
 import json
@@ -49,6 +56,7 @@ STABLE_GAP = 0.3    # seconds between two rounds of reading
 STABLE_TRIES = 20   # rounds before giving up on a preset whose views move
 LOAD_TIMEOUT_MS = 120000
 VIEW_TIMEOUT_MS = 10000
+HOLD_SECONDS = 0.8  # a pad held past Step Seq's HOLD_MS (500 ms)
 
 
 def out_name(preset):
@@ -98,6 +106,49 @@ def check_pages(views, pages, preset):
                              % (preset, view.get("page"), device, pages.get("device")))
 
 
+def step_pad(an, slot, step):
+    """the momentary pad named step (Step Seq's Steps pages), any page"""
+    for page in an.pages(slot, timeout_ms=VIEW_TIMEOUT_MS)["pages"]:
+        for c in an.page_view(slot, page["id"], timeout_ms=VIEW_TIMEOUT_MS)["controls"]:
+            if c["type"] == "pad" and c["mode"] == "momentary" and c["name"] == str(step):
+                return c["id"]
+    return None
+
+
+def detail_views(an, slot):
+    """the current page's view and the detail page's shown over it"""
+    current = an.page_view(slot, 0, timeout_ms=VIEW_TIMEOUT_MS)
+    overlay = current.get("overlay")
+    if not overlay:
+        return [current]
+    return [current, an.page_view(slot, overlay["page"], timeout_ms=VIEW_TIMEOUT_MS)]
+
+
+def record_held(an, slot, preset, layout, step):
+    """[the current page's view, the detail page's] with step's pad held past the hold time
+    (the detail shown), once they hold still, and the errors logged"""
+    record(an, slot, preset, layout, keep=True)
+    pad = step_pad(an, slot, step)
+    if pad is None:
+        raise SystemExit("%s (%s): no momentary pad named %s" % (preset, layout, step))
+    an.set_value(slot, pad, 1, timeout_ms=VIEW_TIMEOUT_MS)
+    time.sleep(HOLD_SECONDS)
+    an.set_value(slot, pad, 0, timeout_ms=VIEW_TIMEOUT_MS)
+    last = detail_views(an, slot)
+    for _ in range(STABLE_TRIES):
+        time.sleep(STABLE_GAP)
+        views = detail_views(an, slot)
+        if views == last:
+            if len(views) != 2:
+                raise SystemExit("%s (%s): step %s held: no detail shown" % (preset, layout, step))
+            errors = [line[2] for line in an.read_log()[0] if line[0] == z.ANTON_LOG_ERROR]
+            an.source_unload(slot, timeout_ms=LOAD_TIMEOUT_MS)
+            return views, errors
+        moved = differences(last, views)
+        last = views
+    raise SystemExit("%s: its page views keep changing (%s)" % (preset, "; ".join(moved)))
+
+
 def record(an, slot, preset, layout, keep=False):
     """The page views of preset loaded into slot, once they hold still, and the errors the
     library logged meanwhile (Lua errors among them). keep: the source stays loaded"""
@@ -136,6 +187,9 @@ def main(argv=None):
                         help="compare with the file(s) instead of writing")
     parser.add_argument("--strict", action="store_true",
                         help="fail when a preset logs an error (a Lua error) while loading")
+    parser.add_argument("--hold-step", type=int, metavar="N",
+                        help="Step Seq: step N's pad held, the detail shown; record the current "
+                             "page's view and the detail page's")
     parser.add_argument("--lib", help="the library (default: $ANTON_LIB, else build/libanton.so)")
     args = parser.parse_args(argv)
     if args.output and len(args.presets) > 1:
@@ -154,7 +208,10 @@ def main(argv=None):
                   timeout_ms=LOAD_TIMEOUT_MS)
         try:
             for slot, preset in enumerate(args.presets):
-                views, errors = record(an, slot, preset, args.layout)
+                if args.hold_step:
+                    views, errors = record_held(an, slot, preset, args.layout, args.hold_step)
+                else:
+                    views, errors = record(an, slot, preset, args.layout)
                 for line in errors:
                     print("%s: error: %s" % (preset, line), file=sys.stderr)
                 if errors and args.strict:
