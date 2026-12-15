@@ -38,7 +38,11 @@ jobs:
   arch:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    container: archlinux:latest
+    # memlock unlimited, as on a machine set up for audio: below what it needs, jackd2's libjack
+    # says "Cannot lock down ... memory area" on stderr, which anton_test's quiet checks count
+    container:
+      image: archlinux:latest
+      options: --ulimit memlock=-1:-1
     steps:
       - name: Packages
         run: |
@@ -104,7 +108,11 @@ jobs:
   asan:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    container: archlinux:latest
+    # memlock unlimited, as on a machine set up for audio: below what it needs, jackd2's libjack
+    # says "Cannot lock down ... memory area" on stderr, which anton_test's quiet checks count
+    container:
+      image: archlinux:latest
+      options: --ulimit memlock=-1:-1
     steps:
       - name: Packages
         run: |
