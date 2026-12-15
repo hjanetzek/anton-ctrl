@@ -629,6 +629,8 @@ DrivenByMoss. The emulator side:
         to rows 4-6 under the pads (the widget's copy one row high). The other pages moved on
         (mk2 detail page 5, Mini 9; the Mini's Multi, Close 332, 333). `test_step_pads`,
         `presets.sim`; plan §8 "Status (Steps pages)".
+        The Mini's context button 1 is Multi (taps pick steps, a hold opens the detail with
+        them, Clear turns off the picked ones; Random a pad on Setup).
   - [ ] zynthian: Step Seq's pads on its pad controller (presets/README.md "Step Seq's pads
         for a host": `anton_set_value` 1 down, 0 up; the light from the control's colour,
         re-read on `ANTON_VIEW_CHANGED` and the source's value events).

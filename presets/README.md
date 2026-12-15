@@ -159,7 +159,7 @@ so a host can push them or press them as pads (`anton_set_value`), the same eith
 
 | Preset | Mini pages | Context buttons | A push on a knob |
 | --- | --- | --- | --- |
-| Step Seq | Steps 1-8, Steps 9-16 (a pad each step, two rows of four: as the mk2's Steps page), Notes 1-8, Notes 9-16 (each step's note), Vel 1-8, Vel 9-16, Chance (the widget across the row; Step, Prob, Ratch: the step selected and its probability and ratchets; Seed), Setup (Length, Division, Swing, Transpose, Gate, Channel); the detail page Step (Note, Vel, Gate, Prob; Ratch, Micro, Tie, Step) | Random (new notes: a minor pentatonic over two octaves from the lowest note's C), Clear (every step off; again: every step on), Prev, Next; on the detail page Multi, Close | a step's pad, note or velocity, or Step: that step on or off when let go (its knobs grey while off); held 500 ms: the step's details (the detail page, that step selected); while they show: that step selected (Multi on: added or removed). On the detail page: Step (Multi on: that step added or removed), Tie (on or off) |
+| Step Seq | Steps 1-8, Steps 9-16 (a pad each step, two rows of four: as the mk2's Steps page), Notes 1-8, Notes 9-16 (each step's note), Vel 1-8, Vel 9-16, Chance (the widget across the row; Step, Prob, Ratch: the step selected and its probability and ratchets; Seed), Setup (Length, Division, Swing, Transpose, Gate, Channel; Random: a pad, new notes, a minor pentatonic over two octaves from the lowest note's C); the detail page Step (Note, Vel, Gate, Prob; Ratch, Micro, Tie, Step) | Multi (on: taps pick steps, below), Clear (the picked steps off; none picked: every step off, again: every step on), Prev, Next; on the detail page Multi (the same), Close | a step's pad, note or velocity, or Step: that step on or off when let go (its knobs grey while off; Multi on: picked or dropped); held 500 ms: the step's details (the detail page, that step selected); while they show: that step selected (Multi on: added or removed). On the detail page: Step (Multi on: that step added or removed), Tie (on or off) |
 | Basic LFO | LFO (Shape, Rate, Sync, Division; Depth, Offset and the scope over two cells), More (Phase, Width, Retrig; Send CC, CC Num, CC Ch) | Prev, Next | Sync, Send CC: on or off |
 | Dual LFO | LFO 1, LFO 1 More, LFO 2, LFO 2 More (each LFO as Basic LFO's two pages; a scope on each LFO's first, both drawn) | Prev, Next | Sync, Send CC: on or off |
 | Envelope | Envelope (Attack, Decay, Sustain, Release; the scope across the row), Notes (Velocity, Channel, Legato; Send CC, CC Num, CC Ch) | Trigger (held: the attack to the sustain, let go: the release), Prev, Next | Legato, Send CC: on or off |
@@ -169,6 +169,16 @@ so a host can push them or press them as pads (`anton_set_value`), the same eith
 
 Notes:
 
+- **Step Seq's Multi on the Mini** (context button 1 of every page, lit while on; the detail
+  page's Multi is the same parameter): while it is on, a tap on a step's pad (or a short
+  push on a step's knob) **picks** the step instead of toggling it, again drops it; the
+  picked steps show `03A598` on their pads and are marked in the widget. A hold (500 ms)
+  opens the detail with the picked steps and the held one, edits go to all of them.
+  **Clear** turns off only the picked steps (none picked: as before) and keeps them picked,
+  so they can be edited or turned on again; closing the detail keeps them too. **Multi
+  off** drops the selection; taps toggle again. Random moved from button 1 to a pad on
+  Setup (row 2, cell 3; its knob's push or a press). The mk2 is unchanged: its Multi acts
+  in the detail only, and closing the detail clears the selection.
 - **Step Seq's step details on the Mini** (no touch): a push held 500 ms on a step's knob
   (Steps, Notes, Vel, or Chance's Step for the step it shows) opens the detail page with
   that step selected; a shorter push toggles the step when let go, as before. The detail

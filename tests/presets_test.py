@@ -47,8 +47,8 @@
   1-8, Prev and Next on the context buttons), the same patterns (with
   --jack: the same notes on the same steps, the transpose), the knob pushes
   (switch_pot, switch_control: a step on or off, its knobs grey; a voice
-  muted), the context buttons pushed and pressed as pads (Random, Clear,
-  Mute, Prev, Next), Chance's selected step, a Mini state restored as the
+  muted), the context buttons pushed and pressed as pads (Multi, Clear,
+  Mute, Prev, Next), Step Seq's Random pad on Setup, Chance's selected step, a Mini state restored as the
   Mini's, the widgets recorded, no impure call, no error;
 - Step Seq's step details (docs/native-sequencer-plan.md §8, S1b-2), each
   layout, a copy with a probe that logs the pattern's steps (p:get) and
@@ -70,7 +70,9 @@
   step (the pad let go by the script); while the detail shows a press
   selects, with Multi on adds and removes, and the detail stays; the mk2's
   panel leaves the pads uncovered; the Mini's push on a pad; without the
-  extension a pad only toggles; with --jack a step turned off by its pad
+  extension a pad only toggles; the Mini's Multi (button 1: taps pick
+  steps, Clear turns them off, a hold opens the detail with them, close
+  keeps them, Multi off drops them); with --jack a step turned off by its pad
   plays no longer, one turned on plays.
 
 The screens are tests/presets.sim's (tests/run.sh), with the modulations
@@ -677,6 +679,10 @@ def test_sequencer_mini(an, jack, log, work):
           and widget.get("hasPaint") and widget.get("span") == {"columns": 4, "rows": 1}
           and {"Step", "Prob", "Ratch", "Seed"} <= set(chance)
           and {"Length", "Division", "Swing", "Transpose", "Gate", "Channel"} <= set(setup)
+          and setup.get("Random", {}).get("type") == "pad"
+          and setup["Random"]["hasSwitchCallback"]
+          and all(c["name"] == "Multi" and c["mode"] == "toggle"
+                  for v in views[:8] for c in v["controls"] if c["button"] == 1)
           and not any(c["visible"] for n, c in {**chance, **setup}.items()
                       if n in ("Probability", "Ratchets", "On")),
           "Step Seq (Mini): the 16 notes and velocities eight a page with switch callbacks, "
@@ -740,13 +746,15 @@ def test_sequencer_mini(an, jack, log, work):
     an.set_value(slot, 288, 1)
     time.sleep(0.3)
     old = [values_of(an, slot, 201 + i)[0] for i in range(16)]
-    push(an, slot, pot=9)  # Random
+    push(an, slot, 297, 7)  # Random: the pad on Setup, its knob pushed
     new = [values_of(an, slot, 201 + i)[0] for i in range(16)]
     root = min(old) - min(old) % 12
     scale = {root + d for d in (0, 3, 5, 7, 10, 12, 15, 17, 19, 22)}
-    check(new != old and set(new) <= scale,
-          "Step Seq: Random (button 1 pushed) new notes, a minor pentatonic from %d (%s)"
-          % (root, new))
+    press(an, slot, 297)  # pressed as a pad
+    again = [values_of(an, slot, 201 + i)[0] for i in range(16)]
+    check(new != old and set(new) <= scale and again != new and set(again) <= scale,
+          "Step Seq: Random (Setup's pad, pushed, pressed) new notes, a minor pentatonic from "
+          "%d (%s)" % (root, new))
     press(an, slot, 301)  # Clear pressed as a pad (page 1's)
     cleared = values_of(an, slot, 294)
     push(an, slot, 305, 10)  # Clear pushed (page 2's): all on again
@@ -1417,6 +1425,7 @@ def test_step_pads(an, jack, log, work):
             push(an, slot, pad(2), 2)
             check(pushed == 0 and steps_on(an, slot, layout)[1] == 1,
                   "%s: a short push on pad 2's knob toggles step 2 (off, on again)" % name)
+            test_mini_multi(an, slot, log)
         if jack and layout == "mk2":
             test_pads_jack(an, slot, pad)
 
@@ -1446,6 +1455,69 @@ def test_step_pads(an, jack, log, work):
     check(not errors and not lua, "no error lines, no Lua error: %s" % (errors + lua)[:3])
     for slot in DETAIL_SLOTS.values():
         an.source_unload(slot, timeout_ms=30000)
+
+
+def test_mini_multi(an, slot, log):
+    """the Mini's Multi (context button 1): taps pick steps, Clear turns off
+    the picked ones, a hold opens the detail with them, close keeps them"""
+    name = "Step Seq (mini)"
+    base = PADS["mini"]
+
+    def pad(i):
+        return base + i - 1
+
+    on = steps_on(an, slot, "mini")
+    push(an, slot, pot=9)  # button 1: Multi on
+    multi = [values_of(an, slot, 300 + 4 * k)[0] for k in range(8)] + values_of(an, slot, 332)
+    press(an, slot, pad(2))
+    press(an, slot, pad(6))
+    push(an, slot, pad(9), 1)  # a push on a pad's knob (page 2) picks too
+    press(an, slot, pad(6))  # picked again: dropped
+    colors = pad_colors(an, slot, "mini")
+    want = colors_of(on)
+    want[1] = want[8] = PAD_SELECTED
+    check(multi == [1] * 9 and steps_on(an, slot, "mini") == on and colors == want
+          and marked_steps(an, slot, WIDGET["mini"]) == [2, 9]
+          and not overlay_events(an, slot, 0.1),
+          "%s: Multi on (button 1; every page's and the detail's Multi: %s): taps pick steps 2, "
+          "9 (6 picked and dropped), none toggled, their pads %s" % (name, multi, PAD_SELECTED))
+    push(an, slot, pot=10)  # Clear: the picked ones off
+    cleared = steps_on(an, slot, "mini")
+    want_on = [0 if i in (1, 8) else o for i, o in enumerate(on)]
+    check(cleared == want_on and marked_steps(an, slot, WIDGET["mini"]) == [2, 9]
+          and pad_colors(an, slot, "mini")[1] == PAD_SELECTED,
+          "%s: Clear turns off only steps 2 and 9 (%s), they stay picked" % (name, cleared))
+    # a hold opens the detail with the picked steps and the held one
+    an.set_value(slot, pad(4), 1)
+    time.sleep(0.8)
+    an.set_value(slot, pad(4), 0)
+    events = overlay_events(an, slot)
+    values = detail_controls(an, slot, "mini")
+    marked = marked_steps(an, slot, WIDGET["mini"])
+    an.set_value(slot, 391, 66)  # Vel on all three
+    time.sleep(0.3)
+    steps = probe_steps(log)
+    check(events == [(9, 1)] and marked == [2, 4, 9] and values[DSTEP][1] == "4 (3 sel)"
+          and steps and [steps[i]["velocity"] for i in (1, 3, 8)] == [66, 66, 66]
+          and steps[2]["velocity"] != 66,
+          "%s: pad 4 held opens the detail with 2, 4 and 9 (%s, %s, Step %r); Vel 66 set on "
+          "all three" % (name, events, marked, values[DSTEP][1]))
+    an.detail_close(slot)
+    events = overlay_events(an, slot)
+    check(events == [(9, 0)] and marked_steps(an, slot, WIDGET["mini"]) == [2, 4, 9]
+          and pad_colors(an, slot, "mini")[3] == PAD_SELECTED,
+          "%s: closed with Multi on: the selection kept" % name)
+    push(an, slot, pot=9)  # Multi off: the selection dropped
+    after = pad_colors(an, slot, "mini")
+    press(an, slot, pad(2))  # a tap toggles again
+    check(after == colors_of(want_on) and marked_steps(an, slot, WIDGET["mini"]) == [1]
+          and steps_on(an, slot, "mini")[1] == 1,
+          "%s: Multi off drops the selection (the pads %s), a tap toggles again" % (name, after))
+    for i in (8,):
+        press(an, slot, pad(i + 1))  # step 9 on again
+    for i in range(16):
+        an.set_value(slot, 217 + i, 120 if i % 4 == 0 else 100)
+    time.sleep(0.3)
 
 
 def test_pads_jack(an, slot, pad):

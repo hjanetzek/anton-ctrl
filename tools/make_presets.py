@@ -517,8 +517,9 @@ def step_seq_mini(mk2):
     """the Mini's eight pages: the steps' pads eight a page, the notes and
     the velocities eight a page (a push on a knob or pad turns its step on
     or off), Chance (the widget, the step selected and its probability and
-    ratchets, the seed), Setup; the buttons Random, Clear, Prev, Next. The steps' on (the mk2's pads),
-    probabilities and ratchets are the values of three hidden controls"""
+    ratchets, the seed), Setup (and Random); the buttons Multi, Clear, Prev,
+    Next. The steps' on (the mk2's pads), probabilities and ratchets are the
+    values of three hidden controls"""
     grid = []
     for i in range(16):
         page, k = divmod(i, 8)
@@ -542,6 +543,9 @@ def step_seq_mini(mk2):
                                                 for i in range(16)]))]
     for c, ref in enumerate((81, 82, 83, 84, 85, 86)):
         grid.append((6, c // 4, c % 4, again(mk2[ref], 200 + ref)))
+    # Random (new notes): a pad on Setup, over the hidden On
+    grid.append((6, 1, 2, pad(297, "Random", WHITE, mode="momentary", function="onButton",
+                              param=RANDOM)))
     grid.append((6, 1, 2, store(294, "On", [("on%d" % (i + 1), 33 + i, 0, 1,
                                               0 if (i + 1) in SEQ_OFF else 1)
                                              for i in range(16)])))
@@ -569,7 +573,10 @@ def step_seq_mini(mk2):
         grid.append((1 + page, k // 4, k % 4, step_pad(STEPPAD + 301 + i, i + 1)))
         if k == 0:
             labels.append((1 + page, 0, 0, label(407 + page, "Steps", ORANGE, 4)))
-    grid += mini_buttons(300, 8, [lambda page, ref: button(ref, "Random", WHITE, RANDOM),
+    # the buttons: Multi (the detail page's Multi too: one parameter; on, taps
+    # pick steps), Clear (the picked ones, else all), Prev, Next
+    grid += mini_buttons(300, 8, [lambda page, ref: button(ref, "Multi", WHITE, MULTI,
+                                                           mode="toggle", function="onMulti"),
                                   lambda page, ref: button(ref, "Clear", WHITE, CLEAR)])
     return {"pages": ["Steps 1-8", "Steps 9-16", "Notes 1-8", "Notes 9-16", "Vel 1-8",
                       "Vel 9-16", "Chance", "Setup", "Step"], "detail": ["Step"],

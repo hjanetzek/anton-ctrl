@@ -347,6 +347,17 @@ Seq (presets/README.md "Step Seq's Steps page", "Step Seq's pads for a host"):
   `presets-step-seq-mini`: Steps 1-8, `presets-step-seq-mini-detail`: a held push on pad
   1); `tests/fixtures/presets-pages` re-recorded (only Step Seq's changed).
 
+**The Mini's Multi (2026-12-15, branch `steppads`, the owner: "instead of the 'Random'
+button it should be used for Multi: then tap a few items, then long press to open the
+menu, or Clear to clear the selected ones at once"):** the Mini's context button 1 is Multi
+on every page (a toggle of parameter 197, the detail page's Multi too). With it on and no
+detail showing, taps on the steps (pads, knob pushes, the widget) pick them (`pickStep`,
+the pads `03A598`, the widget's marks); a hold opens the detail with the picked steps and
+the held one; Clear turns off only the picked ones and keeps them picked; closing the
+detail keeps the selection while Multi is on; Multi off drops it. Random moved to a pad on
+Setup (control 297, row 2 cell 3, over the hidden On store). The mk2 keeps its behaviour
+(`picking()` is the Mini's only). `test_mini_multi` in `presets_test.py`.
+
 **What S1b-3 (zynthian, electra-engine) needs:** read `"overlay"` of the current page view
 (and react to `ANTON_VIEW_OVERLAY`): draw the detail page's controls (`anton_page_view(slot,
 overlay.page)`) as native cells in a panel over the Grid page at `overlay.cell`/`span`
