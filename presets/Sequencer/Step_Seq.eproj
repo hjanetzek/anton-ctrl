@@ -5,7 +5,7 @@
  "id": "anton-step-seq",
  "name": "Step Seq",
  "description": "A 16-step note sequencer played by Anton's engine on the transport's steps: each step's note, velocity, on, probability and ratchets; the pattern's length, division (1/4 to 1/32, triplets), swing, transpose, gate, channel and a seed for the probabilities.",
- "lua": "-- Step Seq: one of the Sequencer presets shipped with Anton\n-- (presets/Sequencer, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- A 16-step note sequencer played by Anton's engine on the transport's steps:\n-- each step's note, velocity, on, probability and ratchets; the pattern's\n-- length, division (1/4 to 1/32, triplets), swing, transpose, gate, channel\n-- and a seed for the probabilities.\n--\n-- Needs Anton's modulation engine (its note patterns); on a unit without it\n-- the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [65] = 1, [66] = 1, [67] = 1, [68] = 1, [69] = 1, [70] = 1, [71] = 1, [72] = 1, [73] = 1, [74] = 1, [75] = 1, [76] = 1, [77] = 1, [78] = 1, [79] = 1, [80] = 1, [81] = 1, [84] = -24, [85] = 5, [86] = 1, [87] = 1, [110] = 1, [112] = 1, [151] = -50, [152] = -50, [153] = -50, [154] = -50, [155] = -50, [156] = -50, [157] = -50, [158] = -50, [159] = -50, [160] = -50, [161] = -50, [162] = -50, [163] = -50, [164] = -50, [165] = -50, [166] = -50, [194] = 1, [195] = -50, [199] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtSemitones(valueObject, value)\n    return value == 0 and \"0 st\" or format(\"%+d st\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- The two layouts of a preset: the project carries the mk2's (6 x 6 a page)\n-- and the Mini's (4 x 2 a page, four context buttons under it), each with\n-- control ids of its own; the parameters are the same in both, so param()\n-- reads either. The script picks the ids of the layout loaded by which of\n-- its controls exist. A state saved under one layout is that layout's (it\n-- carries the converted preset): it does not carry over into the other.\n\nlocal function controlExists(id)\n    return (pcall(controls.get, id))\nend\n\n-- layouts: { mk2 = { probe = ID, ... }, mini = { probe = ID, ... } }, each\n-- probe a control only that layout has; the table of the layout loaded,\n-- with mini = true for the Mini's\nlocal function layoutIds(layouts)\n    if controlExists(layouts.mk2.probe) then\n        return layouts.mk2\n    end\n    layouts.mini.mini = true\n    return layouts.mini\nend\n\n-- a value set by the script (as shown: LOW taken off); its value function\n-- runs as for a knob's change\nlocal function setParam(id, value)\n    parameterMap.set(DEV, PT_VIRTUAL, id, value - (LOW[id] or 0))\nend\n\n-- a push on a control's knob (the Mini's push encoders, its context\n-- buttons): fn(control) when pushed, not when let go\nlocal function onPush(id, fn)\n    controls.get(id):setSwitchCallback(function(c, event)\n        if ready and event.type == 1 then\n            fn(c)\n        end\n    end)\nend\n\n-- the context buttons: a pad each (a momentary parameter shared by the\n-- pages' buttons of a kind), pressed as a pad (onButton) or pushed. A\n-- change of the parameter calls onButton once for each of its pads: only\n-- the first acts\nlocal buttonActions = {}\nlocal buttonDown = {}\n\nfunction onButton(valueObject, value)\n    local number = valueObject:getMessage():getParameterNumber()\n    local down = value > 0\n    if buttonDown[number] == down then\n        return\n    end\n    buttonDown[number] = down\n    if ready and down and buttonActions[number] then\n        buttonActions[number]()\n    end\nend\n\nlocal function contextButton(ids, parameter, action)\n    buttonActions[parameter] = action\n    for _, id in ipairs(ids) do\n        onPush(id, action)\n    end\nend\n\n-- the ids of a button on each of count pages (four a page from first)\nlocal function buttonIds(first, count, column)\n    local ids = {}\n    for page = 1, count do\n        ids[page] = first + 4 * (page - 1) + column\n    end\n    return ids\nend\n\n-- Prev and Next (buttons 3 and 4 of every page): the page before or after\n-- the one shown, round\nlocal PREV, NEXT = 126, 127\n\nlocal function pageButtons(first, count)\n    local function turn(delta)\n        local page = pages.getActive():getId()\n        pages.display((page - 1 + delta) % count + 1)\n    end\n    contextButton(buttonIds(first, count, 2), PREV, function()\n        turn(-1)\n    end)\n    contextButton(buttonIds(first, count, 3), NEXT, function()\n        turn(1)\n    end)\nend\n\n-- a push on a toggle's knob (a pad in the grid, e.g. Sync, Send CC): it on\n-- or off; toggles { [control id] = its parameter }\nlocal function pushToggles(toggles)\n    for id, parameter in pairs(toggles) do\n        onPush(id, function()\n            setParam(parameter, param(parameter) > 0 and 0 or 1)\n        end)\n    end\nend\n\n-- what every Mini layout has: the pages turned, the toggles pushed\nlocal function startMiniLayout(ids)\n    if ids.toggles then\n        pushToggles(ids.toggles)\n    end\n    pageButtons(ids.buttons, ids.pages)\nend\n\n-- What the Sequencer presets share: the notes come from Anton's engine (a\n-- pattern of the `modulation` module plays them on the transport's steps,\n-- no Lua per step); this script makes the patterns, changes them when a\n-- control changes and draws the widget.\n\nlocal NOTES = DEV + 1 -- the device the notes go out on (port 1, its channel set by Channel)\n\nlocal NOTE_NAMES = { \"C\", \"C#\", \"D\", \"D#\", \"E\", \"F\", \"F#\", \"G\", \"G#\", \"A\", \"A#\", \"B\" }\n\nlocal function noteName(n)\n    return NOTE_NAMES[n % 12 + 1] .. tostring(floor(n / 12) - 1)\nend\n\nfunction fmtNote(valueObject, value)\n    return noteName(value)\nend\n\nfunction fmtOnOff(valueObject, value)\n    return value > 0 and \"On\" or \"Off\"\nend\n\n-- the step lengths offered, longest first\nlocal SEQ_DIVISIONS = { \"1/4\", \"1/8\", \"1/8T\", \"1/16\", \"1/16T\", \"1/32\" }\n\n-- whether the transport the preset follows rolls (the engine's view)\nlocal function rolling()\n    local _, isRolling = modulation.position()\n    return isRolling\nend\n\n-- the widgets (one in the mk2's layout, one or more on the Mini's pages),\n-- repainted when the transport starts or stops (a step's repaint comes\n-- from the patterns' onStep)\nlocal widgets = {}\nlocal wasRolling = false\n\nlocal function repaintWidget()\n    for _, w in ipairs(widgets) do\n        w:repaint()\n    end\nend\n\nfunction timer.onTick()\n    local now = modulation ~= nil and rolling()\n    if now ~= wasRolling then\n        wasRolling = now\n        repaintWidget()\n    end\nend\n\n-- a page shown again, on screen or in the background: drawn anew\nfunction pages.onChange(newPage, oldPage)\n    repaintWidget()\nend\n\nlocal function startSequencer(widgetIds, paint)\n    for _, id in ipairs(widgetIds) do\n        local w = controls.get(id)\n        w:setPaintCallback(paint)\n        widgets[#widgets + 1] = w\n    end\n    events.subscribe(PAGES)\n    if not modulation or not modulation.pattern then\n        info.setText(\"Needs Anton\")\n        return false\n    end\n    ready = true\n    timer.setPeriod(100)\n    timer.enable()\n    return true\nend\n\n-- step i's parameters: base + i\nlocal NOTE, VEL, ON, PROB, RATCHET = 0, 16, 32, 48, 64\nlocal LENGTH, DIV, SWING, TRANSPOSE, GATE, CHANNEL, SEED = 81, 82, 83, 84, 85, 86, 87\n-- the Mini's: the step selected on Chance, its probability and ratchets;\n-- the buttons Random and Clear\nlocal STEP_SEL, PROB_SEL, RATCH_SEL = 110, 111, 112\nlocal RANDOM, CLEAR = 120, 121\n-- each step's own gate (0: the pattern's Gate, 1-100 %; + 128: tied) and\n-- micro timing (-50..50 % of a step): base + i\nlocal SGATE, MICRO, TIED = 130, 150, 128\n-- the detail page's controls (the steps selected: their values)\nlocal DNOTE, DVEL, DGATE, DPROB, DRATCH, DMICRO, DTIE, MULTI, CLOSE, DSTEP =\n    190, 191, 192, 193, 194, 195, 196, 197, 198, 199\n\n-- the controls of each layout: the mk2's three pages and its detail page\n-- (4: the widget again, 99); the Mini's six (Notes 1-8 and 9-16, Vel 1-8\n-- and 9-16: step i's knob base + i - 1; Chance; Setup), four buttons a page\n-- from 300 (Random, Clear, Prev, Next), and its detail page (7: the buttons\n-- Multi and Close)\nlocal ID = layoutIds{\n    mk2 = { probe = 90, widgets = { 90, 99 }, detail = 4, dtie = 196, dstep = 199 },\n    mini = { probe = 290, widgets = { 290 }, notes = 201, vels = 217, step = 288,\n             buttons = 300, pages = 6, detail = 7, dtie = 396, dstep = 399, multi = 324,\n             close = 325 },\n}\n\nlocal BRIGHT, DIM, OFF = 0x529DEC, 0x2C5A88, 0x262626\nlocal NOTE_ON, VEL_ON, STEP_OFF = 0x529DEC, 0xF49500, 0x5A5A5A\n\nlocal pat = nil -- the pattern: sixteen steps of notes\n\n-- a step's own gate (0: the pattern's) and tie, from the one parameter\nlocal function gateOf(i)\n    return param(SGATE + i) % TIED\nend\n\nlocal function tiedOf(i)\n    return param(SGATE + i) >= TIED\nend\n\n-- step i as the pattern takes it\nlocal function stepOf(i)\n    local velocity = param(VEL + i)\n    local gate = gateOf(i)\n    return { note = param(NOTE + i), velocity = max(1, velocity),\n             active = param(ON + i) > 0 and velocity > 0,\n             probability = param(PROB + i) / 100, ratchet = param(RATCHET + i),\n             gate = (gate > 0 and gate or param(GATE)) / 100,\n             offset = param(MICRO + i) / 100, tie = tiedOf(i) }\nend\n\nlocal function stepsNow()\n    local steps = {}\n    for i = 1, param(LENGTH) do\n        steps[i] = stepOf(i)\n    end\n    return steps\nend\n\nlocal function isOn(i)\n    return param(ON + i) > 0 and param(VEL + i) > 0\nend\n\n-- the Mini: a step's knobs (its note's, its velocity's) in its colour when\n-- on, grey when off (the mk2 has its on pads)\nlocal shownOn = {}\n\nlocal function showSteps()\n    if not ID.mini then\n        return\n    end\n    for i = 1, 16 do\n        local on = isOn(i)\n        if shownOn[i] ~= on then\n            shownOn[i] = on\n            controls.get(ID.notes + i - 1):setColor(on and NOTE_ON or STEP_OFF)\n            controls.get(ID.vels + i - 1):setColor(on and VEL_ON or STEP_OFF)\n        end\n    end\nend\n\nlocal function update()\n    showSteps()\n    local options = { steps = stepsNow(), division = SEQ_DIVISIONS[param(DIV) + 1],\n                      swing = param(SWING) / 100, transpose = param(TRANSPOSE),\n                      device = NOTES, channel = param(CHANNEL), seed = param(SEED) }\n    if pat == nil then\n        options.onStep = repaintWidget\n        pat = modulation.pattern(options)\n    else\n        pat:set(options)\n    end\n    repaintWidget()\nend\n\nfunction onParam(valueObject, value)\n    if ready then\n        update()\n    end\nend\n\n-- the Mini's Chance page: Prob and Ratch are the step selected's\nfunction onSelect(valueObject, value)\n    if ready then\n        local i = param(STEP_SEL)\n        setParam(PROB_SEL, param(PROB + i))\n        setParam(RATCH_SEL, param(RATCHET + i))\n        repaintWidget()\n    end\nend\n\nfunction onSelected(valueObject, value)\n    if ready then\n        local i = param(STEP_SEL)\n        setParam(PROB + i, param(PROB_SEL))\n        setParam(RATCHET + i, param(RATCH_SEL))\n    end\nend\n\n-- a step on or off (the Mini: a push on its note's or velocity's knob, or\n-- on Step); one whose velocity is 0 turned on gets 100\nlocal function toggle(i)\n    if param(ON + i) > 0 and param(VEL + i) > 0 then\n        setParam(ON + i, 0)\n    else\n        setParam(ON + i, 1)\n        if param(VEL + i) == 0 then\n            setParam(VEL + i, 100)\n        end\n    end\nend\n\n-- Random: new notes, a minor pentatonic over two octaves from the lowest\n-- note's C; Clear: every step off (all off already: every step on)\nlocal PENTATONIC = { 0, 3, 5, 7, 10, 12, 15, 17, 19, 22 }\n\nlocal function randomNotes()\n    local lowest = 127\n    for i = 1, 16 do\n        lowest = min(lowest, param(NOTE + i))\n    end\n    local root = min(103, lowest - lowest % 12)\n    for i = 1, 16 do\n        setParam(NOTE + i, root + PENTATONIC[math.random(#PENTATONIC)])\n    end\nend\n\nlocal function clearSteps()\n    local any = false\n    for i = 1, 16 do\n        any = any or param(ON + i) > 0\n    end\n    for i = 1, 16 do\n        setParam(ON + i, any and 0 or 1)\n    end\nend\n\n-- the step details (an Anton extension, pages.showDetail: on a unit\n-- without it a press only toggles): a long press on a step (the mk2's\n-- widget; the Mini: a push held on a step's knob) shows the detail page\n-- with that step selected; while it shows a press on a step selects it\n-- (with Multi on: adds or removes it), and the detail page's controls are\n-- the selected steps' values (\"mixed\" where they differ), a change set on\n-- each of them. Closed (Close, a tap outside, the host's back button, a\n-- page switch): the selection cleared.\nlocal DETAIL = pages.showDetail ~= nil\nlocal HOLD_MS = 500\nlocal selected = {} -- [step] = true\nlocal detailShown = false\nlocal multi = false\nlocal cursor = 1 -- the step the detail's Step knob shows\nlocal shown = {} -- [detail parameter] = the value the script put there\nlocal mixed = {} -- [detail parameter] = true: the selected steps differ\n\nlocal function selection()\n    local list = {}\n    for i = 1, 16 do\n        if selected[i] then\n            list[#list + 1] = i\n        end\n    end\n    return list\nend\n\n-- a step's values into the pattern now (the step alone: a note it no\n-- longer plays ends, S1's guarantee); the rest follows from onParam\nlocal function pushStep(i)\n    if pat ~= nil and i <= param(LENGTH) then\n        local s = stepOf(i)\n        s.step = i\n        pat:set(s)\n    end\nend\n\n-- the detail's fields: a step's value and how a value is set on a step\nlocal FIELDS = {\n    [DNOTE] = { lo = 0, hi = 127, get = function(i) return param(NOTE + i) end,\n                set = function(i, v) setParam(NOTE + i, v) end },\n    [DVEL] = { lo = 0, hi = 127, get = function(i) return param(VEL + i) end,\n               set = function(i, v) setParam(VEL + i, v) end },\n    [DGATE] = { lo = 0, hi = 100, get = gateOf,\n                set = function(i, v) setParam(SGATE + i, v + (tiedOf(i) and TIED or 0)) end },\n    [DPROB] = { lo = 0, hi = 100, get = function(i) return param(PROB + i) end,\n                set = function(i, v) setParam(PROB + i, v) end },\n    [DRATCH] = { lo = 1, hi = 4, get = function(i) return param(RATCHET + i) end,\n                 set = function(i, v) setParam(RATCHET + i, v) end },\n    [DMICRO] = { lo = -50, hi = 50, get = function(i) return param(MICRO + i) end,\n                 set = function(i, v) setParam(MICRO + i, v) end },\n    [DTIE] = { lo = 0, hi = 1, get = function(i) return tiedOf(i) and 1 or 0 end,\n               set = function(i, v) setParam(SGATE + i, gateOf(i) + (v > 0 and TIED or 0)) end },\n}\n\n-- a value put into a detail control by the script: its value function\n-- (run at the next repaint pass) sees it is the one put there and does not\n-- write it back; set to another value first when it already holds it, so\n-- its label is formatted again (\"mixed\" or not)\nlocal function showValue(p, v, lo, hi)\n    shown[p] = v\n    if param(p) == v then\n        setParam(p, v == lo and hi or lo)\n    end\n    setParam(p, v)\nend\n\n-- the selected steps' values into the detail's controls\nlocal function loadDetail()\n    local list = selection()\n    for p, f in pairs(FIELDS) do\n        local first, same = nil, true\n        for _, i in ipairs(list) do\n            local v = f.get(i)\n            if first == nil then\n                first = v\n            elseif v ~= first then\n                same = false\n            end\n        end\n        if first ~= nil then\n            mixed[p] = not same\n            showValue(p, first, f.lo, f.hi)\n        end\n    end\n    mixed[DSTEP] = #list > 1\n    showValue(DSTEP, cursor, 1, 16)\nend\n\nlocal function mixedOr(p, fmt)\n    return function(valueObject, value)\n        if mixed[p] and value == shown[p] then\n            return \"mixed\"\n        end\n        return fmt(value)\n    end\nend\n\nlocal function percent(v)\n    return format(\"%d%%\", v)\nend\n\nfmtDNote = mixedOr(DNOTE, noteName)\nfmtDVel = mixedOr(DVEL, function(v)\n    return v == 0 and \"Rest\" or format(\"%d\", v)\nend)\nfmtDGate = mixedOr(DGATE, function(v)\n    return v == 0 and format(\"Pat %d%%\", param(GATE)) or percent(v)\nend)\nfmtDProb = mixedOr(DPROB, percent)\nfmtDRatch = mixedOr(DRATCH, function(v)\n    return v == 1 and \"1\" or format(\"%d x\", v)\nend)\nfmtDMicro = mixedOr(DMICRO, function(v)\n    return v == 0 and \"0%\" or format(\"%+d%%\", v)\nend)\nfmtDTie = mixedOr(DTIE, function(v)\n    return v > 0 and \"On\" or \"Off\"\nend)\n\n-- the Step knob: the step it shows (with several selected, or another,\n-- how many are)\nfunction fmtDStep(valueObject, value)\n    local n = #selection()\n    if n > 1 or (n == 1 and not selected[value]) then\n        return format(\"%d (%d sel)\", value, n)\n    end\n    return format(\"%d\", value)\nend\n\n-- a detail control turned (a knob, a touch, the host): its value on every\n-- selected step, absolute\nfunction onDetail(valueObject, value)\n    local p = valueObject:getMessage():getParameterNumber()\n    if not ready or shown[p] == value then\n        return\n    end\n    shown[p] = value\n    mixed[p] = false\n    local f = FIELDS[p]\n    local list = selection()\n    for _, i in ipairs(list) do\n        f.set(i, value)\n    end\n    for _, i in ipairs(list) do\n        pushStep(i)\n    end\n    showSteps()\n    repaintWidget()\nend\n\n-- a step chosen while the detail shows: selected (Multi off: alone; on:\n-- added, or removed while another stays)\nlocal function selectStep(i)\n    if multi then\n        if not selected[i] then\n            selected[i] = true\n        elseif #selection() > 1 then\n            selected[i] = nil\n        end\n    else\n        selected = { [i] = true }\n    end\n    cursor = i\n    loadDetail()\n    repaintWidget()\nend\n\n-- the detail shown with step i selected (a long press, a held push)\nlocal function openDetail(i)\n    if detailShown then\n        selectStep(i)\n        return\n    end\n    selected = { [i] = true }\n    cursor = i\n    loadDetail()\n    if not pages.showDetail(ID.detail) then\n        selected = {}\n    end\n    repaintWidget()\nend\n\n-- the Step knob: Multi off, the step selected; on, only the cursor moves\n-- (a push on it adds or removes that step)\nfunction onDetailStep(valueObject, value)\n    if not ready or shown[DSTEP] == value then\n        return\n    end\n    shown[DSTEP] = value\n    cursor = value\n    if detailShown and not multi then\n        selected = { [value] = true }\n        loadDetail()\n    end\n    repaintWidget()\nend\n\nfunction onMulti(valueObject, value)\n    multi = value > 0\nend\n\nfunction onClose(valueObject, value)\n    if ready and value > 0 and DETAIL then\n        setParam(CLOSE, 0)\n        pages.closeDetail()\n    end\nend\n\n-- shown, replaced or closed, whoever did it: closed, the selection goes;\n-- shown by another (a script, a host) with none selected, the Step knob's\n-- step is\nfunction pages.onDetailChange(new, old)\n    detailShown = new ~= 0\n    if not detailShown then\n        selected = {}\n    elseif #selection() == 0 then\n        cursor = param(DSTEP)\n        selected = { [cursor] = true }\n        loadDetail()\n    end\n    repaintWidget()\nend\n\n-- the widget's touches: a tap on a step toggles it (the detail showing:\n-- selects it), a long press opens the detail\nlocal function stepAt(c, x)\n    local w = c:getBounds()[WIDTH]\n    return max(1, min(16, floor((x - 4) / ((w - 8) / 16)) + 1))\nend\n\nlocal function touchSteps(c, event)\n    if not ready then\n        return\n    end\n    if event.type == CLICK then\n        local i = stepAt(c, event.x)\n        if detailShown then\n            selectStep(i)\n        else\n            toggle(i)\n        end\n    elseif DETAIL and event.type == LONG then\n        openDetail(stepAt(c, event.x))\n    end\nend\n\n-- the detail's pushes (the Mini's knobs and buttons; any host's\n-- anton_switch_pot): Tie on or off, Step added or removed (Multi on),\n-- Multi, Close\nlocal function startDetailPushes()\n    onPush(ID.dtie, function()\n        setParam(DTIE, param(DTIE) > 0 and 0 or 1)\n    end)\n    onPush(ID.dstep, function()\n        if detailShown and multi then\n            selectStep(cursor)\n        end\n    end)\n    if ID.multi then\n        onPush(ID.multi, function()\n            setParam(MULTI, param(MULTI) > 0 and 0 or 1)\n        end)\n        onPush(ID.close, function()\n            pages.closeDetail()\n        end)\n    end\nend\n\n-- the Mini: a push on a step's knob toggles it when let go before\n-- HOLD_MS; held that long it opens the detail with the step selected\n-- (and the letting go does nothing). Without the extension: toggled at\n-- the push, as before\nlocal held = nil\n\nlocal function stepPush(id, stepFn)\n    if not DETAIL then\n        onPush(id, function()\n            toggle(stepFn())\n        end)\n        return\n    end\n    controls.get(id):setSwitchCallback(function(c, event)\n        if not ready then\n            return\n        end\n        if event.type == 1 then\n            local press = { step = stepFn() }\n            held = press\n            press.handle = schedule.after(HOLD_MS, function()\n                if held == press then\n                    press.opened = true\n                    openDetail(press.step)\n                end\n            end)\n        elseif event.type == 3 then\n            local press = held\n            held = nil\n            if press and not press.opened then\n                schedule.cancel(press.handle)\n                toggle(press.step)\n            end\n        end\n    end)\nend\n\nlocal function startMini()\n    for i = 1, 16 do\n        stepPush(ID.notes + i - 1, function()\n            return i\n        end)\n        stepPush(ID.vels + i - 1, function()\n            return i\n        end)\n    end\n    stepPush(ID.step, function()\n        return param(STEP_SEL)\n    end)\n    contextButton(buttonIds(ID.buttons, ID.pages, 0), RANDOM, randomNotes)\n    contextButton(buttonIds(ID.buttons, ID.pages, 1), CLEAR, clearSteps)\n    pageButtons(ID.buttons, ID.pages)\n    onSelect()\nend\n\n-- the widget: a column a step, its note as the height of its bar and its\n-- name, its velocity as the colour, probability as the part of the bar\n-- drawn solid, ratchets as ticks above it; the step playing framed (only\n-- while the transport rolls); steps past the length dark\n\nlocal function paintSteps(c)\n    if not modulation or not modulation.pattern then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, false)\n    local length = param(LENGTH)\n    local current = nil\n    if pat ~= nil and rolling() then\n        current = pat:position()\n    end\n    local lowest, highest = 127, 0\n    for i = 1, 16 do\n        lowest = min(lowest, param(NOTE + i))\n        highest = max(highest, param(NOTE + i))\n    end\n    local span = max(12, highest - lowest)\n    local cell = (w - 8) / 16\n    local top, bottom = 22, h - 22\n    for i = 1, 16 do\n        local x = floor(4 + (i - 1) * cell)\n        local bw = floor(cell) - 4\n        local note, velocity = param(NOTE + i), param(VEL + i)\n        local on = param(ON + i) > 0 and velocity > 0 and i <= length\n        local y = floor(bottom - (note - lowest) / span * (bottom - top - 8) - 8)\n        if i > length then\n            graphics.setColor(OFF)\n            graphics.drawRect(x, top, bw, bottom - top)\n        elseif on then\n            -- probability: the solid part of the bar, the rest outlined\n            local solid = floor((bottom - y) * param(PROB + i) / 100)\n            graphics.setColor(velocity >= 100 and BRIGHT or DIM)\n            graphics.drawRect(x, y, bw, bottom - y)\n            graphics.fillRect(x, bottom - solid, bw, solid)\n            for r = 1, param(RATCHET + i) - 1 do\n                graphics.fillRect(x + r * floor(bw / 4), y - 6, 3, 4)\n            end\n        else\n            graphics.setColor(DIM)\n            graphics.drawLine(x, bottom - 1, x + bw, bottom - 1)\n        end\n        if on and tiedOf(i) then\n            -- tied: a line on to the next step\n            graphics.drawLine(x + bw, y, x + floor(cell), y)\n        end\n        -- marked: the steps the detail edits while it shows, else (the\n        -- Mini) the step Chance's knobs edit\n        local marked\n        if detailShown then\n            marked = selected[i]\n        else\n            marked = ID.mini and i == param(STEP_SEL)\n        end\n        graphics.setColor(marked and GREEN or (i <= length and WHITE or DIMMED))\n        graphics.print(x, bottom + 4, noteName(note), bw, ALIGN_CENTER)\n        if marked then\n            graphics.fillRect(x, h - 4, bw, 2)\n            if detailShown and i == cursor then\n                graphics.fillRect(x, h - 8, bw, 2)\n            end\n        end\n        if current == i then\n            graphics.setColor(WHITE)\n            graphics.drawRect(x - 2, top - 4, bw + 4, bottom - top + 22)\n        end\n    end\n    graphics.setColor(BRIGHT)\n    graphics.print(8, 4, format(\"Step Seq  %d x %s  ch %d\", length,\n                                SEQ_DIVISIONS[param(DIV) + 1], param(CHANNEL)),\n                   floor(w / 2), ALIGN_LEFT)\nend\n\nfunction preset.onReady()\n    if startSequencer(ID.widgets, paintSteps) then\n        for _, id in ipairs(ID.widgets) do\n            controls.get(id):setTouchCallback(touchSteps)\n        end\n        multi = param(MULTI) > 0\n        if DETAIL then\n            startDetailPushes()\n        end\n        if ID.mini then\n            startMini()\n        end\n        update()\n    end\nend\n",
+ "lua": "-- Step Seq: one of the Sequencer presets shipped with Anton\n-- (presets/Sequencer, presets/README.md). Made by tools/make_presets.py from\n-- tools/presets/*.lua: edit those, not this.\n--\n-- A 16-step note sequencer played by Anton's engine on the transport's steps:\n-- each step's note, velocity, on, probability and ratchets; the pattern's\n-- length, division (1/4 to 1/32, triplets), swing, transpose, gate, channel\n-- and a seed for the probabilities.\n--\n-- Needs Anton's modulation engine (its note patterns); on a unit without it\n-- the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [65] = 1, [66] = 1, [67] = 1, [68] = 1, [69] = 1, [70] = 1, [71] = 1, [72] = 1, [73] = 1, [74] = 1, [75] = 1, [76] = 1, [77] = 1, [78] = 1, [79] = 1, [80] = 1, [81] = 1, [84] = -24, [85] = 5, [86] = 1, [87] = 1, [110] = 1, [112] = 1, [151] = -50, [152] = -50, [153] = -50, [154] = -50, [155] = -50, [156] = -50, [157] = -50, [158] = -50, [159] = -50, [160] = -50, [161] = -50, [162] = -50, [163] = -50, [164] = -50, [165] = -50, [166] = -50, [194] = 1, [195] = -50, [199] = 1 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtSemitones(valueObject, value)\n    return value == 0 and \"0 st\" or format(\"%+d st\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- The two layouts of a preset: the project carries the mk2's (6 x 6 a page)\n-- and the Mini's (4 x 2 a page, four context buttons under it), each with\n-- control ids of its own; the parameters are the same in both, so param()\n-- reads either. The script picks the ids of the layout loaded by which of\n-- its controls exist. A state saved under one layout is that layout's (it\n-- carries the converted preset): it does not carry over into the other.\n\nlocal function controlExists(id)\n    return (pcall(controls.get, id))\nend\n\n-- layouts: { mk2 = { probe = ID, ... }, mini = { probe = ID, ... } }, each\n-- probe a control only that layout has; the table of the layout loaded,\n-- with mini = true for the Mini's\nlocal function layoutIds(layouts)\n    if controlExists(layouts.mk2.probe) then\n        return layouts.mk2\n    end\n    layouts.mini.mini = true\n    return layouts.mini\nend\n\n-- a value set by the script (as shown: LOW taken off); its value function\n-- runs as for a knob's change\nlocal function setParam(id, value)\n    parameterMap.set(DEV, PT_VIRTUAL, id, value - (LOW[id] or 0))\nend\n\n-- a push on a control's knob (the Mini's push encoders, its context\n-- buttons): fn(control) when pushed, not when let go\nlocal function onPush(id, fn)\n    controls.get(id):setSwitchCallback(function(c, event)\n        if ready and event.type == 1 then\n            fn(c)\n        end\n    end)\nend\n\n-- the context buttons: a pad each (a momentary parameter shared by the\n-- pages' buttons of a kind), pressed as a pad (onButton) or pushed. A\n-- change of the parameter calls onButton once for each of its pads: only\n-- the first acts\nlocal buttonActions = {}\nlocal buttonDown = {}\n\nfunction onButton(valueObject, value)\n    local number = valueObject:getMessage():getParameterNumber()\n    local down = value > 0\n    if buttonDown[number] == down then\n        return\n    end\n    buttonDown[number] = down\n    if ready and down and buttonActions[number] then\n        buttonActions[number]()\n    end\nend\n\nlocal function contextButton(ids, parameter, action)\n    buttonActions[parameter] = action\n    for _, id in ipairs(ids) do\n        onPush(id, action)\n    end\nend\n\n-- the ids of a button on each of count pages (four a page from first)\nlocal function buttonIds(first, count, column)\n    local ids = {}\n    for page = 1, count do\n        ids[page] = first + 4 * (page - 1) + column\n    end\n    return ids\nend\n\n-- Prev and Next (buttons 3 and 4 of every page): the page before or after\n-- the one shown, round\nlocal PREV, NEXT = 126, 127\n\nlocal function pageButtons(first, count)\n    local function turn(delta)\n        local page = pages.getActive():getId()\n        pages.display((page - 1 + delta) % count + 1)\n    end\n    contextButton(buttonIds(first, count, 2), PREV, function()\n        turn(-1)\n    end)\n    contextButton(buttonIds(first, count, 3), NEXT, function()\n        turn(1)\n    end)\nend\n\n-- a push on a toggle's knob (a pad in the grid, e.g. Sync, Send CC): it on\n-- or off; toggles { [control id] = its parameter }\nlocal function pushToggles(toggles)\n    for id, parameter in pairs(toggles) do\n        onPush(id, function()\n            setParam(parameter, param(parameter) > 0 and 0 or 1)\n        end)\n    end\nend\n\n-- what every Mini layout has: the pages turned, the toggles pushed\nlocal function startMiniLayout(ids)\n    if ids.toggles then\n        pushToggles(ids.toggles)\n    end\n    pageButtons(ids.buttons, ids.pages)\nend\n\n-- What the Sequencer presets share: the notes come from Anton's engine (a\n-- pattern of the `modulation` module plays them on the transport's steps,\n-- no Lua per step); this script makes the patterns, changes them when a\n-- control changes and draws the widget.\n\nlocal NOTES = DEV + 1 -- the device the notes go out on (port 1, its channel set by Channel)\n\nlocal NOTE_NAMES = { \"C\", \"C#\", \"D\", \"D#\", \"E\", \"F\", \"F#\", \"G\", \"G#\", \"A\", \"A#\", \"B\" }\n\nlocal function noteName(n)\n    return NOTE_NAMES[n % 12 + 1] .. tostring(floor(n / 12) - 1)\nend\n\nfunction fmtNote(valueObject, value)\n    return noteName(value)\nend\n\nfunction fmtOnOff(valueObject, value)\n    return value > 0 and \"On\" or \"Off\"\nend\n\n-- the step lengths offered, longest first\nlocal SEQ_DIVISIONS = { \"1/4\", \"1/8\", \"1/8T\", \"1/16\", \"1/16T\", \"1/32\" }\n\n-- whether the transport the preset follows rolls (the engine's view)\nlocal function rolling()\n    local _, isRolling = modulation.position()\n    return isRolling\nend\n\n-- the widgets (one in the mk2's layout, one or more on the Mini's pages),\n-- repainted when the transport starts or stops (a step's repaint comes\n-- from the patterns' onStep)\nlocal widgets = {}\nlocal wasRolling = false\n\nlocal function repaintWidget()\n    for _, w in ipairs(widgets) do\n        w:repaint()\n    end\nend\n\nfunction timer.onTick()\n    local now = modulation ~= nil and rolling()\n    if now ~= wasRolling then\n        wasRolling = now\n        repaintWidget()\n    end\nend\n\n-- a page shown again, on screen or in the background: drawn anew\nfunction pages.onChange(newPage, oldPage)\n    repaintWidget()\nend\n\nlocal function startSequencer(widgetIds, paint)\n    for _, id in ipairs(widgetIds) do\n        local w = controls.get(id)\n        w:setPaintCallback(paint)\n        widgets[#widgets + 1] = w\n    end\n    events.subscribe(PAGES)\n    if not modulation or not modulation.pattern then\n        info.setText(\"Needs Anton\")\n        return false\n    end\n    ready = true\n    timer.setPeriod(100)\n    timer.enable()\n    return true\nend\n\n-- step i's parameters: base + i\nlocal NOTE, VEL, ON, PROB, RATCHET = 0, 16, 32, 48, 64\nlocal LENGTH, DIV, SWING, TRANSPOSE, GATE, CHANNEL, SEED = 81, 82, 83, 84, 85, 86, 87\n-- the Mini's: the step selected on Chance, its probability and ratchets;\n-- the buttons Random and Clear\nlocal STEP_SEL, PROB_SEL, RATCH_SEL = 110, 111, 112\nlocal RANDOM, CLEAR = 120, 121\n-- each step's own gate (0: the pattern's Gate, 1-100 %; + 128: tied) and\n-- micro timing (-50..50 % of a step): base + i\nlocal SGATE, MICRO, TIED = 130, 150, 128\n-- the detail page's controls (the steps selected: their values)\nlocal DNOTE, DVEL, DGATE, DPROB, DRATCH, DMICRO, DTIE, MULTI, CLOSE, DSTEP =\n    190, 191, 192, 193, 194, 195, 196, 197, 198, 199\n-- the Steps pages' pads: step i's momentary pad, base + i\nlocal STEPPAD = 170\n\n-- the controls of each layout: the mk2's four pages (Steps: step i's pad\n-- pads + i - 1, a widget; Notes: the widget; Velocity; Chance) and its\n-- detail page (5: the widget again, 99); the Mini's eight (Steps 1-8 and\n-- 9-16: the pads; Notes 1-8 and 9-16, Vel 1-8 and 9-16: step i's knob\n-- base + i - 1; Chance; Setup), four buttons a page from 300 (Random,\n-- Clear, Prev, Next), and its detail page (9: the buttons Multi and Close)\nlocal ID = layoutIds{\n    mk2 = { probe = 90, widgets = { 91, 90, 99 }, pads = 171, detail = 5, dtie = 196,\n            dstep = 199 },\n    mini = { probe = 290, widgets = { 290 }, pads = 471, notes = 201, vels = 217, step = 288,\n             buttons = 300, pages = 8, detail = 9, dtie = 396, dstep = 399, multi = 332,\n             close = 333 },\n}\n\nlocal BRIGHT, DIM, OFF = 0x529DEC, 0x2C5A88, 0x262626\nlocal NOTE_ON, VEL_ON, STEP_OFF = 0x529DEC, 0xF49500, 0x5A5A5A\n-- a step's pad: on, off, past the length, selected (while the detail shows)\nlocal PAD_ON, PAD_OFF, PAD_PAST, PAD_SELECTED = 0xF49500, 0x5A5A5A, 0x262626, 0x03A598\n\nlocal pat = nil -- the pattern: sixteen steps of notes\n\n-- a step's own gate (0: the pattern's) and tie, from the one parameter\nlocal function gateOf(i)\n    return param(SGATE + i) % TIED\nend\n\nlocal function tiedOf(i)\n    return param(SGATE + i) >= TIED\nend\n\n-- step i as the pattern takes it\nlocal function stepOf(i)\n    local velocity = param(VEL + i)\n    local gate = gateOf(i)\n    return { note = param(NOTE + i), velocity = max(1, velocity),\n             active = param(ON + i) > 0 and velocity > 0,\n             probability = param(PROB + i) / 100, ratchet = param(RATCHET + i),\n             gate = (gate > 0 and gate or param(GATE)) / 100,\n             offset = param(MICRO + i) / 100, tie = tiedOf(i) }\nend\n\nlocal function stepsNow()\n    local steps = {}\n    for i = 1, param(LENGTH) do\n        steps[i] = stepOf(i)\n    end\n    return steps\nend\n\nlocal function isOn(i)\n    return param(ON + i) > 0 and param(VEL + i) > 0\nend\n\n-- the step details' selection (below): [step] = true while the detail shows\nlocal selected = {}\nlocal detailShown = false\n\n-- the steps' pads (both layouts) in their state's colour, so the page view\n-- (a host's pad lights) shows it: on, off, past the length, selected while\n-- the detail shows. The Mini: a step's knobs (its note's, its velocity's)\n-- in its colour when on, grey when off (the mk2 has its on pads). Only\n-- the changes are set (a colour change is a view change for a host)\nlocal shownOn = {}\nlocal shownPad = {}\n\nlocal function showSteps()\n    local length = param(LENGTH)\n    for i = 1, 16 do\n        local on = isOn(i)\n        local colour = PAD_OFF\n        if detailShown and selected[i] then\n            colour = PAD_SELECTED\n        elseif i > length then\n            colour = PAD_PAST\n        elseif on then\n            colour = PAD_ON\n        end\n        if shownPad[i] ~= colour then\n            shownPad[i] = colour\n            controls.get(ID.pads + i - 1):setColor(colour)\n        end\n        if ID.mini and shownOn[i] ~= on then\n            shownOn[i] = on\n            controls.get(ID.notes + i - 1):setColor(on and NOTE_ON or STEP_OFF)\n            controls.get(ID.vels + i - 1):setColor(on and VEL_ON or STEP_OFF)\n        end\n    end\nend\n\nlocal function update()\n    showSteps()\n    local options = { steps = stepsNow(), division = SEQ_DIVISIONS[param(DIV) + 1],\n                      swing = param(SWING) / 100, transpose = param(TRANSPOSE),\n                      device = NOTES, channel = param(CHANNEL), seed = param(SEED) }\n    if pat == nil then\n        options.onStep = repaintWidget\n        pat = modulation.pattern(options)\n    else\n        pat:set(options)\n    end\n    repaintWidget()\nend\n\nfunction onParam(valueObject, value)\n    if ready then\n        update()\n    end\nend\n\n-- the Mini's Chance page: Prob and Ratch are the step selected's\nfunction onSelect(valueObject, value)\n    if ready then\n        local i = param(STEP_SEL)\n        setParam(PROB_SEL, param(PROB + i))\n        setParam(RATCH_SEL, param(RATCHET + i))\n        repaintWidget()\n    end\nend\n\nfunction onSelected(valueObject, value)\n    if ready then\n        local i = param(STEP_SEL)\n        setParam(PROB + i, param(PROB_SEL))\n        setParam(RATCHET + i, param(RATCH_SEL))\n    end\nend\n\n-- a step on or off (the Mini: a push on its note's or velocity's knob, or\n-- on Step); one whose velocity is 0 turned on gets 100\nlocal function toggle(i)\n    if param(ON + i) > 0 and param(VEL + i) > 0 then\n        setParam(ON + i, 0)\n    else\n        setParam(ON + i, 1)\n        if param(VEL + i) == 0 then\n            setParam(VEL + i, 100)\n        end\n    end\nend\n\n-- Random: new notes, a minor pentatonic over two octaves from the lowest\n-- note's C; Clear: every step off (all off already: every step on)\nlocal PENTATONIC = { 0, 3, 5, 7, 10, 12, 15, 17, 19, 22 }\n\nlocal function randomNotes()\n    local lowest = 127\n    for i = 1, 16 do\n        lowest = min(lowest, param(NOTE + i))\n    end\n    local root = min(103, lowest - lowest % 12)\n    for i = 1, 16 do\n        setParam(NOTE + i, root + PENTATONIC[math.random(#PENTATONIC)])\n    end\nend\n\nlocal function clearSteps()\n    local any = false\n    for i = 1, 16 do\n        any = any or param(ON + i) > 0\n    end\n    for i = 1, 16 do\n        setParam(ON + i, any and 0 or 1)\n    end\nend\n\n-- the step details (an Anton extension, pages.showDetail: on a unit\n-- without it a press only toggles): a long press on a step (the mk2's\n-- widget; the Mini: a push held on a step's knob) shows the detail page\n-- with that step selected; while it shows a press on a step selects it\n-- (with Multi on: adds or removes it), and the detail page's controls are\n-- the selected steps' values (\"mixed\" where they differ), a change set on\n-- each of them. Closed (Close, a tap outside, the host's back button, a\n-- page switch): the selection cleared.\nlocal DETAIL = pages.showDetail ~= nil\nlocal HOLD_MS = 500\nlocal multi = false\nlocal cursor = 1 -- the step the detail's Step knob shows\nlocal shown = {} -- [detail parameter] = the value the script put there\nlocal mixed = {} -- [detail parameter] = true: the selected steps differ\n\nlocal function selection()\n    local list = {}\n    for i = 1, 16 do\n        if selected[i] then\n            list[#list + 1] = i\n        end\n    end\n    return list\nend\n\n-- a step's values into the pattern now (the step alone: a note it no\n-- longer plays ends, S1's guarantee); the rest follows from onParam\nlocal function pushStep(i)\n    if pat ~= nil and i <= param(LENGTH) then\n        local s = stepOf(i)\n        s.step = i\n        pat:set(s)\n    end\nend\n\n-- the detail's fields: a step's value and how a value is set on a step\nlocal FIELDS = {\n    [DNOTE] = { lo = 0, hi = 127, get = function(i) return param(NOTE + i) end,\n                set = function(i, v) setParam(NOTE + i, v) end },\n    [DVEL] = { lo = 0, hi = 127, get = function(i) return param(VEL + i) end,\n               set = function(i, v) setParam(VEL + i, v) end },\n    [DGATE] = { lo = 0, hi = 100, get = gateOf,\n                set = function(i, v) setParam(SGATE + i, v + (tiedOf(i) and TIED or 0)) end },\n    [DPROB] = { lo = 0, hi = 100, get = function(i) return param(PROB + i) end,\n                set = function(i, v) setParam(PROB + i, v) end },\n    [DRATCH] = { lo = 1, hi = 4, get = function(i) return param(RATCHET + i) end,\n                 set = function(i, v) setParam(RATCHET + i, v) end },\n    [DMICRO] = { lo = -50, hi = 50, get = function(i) return param(MICRO + i) end,\n                 set = function(i, v) setParam(MICRO + i, v) end },\n    [DTIE] = { lo = 0, hi = 1, get = function(i) return tiedOf(i) and 1 or 0 end,\n               set = function(i, v) setParam(SGATE + i, gateOf(i) + (v > 0 and TIED or 0)) end },\n}\n\n-- a value put into a detail control by the script: its value function\n-- (run at the next repaint pass) sees it is the one put there and does not\n-- write it back; set to another value first when it already holds it, so\n-- its label is formatted again (\"mixed\" or not)\nlocal function showValue(p, v, lo, hi)\n    shown[p] = v\n    if param(p) == v then\n        setParam(p, v == lo and hi or lo)\n    end\n    setParam(p, v)\nend\n\n-- the selected steps' values into the detail's controls\nlocal function loadDetail()\n    local list = selection()\n    for p, f in pairs(FIELDS) do\n        local first, same = nil, true\n        for _, i in ipairs(list) do\n            local v = f.get(i)\n            if first == nil then\n                first = v\n            elseif v ~= first then\n                same = false\n            end\n        end\n        if first ~= nil then\n            mixed[p] = not same\n            showValue(p, first, f.lo, f.hi)\n        end\n    end\n    mixed[DSTEP] = #list > 1\n    showValue(DSTEP, cursor, 1, 16)\nend\n\nlocal function mixedOr(p, fmt)\n    return function(valueObject, value)\n        if mixed[p] and value == shown[p] then\n            return \"mixed\"\n        end\n        return fmt(value)\n    end\nend\n\nlocal function percent(v)\n    return format(\"%d%%\", v)\nend\n\nfmtDNote = mixedOr(DNOTE, noteName)\nfmtDVel = mixedOr(DVEL, function(v)\n    return v == 0 and \"Rest\" or format(\"%d\", v)\nend)\nfmtDGate = mixedOr(DGATE, function(v)\n    return v == 0 and format(\"Pat %d%%\", param(GATE)) or percent(v)\nend)\nfmtDProb = mixedOr(DPROB, percent)\nfmtDRatch = mixedOr(DRATCH, function(v)\n    return v == 1 and \"1\" or format(\"%d x\", v)\nend)\nfmtDMicro = mixedOr(DMICRO, function(v)\n    return v == 0 and \"0%\" or format(\"%+d%%\", v)\nend)\nfmtDTie = mixedOr(DTIE, function(v)\n    return v > 0 and \"On\" or \"Off\"\nend)\n\n-- the Step knob: the step it shows (with several selected, or another,\n-- how many are)\nfunction fmtDStep(valueObject, value)\n    local n = #selection()\n    if n > 1 or (n == 1 and not selected[value]) then\n        return format(\"%d (%d sel)\", value, n)\n    end\n    return format(\"%d\", value)\nend\n\n-- a detail control turned (a knob, a touch, the host): its value on every\n-- selected step, absolute\nfunction onDetail(valueObject, value)\n    local p = valueObject:getMessage():getParameterNumber()\n    if not ready or shown[p] == value then\n        return\n    end\n    shown[p] = value\n    mixed[p] = false\n    local f = FIELDS[p]\n    local list = selection()\n    for _, i in ipairs(list) do\n        f.set(i, value)\n    end\n    for _, i in ipairs(list) do\n        pushStep(i)\n    end\n    showSteps()\n    repaintWidget()\nend\n\n-- a step chosen while the detail shows: selected (Multi off: alone; on:\n-- added, or removed while another stays)\nlocal function selectStep(i)\n    if multi then\n        if not selected[i] then\n            selected[i] = true\n        elseif #selection() > 1 then\n            selected[i] = nil\n        end\n    else\n        selected = { [i] = true }\n    end\n    cursor = i\n    loadDetail()\n    showSteps()\n    repaintWidget()\nend\n\n-- the detail shown with step i selected (a long press, a held push)\nlocal function openDetail(i)\n    if detailShown then\n        selectStep(i)\n        return\n    end\n    selected = { [i] = true }\n    cursor = i\n    loadDetail()\n    if not pages.showDetail(ID.detail) then\n        selected = {}\n    end\n    showSteps()\n    repaintWidget()\nend\n\n-- the Step knob: Multi off, the step selected; on, only the cursor moves\n-- (a push on it adds or removes that step)\nfunction onDetailStep(valueObject, value)\n    if not ready or shown[DSTEP] == value then\n        return\n    end\n    shown[DSTEP] = value\n    cursor = value\n    if detailShown and not multi then\n        selected = { [value] = true }\n        loadDetail()\n        showSteps()\n    end\n    repaintWidget()\nend\n\nfunction onMulti(valueObject, value)\n    multi = value > 0\nend\n\nfunction onClose(valueObject, value)\n    if ready and value > 0 and DETAIL then\n        setParam(CLOSE, 0)\n        pages.closeDetail()\n    end\nend\n\n-- shown, replaced or closed, whoever did it: closed, the selection goes;\n-- shown by another (a script, a host) with none selected, the Step knob's\n-- step is\nfunction pages.onDetailChange(new, old)\n    detailShown = new ~= 0\n    if not detailShown then\n        selected = {}\n    elseif #selection() == 0 then\n        cursor = param(DSTEP)\n        selected = { [cursor] = true }\n        loadDetail()\n    end\n    showSteps()\n    repaintWidget()\nend\n\n-- the widget's touches: a tap on a step toggles it (the detail showing:\n-- selects it), a long press opens the detail\nlocal function stepAt(c, x)\n    local w = c:getBounds()[WIDTH]\n    return max(1, min(16, floor((x - 4) / ((w - 8) / 16)) + 1))\nend\n\nlocal function touchSteps(c, event)\n    if not ready then\n        return\n    end\n    if event.type == CLICK then\n        local i = stepAt(c, event.x)\n        if detailShown then\n            selectStep(i)\n        else\n            toggle(i)\n        end\n    elseif DETAIL and event.type == LONG then\n        openDetail(stepAt(c, event.x))\n    end\nend\n\n-- the detail's pushes (the Mini's knobs and buttons; any host's\n-- anton_switch_pot): Tie on or off, Step added or removed (Multi on),\n-- Multi, Close\nlocal function startDetailPushes()\n    onPush(ID.dtie, function()\n        setParam(DTIE, param(DTIE) > 0 and 0 or 1)\n    end)\n    onPush(ID.dstep, function()\n        if detailShown and multi then\n            selectStep(cursor)\n        end\n    end)\n    if ID.multi then\n        onPush(ID.multi, function()\n            setParam(MULTI, param(MULTI) > 0 and 0 or 1)\n        end)\n        onPush(ID.close, function()\n            pages.closeDetail()\n        end)\n    end\nend\n\n-- a step pressed and let go: a step's pad (its value function: 1 pressed,\n-- 0 let go, from a touch, a host's anton_set_value, a knob), a push on a\n-- step's knob (the Mini; any host's anton_switch_pot). Let go before\n-- HOLD_MS it toggles the step; held that long it opens the detail with the\n-- step selected (and the letting go does nothing). While the detail shows\n-- a press selects the step at once (with Multi on: adds or removes it).\n-- Without the extension a pad toggles when let go (a knob's push at the\n-- push, below). Each key (a pad, a knob) holds its own press, so several\n-- pads may be down at once\nlocal held = {} -- [key] = { step, handle, done }\n\nlocal function stepDown(key, i, pad)\n    if not DETAIL then\n        held[key] = { step = i }\n        return\n    end\n    if detailShown then\n        held[key] = { step = i, done = true }\n        selectStep(i)\n        return\n    end\n    local press = { step = i }\n    held[key] = press\n    press.handle = schedule.after(HOLD_MS, function()\n        if held[key] == press then\n            press.done = true\n            openDetail(i)\n            if pad then\n                -- a pad held on the screen: the panel takes the touch's\n                -- end, the pad would stay down (and its next press be no\n                -- change); let go here (a host's letting go then changes\n                -- nothing)\n                setParam(STEPPAD + i, 0)\n            end\n        end\n    end)\nend\n\n-- let go: a tap (shorter than HOLD_MS) toggles; without a press seen (the\n-- press and the letting go in one pass of the value functions, which see\n-- only the last value: a quick tap) it is a tap as well\nlocal function stepUp(key, i)\n    local press = held[key]\n    held[key] = nil\n    if press then\n        if not press.done then\n            if press.handle then\n                schedule.cancel(press.handle)\n            end\n            toggle(press.step)\n        end\n    elseif detailShown then\n        selectStep(i)\n    else\n        toggle(i)\n    end\nend\n\n-- a step's pad: pressed (1) or let go (0)\nfunction onStepPad(valueObject, value)\n    if not ready then\n        return\n    end\n    local i = valueObject:getMessage():getParameterNumber() - STEPPAD\n    if value > 0 then\n        stepDown(i, i, true)\n    else\n        stepUp(i, i)\n    end\nend\n\n-- a push on a step's knob or pad (the Mini): as a pad's press\nlocal function stepPush(id, stepFn)\n    if not DETAIL then\n        onPush(id, function()\n            toggle(stepFn())\n        end)\n        return\n    end\n    local key = \"push\" .. id\n    local step = nil\n    controls.get(id):setSwitchCallback(function(c, event)\n        if not ready then\n            return\n        end\n        if event.type == 1 then\n            step = stepFn()\n            stepDown(key, step)\n        elseif event.type == 3 and held[key] then\n            stepUp(key, step)\n        end\n    end)\nend\n\nlocal function startMini()\n    for i = 1, 16 do\n        stepPush(ID.pads + i - 1, function()\n            return i\n        end)\n        stepPush(ID.notes + i - 1, function()\n            return i\n        end)\n        stepPush(ID.vels + i - 1, function()\n            return i\n        end)\n    end\n    stepPush(ID.step, function()\n        return param(STEP_SEL)\n    end)\n    contextButton(buttonIds(ID.buttons, ID.pages, 0), RANDOM, randomNotes)\n    contextButton(buttonIds(ID.buttons, ID.pages, 1), CLEAR, clearSteps)\n    pageButtons(ID.buttons, ID.pages)\n    onSelect()\nend\n\n-- the widget: a column a step, its note as the height of its bar and its\n-- name, its velocity as the colour, probability as the part of the bar\n-- drawn solid, ratchets as ticks above it; the step playing framed (only\n-- while the transport rolls); steps past the length dark\n\nlocal function paintSteps(c)\n    if not modulation or not modulation.pattern then\n        needsAnton(c)\n        return\n    end\n    local w, h = frame(c, false)\n    local length = param(LENGTH)\n    local current = nil\n    if pat ~= nil and rolling() then\n        current = pat:position()\n    end\n    local lowest, highest = 127, 0\n    for i = 1, 16 do\n        lowest = min(lowest, param(NOTE + i))\n        highest = max(highest, param(NOTE + i))\n    end\n    local span = max(12, highest - lowest)\n    local cell = (w - 8) / 16\n    -- a widget one row high (the mk2's detail panel's copy): no title, the\n    -- bars from the top\n    local compact = h < 100\n    local top, bottom = 22, h - 22\n    if compact then\n        top, bottom = 8, h - 23\n    end\n    for i = 1, 16 do\n        local x = floor(4 + (i - 1) * cell)\n        local bw = floor(cell) - 4\n        local note, velocity = param(NOTE + i), param(VEL + i)\n        local on = param(ON + i) > 0 and velocity > 0 and i <= length\n        local y = floor(bottom - (note - lowest) / span * (bottom - top - 8) - 8)\n        if i > length then\n            graphics.setColor(OFF)\n            graphics.drawRect(x, top, bw, bottom - top)\n        elseif on then\n            -- probability: the solid part of the bar, the rest outlined\n            local solid = floor((bottom - y) * param(PROB + i) / 100)\n            graphics.setColor(velocity >= 100 and BRIGHT or DIM)\n            graphics.drawRect(x, y, bw, bottom - y)\n            graphics.fillRect(x, bottom - solid, bw, solid)\n            for r = 1, param(RATCHET + i) - 1 do\n                graphics.fillRect(x + r * floor(bw / 4), y - 6, 3, 4)\n            end\n        else\n            graphics.setColor(DIM)\n            graphics.drawLine(x, bottom - 1, x + bw, bottom - 1)\n        end\n        if on and tiedOf(i) then\n            -- tied: a line on to the next step\n            graphics.drawLine(x + bw, y, x + floor(cell), y)\n        end\n        -- marked: the steps the detail edits while it shows, else (the\n        -- Mini) the step Chance's knobs edit\n        local marked\n        if detailShown then\n            marked = selected[i]\n        else\n            marked = ID.mini and i == param(STEP_SEL)\n        end\n        graphics.setColor(marked and GREEN or (i <= length and WHITE or DIMMED))\n        graphics.print(x, bottom + (compact and 0 or 4), noteName(note), bw, ALIGN_CENTER)\n        if marked then\n            graphics.fillRect(x, h - 4, bw, 2)\n            if detailShown and i == cursor then\n                graphics.fillRect(x, h - 8, bw, 2)\n            end\n        end\n        if current == i then\n            graphics.setColor(WHITE)\n            graphics.drawRect(x - 2, top - 4, bw + 4, bottom - top + 22)\n        end\n    end\n    if not compact then\n        graphics.setColor(BRIGHT)\n        graphics.print(8, 4, format(\"Step Seq  %d x %s  ch %d\", length,\n                                    SEQ_DIVISIONS[param(DIV) + 1], param(CHANNEL)),\n                       floor(w / 2), ALIGN_LEFT)\n    end\nend\n\nfunction preset.onReady()\n    if startSequencer(ID.widgets, paintSteps) then\n        for _, id in ipairs(ID.widgets) do\n            controls.get(id):setTouchCallback(touchSteps)\n        end\n        multi = param(MULTI) > 0\n        if DETAIL then\n            startDetailPushes()\n        end\n        if ID.mini then\n            startMini()\n        end\n        update()\n    end\nend\n",
  "routerLua": "",
  "devices": [
   {
@@ -2256,6 +2256,17 @@
    "deviceId": 1
   },
   {
+   "reference": 91,
+   "type": "custom",
+   "name": "Steps",
+   "color": "529DEC",
+   "visible": true,
+   "span": 6,
+   "vspan": 2,
+   "id": "155ce720-2a9d-5be7-b974-424841de5f17",
+   "deviceId": 1
+  },
+  {
    "reference": 95,
    "type": "custom",
    "name": "Gates",
@@ -2748,7 +2759,7 @@
    "color": "529DEC",
    "visible": true,
    "span": 6,
-   "vspan": 1,
+   "vspan": 0,
    "id": "414cdfef-8beb-56c4-a54c-0f241964f569",
    "deviceId": 1
   },
@@ -2823,6 +2834,490 @@
    "color": "03A598",
    "span": 6,
    "id": "7cdb3f96-42f0-5a27-890b-6571df184772"
+  },
+  {
+   "reference": 109,
+   "type": "label",
+   "name": "Steps",
+   "color": "F49500",
+   "span": 6,
+   "id": "3d56d1ae-5655-504c-9c79-e8034ef94cba"
+  },
+  {
+   "reference": 110,
+   "type": "label",
+   "name": "Pattern",
+   "color": "529DEC",
+   "span": 2,
+   "id": "b3d86e16-0a1a-53c9-a680-57361fdf0b20"
+  },
+  {
+   "reference": 111,
+   "type": "label",
+   "name": "Notes",
+   "color": "529DEC",
+   "span": 6,
+   "id": "de0c84cf-886e-555e-8ab8-45413534a709"
+  },
+  {
+   "reference": 171,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "1",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 171,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "21fbd219-820d-55b4-a42f-156a31184ddb",
+   "deviceId": 1
+  },
+  {
+   "reference": 172,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "2",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 172,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "6d413d73-c8fe-54ad-99ab-ac12287f53d3",
+   "deviceId": 1
+  },
+  {
+   "reference": 173,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "3",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 173,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "1bfe0ca7-8737-5ef8-b58b-12427a33eeb4",
+   "deviceId": 1
+  },
+  {
+   "reference": 174,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "4",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 174,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "ddfe7a84-4f8b-5c19-8dc3-4828586c0a53",
+   "deviceId": 1
+  },
+  {
+   "reference": 175,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "5",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 175,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "3bd0e2fc-a16d-59f0-925e-ceb03881401e",
+   "deviceId": 1
+  },
+  {
+   "reference": 176,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "6",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 176,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "8b04195d-fa9a-5ccc-a4d3-75866fcd71b6",
+   "deviceId": 1
+  },
+  {
+   "reference": 177,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "7",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 177,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "3041e195-3892-59e7-b7a7-45d70ff1762b",
+   "deviceId": 1
+  },
+  {
+   "reference": 178,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "8",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 178,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "ced0b30e-bd56-5cd9-9069-b936a0991033",
+   "deviceId": 1
+  },
+  {
+   "reference": 179,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "9",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 179,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "a445c53e-03f3-5f5d-abcc-bec1e9cd0d73",
+   "deviceId": 1
+  },
+  {
+   "reference": 180,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "10",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 180,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "dce89e61-0d8e-55f4-96c4-f15f2b32742f",
+   "deviceId": 1
+  },
+  {
+   "reference": 181,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "11",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 181,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "a7413ca3-8795-5ae0-a4c6-245e82731d35",
+   "deviceId": 1
+  },
+  {
+   "reference": 182,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "12",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 182,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "bec450d8-b68d-51bc-8714-62f96a6926cd",
+   "deviceId": 1
+  },
+  {
+   "reference": 183,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "13",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 183,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "83ddab45-cbe3-5445-b9be-ca77afe5f52c",
+   "deviceId": 1
+  },
+  {
+   "reference": 184,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "14",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 184,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "b0bd0850-333a-5b47-9418-4608154518f4",
+   "deviceId": 1
+  },
+  {
+   "reference": 185,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "15",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 185,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "4dad95cc-f5fe-5401-80fd-a03e0022d110",
+   "deviceId": 1
+  },
+  {
+   "reference": 186,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "16",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 186,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "a5c0f499-7e6d-5f10-9451-79ec5c6f5ec2",
+   "deviceId": 1
+  },
+  {
+   "reference": 188,
+   "type": "fader",
+   "name": "Length",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 16,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 81,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "48668a66-3c40-5d75-b64c-102c14252a1e",
+   "deviceId": 1
+  },
+  {
+   "reference": 189,
+   "type": "list",
+   "name": "Division",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 5,
+     "defaultValue": 3,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 82,
+      "min": 0,
+      "max": 5
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "1/4"
+      },
+      {
+       "value": 1,
+       "label": "1/8"
+      },
+      {
+       "value": 2,
+       "label": "1/8T"
+      },
+      {
+       "value": 3,
+       "label": "1/16"
+      },
+      {
+       "value": 4,
+       "label": "1/16T"
+      },
+      {
+       "value": 5,
+       "label": "1/32"
+      }
+     ]
+    }
+   ],
+   "id": "9f22e4b4-6f67-5233-be59-edbf550bad8f",
+   "deviceId": 1
   },
   {
    "reference": 190,
@@ -5951,6 +6446,198 @@
   {
    "reference": 324,
    "type": "pad",
+   "mode": "momentary",
+   "name": "Random",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 120,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "935aa39c-142d-5173-9ec1-f2cafaf1190f",
+   "deviceId": 1
+  },
+  {
+   "reference": 325,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Clear",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 121,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "8604ba4a-a4b0-562b-b34a-989afbacca75",
+   "deviceId": 1
+  },
+  {
+   "reference": 326,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "64e00006-52c8-5b32-936f-5b0d880eef10",
+   "deviceId": 1
+  },
+  {
+   "reference": 327,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "9db15e13-535a-5814-9685-d6efdef855e5",
+   "deviceId": 1
+  },
+  {
+   "reference": 328,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Random",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 120,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "9cb94720-749b-519b-b681-41b977474799",
+   "deviceId": 1
+  },
+  {
+   "reference": 329,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Clear",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 121,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "c8f8936f-5b12-5d6a-bd0a-a898e2cf416d",
+   "deviceId": 1
+  },
+  {
+   "reference": 330,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Prev",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 126,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "7756d0a3-56dd-58f3-920f-1ebf7f57f342",
+   "deviceId": 1
+  },
+  {
+   "reference": 331,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "Next",
+   "color": "FFFFFF",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onButton",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 127,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "48c8a240-ecad-56eb-9e4d-3aa2e2aec667",
+   "deviceId": 1
+  },
+  {
+   "reference": 332,
+   "type": "pad",
    "mode": "toggle",
    "name": "Multi",
    "color": "FFFFFF",
@@ -5969,11 +6656,11 @@
      }
     }
    ],
-   "id": "935aa39c-142d-5173-9ec1-f2cafaf1190f",
+   "id": "d37e23e3-542c-5f8e-87d1-c3873fa73aa7",
    "deviceId": 1
   },
   {
-   "reference": 325,
+   "reference": 333,
    "type": "pad",
    "mode": "momentary",
    "name": "Close",
@@ -5993,7 +6680,7 @@
      }
     }
    ],
-   "id": "8604ba4a-a4b0-562b-b34a-989afbacca75",
+   "id": "dd3ed12b-fb74-5c92-bc85-b1fca5bd4958",
    "deviceId": 1
   },
   {
@@ -6269,6 +6956,406 @@
    "color": "529DEC",
    "span": 4,
    "id": "948e8fa4-2e4a-5015-8a5f-f71ecd30cc36"
+  },
+  {
+   "reference": 407,
+   "type": "label",
+   "name": "Steps",
+   "color": "F49500",
+   "span": 4,
+   "id": "08e1286e-9538-5977-a6db-189f6f02e92a"
+  },
+  {
+   "reference": 408,
+   "type": "label",
+   "name": "Steps",
+   "color": "F49500",
+   "span": 4,
+   "id": "26ae731a-35d7-5b2b-8d25-815dbffc3e30"
+  },
+  {
+   "reference": 471,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "1",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 171,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "475739a7-f737-5961-985c-ba16668f8b39",
+   "deviceId": 1
+  },
+  {
+   "reference": 472,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "2",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 172,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "39db77c6-c5b7-5624-98ab-b1a5e517cd18",
+   "deviceId": 1
+  },
+  {
+   "reference": 473,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "3",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 173,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "8cee70fc-13b8-5aef-b542-a32de95f8a9d",
+   "deviceId": 1
+  },
+  {
+   "reference": 474,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "4",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 174,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "81bcf977-4566-5b25-b139-92838e22dbf0",
+   "deviceId": 1
+  },
+  {
+   "reference": 475,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "5",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 175,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "92f1072e-1594-5493-8c3b-dd874a4e2033",
+   "deviceId": 1
+  },
+  {
+   "reference": 476,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "6",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 176,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "f0834939-acda-5829-a9c4-d721c52164c3",
+   "deviceId": 1
+  },
+  {
+   "reference": 477,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "7",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 177,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "dfafb681-ec87-5f93-b34f-a31674a986e9",
+   "deviceId": 1
+  },
+  {
+   "reference": 478,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "8",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 178,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "7d8b45bf-2155-5390-ac62-d6abd5209218",
+   "deviceId": 1
+  },
+  {
+   "reference": 479,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "9",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 179,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "9f57d888-8975-53c4-8e71-c0b10a2f9490",
+   "deviceId": 1
+  },
+  {
+   "reference": 480,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "10",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 180,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "2c02062b-363c-54e8-aa3d-fa5296b43ba8",
+   "deviceId": 1
+  },
+  {
+   "reference": 481,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "11",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 181,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "135ceafc-1f6d-5c7e-b6b1-8efdb0fd7738",
+   "deviceId": 1
+  },
+  {
+   "reference": 482,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "12",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 182,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "b7771e52-d92b-51c8-b8c2-82af6b4c8459",
+   "deviceId": 1
+  },
+  {
+   "reference": 483,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "13",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 183,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "0fa1173c-a04d-5fc2-90f6-613c119aad8f",
+   "deviceId": 1
+  },
+  {
+   "reference": 484,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "14",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 184,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "450e6ddc-38df-5758-86fe-b0d6f13b5d50",
+   "deviceId": 1
+  },
+  {
+   "reference": 485,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "15",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 185,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "dfd2d407-0443-5f5f-9a5e-f2dd850e709e",
+   "deviceId": 1
+  },
+  {
+   "reference": 486,
+   "type": "pad",
+   "mode": "momentary",
+   "name": "16",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "defaultValue": "off",
+     "function": "onStepPad",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 186,
+      "offValue": 0,
+      "onValue": 1
+     }
+    }
+   ],
+   "id": "65d9dee5-a33f-5748-9e3e-7d50fa0d7db7",
+   "deviceId": 1
   }
  ],
  "categories": [],
@@ -6281,1027 +7368,1229 @@
     {
      "id": 0,
      "tile": {
-      "id": "59ee553a-2c60-57d8-a23b-9994e53f35a8",
+      "id": "bde84786-c7f4-5d72-895f-4e6cff7cb911",
       "slotId": 0,
       "type": "ref",
-      "tileId": "6220afe2-ef94-5df5-be95-6d2829882755"
+      "tileId": "3d56d1ae-5655-504c-9c79-e8034ef94cba"
      }
     },
     {
      "id": 6,
      "tile": {
-      "id": "96e4219a-ecde-532b-9122-a0e932aa0b32",
+      "id": "738649b3-d636-5ce2-9c8d-7aa99e1a24fb",
       "slotId": 6,
       "type": "ref",
-      "tileId": "f46450de-a6dd-51c6-aab7-ad73641f2bb1"
+      "tileId": "21fbd219-820d-55b4-a42f-156a31184ddb"
      }
     },
     {
      "id": 7,
      "tile": {
-      "id": "106e2ddb-ed25-544f-bfee-8a1bc56770b3",
+      "id": "4153e372-8ae4-5f37-a079-3029e490be14",
       "slotId": 7,
       "type": "ref",
-      "tileId": "44f48fd1-b463-54d7-9792-c1ff6d8d687c"
+      "tileId": "6d413d73-c8fe-54ad-99ab-ac12287f53d3"
      }
     },
     {
      "id": 8,
      "tile": {
-      "id": "bbee8451-0609-58b0-b3d2-6dbae00f6295",
+      "id": "d160e0fe-3fdd-5db3-be0c-6243a2c9094e",
       "slotId": 8,
       "type": "ref",
-      "tileId": "b9d3a29a-ee6c-5bad-ad58-f75ecca566b3"
+      "tileId": "1bfe0ca7-8737-5ef8-b58b-12427a33eeb4"
      }
     },
     {
      "id": 9,
      "tile": {
-      "id": "57a3b6b8-218c-5734-b10b-e8efb27b8841",
+      "id": "177b1822-ef75-5e40-8f5a-f3c7182c4d12",
       "slotId": 9,
       "type": "ref",
-      "tileId": "dbbaddcd-87ea-5472-9989-7b27a714cbb2"
+      "tileId": "ddfe7a84-4f8b-5c19-8dc3-4828586c0a53"
      }
     },
     {
      "id": 10,
      "tile": {
-      "id": "32edc391-494f-566f-a38c-746f89ed3e35",
+      "id": "06d3db10-60cd-5624-9be6-f1f1fb94351b",
       "slotId": 10,
       "type": "ref",
-      "tileId": "ef3aaea2-06a9-54d2-acc8-5810d9b89ba9"
+      "tileId": "3bd0e2fc-a16d-59f0-925e-ceb03881401e"
      }
     },
     {
      "id": 11,
      "tile": {
-      "id": "e287f294-ae49-5442-a406-58773f89347e",
+      "id": "981344bb-a816-5ba5-863c-ac494b00fd54",
       "slotId": 11,
       "type": "ref",
-      "tileId": "56a168f7-a993-563b-af3f-0c9176fb0c9f"
+      "tileId": "8b04195d-fa9a-5ccc-a4d3-75866fcd71b6"
      }
     },
     {
      "id": 18,
      "tile": {
-      "id": "8a1b40a2-5e23-586c-9a0e-55e5957c4ff4",
+      "id": "1c0160a8-e23e-5028-9bea-963ad89dbad8",
       "slotId": 18,
       "type": "ref",
-      "tileId": "18f6242c-db90-5610-af07-331d29eba802"
+      "tileId": "3041e195-3892-59e7-b7a7-45d70ff1762b"
      }
     },
     {
      "id": 19,
      "tile": {
-      "id": "f0bade2f-d1f3-51f9-a9f0-ae59d46f671d",
+      "id": "aa8c01b1-6f77-5ba6-a826-8325f1dc2f0c",
       "slotId": 19,
       "type": "ref",
-      "tileId": "addfe3bc-4c98-5613-9a76-71e67fa943de"
+      "tileId": "ced0b30e-bd56-5cd9-9069-b936a0991033"
      }
     },
     {
      "id": 20,
      "tile": {
-      "id": "29ed3b2a-a54f-5a95-b456-47cca61f019e",
+      "id": "58150d6c-ea59-557b-9e41-fa8e1d45eb63",
       "slotId": 20,
       "type": "ref",
-      "tileId": "0affdc2b-705f-5ee4-87e3-4a36b27da1f5"
+      "tileId": "a445c53e-03f3-5f5d-abcc-bec1e9cd0d73"
      }
     },
     {
      "id": 21,
      "tile": {
-      "id": "61395733-dde3-5e4d-bd7c-43e29ebb789c",
+      "id": "b778ff14-5de8-5d88-b9a3-989265cdaad9",
       "slotId": 21,
       "type": "ref",
-      "tileId": "33df61db-656a-5394-b329-9883e2c80802"
+      "tileId": "dce89e61-0d8e-55f4-96c4-f15f2b32742f"
      }
     },
     {
      "id": 22,
      "tile": {
-      "id": "ce72ea9e-3ed4-599c-a60b-e4ce24e95284",
+      "id": "19d2e9eb-f387-5c56-92c9-5e1c831c4e66",
       "slotId": 22,
       "type": "ref",
-      "tileId": "4469d588-cd39-5513-95e7-d3f6ba2a5c24"
+      "tileId": "a7413ca3-8795-5ae0-a4c6-245e82731d35"
      }
     },
     {
      "id": 23,
      "tile": {
-      "id": "307ca97b-6717-59ff-a0e9-2bf0b3b9f81e",
+      "id": "f6c86444-ad35-5338-97f1-4de2e07cea38",
       "slotId": 23,
       "type": "ref",
-      "tileId": "a330721c-7ee4-5963-88d3-59dbd559f4f9"
+      "tileId": "bec450d8-b68d-51bc-8714-62f96a6926cd"
      }
     },
     {
      "id": 28,
      "tile": {
-      "id": "986223d0-0a77-571c-86c2-c8b6fe672dbd",
+      "id": "0a5f5d3d-e4c8-54dc-84a2-eca7e4094bd0",
       "slotId": 28,
       "type": "ref",
-      "tileId": "7ccc4e0b-de29-5c8a-81bc-dd4e413d21da"
+      "tileId": "b3d86e16-0a1a-53c9-a680-57361fdf0b20"
      }
     },
     {
      "id": 30,
      "tile": {
-      "id": "b70ab616-8ca0-5102-b147-890d91daab75",
+      "id": "1b3d9da1-1252-5865-a3db-a34b8ce7f7c2",
       "slotId": 30,
       "type": "ref",
-      "tileId": "4907c3c6-8ca6-5426-9e13-147e32511368"
+      "tileId": "83ddab45-cbe3-5445-b9be-ca77afe5f52c"
      }
     },
     {
      "id": 31,
      "tile": {
-      "id": "c5a6b2e6-e8b1-5c15-8d7a-2cfe92eb83da",
+      "id": "eb99fc44-bf86-5e07-b234-c463e5923183",
       "slotId": 31,
       "type": "ref",
-      "tileId": "3f59b46b-6b91-575c-b0d1-0adb3556e0c6"
+      "tileId": "b0bd0850-333a-5b47-9418-4608154518f4"
      }
     },
     {
      "id": 32,
      "tile": {
-      "id": "67b52c93-18ae-57e7-96f6-2095e8c78cf6",
+      "id": "47eec3a6-39e9-5c87-9a4e-bc45679521d4",
       "slotId": 32,
       "type": "ref",
-      "tileId": "446a100f-599e-53e2-836f-15eeefe92ea1"
+      "tileId": "4dad95cc-f5fe-5401-80fd-a03e0022d110"
      }
     },
     {
      "id": 33,
      "tile": {
-      "id": "2e6f477f-892e-5387-aa90-9e63e73ab86d",
+      "id": "3375b923-327e-5a05-a518-f22eb152bf16",
       "slotId": 33,
       "type": "ref",
-      "tileId": "f4cd2559-de03-56f4-8fb8-048310c598cd"
+      "tileId": "a5c0f499-7e6d-5f10-9451-79ec5c6f5ec2"
      }
     },
     {
      "id": 34,
      "tile": {
-      "id": "fe307fe4-fbf1-591d-88de-956638e00504",
+      "id": "03f7c8cd-f468-5a2f-af62-58877d6f91a5",
       "slotId": 34,
       "type": "ref",
-      "tileId": "d2a05b04-4317-5cc1-8f14-4cb93cd37a3f"
+      "tileId": "48668a66-3c40-5d75-b64c-102c14252a1e"
      }
     },
     {
      "id": 35,
      "tile": {
-      "id": "eb27fe5c-4e3d-5db2-a98b-ad055d784385",
+      "id": "bb1cda8e-dbcd-5534-8c75-7384e1d7f020",
       "slotId": 35,
       "type": "ref",
-      "tileId": "713bc46e-de0f-5bf0-a43a-0e09dedd1d68"
+      "tileId": "9f22e4b4-6f67-5233-be59-edbf550bad8f"
      }
     },
     {
      "id": 36,
      "tile": {
-      "id": "3a0b6e22-e004-546c-b30e-ceda1848e847",
+      "id": "36c9aad4-5be1-57cb-94f1-8d2843e904c7",
       "slotId": 36,
       "type": "ref",
-      "tileId": "2eb785f6-4215-5171-8b2c-c084194b6d7b"
+      "tileId": "de0c84cf-886e-555e-8ab8-45413534a709"
      }
     },
     {
      "id": 42,
      "tile": {
-      "id": "79044e9f-bb4e-53bb-9626-b75dc5276e5c",
+      "id": "e6653fe4-6cf7-5584-b38b-b92c401ba8de",
       "slotId": 42,
       "type": "ref",
-      "tileId": "e7c4183a-06c9-5db8-a33e-bced092ffb0f"
-     }
-    },
-    {
-     "id": 43,
-     "tile": {
-      "id": "1723c40e-90d3-5c34-85de-abf36f3cb9b0",
-      "slotId": 43,
-      "type": "ref",
-      "tileId": "602b2f57-c6fc-5110-bcf8-45bb072c2e42"
-     }
-    },
-    {
-     "id": 44,
-     "tile": {
-      "id": "a117000c-327b-52ae-814b-8f9c8fb513e7",
-      "slotId": 44,
-      "type": "ref",
-      "tileId": "81b8c101-f73e-527a-9be0-8222d7b5745d"
-     }
-    },
-    {
-     "id": 45,
-     "tile": {
-      "id": "6e9fa10f-fb88-56b1-955f-0478f05c64fa",
-      "slotId": 45,
-      "type": "ref",
-      "tileId": "cd134b72-0d5f-5c36-b11c-01ad99afa3d2"
-     }
-    },
-    {
-     "id": 48,
-     "tile": {
-      "id": "9a4e5035-e4a2-52c4-8eba-abdd71b50a91",
-      "slotId": 48,
-      "type": "ref",
-      "tileId": "122da19c-922e-5369-b544-d976715fdceb"
-     }
-    },
-    {
-     "id": 54,
-     "tile": {
-      "id": "af2f56da-4e0c-53fa-9016-cce8a2147be8",
-      "slotId": 54,
-      "type": "ref",
-      "tileId": "d65f5a96-95bc-5179-99d3-b5566195851f"
+      "tileId": "155ce720-2a9d-5be7-b974-424841de5f17"
      }
     },
     {
      "id": 72,
      "tile": {
-      "id": "3edbd543-40af-5d0b-839f-ff1813e7d4c2",
+      "id": "59ee553a-2c60-57d8-a23b-9994e53f35a8",
       "slotId": 72,
       "type": "ref",
-      "tileId": "5f3baf8f-cf15-518a-801b-782e2b0096a9"
+      "tileId": "6220afe2-ef94-5df5-be95-6d2829882755"
      }
     },
     {
      "id": 78,
      "tile": {
-      "id": "9f0531c9-9197-5bca-8689-dd5c378239c5",
+      "id": "96e4219a-ecde-532b-9122-a0e932aa0b32",
       "slotId": 78,
       "type": "ref",
-      "tileId": "d1453309-1425-5759-971e-d524629e2276"
+      "tileId": "f46450de-a6dd-51c6-aab7-ad73641f2bb1"
      }
     },
     {
      "id": 79,
      "tile": {
-      "id": "66e2ac4d-bc18-5bb9-97ef-f947f8229f1b",
+      "id": "106e2ddb-ed25-544f-bfee-8a1bc56770b3",
       "slotId": 79,
       "type": "ref",
-      "tileId": "3043f3cd-4a29-5b85-9dc8-68fc99087231"
+      "tileId": "44f48fd1-b463-54d7-9792-c1ff6d8d687c"
      }
     },
     {
      "id": 80,
      "tile": {
-      "id": "7052a7e3-02e3-5768-a278-e7880551c7a6",
+      "id": "bbee8451-0609-58b0-b3d2-6dbae00f6295",
       "slotId": 80,
       "type": "ref",
-      "tileId": "54d2ea36-4e4c-58a8-8db1-da0c0a67aa68"
+      "tileId": "b9d3a29a-ee6c-5bad-ad58-f75ecca566b3"
      }
     },
     {
      "id": 81,
      "tile": {
-      "id": "8a2d24cb-152a-599a-8d39-14af09bc51d8",
+      "id": "57a3b6b8-218c-5734-b10b-e8efb27b8841",
       "slotId": 81,
       "type": "ref",
-      "tileId": "cab5c64b-442d-528c-a999-776e787db85f"
+      "tileId": "dbbaddcd-87ea-5472-9989-7b27a714cbb2"
      }
     },
     {
      "id": 82,
      "tile": {
-      "id": "57ac511f-8856-55f8-960a-05b0ffe375d2",
+      "id": "32edc391-494f-566f-a38c-746f89ed3e35",
       "slotId": 82,
       "type": "ref",
-      "tileId": "7e1e9f65-6fac-5d8d-b4bf-ee6671ca39aa"
+      "tileId": "ef3aaea2-06a9-54d2-acc8-5810d9b89ba9"
      }
     },
     {
      "id": 83,
      "tile": {
-      "id": "3e1b2d7c-1edc-574b-84e3-10dc9fe43c57",
+      "id": "e287f294-ae49-5442-a406-58773f89347e",
       "slotId": 83,
       "type": "ref",
-      "tileId": "f6f37a77-7e4e-5878-9761-7195061a4c66"
+      "tileId": "56a168f7-a993-563b-af3f-0c9176fb0c9f"
      }
     },
     {
      "id": 90,
      "tile": {
-      "id": "eac5da7c-1664-5f87-aef5-4b42277d551f",
+      "id": "8a1b40a2-5e23-586c-9a0e-55e5957c4ff4",
       "slotId": 90,
       "type": "ref",
-      "tileId": "0910ac90-9cf6-583d-aba0-06f20b51fa76"
+      "tileId": "18f6242c-db90-5610-af07-331d29eba802"
      }
     },
     {
      "id": 91,
      "tile": {
-      "id": "93c4321b-3d07-514e-a445-e7e84c2579ee",
+      "id": "f0bade2f-d1f3-51f9-a9f0-ae59d46f671d",
       "slotId": 91,
       "type": "ref",
-      "tileId": "95996aa3-b345-531e-a585-5c3900c16271"
+      "tileId": "addfe3bc-4c98-5613-9a76-71e67fa943de"
      }
     },
     {
      "id": 92,
      "tile": {
-      "id": "c607d59b-9dbc-53fe-9de1-3a2dedbf72b4",
+      "id": "29ed3b2a-a54f-5a95-b456-47cca61f019e",
       "slotId": 92,
       "type": "ref",
-      "tileId": "6028157c-753d-5fff-b4eb-a31e9ccd6276"
+      "tileId": "0affdc2b-705f-5ee4-87e3-4a36b27da1f5"
      }
     },
     {
      "id": 93,
      "tile": {
-      "id": "a5903e82-613a-53b7-97c3-f00f888755f4",
+      "id": "61395733-dde3-5e4d-bd7c-43e29ebb789c",
       "slotId": 93,
       "type": "ref",
-      "tileId": "53ca3ff6-d857-5cdb-bea4-cab94deeb70e"
+      "tileId": "33df61db-656a-5394-b329-9883e2c80802"
      }
     },
     {
      "id": 94,
      "tile": {
-      "id": "cf586026-b3c8-5201-a675-4f49a3647c25",
+      "id": "ce72ea9e-3ed4-599c-a60b-e4ce24e95284",
       "slotId": 94,
       "type": "ref",
-      "tileId": "0e25a01b-49e0-533c-b243-98f5a5134573"
+      "tileId": "4469d588-cd39-5513-95e7-d3f6ba2a5c24"
      }
     },
     {
      "id": 95,
      "tile": {
-      "id": "b1a35307-7ac5-5e97-972c-0abf84470c4a",
+      "id": "307ca97b-6717-59ff-a0e9-2bf0b3b9f81e",
       "slotId": 95,
       "type": "ref",
-      "tileId": "f444fc37-3fea-50aa-baff-a7fdfaea821d"
+      "tileId": "a330721c-7ee4-5963-88d3-59dbd559f4f9"
+     }
+    },
+    {
+     "id": 100,
+     "tile": {
+      "id": "986223d0-0a77-571c-86c2-c8b6fe672dbd",
+      "slotId": 100,
+      "type": "ref",
+      "tileId": "7ccc4e0b-de29-5c8a-81bc-dd4e413d21da"
      }
     },
     {
      "id": 102,
      "tile": {
-      "id": "055df282-865d-5d12-b19e-9854442050fe",
+      "id": "b70ab616-8ca0-5102-b147-890d91daab75",
       "slotId": 102,
       "type": "ref",
-      "tileId": "6509772b-fb7a-5df5-8bb2-b800fee29193"
+      "tileId": "4907c3c6-8ca6-5426-9e13-147e32511368"
      }
     },
     {
      "id": 103,
      "tile": {
-      "id": "cd86f2ad-ea55-5981-bb6e-1ebc67ad1b31",
+      "id": "c5a6b2e6-e8b1-5c15-8d7a-2cfe92eb83da",
       "slotId": 103,
       "type": "ref",
-      "tileId": "ef7168ad-9cb1-589b-8093-465dada4bfd5"
+      "tileId": "3f59b46b-6b91-575c-b0d1-0adb3556e0c6"
      }
     },
     {
      "id": 104,
      "tile": {
-      "id": "f1c93e0b-963b-5cdc-a57e-5b2bc9bfe2a5",
+      "id": "67b52c93-18ae-57e7-96f6-2095e8c78cf6",
       "slotId": 104,
       "type": "ref",
-      "tileId": "e4bb5266-11c3-5be6-95db-49acc3d1c11c"
+      "tileId": "446a100f-599e-53e2-836f-15eeefe92ea1"
      }
     },
     {
      "id": 105,
      "tile": {
-      "id": "fc80469f-5256-5562-803c-d153a33cb9c1",
+      "id": "2e6f477f-892e-5387-aa90-9e63e73ab86d",
       "slotId": 105,
       "type": "ref",
-      "tileId": "3a829efd-27d3-5c20-ac20-6264aefe5a43"
+      "tileId": "f4cd2559-de03-56f4-8fb8-048310c598cd"
+     }
+    },
+    {
+     "id": 106,
+     "tile": {
+      "id": "fe307fe4-fbf1-591d-88de-956638e00504",
+      "slotId": 106,
+      "type": "ref",
+      "tileId": "d2a05b04-4317-5cc1-8f14-4cb93cd37a3f"
+     }
+    },
+    {
+     "id": 107,
+     "tile": {
+      "id": "eb27fe5c-4e3d-5db2-a98b-ad055d784385",
+      "slotId": 107,
+      "type": "ref",
+      "tileId": "713bc46e-de0f-5bf0-a43a-0e09dedd1d68"
      }
     },
     {
      "id": 108,
      "tile": {
-      "id": "addc93d3-7907-58ee-b660-ec075675150f",
+      "id": "3a0b6e22-e004-546c-b30e-ceda1848e847",
       "slotId": 108,
       "type": "ref",
-      "tileId": "a775a939-0f8d-5f4b-bb59-be06d5d4c5ae"
+      "tileId": "2eb785f6-4215-5171-8b2c-c084194b6d7b"
      }
     },
     {
      "id": 114,
      "tile": {
-      "id": "3b32edc7-2f5e-51d1-b5bd-c5ad1d07b4f1",
+      "id": "79044e9f-bb4e-53bb-9626-b75dc5276e5c",
       "slotId": 114,
       "type": "ref",
-      "tileId": "a8c709f1-5148-51bc-b6fa-dc6f367c6275"
+      "tileId": "e7c4183a-06c9-5db8-a33e-bced092ffb0f"
      }
     },
     {
      "id": 115,
      "tile": {
-      "id": "ad84f6e8-d046-59fd-880e-2e2520f6ca61",
+      "id": "1723c40e-90d3-5c34-85de-abf36f3cb9b0",
       "slotId": 115,
       "type": "ref",
-      "tileId": "ced11994-b4ce-5c99-adf8-db321793005e"
+      "tileId": "602b2f57-c6fc-5110-bcf8-45bb072c2e42"
      }
     },
     {
      "id": 116,
      "tile": {
-      "id": "3e49bb59-1a30-5f79-877d-d7e849827ea9",
+      "id": "a117000c-327b-52ae-814b-8f9c8fb513e7",
       "slotId": 116,
       "type": "ref",
-      "tileId": "016a7cdf-f7f2-5434-a0a0-6289973540fb"
+      "tileId": "81b8c101-f73e-527a-9be0-8222d7b5745d"
      }
     },
     {
      "id": 117,
      "tile": {
-      "id": "22388faf-0bf5-5f37-a2cf-89fa9f7ef6d7",
+      "id": "6e9fa10f-fb88-56b1-955f-0478f05c64fa",
       "slotId": 117,
       "type": "ref",
-      "tileId": "96a4b522-8f0d-50b4-b5c5-57761be09f06"
+      "tileId": "cd134b72-0d5f-5c36-b11c-01ad99afa3d2"
      }
     },
     {
-     "id": 118,
+     "id": 120,
      "tile": {
-      "id": "d51724c2-ef62-5945-9ee9-0dc5f7aaa4de",
-      "slotId": 118,
+      "id": "9a4e5035-e4a2-52c4-8eba-abdd71b50a91",
+      "slotId": 120,
       "type": "ref",
-      "tileId": "179ecddf-ae40-5662-8cb7-b1e00aa707c9"
-     }
-    },
-    {
-     "id": 119,
-     "tile": {
-      "id": "a27f5859-6a7a-50bd-88aa-f04fea43ef47",
-      "slotId": 119,
-      "type": "ref",
-      "tileId": "25a39ced-7ee4-5102-8483-b5c60990b7b1"
+      "tileId": "122da19c-922e-5369-b544-d976715fdceb"
      }
     },
     {
      "id": 126,
      "tile": {
-      "id": "68bd96b8-fdf4-513a-8517-4b064d6dec02",
+      "id": "af2f56da-4e0c-53fa-9016-cce8a2147be8",
       "slotId": 126,
       "type": "ref",
-      "tileId": "47b2504a-0437-5c79-8eca-eeaf364fe891"
-     }
-    },
-    {
-     "id": 127,
-     "tile": {
-      "id": "0237ff61-fa24-51c7-92fe-ac2208bb0563",
-      "slotId": 127,
-      "type": "ref",
-      "tileId": "515edc67-433f-5046-ab09-0101a4f88a1e"
-     }
-    },
-    {
-     "id": 128,
-     "tile": {
-      "id": "343dbd76-ed75-5be6-9556-f6b94954a15b",
-      "slotId": 128,
-      "type": "ref",
-      "tileId": "0eeb2af4-668d-507f-97f8-538eef2aa77b"
-     }
-    },
-    {
-     "id": 129,
-     "tile": {
-      "id": "79944033-7112-55ab-b7e1-50de1386a4ce",
-      "slotId": 129,
-      "type": "ref",
-      "tileId": "4c296d30-0d8e-5ca9-ab51-444ff2f3c04f"
-     }
-    },
-    {
-     "id": 130,
-     "tile": {
-      "id": "b2cb5204-cb7b-56e7-8a76-666d25e5fd42",
-      "slotId": 130,
-      "type": "ref",
-      "tileId": "d6c02d94-ac47-58b6-b73d-d61243a56a15"
-     }
-    },
-    {
-     "id": 131,
-     "tile": {
-      "id": "769b8e43-a47e-588b-b77a-33c9316e54b8",
-      "slotId": 131,
-      "type": "ref",
-      "tileId": "b9de45f4-f85a-5789-a446-066008b5728c"
-     }
-    },
-    {
-     "id": 138,
-     "tile": {
-      "id": "d4bd0e79-91bf-5c24-a5fa-aef0e8531d1f",
-      "slotId": 138,
-      "type": "ref",
-      "tileId": "7b57e51e-75e7-5388-acb4-adde1ef46cb2"
-     }
-    },
-    {
-     "id": 139,
-     "tile": {
-      "id": "f8ab8655-a15e-59dc-b4c4-d83af8b542bc",
-      "slotId": 139,
-      "type": "ref",
-      "tileId": "97065f8d-eb02-55c0-9a30-c4495ea36309"
-     }
-    },
-    {
-     "id": 140,
-     "tile": {
-      "id": "6dcaedfc-f6df-5c4d-bbc6-3350fe2ffdfb",
-      "slotId": 140,
-      "type": "ref",
-      "tileId": "a93d08b0-94b7-576e-9770-104b8f236a60"
-     }
-    },
-    {
-     "id": 141,
-     "tile": {
-      "id": "a754e8ac-b5f3-525e-8386-3456eb119326",
-      "slotId": 141,
-      "type": "ref",
-      "tileId": "7cb450c7-84f8-5c98-be47-8f03f52cc183"
+      "tileId": "d65f5a96-95bc-5179-99d3-b5566195851f"
      }
     },
     {
      "id": 144,
      "tile": {
-      "id": "7dc01bcd-bec7-5e0c-bdb7-4e8bf09da4d0",
+      "id": "3edbd543-40af-5d0b-839f-ff1813e7d4c2",
       "slotId": 144,
       "type": "ref",
-      "tileId": "57e847e1-f6d2-5e31-8343-1675461baad0"
+      "tileId": "5f3baf8f-cf15-518a-801b-782e2b0096a9"
      }
     },
     {
      "id": 150,
      "tile": {
-      "id": "4035852f-0b69-584f-b404-d576ad410baf",
+      "id": "9f0531c9-9197-5bca-8689-dd5c378239c5",
       "slotId": 150,
       "type": "ref",
-      "tileId": "b30e7045-0d44-5820-9b7d-423b994cd9ad"
+      "tileId": "d1453309-1425-5759-971e-d524629e2276"
      }
     },
     {
      "id": 151,
      "tile": {
-      "id": "3a3a1f90-de48-5107-a6a8-63065e534d7d",
+      "id": "66e2ac4d-bc18-5bb9-97ef-f947f8229f1b",
       "slotId": 151,
       "type": "ref",
-      "tileId": "39ca06a8-09ec-5cf7-861a-cac5fa287f65"
+      "tileId": "3043f3cd-4a29-5b85-9dc8-68fc99087231"
      }
     },
     {
      "id": 152,
      "tile": {
-      "id": "bd3a83fe-3710-5021-926a-ec1f6e554df2",
+      "id": "7052a7e3-02e3-5768-a278-e7880551c7a6",
       "slotId": 152,
       "type": "ref",
-      "tileId": "17e88bff-26e2-56a2-8dee-898097a8c671"
+      "tileId": "54d2ea36-4e4c-58a8-8db1-da0c0a67aa68"
      }
     },
     {
      "id": 153,
      "tile": {
-      "id": "193997d6-614f-50f0-93a0-af12917a20d9",
+      "id": "8a2d24cb-152a-599a-8d39-14af09bc51d8",
       "slotId": 153,
       "type": "ref",
-      "tileId": "a9e9874d-6ecb-5efb-a8ef-38cf33bad841"
+      "tileId": "cab5c64b-442d-528c-a999-776e787db85f"
      }
     },
     {
      "id": 154,
      "tile": {
-      "id": "d2f6b3bf-4ee2-55d9-8427-02ba626b20b1",
+      "id": "57ac511f-8856-55f8-960a-05b0ffe375d2",
       "slotId": 154,
       "type": "ref",
-      "tileId": "e50b8c5d-0c91-5c8b-a194-c0aad3a90b8a"
+      "tileId": "7e1e9f65-6fac-5d8d-b4bf-ee6671ca39aa"
      }
     },
     {
      "id": 155,
      "tile": {
-      "id": "b6f05732-8cc7-5de1-9e2f-e9642d5cb9ea",
+      "id": "3e1b2d7c-1edc-574b-84e3-10dc9fe43c57",
       "slotId": 155,
       "type": "ref",
-      "tileId": "35f27b13-454e-55a3-a6d5-2ec0af7c5cf5"
+      "tileId": "f6f37a77-7e4e-5878-9761-7195061a4c66"
      }
     },
     {
      "id": 162,
      "tile": {
-      "id": "1977472d-e0be-5a48-afef-341b66da88f6",
+      "id": "eac5da7c-1664-5f87-aef5-4b42277d551f",
       "slotId": 162,
       "type": "ref",
-      "tileId": "90146dc6-97a3-52ed-a150-b6d2c3ea6919"
+      "tileId": "0910ac90-9cf6-583d-aba0-06f20b51fa76"
      }
     },
     {
      "id": 163,
      "tile": {
-      "id": "65467e50-596f-5f9e-8ccd-8080acc2b7bf",
+      "id": "93c4321b-3d07-514e-a445-e7e84c2579ee",
       "slotId": 163,
       "type": "ref",
-      "tileId": "29d8a537-cf36-5d42-a677-6ba8cdcf41c7"
+      "tileId": "95996aa3-b345-531e-a585-5c3900c16271"
      }
     },
     {
      "id": 164,
      "tile": {
-      "id": "a017d552-c3a4-5706-bff6-e803aadcee78",
+      "id": "c607d59b-9dbc-53fe-9de1-3a2dedbf72b4",
       "slotId": 164,
       "type": "ref",
-      "tileId": "9ac778fc-3edd-57da-a159-d890e869015d"
+      "tileId": "6028157c-753d-5fff-b4eb-a31e9ccd6276"
      }
     },
     {
      "id": 165,
      "tile": {
-      "id": "809c9097-96a9-5a4a-997f-880d991e39d3",
+      "id": "a5903e82-613a-53b7-97c3-f00f888755f4",
       "slotId": 165,
       "type": "ref",
-      "tileId": "8d6315a2-cdec-5533-976c-1b6006b1ac0c"
+      "tileId": "53ca3ff6-d857-5cdb-bea4-cab94deeb70e"
      }
     },
     {
      "id": 166,
      "tile": {
-      "id": "58826d78-a85f-57f0-b74f-1b30b5df701b",
+      "id": "cf586026-b3c8-5201-a675-4f49a3647c25",
       "slotId": 166,
       "type": "ref",
-      "tileId": "50d25d79-bf28-5ec5-b2f6-c788d776f6c3"
+      "tileId": "0e25a01b-49e0-533c-b243-98f5a5134573"
      }
     },
     {
      "id": 167,
      "tile": {
-      "id": "e4841198-096c-5788-8079-938c23b2f161",
+      "id": "b1a35307-7ac5-5e97-972c-0abf84470c4a",
       "slotId": 167,
       "type": "ref",
-      "tileId": "43fd1d4c-819f-5749-9c80-22d6ac73ca9a"
-     }
-    },
-    {
-     "id": 172,
-     "tile": {
-      "id": "313d3b53-f1a2-5e3e-a937-0b597ae83873",
-      "slotId": 172,
-      "type": "ref",
-      "tileId": "1d2d511f-2449-5830-b7a7-82cb2fa5b96b"
+      "tileId": "f444fc37-3fea-50aa-baff-a7fdfaea821d"
      }
     },
     {
      "id": 174,
      "tile": {
-      "id": "3bd4f03a-e709-53d7-b4c6-a8921b73ea54",
+      "id": "055df282-865d-5d12-b19e-9854442050fe",
       "slotId": 174,
       "type": "ref",
-      "tileId": "40f6423f-1fad-57be-b0d2-77b51fbfdf85"
+      "tileId": "6509772b-fb7a-5df5-8bb2-b800fee29193"
      }
     },
     {
      "id": 175,
      "tile": {
-      "id": "d256c442-9770-50be-a63c-68f74977f186",
+      "id": "cd86f2ad-ea55-5981-bb6e-1ebc67ad1b31",
       "slotId": 175,
       "type": "ref",
-      "tileId": "600f3eec-0f4d-5016-93cd-04dba1858c28"
+      "tileId": "ef7168ad-9cb1-589b-8093-465dada4bfd5"
      }
     },
     {
      "id": 176,
      "tile": {
-      "id": "0206ca2c-c1f0-55f8-bfce-bfdfd1458caf",
+      "id": "f1c93e0b-963b-5cdc-a57e-5b2bc9bfe2a5",
       "slotId": 176,
       "type": "ref",
-      "tileId": "610dbbc1-0d8f-5f3a-a225-5f3cd622419b"
+      "tileId": "e4bb5266-11c3-5be6-95db-49acc3d1c11c"
      }
     },
     {
      "id": 177,
      "tile": {
-      "id": "5046c62c-6ba5-542e-964c-bffa116eb2d8",
+      "id": "fc80469f-5256-5562-803c-d153a33cb9c1",
       "slotId": 177,
       "type": "ref",
-      "tileId": "16fa7855-8e88-5714-bac4-303bf01892fe"
-     }
-    },
-    {
-     "id": 178,
-     "tile": {
-      "id": "4314186e-0e12-5de3-86a4-de09da073222",
-      "slotId": 178,
-      "type": "ref",
-      "tileId": "a6ed4315-a1e6-571b-8683-a43f21e4bed5"
-     }
-    },
-    {
-     "id": 179,
-     "tile": {
-      "id": "2c36ba97-415e-5e83-bbf5-58ae9f5201ce",
-      "slotId": 179,
-      "type": "ref",
-      "tileId": "4eeceeed-9836-557a-95ff-59b1c7aa4a78"
+      "tileId": "3a829efd-27d3-5c20-ac20-6264aefe5a43"
      }
     },
     {
      "id": 180,
      "tile": {
-      "id": "bf7d1d8b-32b1-5ae4-a8ab-161de230d452",
+      "id": "addc93d3-7907-58ee-b660-ec075675150f",
       "slotId": 180,
       "type": "ref",
-      "tileId": "7cdb3f96-42f0-5a27-890b-6571df184772"
+      "tileId": "a775a939-0f8d-5f4b-bb59-be06d5d4c5ae"
      }
     },
     {
      "id": 186,
      "tile": {
-      "id": "f637051b-0864-5d83-a86c-3355c744a4e7",
+      "id": "3b32edc7-2f5e-51d1-b5bd-c5ad1d07b4f1",
       "slotId": 186,
       "type": "ref",
-      "tileId": "5e197f8e-f2da-540c-8cbb-54a90f862764"
+      "tileId": "a8c709f1-5148-51bc-b6fa-dc6f367c6275"
      }
     },
     {
      "id": 187,
      "tile": {
-      "id": "748cebd1-f126-53e2-a7b9-8ed6351d4d81",
+      "id": "ad84f6e8-d046-59fd-880e-2e2520f6ca61",
       "slotId": 187,
       "type": "ref",
-      "tileId": "db4f9709-2296-52c0-9dfc-f1d054cd92ce"
+      "tileId": "ced11994-b4ce-5c99-adf8-db321793005e"
      }
     },
     {
      "id": 188,
      "tile": {
-      "id": "1b2c0d86-175a-53eb-a4bf-86e72577c7f4",
+      "id": "3e49bb59-1a30-5f79-877d-d7e849827ea9",
       "slotId": 188,
       "type": "ref",
-      "tileId": "1383ed29-5c66-571e-a9ae-9ca2e7aba6aa"
+      "tileId": "016a7cdf-f7f2-5434-a0a0-6289973540fb"
      }
     },
     {
      "id": 189,
      "tile": {
-      "id": "fb924fd5-37d8-5f7d-9067-622e76159e08",
+      "id": "22388faf-0bf5-5f37-a2cf-89fa9f7ef6d7",
       "slotId": 189,
       "type": "ref",
-      "tileId": "31d5be57-40d3-5a12-9d48-b598c6cd9344"
+      "tileId": "96a4b522-8f0d-50b4-b5c5-57761be09f06"
      }
     },
     {
      "id": 190,
      "tile": {
-      "id": "0ebd35f8-aa52-531c-966f-f4cdf7beb479",
+      "id": "d51724c2-ef62-5945-9ee9-0dc5f7aaa4de",
       "slotId": 190,
       "type": "ref",
-      "tileId": "62b7d97d-a7a7-54e4-b20d-c75509583c6c"
+      "tileId": "179ecddf-ae40-5662-8cb7-b1e00aa707c9"
      }
     },
     {
      "id": 191,
      "tile": {
-      "id": "208f572d-8de3-574e-b73d-d369c08b334f",
+      "id": "a27f5859-6a7a-50bd-88aa-f04fea43ef47",
       "slotId": 191,
       "type": "ref",
-      "tileId": "c740e03a-209a-523b-b821-963d18fffea7"
+      "tileId": "25a39ced-7ee4-5102-8483-b5c60990b7b1"
      }
     },
     {
      "id": 198,
      "tile": {
-      "id": "5eb6a7fc-51af-58d0-bd8b-aec42749b29c",
+      "id": "68bd96b8-fdf4-513a-8517-4b064d6dec02",
       "slotId": 198,
       "type": "ref",
-      "tileId": "50113b4f-ffbb-56d3-81ab-924ab9525284"
+      "tileId": "47b2504a-0437-5c79-8eca-eeaf364fe891"
      }
     },
     {
      "id": 199,
      "tile": {
-      "id": "11325ad9-fc5b-5a6a-8d3f-5bd3faa24e51",
+      "id": "0237ff61-fa24-51c7-92fe-ac2208bb0563",
       "slotId": 199,
       "type": "ref",
-      "tileId": "ddd279a6-10b3-5c7c-a696-a6e6ed356d2a"
+      "tileId": "515edc67-433f-5046-ab09-0101a4f88a1e"
      }
     },
     {
      "id": 200,
      "tile": {
-      "id": "f23797b6-32ca-5a71-88c0-be4bb202f954",
+      "id": "343dbd76-ed75-5be6-9556-f6b94954a15b",
       "slotId": 200,
       "type": "ref",
-      "tileId": "af3a17f2-5598-5e4d-a0b9-a79cc3d813d8"
+      "tileId": "0eeb2af4-668d-507f-97f8-538eef2aa77b"
      }
     },
     {
      "id": 201,
      "tile": {
-      "id": "a27152b6-b41b-51c5-a528-3599b7b8035f",
+      "id": "79944033-7112-55ab-b7e1-50de1386a4ce",
       "slotId": 201,
       "type": "ref",
-      "tileId": "fde4ceb0-a7b1-5102-8d08-bdc5d795291a"
+      "tileId": "4c296d30-0d8e-5ca9-ab51-444ff2f3c04f"
      }
     },
     {
      "id": 202,
      "tile": {
-      "id": "03358923-33e3-54ef-8a20-b63f04969d7a",
+      "id": "b2cb5204-cb7b-56e7-8a76-666d25e5fd42",
       "slotId": 202,
       "type": "ref",
-      "tileId": "292c32f7-205c-531a-ab29-e70c9b325d77"
+      "tileId": "d6c02d94-ac47-58b6-b73d-d61243a56a15"
      }
     },
     {
      "id": 203,
      "tile": {
-      "id": "d0e9c6e9-ded6-5343-a565-15353a0ba946",
+      "id": "769b8e43-a47e-588b-b77a-33c9316e54b8",
       "slotId": 203,
       "type": "ref",
-      "tileId": "e38364a9-dc79-50e0-b54c-375136303845"
+      "tileId": "b9de45f4-f85a-5789-a446-066008b5728c"
      }
     },
     {
      "id": 210,
      "tile": {
-      "id": "f270012c-61f7-58aa-98a3-3fa620112e7d",
+      "id": "d4bd0e79-91bf-5c24-a5fa-aef0e8531d1f",
       "slotId": 210,
       "type": "ref",
-      "tileId": "1b5baa53-9b8c-5a10-9487-10cd91cb4165"
+      "tileId": "7b57e51e-75e7-5388-acb4-adde1ef46cb2"
      }
     },
     {
      "id": 211,
      "tile": {
-      "id": "b650fd86-3672-5c75-9e1a-d8bbd656e435",
+      "id": "f8ab8655-a15e-59dc-b4c4-d83af8b542bc",
       "slotId": 211,
       "type": "ref",
-      "tileId": "e46e3b10-56ad-5552-9998-9a244706871e"
+      "tileId": "97065f8d-eb02-55c0-9a30-c4495ea36309"
      }
     },
     {
      "id": 212,
      "tile": {
-      "id": "01ab5bf7-bfbf-545a-8c14-ffdf4b06fa53",
+      "id": "6dcaedfc-f6df-5c4d-bbc6-3350fe2ffdfb",
       "slotId": 212,
       "type": "ref",
-      "tileId": "2b2993ad-8fdf-5f04-b7c8-386310e5d20b"
+      "tileId": "a93d08b0-94b7-576e-9770-104b8f236a60"
      }
     },
     {
      "id": 213,
      "tile": {
-      "id": "0da14bb3-f179-5a59-a54b-4ae60cad063d",
+      "id": "a754e8ac-b5f3-525e-8386-3456eb119326",
       "slotId": 213,
       "type": "ref",
-      "tileId": "09c83384-94b2-510e-b895-964ed079086c"
+      "tileId": "7cb450c7-84f8-5c98-be47-8f03f52cc183"
      }
     },
     {
-     "id": 214,
+     "id": 216,
      "tile": {
-      "id": "6985285d-1277-5e27-ac19-1b849a0707ef",
-      "slotId": 214,
+      "id": "7dc01bcd-bec7-5e0c-bdb7-4e8bf09da4d0",
+      "slotId": 216,
       "type": "ref",
-      "tileId": "a549ec4d-2979-54a3-a0b4-3ab8a568db5d"
+      "tileId": "57e847e1-f6d2-5e31-8343-1675461baad0"
      }
     },
     {
-     "id": 240,
+     "id": 222,
      "tile": {
-      "id": "51af13d7-960e-50c7-a79d-dde65f08469e",
-      "slotId": 240,
+      "id": "4035852f-0b69-584f-b404-d576ad410baf",
+      "slotId": 222,
       "type": "ref",
-      "tileId": "106a3188-fb1f-58f5-8983-a044ed1805b6"
+      "tileId": "b30e7045-0d44-5820-9b7d-423b994cd9ad"
+     }
+    },
+    {
+     "id": 223,
+     "tile": {
+      "id": "3a3a1f90-de48-5107-a6a8-63065e534d7d",
+      "slotId": 223,
+      "type": "ref",
+      "tileId": "39ca06a8-09ec-5cf7-861a-cac5fa287f65"
+     }
+    },
+    {
+     "id": 224,
+     "tile": {
+      "id": "bd3a83fe-3710-5021-926a-ec1f6e554df2",
+      "slotId": 224,
+      "type": "ref",
+      "tileId": "17e88bff-26e2-56a2-8dee-898097a8c671"
+     }
+    },
+    {
+     "id": 225,
+     "tile": {
+      "id": "193997d6-614f-50f0-93a0-af12917a20d9",
+      "slotId": 225,
+      "type": "ref",
+      "tileId": "a9e9874d-6ecb-5efb-a8ef-38cf33bad841"
+     }
+    },
+    {
+     "id": 226,
+     "tile": {
+      "id": "d2f6b3bf-4ee2-55d9-8427-02ba626b20b1",
+      "slotId": 226,
+      "type": "ref",
+      "tileId": "e50b8c5d-0c91-5c8b-a194-c0aad3a90b8a"
+     }
+    },
+    {
+     "id": 227,
+     "tile": {
+      "id": "b6f05732-8cc7-5de1-9e2f-e9642d5cb9ea",
+      "slotId": 227,
+      "type": "ref",
+      "tileId": "35f27b13-454e-55a3-a6d5-2ec0af7c5cf5"
+     }
+    },
+    {
+     "id": 234,
+     "tile": {
+      "id": "1977472d-e0be-5a48-afef-341b66da88f6",
+      "slotId": 234,
+      "type": "ref",
+      "tileId": "90146dc6-97a3-52ed-a150-b6d2c3ea6919"
+     }
+    },
+    {
+     "id": 235,
+     "tile": {
+      "id": "65467e50-596f-5f9e-8ccd-8080acc2b7bf",
+      "slotId": 235,
+      "type": "ref",
+      "tileId": "29d8a537-cf36-5d42-a677-6ba8cdcf41c7"
+     }
+    },
+    {
+     "id": 236,
+     "tile": {
+      "id": "a017d552-c3a4-5706-bff6-e803aadcee78",
+      "slotId": 236,
+      "type": "ref",
+      "tileId": "9ac778fc-3edd-57da-a159-d890e869015d"
+     }
+    },
+    {
+     "id": 237,
+     "tile": {
+      "id": "809c9097-96a9-5a4a-997f-880d991e39d3",
+      "slotId": 237,
+      "type": "ref",
+      "tileId": "8d6315a2-cdec-5533-976c-1b6006b1ac0c"
+     }
+    },
+    {
+     "id": 238,
+     "tile": {
+      "id": "58826d78-a85f-57f0-b74f-1b30b5df701b",
+      "slotId": 238,
+      "type": "ref",
+      "tileId": "50d25d79-bf28-5ec5-b2f6-c788d776f6c3"
+     }
+    },
+    {
+     "id": 239,
+     "tile": {
+      "id": "e4841198-096c-5788-8079-938c23b2f161",
+      "slotId": 239,
+      "type": "ref",
+      "tileId": "43fd1d4c-819f-5749-9c80-22d6ac73ca9a"
+     }
+    },
+    {
+     "id": 244,
+     "tile": {
+      "id": "313d3b53-f1a2-5e3e-a937-0b597ae83873",
+      "slotId": 244,
+      "type": "ref",
+      "tileId": "1d2d511f-2449-5830-b7a7-82cb2fa5b96b"
      }
     },
     {
      "id": 246,
      "tile": {
-      "id": "c7f0e0e5-c320-59fa-ad3f-9376dd087f84",
+      "id": "3bd4f03a-e709-53d7-b4c6-a8921b73ea54",
       "slotId": 246,
       "type": "ref",
-      "tileId": "4758d9bb-f5de-5224-ac95-5d8dad21adff"
+      "tileId": "40f6423f-1fad-57be-b0d2-77b51fbfdf85"
      }
     },
     {
      "id": 247,
      "tile": {
-      "id": "1c22ad5f-06f9-5a20-9ce3-6c0bdff06432",
+      "id": "d256c442-9770-50be-a63c-68f74977f186",
       "slotId": 247,
       "type": "ref",
-      "tileId": "6346c49d-2483-53c9-b4dc-36f1b0f15693"
+      "tileId": "600f3eec-0f4d-5016-93cd-04dba1858c28"
      }
     },
     {
      "id": 248,
      "tile": {
-      "id": "a60e3017-6741-5934-b00e-e11b96764f3b",
+      "id": "0206ca2c-c1f0-55f8-bfce-bfdfd1458caf",
       "slotId": 248,
       "type": "ref",
-      "tileId": "4f2ff957-ca69-5ce4-b952-451c303d8880"
+      "tileId": "610dbbc1-0d8f-5f3a-a225-5f3cd622419b"
      }
     },
     {
      "id": 249,
      "tile": {
-      "id": "8b95477c-7315-5d71-a531-609d3341d813",
+      "id": "5046c62c-6ba5-542e-964c-bffa116eb2d8",
       "slotId": 249,
       "type": "ref",
-      "tileId": "cb5ed9f3-18af-5a86-bac7-2fd900574ad6"
+      "tileId": "16fa7855-8e88-5714-bac4-303bf01892fe"
      }
     },
     {
      "id": 250,
      "tile": {
-      "id": "ac49ec3b-f3f8-5298-b202-322eaa62637f",
+      "id": "4314186e-0e12-5de3-86a4-de09da073222",
       "slotId": 250,
       "type": "ref",
-      "tileId": "7d7a63da-6a62-5c79-b5f8-243f717d3911"
+      "tileId": "a6ed4315-a1e6-571b-8683-a43f21e4bed5"
      }
     },
     {
      "id": 251,
      "tile": {
-      "id": "d4857b4d-7da5-5312-9624-4e4947d2d6cc",
+      "id": "2c36ba97-415e-5e83-bbf5-58ae9f5201ce",
       "slotId": 251,
       "type": "ref",
-      "tileId": "1dd0518b-6eb6-51a1-bdea-eb6327332f76"
+      "tileId": "4eeceeed-9836-557a-95ff-59b1c7aa4a78"
+     }
+    },
+    {
+     "id": 252,
+     "tile": {
+      "id": "bf7d1d8b-32b1-5ae4-a8ab-161de230d452",
+      "slotId": 252,
+      "type": "ref",
+      "tileId": "7cdb3f96-42f0-5a27-890b-6571df184772"
      }
     },
     {
      "id": 258,
      "tile": {
-      "id": "4ad26b08-5cde-5e73-a1c9-79abc7c2794c",
+      "id": "f637051b-0864-5d83-a86c-3355c744a4e7",
       "slotId": 258,
       "type": "ref",
-      "tileId": "794a5b7b-9dd3-5a89-b687-21ab066a6164"
+      "tileId": "5e197f8e-f2da-540c-8cbb-54a90f862764"
      }
     },
     {
      "id": 259,
      "tile": {
-      "id": "e7fab4ec-09ca-5bc8-b8be-42bf76ad2856",
+      "id": "748cebd1-f126-53e2-a7b9-8ed6351d4d81",
       "slotId": 259,
       "type": "ref",
-      "tileId": "aea1b3f2-f75b-59d8-a75b-a5a6a1b00db5"
+      "tileId": "db4f9709-2296-52c0-9dfc-f1d054cd92ce"
+     }
+    },
+    {
+     "id": 260,
+     "tile": {
+      "id": "1b2c0d86-175a-53eb-a4bf-86e72577c7f4",
+      "slotId": 260,
+      "type": "ref",
+      "tileId": "1383ed29-5c66-571e-a9ae-9ca2e7aba6aa"
+     }
+    },
+    {
+     "id": 261,
+     "tile": {
+      "id": "fb924fd5-37d8-5f7d-9067-622e76159e08",
+      "slotId": 261,
+      "type": "ref",
+      "tileId": "31d5be57-40d3-5a12-9d48-b598c6cd9344"
      }
     },
     {
      "id": 262,
      "tile": {
-      "id": "55ca0ca5-17e6-5ea7-865d-fd12785d524b",
+      "id": "0ebd35f8-aa52-531c-966f-f4cdf7beb479",
       "slotId": 262,
       "type": "ref",
-      "tileId": "d28354a2-f01c-52f2-8f77-16715e2d4d27"
+      "tileId": "62b7d97d-a7a7-54e4-b20d-c75509583c6c"
      }
     },
     {
      "id": 263,
      "tile": {
-      "id": "75f353dd-74e5-57fc-8873-9004d998804b",
+      "id": "208f572d-8de3-574e-b73d-d369c08b334f",
       "slotId": 263,
       "type": "ref",
-      "tileId": "e8dce900-603f-59d9-aad8-360666d82aa9"
-     }
-    },
-    {
-     "id": 264,
-     "tile": {
-      "id": "fa0447e8-e2bf-5988-b7d0-bb87ef0c42a7",
-      "slotId": 264,
-      "type": "ref",
-      "tileId": "7b356241-d010-5139-9bac-7ee0d03fa972"
+      "tileId": "c740e03a-209a-523b-b821-963d18fffea7"
      }
     },
     {
      "id": 270,
      "tile": {
-      "id": "ee78479d-c7cf-5887-990a-ddabb50a6f12",
+      "id": "5eb6a7fc-51af-58d0-bd8b-aec42749b29c",
       "slotId": 270,
       "type": "ref",
+      "tileId": "50113b4f-ffbb-56d3-81ab-924ab9525284"
+     }
+    },
+    {
+     "id": 271,
+     "tile": {
+      "id": "11325ad9-fc5b-5a6a-8d3f-5bd3faa24e51",
+      "slotId": 271,
+      "type": "ref",
+      "tileId": "ddd279a6-10b3-5c7c-a696-a6e6ed356d2a"
+     }
+    },
+    {
+     "id": 272,
+     "tile": {
+      "id": "f23797b6-32ca-5a71-88c0-be4bb202f954",
+      "slotId": 272,
+      "type": "ref",
+      "tileId": "af3a17f2-5598-5e4d-a0b9-a79cc3d813d8"
+     }
+    },
+    {
+     "id": 273,
+     "tile": {
+      "id": "a27152b6-b41b-51c5-a528-3599b7b8035f",
+      "slotId": 273,
+      "type": "ref",
+      "tileId": "fde4ceb0-a7b1-5102-8d08-bdc5d795291a"
+     }
+    },
+    {
+     "id": 274,
+     "tile": {
+      "id": "03358923-33e3-54ef-8a20-b63f04969d7a",
+      "slotId": 274,
+      "type": "ref",
+      "tileId": "292c32f7-205c-531a-ab29-e70c9b325d77"
+     }
+    },
+    {
+     "id": 275,
+     "tile": {
+      "id": "d0e9c6e9-ded6-5343-a565-15353a0ba946",
+      "slotId": 275,
+      "type": "ref",
+      "tileId": "e38364a9-dc79-50e0-b54c-375136303845"
+     }
+    },
+    {
+     "id": 282,
+     "tile": {
+      "id": "f270012c-61f7-58aa-98a3-3fa620112e7d",
+      "slotId": 282,
+      "type": "ref",
+      "tileId": "1b5baa53-9b8c-5a10-9487-10cd91cb4165"
+     }
+    },
+    {
+     "id": 283,
+     "tile": {
+      "id": "b650fd86-3672-5c75-9e1a-d8bbd656e435",
+      "slotId": 283,
+      "type": "ref",
+      "tileId": "e46e3b10-56ad-5552-9998-9a244706871e"
+     }
+    },
+    {
+     "id": 284,
+     "tile": {
+      "id": "01ab5bf7-bfbf-545a-8c14-ffdf4b06fa53",
+      "slotId": 284,
+      "type": "ref",
+      "tileId": "2b2993ad-8fdf-5f04-b7c8-386310e5d20b"
+     }
+    },
+    {
+     "id": 285,
+     "tile": {
+      "id": "0da14bb3-f179-5a59-a54b-4ae60cad063d",
+      "slotId": 285,
+      "type": "ref",
+      "tileId": "09c83384-94b2-510e-b895-964ed079086c"
+     }
+    },
+    {
+     "id": 286,
+     "tile": {
+      "id": "6985285d-1277-5e27-ac19-1b849a0707ef",
+      "slotId": 286,
+      "type": "ref",
+      "tileId": "a549ec4d-2979-54a3-a0b4-3ab8a568db5d"
+     }
+    },
+    {
+     "id": 324,
+     "tile": {
+      "id": "fa0447e8-e2bf-5988-b7d0-bb87ef0c42a7",
+      "slotId": 324,
+      "type": "ref",
+      "tileId": "7b356241-d010-5139-9bac-7ee0d03fa972"
+     }
+    },
+    {
+     "id": 330,
+     "tile": {
+      "id": "ee78479d-c7cf-5887-990a-ddabb50a6f12",
+      "slotId": 330,
+      "type": "ref",
       "tileId": "414cdfef-8beb-56c4-a54c-0f241964f569"
+     }
+    },
+    {
+     "id": 336,
+     "tile": {
+      "id": "51af13d7-960e-50c7-a79d-dde65f08469e",
+      "slotId": 336,
+      "type": "ref",
+      "tileId": "106a3188-fb1f-58f5-8983-a044ed1805b6"
+     }
+    },
+    {
+     "id": 342,
+     "tile": {
+      "id": "c7f0e0e5-c320-59fa-ad3f-9376dd087f84",
+      "slotId": 342,
+      "type": "ref",
+      "tileId": "4758d9bb-f5de-5224-ac95-5d8dad21adff"
+     }
+    },
+    {
+     "id": 343,
+     "tile": {
+      "id": "1c22ad5f-06f9-5a20-9ce3-6c0bdff06432",
+      "slotId": 343,
+      "type": "ref",
+      "tileId": "6346c49d-2483-53c9-b4dc-36f1b0f15693"
+     }
+    },
+    {
+     "id": 344,
+     "tile": {
+      "id": "a60e3017-6741-5934-b00e-e11b96764f3b",
+      "slotId": 344,
+      "type": "ref",
+      "tileId": "4f2ff957-ca69-5ce4-b952-451c303d8880"
+     }
+    },
+    {
+     "id": 345,
+     "tile": {
+      "id": "8b95477c-7315-5d71-a531-609d3341d813",
+      "slotId": 345,
+      "type": "ref",
+      "tileId": "cb5ed9f3-18af-5a86-bac7-2fd900574ad6"
+     }
+    },
+    {
+     "id": 346,
+     "tile": {
+      "id": "ac49ec3b-f3f8-5298-b202-322eaa62637f",
+      "slotId": 346,
+      "type": "ref",
+      "tileId": "7d7a63da-6a62-5c79-b5f8-243f717d3911"
+     }
+    },
+    {
+     "id": 347,
+     "tile": {
+      "id": "d4857b4d-7da5-5312-9624-4e4947d2d6cc",
+      "slotId": 347,
+      "type": "ref",
+      "tileId": "1dd0518b-6eb6-51a1-bdea-eb6327332f76"
+     }
+    },
+    {
+     "id": 354,
+     "tile": {
+      "id": "4ad26b08-5cde-5e73-a1c9-79abc7c2794c",
+      "slotId": 354,
+      "type": "ref",
+      "tileId": "794a5b7b-9dd3-5a89-b687-21ab066a6164"
+     }
+    },
+    {
+     "id": 355,
+     "tile": {
+      "id": "e7fab4ec-09ca-5bc8-b8be-42bf76ad2856",
+      "slotId": 355,
+      "type": "ref",
+      "tileId": "aea1b3f2-f75b-59d8-a75b-a5a6a1b00db5"
+     }
+    },
+    {
+     "id": 358,
+     "tile": {
+      "id": "55ca0ca5-17e6-5ea7-865d-fd12785d524b",
+      "slotId": 358,
+      "type": "ref",
+      "tileId": "d28354a2-f01c-52f2-8f77-16715e2d4d27"
+     }
+    },
+    {
+     "id": 359,
+     "tile": {
+      "id": "75f353dd-74e5-57fc-8873-9004d998804b",
+      "slotId": 359,
+      "type": "ref",
+      "tileId": "e8dce900-603f-59d9-aad8-360666d82aa9"
      }
     }
    ],
    "pages": {
     "1": {
      "id": "1",
-     "name": "Notes"
+     "name": "Steps"
     },
     "2": {
      "id": "2",
-     "name": "Velocity"
+     "name": "Notes"
     },
     "3": {
      "id": "3",
-     "name": "Chance"
+     "name": "Velocity"
     },
     "4": {
      "id": "4",
+     "name": "Chance"
+    },
+    "5": {
+     "id": "5",
      "name": "Step",
      "detail": true
     }
@@ -7313,75 +8602,84 @@
    "name": "4x2",
    "slots": [
     {
+     "id": 0,
+     "tile": {
+      "id": "358fc42a-001b-59b4-8109-1e59f9d0af86",
+      "slotId": 0,
+      "type": "ref",
+      "tileId": "08e1286e-9538-5977-a6db-189f6f02e92a"
+     }
+    },
+    {
      "id": 4,
      "tile": {
-      "id": "a3013e75-1362-5f7f-9568-60aba83d4083",
+      "id": "73020c78-79bf-592c-b93b-9ebd2e7018f5",
       "slotId": 4,
       "type": "ref",
-      "tileId": "e18f82d0-0b8a-55db-86fa-3b14ab27a36c"
+      "tileId": "475739a7-f737-5961-985c-ba16668f8b39"
      }
     },
     {
      "id": 5,
      "tile": {
-      "id": "26d302a4-d2d1-53fd-8e7f-e49b6c030955",
+      "id": "e3bc4e57-3e45-5aee-9ad7-d0a996472d6c",
       "slotId": 5,
       "type": "ref",
-      "tileId": "e8d3aadb-fde8-5cbd-855e-a67f1e713618"
+      "tileId": "39db77c6-c5b7-5624-98ab-b1a5e517cd18"
      }
     },
     {
      "id": 6,
      "tile": {
-      "id": "9d753178-a0af-57bd-b8cb-c189d167e2e5",
+      "id": "ae2ed6c1-c833-564d-ab02-2be7640ae016",
       "slotId": 6,
       "type": "ref",
-      "tileId": "ef3f6f9f-7471-5f87-8807-7cf7896be3a0"
+      "tileId": "8cee70fc-13b8-5aef-b542-a32de95f8a9d"
      }
     },
     {
      "id": 7,
      "tile": {
-      "id": "681d22e7-a984-5971-bcc2-6aa0f55b2203",
+      "id": "4f212038-cf3a-5031-ac4f-8c6de3eeed08",
       "slotId": 7,
       "type": "ref",
-      "tileId": "3fa9b5fe-a552-52bd-a669-ff6b56b0a66d"
+      "tileId": "81bcf977-4566-5b25-b139-92838e22dbf0"
      }
     },
     {
      "id": 12,
      "tile": {
-      "id": "c90011d2-fe3a-55f7-bfe1-efc346be921b",
+      "id": "4722a1bc-d4cc-52b0-a826-2d7dc84ffe60",
       "slotId": 12,
       "type": "ref",
-      "tileId": "868488da-bf54-5e79-8950-9a5404856b58"
+      "tileId": "92f1072e-1594-5493-8c3b-dd874a4e2033"
      }
     },
     {
      "id": 13,
      "tile": {
-      "id": "24c4a24d-cc69-57c3-803b-9b69166faafa",
+      "id": "6b0f5291-6451-51f5-a083-94c1de8a77c7",
       "slotId": 13,
       "type": "ref",
-      "tileId": "5bcb4471-5e19-5116-b84c-b3ce853a9c9e"
+      "tileId": "f0834939-acda-5829-a9c4-d721c52164c3"
      }
     },
     {
      "id": 14,
      "tile": {
-      "id": "6ca7b245-f01c-5b94-be82-83c503d16c1d",
+      "id": "ebe0cb9f-b901-549e-8dcb-a9594e048396",
       "slotId": 14,
       "type": "ref",
-      "tileId": "557c38b9-b71c-58ae-bc74-4da9e08ded8f"
+      "tileId": "dfafb681-ec87-5f93-b34f-a31674a986e9"
      }
     },
     {
      "id": 15,
      "tile": {
-      "id": "9b4f65ce-0d2e-5955-9161-c10b5bb07b41",
+      "id": "d32343f4-4e27-590a-a819-5307c98606f5",
       "slotId": 15,
       "type": "ref",
-      "tileId": "3ad7ccb6-f315-5a01-a372-0d0764fe7e09"
+      "tileId": "7d8b45bf-2155-5390-ac62-d6abd5209218"
      }
     },
     {
@@ -7421,75 +8719,84 @@
      }
     },
     {
+     "id": 24,
+     "tile": {
+      "id": "8349229e-3f19-5daa-a20e-504835b1c8da",
+      "slotId": 24,
+      "type": "ref",
+      "tileId": "26ae731a-35d7-5b2b-8d25-815dbffc3e30"
+     }
+    },
+    {
      "id": 28,
      "tile": {
-      "id": "c3637cca-560b-51d8-a824-3a5c74860c27",
+      "id": "ff425901-610f-5862-a5b9-51b3103b034e",
       "slotId": 28,
       "type": "ref",
-      "tileId": "75c96798-fa68-58e2-9e49-0e3d54557ff4"
+      "tileId": "9f57d888-8975-53c4-8e71-c0b10a2f9490"
      }
     },
     {
      "id": 29,
      "tile": {
-      "id": "91cab54e-86a5-5398-9139-b25e993abc6a",
+      "id": "d0d557bd-e245-5e56-95e5-23598f0bd2ff",
       "slotId": 29,
       "type": "ref",
-      "tileId": "7418973a-d5fc-5279-912c-6583832b33cd"
+      "tileId": "2c02062b-363c-54e8-aa3d-fa5296b43ba8"
      }
     },
     {
      "id": 30,
      "tile": {
-      "id": "67989f86-ec56-5cd8-81c8-9e36b8cf452d",
+      "id": "37dd91f2-bb39-5571-ab77-9aba26d70cfa",
       "slotId": 30,
       "type": "ref",
-      "tileId": "756dabc3-09ca-5927-8670-a4442f3f0a41"
+      "tileId": "135ceafc-1f6d-5c7e-b6b1-8efdb0fd7738"
      }
     },
     {
      "id": 31,
      "tile": {
-      "id": "85547dfd-71e8-5fe2-84ef-d6e3e27ac119",
+      "id": "390a2ff5-ff6b-5bc0-9083-4c539dce1796",
       "slotId": 31,
       "type": "ref",
-      "tileId": "472c8a9d-d475-598d-8b57-35658f413417"
+      "tileId": "b7771e52-d92b-51c8-b8c2-82af6b4c8459"
      }
     },
     {
      "id": 36,
      "tile": {
-      "id": "809fcdf1-f63f-5143-848c-c2c97d8491c0",
+      "id": "340858be-bd4b-5d0e-ac53-e5e1848c0842",
       "slotId": 36,
       "type": "ref",
-      "tileId": "e2c839a8-a0f0-5d5c-a89c-1661ef5298ea"
+      "tileId": "0fa1173c-a04d-5fc2-90f6-613c119aad8f"
      }
     },
     {
      "id": 37,
      "tile": {
-      "id": "cc40b1de-2672-5aca-8aa2-90fe2ee1d7c1",
+      "id": "94298323-b86b-5f7f-a75a-ca3f2e83bb9e",
       "slotId": 37,
       "type": "ref",
-      "tileId": "171efdb6-72e2-5988-9d3e-96a52b69ae98"
+      "tileId": "450e6ddc-38df-5758-86fe-b0d6f13b5d50"
      }
     },
     {
      "id": 38,
      "tile": {
-      "id": "1305fbb9-1b37-51ce-bb98-97dec8acd129",
+      "id": "c65d253c-5c64-5300-b620-68e1fca88b35",
       "slotId": 38,
       "type": "ref",
-      "tileId": "817acb1c-c57a-5350-80cc-e7b1dfc24689"
+      "tileId": "dfd2d407-0443-5f5f-9a5e-f2dd850e709e"
      }
     },
     {
      "id": 39,
      "tile": {
-      "id": "57572cb5-0775-5030-9767-ed9acd527106",
+      "id": "f0b7d707-48ac-5d69-b477-ad7516ff1d73",
       "slotId": 39,
       "type": "ref",
-      "tileId": "1907563e-a4dc-5d3b-947c-15897e14ef45"
+      "tileId": "65d9dee5-a33f-5748-9e3e-7d50fa0d7db7"
      }
     },
     {
@@ -7531,73 +8838,73 @@
     {
      "id": 52,
      "tile": {
-      "id": "75537c1f-8739-53ad-ae2c-84bd5968d48a",
+      "id": "a3013e75-1362-5f7f-9568-60aba83d4083",
       "slotId": 52,
       "type": "ref",
-      "tileId": "96c4354d-b15a-5fa9-8780-0eac20a196d9"
+      "tileId": "e18f82d0-0b8a-55db-86fa-3b14ab27a36c"
      }
     },
     {
      "id": 53,
      "tile": {
-      "id": "0df6392f-f168-559c-a178-241225966a27",
+      "id": "26d302a4-d2d1-53fd-8e7f-e49b6c030955",
       "slotId": 53,
       "type": "ref",
-      "tileId": "e2576199-7e86-54e8-8d43-1d38288eec96"
+      "tileId": "e8d3aadb-fde8-5cbd-855e-a67f1e713618"
      }
     },
     {
      "id": 54,
      "tile": {
-      "id": "22bddafa-fd6e-59ff-8a4a-78909419b028",
+      "id": "9d753178-a0af-57bd-b8cb-c189d167e2e5",
       "slotId": 54,
       "type": "ref",
-      "tileId": "f1eb8a5f-5548-56fc-a26a-17b0e392716a"
+      "tileId": "ef3f6f9f-7471-5f87-8807-7cf7896be3a0"
      }
     },
     {
      "id": 55,
      "tile": {
-      "id": "1e3eb087-2603-5bb2-a3ef-4da3632904ec",
+      "id": "681d22e7-a984-5971-bcc2-6aa0f55b2203",
       "slotId": 55,
       "type": "ref",
-      "tileId": "cef5ca0b-ae0e-5a30-8e7f-584312fb1ade"
+      "tileId": "3fa9b5fe-a552-52bd-a669-ff6b56b0a66d"
      }
     },
     {
      "id": 60,
      "tile": {
-      "id": "f0b5d510-2f92-53d1-8a9c-18da81bcdbbf",
+      "id": "c90011d2-fe3a-55f7-bfe1-efc346be921b",
       "slotId": 60,
       "type": "ref",
-      "tileId": "ef30db91-137d-54ef-8af2-3861bb847426"
+      "tileId": "868488da-bf54-5e79-8950-9a5404856b58"
      }
     },
     {
      "id": 61,
      "tile": {
-      "id": "62ccf581-7f30-5268-a97b-4c6ba5df0f97",
+      "id": "24c4a24d-cc69-57c3-803b-9b69166faafa",
       "slotId": 61,
       "type": "ref",
-      "tileId": "31e002a5-532f-5a65-94ac-1331f3146c4a"
+      "tileId": "5bcb4471-5e19-5116-b84c-b3ce853a9c9e"
      }
     },
     {
      "id": 62,
      "tile": {
-      "id": "987573f3-a8d2-5b99-834d-cd4e422650b3",
+      "id": "6ca7b245-f01c-5b94-be82-83c503d16c1d",
       "slotId": 62,
       "type": "ref",
-      "tileId": "7a8f46d6-7f02-576e-a962-e706403aa29f"
+      "tileId": "557c38b9-b71c-58ae-bc74-4da9e08ded8f"
      }
     },
     {
      "id": 63,
      "tile": {
-      "id": "dbe5324b-afca-5007-a130-368665de5b03",
+      "id": "9b4f65ce-0d2e-5955-9161-c10b5bb07b41",
       "slotId": 63,
       "type": "ref",
-      "tileId": "036d787f-aa6f-5421-a661-640dfb58a39a"
+      "tileId": "3ad7ccb6-f315-5a01-a372-0d0764fe7e09"
      }
     },
     {
@@ -7639,73 +8946,73 @@
     {
      "id": 76,
      "tile": {
-      "id": "d60942db-030a-528a-b594-8d19bff9ce01",
+      "id": "c3637cca-560b-51d8-a824-3a5c74860c27",
       "slotId": 76,
       "type": "ref",
-      "tileId": "90918644-e9ea-5fa8-b3f1-301abeaeaa1d"
+      "tileId": "75c96798-fa68-58e2-9e49-0e3d54557ff4"
      }
     },
     {
      "id": 77,
      "tile": {
-      "id": "93ef2cee-4db0-5f47-ac62-963b83a02368",
+      "id": "91cab54e-86a5-5398-9139-b25e993abc6a",
       "slotId": 77,
       "type": "ref",
-      "tileId": "c41f51c9-65ab-5a61-a066-5fc9a094e879"
+      "tileId": "7418973a-d5fc-5279-912c-6583832b33cd"
      }
     },
     {
      "id": 78,
      "tile": {
-      "id": "30564291-fd25-5dc7-a41e-2caa42910d34",
+      "id": "67989f86-ec56-5cd8-81c8-9e36b8cf452d",
       "slotId": 78,
       "type": "ref",
-      "tileId": "83a6d19a-416b-5de5-81e6-ba2c60ca837e"
+      "tileId": "756dabc3-09ca-5927-8670-a4442f3f0a41"
      }
     },
     {
      "id": 79,
      "tile": {
-      "id": "0ccde2e2-ab77-5a19-af97-fcdfe19f8abe",
+      "id": "85547dfd-71e8-5fe2-84ef-d6e3e27ac119",
       "slotId": 79,
       "type": "ref",
-      "tileId": "cc67856a-bb8c-5e4c-ac1d-8ea107b5cd9a"
+      "tileId": "472c8a9d-d475-598d-8b57-35658f413417"
      }
     },
     {
      "id": 84,
      "tile": {
-      "id": "aa159c84-dd77-57dc-9ad2-6a012e9c3380",
+      "id": "809fcdf1-f63f-5143-848c-c2c97d8491c0",
       "slotId": 84,
       "type": "ref",
-      "tileId": "8e19b677-dbb1-52c7-b817-e661874052e6"
+      "tileId": "e2c839a8-a0f0-5d5c-a89c-1661ef5298ea"
      }
     },
     {
      "id": 85,
      "tile": {
-      "id": "addb18b4-1166-57ec-81e0-2045510141a5",
+      "id": "cc40b1de-2672-5aca-8aa2-90fe2ee1d7c1",
       "slotId": 85,
       "type": "ref",
-      "tileId": "831ee5e9-a3e3-5d9c-9374-3f5fc7ba9a89"
+      "tileId": "171efdb6-72e2-5988-9d3e-96a52b69ae98"
      }
     },
     {
      "id": 86,
      "tile": {
-      "id": "ad14acbe-62fb-508b-a9cb-1339f444adf0",
+      "id": "1305fbb9-1b37-51ce-bb98-97dec8acd129",
       "slotId": 86,
       "type": "ref",
-      "tileId": "7d67c003-7f04-5e46-9fb3-05967a597791"
+      "tileId": "817acb1c-c57a-5350-80cc-e7b1dfc24689"
      }
     },
     {
      "id": 87,
      "tile": {
-      "id": "b6160d97-fd0f-5ba0-9401-68a299706f01",
+      "id": "57572cb5-0775-5030-9767-ed9acd527106",
       "slotId": 87,
       "type": "ref",
-      "tileId": "dbb0a07c-82c1-53e6-b5dc-0e792d26c265"
+      "tileId": "1907563e-a4dc-5d3b-947c-15897e14ef45"
      }
     },
     {
@@ -7745,102 +9052,75 @@
      }
     },
     {
-     "id": 96,
-     "tile": {
-      "id": "55ece337-c4fa-55db-aa9f-55cdc5257e17",
-      "slotId": 96,
-      "type": "ref",
-      "tileId": "b790f40f-e527-5dc7-ac26-f469ae2d359d"
-     }
-    },
-    {
      "id": 100,
      "tile": {
-      "id": "61f21960-8324-53b0-82d9-1f33911b8051",
+      "id": "75537c1f-8739-53ad-ae2c-84bd5968d48a",
       "slotId": 100,
       "type": "ref",
-      "tileId": "466059dc-c4c9-5d46-b740-712315abe9f6"
+      "tileId": "96c4354d-b15a-5fa9-8780-0eac20a196d9"
      }
     },
     {
      "id": 101,
      "tile": {
-      "id": "227e30b0-ebfd-5d41-bf91-2cfdbc2a0963",
+      "id": "0df6392f-f168-559c-a178-241225966a27",
       "slotId": 101,
       "type": "ref",
-      "tileId": "9532d7a7-7fec-5893-8d2b-61e73ab424a2"
+      "tileId": "e2576199-7e86-54e8-8d43-1d38288eec96"
      }
     },
     {
      "id": 102,
      "tile": {
-      "id": "5b60c25d-6b5b-5e8f-aed0-5465469c284c",
+      "id": "22bddafa-fd6e-59ff-8a4a-78909419b028",
       "slotId": 102,
       "type": "ref",
-      "tileId": "e499fbd6-9631-5721-9256-304c0dd2426d"
+      "tileId": "f1eb8a5f-5548-56fc-a26a-17b0e392716a"
      }
     },
     {
      "id": 103,
      "tile": {
-      "id": "17e308cf-5b12-5230-a8aa-c9e9bbcc40aa",
+      "id": "1e3eb087-2603-5bb2-a3ef-4da3632904ec",
       "slotId": 103,
       "type": "ref",
-      "tileId": "4fb2bf35-da3d-506f-bfd2-d0a7fd7e0836"
-     }
-    },
-    {
-     "id": 104,
-     "tile": {
-      "id": "3477d59f-5449-5999-b605-f53067bf9cb4",
-      "slotId": 104,
-      "type": "ref",
-      "tileId": "f8d79c1f-4b6c-5313-81b9-057b2c6c9162"
-     }
-    },
-    {
-     "id": 107,
-     "tile": {
-      "id": "76932aa0-4dff-5e64-82f7-7850739b004d",
-      "slotId": 107,
-      "type": "ref",
-      "tileId": "fe5607a7-b13b-595e-875f-394166480a30"
+      "tileId": "cef5ca0b-ae0e-5a30-8e7f-584312fb1ade"
      }
     },
     {
      "id": 108,
      "tile": {
-      "id": "31cd113b-91d4-5a6f-a7b8-6f818768a158",
+      "id": "f0b5d510-2f92-53d1-8a9c-18da81bcdbbf",
       "slotId": 108,
       "type": "ref",
-      "tileId": "75e54377-3c51-5d14-9a80-ec4f81e5129b"
+      "tileId": "ef30db91-137d-54ef-8af2-3861bb847426"
      }
     },
     {
      "id": 109,
      "tile": {
-      "id": "2d4cc0cf-1d02-5801-8a2f-6809621e1753",
+      "id": "62ccf581-7f30-5268-a97b-4c6ba5df0f97",
       "slotId": 109,
       "type": "ref",
-      "tileId": "fa3961e6-102f-596b-aeb0-4820a885b38b"
+      "tileId": "31e002a5-532f-5a65-94ac-1331f3146c4a"
      }
     },
     {
      "id": 110,
      "tile": {
-      "id": "e28994f9-8dc6-5bf0-bf30-1c016a427649",
+      "id": "987573f3-a8d2-5b99-834d-cd4e422650b3",
       "slotId": 110,
       "type": "ref",
-      "tileId": "93957a9c-5962-540e-9107-cd80feea2892"
+      "tileId": "7a8f46d6-7f02-576e-a962-e706403aa29f"
      }
     },
     {
      "id": 111,
      "tile": {
-      "id": "093d1df5-4184-5b69-8f01-c0890b185a68",
+      "id": "dbe5324b-afca-5007-a130-368665de5b03",
       "slotId": 111,
       "type": "ref",
-      "tileId": "43f52be0-f498-558e-8e43-3d7bd427980e"
+      "tileId": "036d787f-aa6f-5421-a661-640dfb58a39a"
      }
     },
     {
@@ -7880,93 +9160,75 @@
      }
     },
     {
-     "id": 120,
-     "tile": {
-      "id": "6ee96700-94ad-5a24-af6a-3b5e6988107d",
-      "slotId": 120,
-      "type": "ref",
-      "tileId": "1fa6ba45-c534-587b-a010-61b92a08b24d"
-     }
-    },
-    {
      "id": 124,
      "tile": {
-      "id": "4ea58c55-779a-5bf1-b784-38a188f79c8b",
+      "id": "d60942db-030a-528a-b594-8d19bff9ce01",
       "slotId": 124,
       "type": "ref",
-      "tileId": "406dc904-80c4-51e3-bd64-5d29cd8ec7f2"
+      "tileId": "90918644-e9ea-5fa8-b3f1-301abeaeaa1d"
      }
     },
     {
      "id": 125,
      "tile": {
-      "id": "945f3091-abca-5e2a-808b-6f943eed5085",
+      "id": "93ef2cee-4db0-5f47-ac62-963b83a02368",
       "slotId": 125,
       "type": "ref",
-      "tileId": "b2be2834-0168-5186-8206-645da551bc30"
+      "tileId": "c41f51c9-65ab-5a61-a066-5fc9a094e879"
      }
     },
     {
      "id": 126,
      "tile": {
-      "id": "41d07107-c898-501e-aed5-bc549e1154ce",
+      "id": "30564291-fd25-5dc7-a41e-2caa42910d34",
       "slotId": 126,
       "type": "ref",
-      "tileId": "15544709-f51f-561c-b496-af80e1263656"
+      "tileId": "83a6d19a-416b-5de5-81e6-ba2c60ca837e"
      }
     },
     {
      "id": 127,
      "tile": {
-      "id": "ad26f6bb-ba49-5814-94ae-6a821cb55102",
+      "id": "0ccde2e2-ab77-5a19-af97-fcdfe19f8abe",
       "slotId": 127,
       "type": "ref",
-      "tileId": "1a9b2945-7168-59b4-be15-8ffd3456e303"
-     }
-    },
-    {
-     "id": 128,
-     "tile": {
-      "id": "d12a8a2f-0977-5ce5-8b34-ade884459f0d",
-      "slotId": 128,
-      "type": "ref",
-      "tileId": "70170799-7b00-5d54-999a-0cd9931affdd"
+      "tileId": "cc67856a-bb8c-5e4c-ac1d-8ea107b5cd9a"
      }
     },
     {
      "id": 132,
      "tile": {
-      "id": "e719c9fd-f464-59f2-9cd6-8b52ad3d8a6d",
+      "id": "aa159c84-dd77-57dc-9ad2-6a012e9c3380",
       "slotId": 132,
       "type": "ref",
-      "tileId": "cb828dbe-3833-5162-9705-b7ac0c96104f"
+      "tileId": "8e19b677-dbb1-52c7-b817-e661874052e6"
      }
     },
     {
      "id": 133,
      "tile": {
-      "id": "6ce7b428-f85b-5360-84f5-459f65ef754b",
+      "id": "addb18b4-1166-57ec-81e0-2045510141a5",
       "slotId": 133,
       "type": "ref",
-      "tileId": "644bc67a-bb08-5254-b7b4-69cb9c9839a2"
+      "tileId": "831ee5e9-a3e3-5d9c-9374-3f5fc7ba9a89"
      }
     },
     {
      "id": 134,
      "tile": {
-      "id": "78c29c6b-259d-5d0c-a628-97406f6c74a4",
+      "id": "ad14acbe-62fb-508b-a9cb-1339f444adf0",
       "slotId": 134,
       "type": "ref",
-      "tileId": "c9aac267-9e02-5ccc-a5c6-a4db8f03ffb2"
+      "tileId": "7d67c003-7f04-5e46-9fb3-05967a597791"
      }
     },
     {
      "id": 135,
      "tile": {
-      "id": "c330cdf4-796e-5601-ac48-8f70fe62e8bb",
+      "id": "b6160d97-fd0f-5ba0-9401-68a299706f01",
       "slotId": 135,
       "type": "ref",
-      "tileId": "960a6db8-7801-590a-930c-80bd49ca6d87"
+      "tileId": "dbb0a07c-82c1-53e6-b5dc-0e792d26c265"
      }
     },
     {
@@ -8008,91 +9270,100 @@
     {
      "id": 144,
      "tile": {
-      "id": "41e2aa5c-7ba3-5862-97eb-81dc66370828",
+      "id": "55ece337-c4fa-55db-aa9f-55cdc5257e17",
       "slotId": 144,
       "type": "ref",
-      "tileId": "b728a697-1fe9-5df3-afbe-1e58d86253ac"
+      "tileId": "b790f40f-e527-5dc7-ac26-f469ae2d359d"
      }
     },
     {
      "id": 148,
      "tile": {
-      "id": "70d186f5-e6a5-57a1-bfd4-6066763a69e0",
+      "id": "61f21960-8324-53b0-82d9-1f33911b8051",
       "slotId": 148,
       "type": "ref",
-      "tileId": "51cd1eaf-9c51-5bec-9128-6aa41a793def"
+      "tileId": "466059dc-c4c9-5d46-b740-712315abe9f6"
      }
     },
     {
      "id": 149,
      "tile": {
-      "id": "aa4386c2-1296-554c-845c-50ba97b7a1e3",
+      "id": "227e30b0-ebfd-5d41-bf91-2cfdbc2a0963",
       "slotId": 149,
       "type": "ref",
-      "tileId": "03ca8a95-f9a0-5a27-970f-428b99381bab"
+      "tileId": "9532d7a7-7fec-5893-8d2b-61e73ab424a2"
      }
     },
     {
      "id": 150,
      "tile": {
-      "id": "faa8110e-4bea-5a79-9119-a472cdee1624",
+      "id": "5b60c25d-6b5b-5e8f-aed0-5465469c284c",
       "slotId": 150,
       "type": "ref",
-      "tileId": "de2d78a6-b8d0-5bb1-bb86-17c093b2de44"
+      "tileId": "e499fbd6-9631-5721-9256-304c0dd2426d"
      }
     },
     {
      "id": 151,
      "tile": {
-      "id": "5222a99e-806f-5769-80d4-1b0bff732ed8",
+      "id": "17e308cf-5b12-5230-a8aa-c9e9bbcc40aa",
       "slotId": 151,
       "type": "ref",
-      "tileId": "b2566c3e-3666-5eda-81d1-dac878d9a31b"
+      "tileId": "4fb2bf35-da3d-506f-bfd2-d0a7fd7e0836"
      }
     },
     {
      "id": 152,
      "tile": {
-      "id": "6ea97b7c-1c6c-5a6d-ae72-c5c4a0bb481d",
+      "id": "3477d59f-5449-5999-b605-f53067bf9cb4",
       "slotId": 152,
       "type": "ref",
-      "tileId": "948e8fa4-2e4a-5015-8a5f-f71ecd30cc36"
+      "tileId": "f8d79c1f-4b6c-5313-81b9-057b2c6c9162"
+     }
+    },
+    {
+     "id": 155,
+     "tile": {
+      "id": "76932aa0-4dff-5e64-82f7-7850739b004d",
+      "slotId": 155,
+      "type": "ref",
+      "tileId": "fe5607a7-b13b-595e-875f-394166480a30"
      }
     },
     {
      "id": 156,
      "tile": {
-      "id": "44954bad-5b16-5b7c-baaa-0908a72f8244",
+      "id": "31cd113b-91d4-5a6f-a7b8-6f818768a158",
       "slotId": 156,
       "type": "ref",
-      "tileId": "b5e443b5-4f13-5ce2-a247-d57869a5e4f3"
+      "tileId": "75e54377-3c51-5d14-9a80-ec4f81e5129b"
      }
     },
     {
      "id": 157,
      "tile": {
-      "id": "4f25138d-fcbe-5188-b05b-e45075333553",
+      "id": "2d4cc0cf-1d02-5801-8a2f-6809621e1753",
       "slotId": 157,
       "type": "ref",
-      "tileId": "4138198e-56dc-5c6e-92d5-30a024e3ddad"
+      "tileId": "fa3961e6-102f-596b-aeb0-4820a885b38b"
      }
     },
     {
      "id": 158,
      "tile": {
-      "id": "bf295b1e-24f6-5718-80f3-544da0e4cc6b",
+      "id": "e28994f9-8dc6-5bf0-bf30-1c016a427649",
       "slotId": 158,
       "type": "ref",
-      "tileId": "747f6854-2561-5423-aff0-f56d3fdf8aa1"
+      "tileId": "93957a9c-5962-540e-9107-cd80feea2892"
      }
     },
     {
      "id": 159,
      "tile": {
-      "id": "b50256e0-5cf1-53a2-837f-b078d50b2680",
+      "id": "093d1df5-4184-5b69-8f01-c0890b185a68",
       "slotId": 159,
       "type": "ref",
-      "tileId": "c4573b1f-1e5d-5728-a188-3da9e8b6ce0b"
+      "tileId": "43f52be0-f498-558e-8e43-3d7bd427980e"
      }
     },
     {
@@ -8112,35 +9383,295 @@
       "type": "ref",
       "tileId": "8604ba4a-a4b0-562b-b34a-989afbacca75"
      }
+    },
+    {
+     "id": 166,
+     "tile": {
+      "id": "a678c5fb-3c0a-5c2f-8d06-992046c708bd",
+      "slotId": 166,
+      "type": "ref",
+      "tileId": "64e00006-52c8-5b32-936f-5b0d880eef10"
+     }
+    },
+    {
+     "id": 167,
+     "tile": {
+      "id": "24b3c3de-b0e3-54a9-a19b-e3cc08ecb489",
+      "slotId": 167,
+      "type": "ref",
+      "tileId": "9db15e13-535a-5814-9685-d6efdef855e5"
+     }
+    },
+    {
+     "id": 168,
+     "tile": {
+      "id": "6ee96700-94ad-5a24-af6a-3b5e6988107d",
+      "slotId": 168,
+      "type": "ref",
+      "tileId": "1fa6ba45-c534-587b-a010-61b92a08b24d"
+     }
+    },
+    {
+     "id": 172,
+     "tile": {
+      "id": "4ea58c55-779a-5bf1-b784-38a188f79c8b",
+      "slotId": 172,
+      "type": "ref",
+      "tileId": "406dc904-80c4-51e3-bd64-5d29cd8ec7f2"
+     }
+    },
+    {
+     "id": 173,
+     "tile": {
+      "id": "945f3091-abca-5e2a-808b-6f943eed5085",
+      "slotId": 173,
+      "type": "ref",
+      "tileId": "b2be2834-0168-5186-8206-645da551bc30"
+     }
+    },
+    {
+     "id": 174,
+     "tile": {
+      "id": "41d07107-c898-501e-aed5-bc549e1154ce",
+      "slotId": 174,
+      "type": "ref",
+      "tileId": "15544709-f51f-561c-b496-af80e1263656"
+     }
+    },
+    {
+     "id": 175,
+     "tile": {
+      "id": "ad26f6bb-ba49-5814-94ae-6a821cb55102",
+      "slotId": 175,
+      "type": "ref",
+      "tileId": "1a9b2945-7168-59b4-be15-8ffd3456e303"
+     }
+    },
+    {
+     "id": 176,
+     "tile": {
+      "id": "d12a8a2f-0977-5ce5-8b34-ade884459f0d",
+      "slotId": 176,
+      "type": "ref",
+      "tileId": "70170799-7b00-5d54-999a-0cd9931affdd"
+     }
+    },
+    {
+     "id": 180,
+     "tile": {
+      "id": "e719c9fd-f464-59f2-9cd6-8b52ad3d8a6d",
+      "slotId": 180,
+      "type": "ref",
+      "tileId": "cb828dbe-3833-5162-9705-b7ac0c96104f"
+     }
+    },
+    {
+     "id": 181,
+     "tile": {
+      "id": "6ce7b428-f85b-5360-84f5-459f65ef754b",
+      "slotId": 181,
+      "type": "ref",
+      "tileId": "644bc67a-bb08-5254-b7b4-69cb9c9839a2"
+     }
+    },
+    {
+     "id": 182,
+     "tile": {
+      "id": "78c29c6b-259d-5d0c-a628-97406f6c74a4",
+      "slotId": 182,
+      "type": "ref",
+      "tileId": "c9aac267-9e02-5ccc-a5c6-a4db8f03ffb2"
+     }
+    },
+    {
+     "id": 183,
+     "tile": {
+      "id": "c330cdf4-796e-5601-ac48-8f70fe62e8bb",
+      "slotId": 183,
+      "type": "ref",
+      "tileId": "960a6db8-7801-590a-930c-80bd49ca6d87"
+     }
+    },
+    {
+     "id": 188,
+     "tile": {
+      "id": "1a5922ce-2826-5c2b-8a56-54f9b4e19665",
+      "slotId": 188,
+      "type": "ref",
+      "tileId": "9cb94720-749b-519b-b681-41b977474799"
+     }
+    },
+    {
+     "id": 189,
+     "tile": {
+      "id": "5d309532-d633-5747-ae08-04acb28c6e43",
+      "slotId": 189,
+      "type": "ref",
+      "tileId": "c8f8936f-5b12-5d6a-bd0a-a898e2cf416d"
+     }
+    },
+    {
+     "id": 190,
+     "tile": {
+      "id": "8969e508-11ff-5ec4-8024-4d9aa4a9d526",
+      "slotId": 190,
+      "type": "ref",
+      "tileId": "7756d0a3-56dd-58f3-920f-1ebf7f57f342"
+     }
+    },
+    {
+     "id": 191,
+     "tile": {
+      "id": "0d3ab7a4-09f5-5124-b68c-f58a63732e92",
+      "slotId": 191,
+      "type": "ref",
+      "tileId": "48c8a240-ecad-56eb-9e4d-3aa2e2aec667"
+     }
+    },
+    {
+     "id": 192,
+     "tile": {
+      "id": "41e2aa5c-7ba3-5862-97eb-81dc66370828",
+      "slotId": 192,
+      "type": "ref",
+      "tileId": "b728a697-1fe9-5df3-afbe-1e58d86253ac"
+     }
+    },
+    {
+     "id": 196,
+     "tile": {
+      "id": "70d186f5-e6a5-57a1-bfd4-6066763a69e0",
+      "slotId": 196,
+      "type": "ref",
+      "tileId": "51cd1eaf-9c51-5bec-9128-6aa41a793def"
+     }
+    },
+    {
+     "id": 197,
+     "tile": {
+      "id": "aa4386c2-1296-554c-845c-50ba97b7a1e3",
+      "slotId": 197,
+      "type": "ref",
+      "tileId": "03ca8a95-f9a0-5a27-970f-428b99381bab"
+     }
+    },
+    {
+     "id": 198,
+     "tile": {
+      "id": "faa8110e-4bea-5a79-9119-a472cdee1624",
+      "slotId": 198,
+      "type": "ref",
+      "tileId": "de2d78a6-b8d0-5bb1-bb86-17c093b2de44"
+     }
+    },
+    {
+     "id": 199,
+     "tile": {
+      "id": "5222a99e-806f-5769-80d4-1b0bff732ed8",
+      "slotId": 199,
+      "type": "ref",
+      "tileId": "b2566c3e-3666-5eda-81d1-dac878d9a31b"
+     }
+    },
+    {
+     "id": 200,
+     "tile": {
+      "id": "6ea97b7c-1c6c-5a6d-ae72-c5c4a0bb481d",
+      "slotId": 200,
+      "type": "ref",
+      "tileId": "948e8fa4-2e4a-5015-8a5f-f71ecd30cc36"
+     }
+    },
+    {
+     "id": 204,
+     "tile": {
+      "id": "44954bad-5b16-5b7c-baaa-0908a72f8244",
+      "slotId": 204,
+      "type": "ref",
+      "tileId": "b5e443b5-4f13-5ce2-a247-d57869a5e4f3"
+     }
+    },
+    {
+     "id": 205,
+     "tile": {
+      "id": "4f25138d-fcbe-5188-b05b-e45075333553",
+      "slotId": 205,
+      "type": "ref",
+      "tileId": "4138198e-56dc-5c6e-92d5-30a024e3ddad"
+     }
+    },
+    {
+     "id": 206,
+     "tile": {
+      "id": "bf295b1e-24f6-5718-80f3-544da0e4cc6b",
+      "slotId": 206,
+      "type": "ref",
+      "tileId": "747f6854-2561-5423-aff0-f56d3fdf8aa1"
+     }
+    },
+    {
+     "id": 207,
+     "tile": {
+      "id": "b50256e0-5cf1-53a2-837f-b078d50b2680",
+      "slotId": 207,
+      "type": "ref",
+      "tileId": "c4573b1f-1e5d-5728-a188-3da9e8b6ce0b"
+     }
+    },
+    {
+     "id": 212,
+     "tile": {
+      "id": "a999b6e0-6a1b-52f7-9d76-c5e7d2d63e1a",
+      "slotId": 212,
+      "type": "ref",
+      "tileId": "d37e23e3-542c-5f8e-87d1-c3873fa73aa7"
+     }
+    },
+    {
+     "id": 213,
+     "tile": {
+      "id": "f65c6312-3b88-5bcc-802f-04170195cbbe",
+      "slotId": 213,
+      "type": "ref",
+      "tileId": "dd3ed12b-fb74-5c92-bc85-b1fca5bd4958"
+     }
     }
    ],
    "pages": {
     "1": {
      "id": "1",
-     "name": "Notes 1-8"
+     "name": "Steps 1-8"
     },
     "2": {
      "id": "2",
-     "name": "Notes 9-16"
+     "name": "Steps 9-16"
     },
     "3": {
      "id": "3",
-     "name": "Vel 1-8"
+     "name": "Notes 1-8"
     },
     "4": {
      "id": "4",
-     "name": "Vel 9-16"
+     "name": "Notes 9-16"
     },
     "5": {
      "id": "5",
-     "name": "Chance"
+     "name": "Vel 1-8"
     },
     "6": {
      "id": "6",
-     "name": "Setup"
+     "name": "Vel 9-16"
     },
     "7": {
      "id": "7",
+     "name": "Chance"
+    },
+    "8": {
+     "id": "8",
+     "name": "Setup"
+    },
+    "9": {
+     "id": "9",
      "name": "Step",
      "detail": true
     }

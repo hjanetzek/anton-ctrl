@@ -385,8 +385,25 @@ SGATE, MICRO = 130, 150
 DNOTE, DVEL, DGATE, DPROB, DRATCH, DMICRO, DTIE, MULTI, CLOSE, DSTEP = range(190, 200)
 
 
+# the Steps pages' pads: momentary, a parameter each (step i: STEPPAD + i),
+# their value function sees the press and the letting go
+STEPPAD = 170
+
+
 def tiles_of(grid):
     return {entry[2]["reference"]: entry[2] for entry in grid}
+
+
+def later(entries, pages):
+    """mk2 grid entries (row, column, tile[, page]) moved pages on"""
+    return [(row, column, tile, (rest[0] if rest else 1) + pages)
+            for row, column, tile, *rest in entries]
+
+
+def step_pad(ref, i):
+    """step i's pad on a Steps page (a tap toggles it, held it opens the
+    detail page; its colour the step's state: tools/presets/step_seq.lua)"""
+    return pad(ref, str(i), ORANGE, mode="momentary", function="onStepPad", param=STEPPAD + i)
 SEQ_NOTES = [36, 36, 48, 36, 39, 36, 43, 46, 36, 36, 48, 36, 41, 39, 43, 34]
 SEQ_OFF = (4, 12)
 SEQ_HALF = (8, 16)
@@ -423,10 +440,11 @@ def step_stores(gates_ref, micro_ref):
 
 
 def step_seq():
-    """sixteen steps over three pages: the notes (and the pattern's
-    options, the widget), velocity and on, probability and ratchets; a
-    detail page (Step: a step's or the selected steps' details, shown over
-    the Notes page on a long press on the widget)"""
+    """sixteen steps over four pages: the steps' pads (a tap toggles a step,
+    held it opens the detail; a pad controller's pads), the notes (and the
+    pattern's options, the widget), velocity and on, probability and
+    ratchets; a detail page (Step: a step's or the selected steps' details,
+    shown over the current page on a long press on a pad or the widget)"""
     grid, labels = [], []
     for i in range(16):
         row, column = divmod(i, 6)
@@ -458,18 +476,31 @@ def step_seq():
     # the steps' own gates and micro timing: hidden, on Chance's empty cells
     gates, micro = step_stores(95, 96)
     grid += [(2, 5, gates, 3), (5, 4, micro, 3)]
-    # the detail page (4): its controls in rows 3 and 4 (control set 2),
-    # Multi and Close; the widget again where it is on Notes, so the panel
-    # holds it (a touch on it is the panel's)
+    # the detail page (4 here, 5 once Steps is put first): the widget again
+    # in row 4, so the panel holds it (a touch on it is the panel's; on
+    # Notes the panel covers the page's widget); its controls in rows 5 and
+    # 6 (control set 3), Multi and Close. On Steps the panel leaves the pads
+    # (rows 1-3) uncovered
     details = step_details(DNOTE)
-    grid += [(2, c, t, 4) for c, t in enumerate(details[:6])]
-    grid += [(3, 0, details[6], 4), (3, 1, details[7], 4),
-             (3, 4, pad(MULTI, "Multi", WHITE, function="onMulti"), 4),
-             (3, 5, pad(CLOSE, "Close", WHITE, mode="momentary", function="onClose"), 4),
-             (4, 0, scope(99, BLUE, 6, 1, "Steps"), 4)]
-    labels += [(2, 0, label(97, "Step", GREEN, 6), 4), (4, 0, label(98, "Steps", BLUE, 6), 4)]
+    grid += [(4, c, t, 4) for c, t in enumerate(details[:6])]
+    grid += [(5, 0, details[6], 4), (5, 1, details[7], 4),
+             (5, 4, pad(MULTI, "Multi", WHITE, function="onMulti"), 4),
+             (5, 5, pad(CLOSE, "Close", WHITE, mode="momentary", function="onClose"), 4),
+             (3, 0, scope(99, BLUE, 6, 0, "Steps"), 4)]
+    labels += [(3, 0, label(98, "Steps", BLUE, 6), 4), (4, 0, label(97, "Step", GREEN, 6), 4)]
+    # the page Steps first: a pad a step (rows 1-3, six a row), Length and
+    # Division after them, the widget under them (rows 4-6)
+    grid, labels = later(grid, 1), later(labels, 1)
+    for i in range(16):
+        row, column = divmod(i, 6)
+        grid.append((row, column, step_pad(STEPPAD + 1 + i, i + 1)))
+    grid += [(2, 4, again(tiles_of(grid)[81], 188, "Length")),
+             (2, 5, again(tiles_of(grid)[82], 189, "Division")),
+             (3, 0, scope(91, BLUE, 6, 2, "Steps"))]
+    labels += [(0, 0, label(109, "Steps", ORANGE, 6)), (2, 4, label(110, "Pattern", BLUE, 2)),
+               (3, 0, label(111, "Notes", BLUE, 6))]
     return {
-        "name": "Step Seq", "pages": ["Notes", "Velocity", "Chance", "Step"],
+        "name": "Step Seq", "pages": ["Steps", "Notes", "Velocity", "Chance", "Step"],
         "detail": ["Step"],
         "sources": ["mini.lua", "sequencer.lua", "step_seq.lua"],
         "description": "A 16-step note sequencer played by Anton's engine on the transport's "
@@ -483,10 +514,10 @@ def step_seq():
 
 
 def step_seq_mini(mk2):
-    """the Mini's six pages: the notes and the velocities eight a page (a
-    push on a knob turns its step on or off), Chance (the widget, the step
-    selected and its probability and ratchets, the seed), Setup; the
-    buttons Random, Clear, Prev, Next. The steps' on (the mk2's pads),
+    """the Mini's eight pages: the steps' pads eight a page, the notes and
+    the velocities eight a page (a push on a knob or pad turns its step on
+    or off), Chance (the widget, the step selected and its probability and
+    ratchets, the seed), Setup; the buttons Random, Clear, Prev, Next. The steps' on (the mk2's pads),
     probabilities and ratchets are the values of three hidden controls"""
     grid = []
     for i in range(16):
@@ -514,25 +545,35 @@ def step_seq_mini(mk2):
     grid.append((6, 1, 2, store(294, "On", [("on%d" % (i + 1), 33 + i, 0, 1,
                                               0 if (i + 1) in SEQ_OFF else 1)
                                              for i in range(16)])))
-    grid += mini_buttons(300, 6, [lambda page, ref: button(ref, "Random", WHITE, RANDOM),
-                                  lambda page, ref: button(ref, "Clear", WHITE, CLEAR)])
     # the steps' own gates and micro timing: hidden, under the widget and on
     # Setup's last cell
     gates, micro = step_stores(295, 296)
     grid += [(5, 0, 3, gates), (6, 1, 3, micro)]
-    # the detail page (7): Note, Vel, Gate, Prob; Ratch, Micro, Tie, Step;
-    # the buttons Multi and Close
+    # the detail page (7 here, 9 once the Steps pages are put first): Note,
+    # Vel, Gate, Prob; Ratch, Micro, Tie, Step; the buttons Multi and Close
     details = step_details(390, name=False)
     grid += [(7, k // 4, k % 4, t) for k, t in enumerate(details)]
-    grid += [(7, "button", 0, button(324, "Multi", WHITE, MULTI, mode="toggle",
+    grid += [(7, "button", 0, button(332, "Multi", WHITE, MULTI, mode="toggle",
                                      function="onMulti")),
-             (7, "button", 1, button(325, "Close", WHITE, CLOSE, function="onClose"))]
+             (7, "button", 1, button(333, "Close", WHITE, CLOSE, function="onClose"))]
     labels = [(5, 0, 0, label(400, "Steps", BLUE, 4)), (5, 1, 0, label(401, "Step", GREEN, 3)),
               (5, 1, 3, label(402, "Random", GREEN, 1)), (6, 0, 0, label(403, "Pattern", BLUE, 4)),
               (6, 1, 0, label(404, "Play", BLUE, 2)), (7, 0, 0, label(405, "Step", GREEN, 4)),
               (7, 1, 0, label(406, "Timing", BLUE, 4))]
-    return {"pages": ["Notes 1-8", "Notes 9-16", "Vel 1-8", "Vel 9-16", "Chance", "Setup",
-                      "Step"], "detail": ["Step"], "grid": grid, "labels": labels}
+    # the pages Steps 1-8 and 9-16 first: a pad a step, two rows of four
+    # (zynthian: a row of eight pads each on an 8 x 8 pad grid)
+    grid = [(page + 2, *rest) for page, *rest in grid]
+    labels = [(page + 2, *rest) for page, *rest in labels]
+    for i in range(16):
+        page, k = divmod(i, 8)
+        grid.append((1 + page, k // 4, k % 4, step_pad(STEPPAD + 301 + i, i + 1)))
+        if k == 0:
+            labels.append((1 + page, 0, 0, label(407 + page, "Steps", ORANGE, 4)))
+    grid += mini_buttons(300, 8, [lambda page, ref: button(ref, "Random", WHITE, RANDOM),
+                                  lambda page, ref: button(ref, "Clear", WHITE, CLEAR)])
+    return {"pages": ["Steps 1-8", "Steps 9-16", "Notes 1-8", "Notes 9-16", "Vel 1-8",
+                      "Vel 9-16", "Chance", "Setup", "Step"], "detail": ["Step"],
+            "grid": grid, "labels": labels}
 
 
 # kick, snare, hat, perc: hits, steps, rotate, note, velocity, probability

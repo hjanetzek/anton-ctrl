@@ -77,7 +77,7 @@ unit (no `modulation.pattern`) a preset shows "Needs Anton" and does nothing els
 
 | Preset | Pages | Controls |
 | --- | --- | --- |
-| Step Seq | Notes, Velocity, Chance; the detail page Step | sixteen steps: each its note (Notes), velocity and on pad (Velocity), probability and ratchets (1-4, Chance); Length (1-16), Division (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), Swing, Transpose (±24), Gate, Channel (Notes); Seed for the probabilities (Chance); a step's details (Step, over Notes: below) |
+| Step Seq | Steps, Notes, Velocity, Chance; the detail page Step | sixteen steps: a pad each (Steps: a tap turns the step on or off, held it opens its details; below), each its note (Notes), velocity and on pad (Velocity), probability and ratchets (1-4, Chance); Length (1-16), Division (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32; Steps and Notes), Swing, Transpose (±24), Gate, Channel (Notes); Seed for the probabilities (Chance); a step's details (Step, over the page shown: below) |
 | Euclid Drums | Rhythm, Setup | four voices (Kick 36, Snare 38, Hat 42, Perc 39 by default), a row each: Hits, Steps (1-32), Rotate, Note, Vel, Prob; Division, Swing, Channel (10), Seed and a mute a voice (Setup) |
 
 Notes:
@@ -86,12 +86,27 @@ Notes:
   drawn bright. The bars are the notes' heights, their solid part the probability, ticks above
   them the ratchets, a line on to the next step a tie. A step's change ends only that step's
   sounding note.
+- **Step Seq's Steps page** (the first; a hardware step sequencer's pads): a **pad a step**
+  (rows 1-3, six a row; Length and Division in the last two cells, the widget in rows 4-6).
+  A **tap** on a pad turns its step on or off (the same on as the Velocity page's On pads
+  and the widget's taps); **held 500 ms** it opens the step details (below) with that step
+  selected; while they show, a press on a pad selects its step (with Multi on: adds or
+  removes it). The pads are momentary: their value is 1 while pressed, so the script sees
+  the press and the letting go (the hold timed by the script, `schedule.after`), from a
+  touch on the screen, a host's `anton_set_value(slot, pad, NULL, 1)` then `0`, or a knob.
+  A press and its letting go that reach the value function in one pass (a host sending 1
+  and 0 at once) count as a tap. The **pad's colour** is the step's state: `F49500` on,
+  `5A5A5A` off, `262626` past the length (it does not play), `03A598` selected while the
+  details show. Without the extension a tap (and a hold) only toggles. No light for the
+  step playing on the pads: a colour change a step would be a page view change for a host
+  at the step rate (the widget shows it).
 - **Step Seq's step details** (an Anton extension, `pages.showDetail`; on a unit without it a
   tap only toggles): a **tap** on a step of the widget turns it on or off; a **long press**
-  (held 500 ms) opens the detail page **Step** over the Notes page with that step selected.
-  While it shows, a tap on a step selects it instead, and with **Multi** on adds it to the
-  selection or removes it (the last one stays); the widget marks the selected steps (the
-  note's name in green, a bar under it). The detail's controls are the selected steps':
+  (held 500 ms) on a step of the widget or on a step's pad opens the detail page **Step**
+  over the page shown with that step selected. While it shows, a tap on a step (the
+  widget's, a pad) selects it instead, and with **Multi** on adds it to the selection or
+  removes it (the last one stays); the widget marks the selected steps (the note's name in
+  green, a bar under it), the pads show them green. The detail's controls are the selected steps':
   **Note**, **Velocity** (0: a rest), **Gate** (the step's own length, 1-100 %; 0, "Pat",
   the pattern's Gate), **Probability**, **Ratchet** (1-4), **Micro** (timing, -50..50 % of a
   step), **Tie** (the note held into the next step: legato, or one note on through it when
@@ -100,10 +115,29 @@ Notes:
   steps differ shows "mixed"; a change sets the value on every selected step (absolute) and
   the pattern plays it at once. **Close**, a tap outside the panel, the host's back button
   or a page switch closes it and clears the selection; taps toggle again. The mk2's panel
-  holds the detail's knobs (rows 3-4, control set 2: knobs 1-8, Multi and Close on 11 and
-  12) and a copy of the widget (rows 5-6), so taps on the steps stay inside it. The steps'
-  own gate, tie and micro timing have no other control (hidden, kept with the preset's
-  values); the Notes, Velocity and Chance pages edit the rest as before.
+  is rows 4-6: a copy of the widget (row 4, drawn one row high) and the detail's knobs
+  (rows 5-6, control set 3: knobs 1-8, Multi and Close on 11 and 12). Over the Steps page
+  it leaves the pads (rows 1-3) uncovered, so a host's pads (`anton_set_value`) and their
+  lights stay in reach; over the Notes page it covers the page's widget, and its copy takes
+  the taps on the steps. On Anton's screen a touch outside the panel closes it (a pad
+  touched then closes it, it does not select): on the screen choose the steps on the
+  panel's widget. The steps' own gate, tie and micro timing have no other control (hidden,
+  kept with the preset's values); the Notes, Velocity and Chance pages edit the rest as
+  before.
+- **Step Seq's pads for a host** (zynthian's pad controller, an 8 x 8 grid): map pad n to
+  the control of step n (the mk2: page 1, controls 171-186; the Mini: pages 1 and 2,
+  controls 471-478 and 479-486, a row of eight each) and send `anton_set_value(slot,
+  control, NULL, 1)` when the hardware pad goes down and `0` when it comes up (any control
+  of any page: the page need not be the one shown); the hold, the toggle and the
+  selection are the script's. Light the pad from the control's `"color"` in
+  `anton_page_view(slot, page)` (the states above; the page view's `"mode"` is
+  `"momentary"`, its value only says whether it is held). Re-read the view on
+  `ANTON_VIEW_CHANGED` of its page (a colour change on the current page; a source off the
+  screen: the ten-a-second poll) and, for a Steps page not shown (the Mini's other one),
+  on the source's value events (every change of a step's state comes with one: the step's
+  On, the Length, the detail's controls when the selection changes); `ANTON_VIEW_OVERLAY`
+  tells when the details open and close. After a hold opens the details the script lets
+  the pad go itself (its value 0), so the hardware's letting go changes nothing.
 - **Euclid Drums**: each voice is a pattern of its own length (polymeters: a voice of 8 steps
   against one of 16), its hits spread evenly over its steps (Bjorklund: 4 of 16 on the beats, 7
   of 16 `x..x.x.x..x.x.x.`) and rotated to the right; probability per voice, drawn by the seed
@@ -125,7 +159,7 @@ so a host can push them or press them as pads (`anton_set_value`), the same eith
 
 | Preset | Mini pages | Context buttons | A push on a knob |
 | --- | --- | --- | --- |
-| Step Seq | Notes 1-8, Notes 9-16 (each step's note), Vel 1-8, Vel 9-16, Chance (the widget across the row; Step, Prob, Ratch: the step selected and its probability and ratchets; Seed), Setup (Length, Division, Swing, Transpose, Gate, Channel); the detail page Step (Note, Vel, Gate, Prob; Ratch, Micro, Tie, Step) | Random (new notes: a minor pentatonic over two octaves from the lowest note's C), Clear (every step off; again: every step on), Prev, Next; on the detail page Multi, Close | a step's note or velocity, or Step: that step on or off when let go (its knobs grey while off); held 500 ms: the step's details (the detail page, that step selected). On the detail page: Step (Multi on: that step added or removed), Tie (on or off) |
+| Step Seq | Steps 1-8, Steps 9-16 (a pad each step, two rows of four: as the mk2's Steps page), Notes 1-8, Notes 9-16 (each step's note), Vel 1-8, Vel 9-16, Chance (the widget across the row; Step, Prob, Ratch: the step selected and its probability and ratchets; Seed), Setup (Length, Division, Swing, Transpose, Gate, Channel); the detail page Step (Note, Vel, Gate, Prob; Ratch, Micro, Tie, Step) | Random (new notes: a minor pentatonic over two octaves from the lowest note's C), Clear (every step off; again: every step on), Prev, Next; on the detail page Multi, Close | a step's pad, note or velocity, or Step: that step on or off when let go (its knobs grey while off); held 500 ms: the step's details (the detail page, that step selected); while they show: that step selected (Multi on: added or removed). On the detail page: Step (Multi on: that step added or removed), Tie (on or off) |
 | Basic LFO | LFO (Shape, Rate, Sync, Division; Depth, Offset and the scope over two cells), More (Phase, Width, Retrig; Send CC, CC Num, CC Ch) | Prev, Next | Sync, Send CC: on or off |
 | Dual LFO | LFO 1, LFO 1 More, LFO 2, LFO 2 More (each LFO as Basic LFO's two pages; a scope on each LFO's first, both drawn) | Prev, Next | Sync, Send CC: on or off |
 | Envelope | Envelope (Attack, Decay, Sustain, Release; the scope across the row), Notes (Velocity, Channel, Legato; Send CC, CC Num, CC Ch) | Trigger (held: the attack to the sustain, let go: the release), Prev, Next | Legato, Send CC: on or off |
@@ -136,8 +170,10 @@ so a host can push them or press them as pads (`anton_set_value`), the same eith
 Notes:
 
 - **Step Seq's step details on the Mini** (no touch): a push held 500 ms on a step's knob
-  (Notes, Vel, or Chance's Step for the step it shows) opens the detail page with that
-  step selected; a shorter push toggles the step when let go, as before. The detail's
+  (Steps, Notes, Vel, or Chance's Step for the step it shows) opens the detail page with
+  that step selected; a shorter push toggles the step when let go, as before. The detail
+  page covers the whole grid (the Steps pages' pads too): a host's pads still reach them
+  (`anton_set_value`), the Mini's own knobs are the detail's. The detail's
   knobs are the steps' details as on the mk2 (above); its Step knob chooses the step
   (Multi off: selects it; Multi on: a push adds or removes it), the buttons Multi and Close
   (pushed or pressed). Chosen over an "Edit" context button: the buttons are taken (Random,
