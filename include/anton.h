@@ -4,7 +4,17 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 15 (this version): detail pages and the long press
+ * API next (view events for every page; the number is given at the
+ * merge, ANTON_API_VERSION stays 15 until then): ANTON_VIEW_CHANGED for a
+ * change of what the page view of any page shows, not only the current
+ * page's: a control's colour or variant on any page (a script's
+ * setColor on its Steps page while another is current), in the background
+ * its active value too; for every source, on screen and in the background,
+ * from the ten-a-second poll (at most 100 ms), at most one per page per
+ * poll. No CHANGED for a load or a state restore (their CONTROLS_CHANGED,
+ * now also for a reload of the same preset, says it all).
+ *
+ * API 15: detail pages and the long press
  * (docs/native-sequencer-plan.md §8). A preset marks a page as a detail
  * page (the page field "detail": true); a script shows it as a framed panel
  * over the dimmed current page (pages.showDetail(pageId), closeDetail,
@@ -885,16 +895,35 @@ int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, 
                            int *overflow);
 
 /* view events: what the page views of the source in slot show has
- * changed. The source on screen's come from the window (7E 60-7E 62) at
- * once; the others' CHANGED and PAGE_SWITCHED from their page views
- * (structure, page, control set, colours, variants, active values) polled
- * ten times a second; CONTROLS_CHANGED for every source from the same
- * poll: a hash of the preset's structure (every page's pages, controls -
- * names, visibility, bounds, inputs, ranges, overlays - and groups - label,
- * colour, variant, visibility, bounds), so a change made any way (Lua,
- * SysEx, any page) is seen; no hooks in the setters. A group change of the
- * source on screen's current page also gives the window's CHANGED (7E 62).
- * Values are not part of them: those are value events.
+ * changed. The source on screen's current page: the window's events
+ * (7E 60-7E 62) at once. Everything else from page views polled ten times
+ * a second, for every source (no hooks in the setters, so a change made any
+ * way - Lua, SysEx, a host's call - is seen):
+ *   - the current page of a source in the background: CHANGED for it when
+ *     its structure, page, control set, detail page shown, or its
+ *     controls' colours, variants or active values changed;
+ *   - every other page (API next), of every source, on screen too (the
+ *     detail pages among them): CHANGED with that page when its controls'
+ *     colours or variants changed (in the background their active values
+ *     too), e.g. a script recolouring the pads of its Steps page while the
+ *     Notes page is current. At most one per page per poll, however many
+ *     changes the poll saw; none for the current page of the source on
+ *     screen (the window's). Latency: at most 100 ms after the change (plus
+ *     the firmware pass it ran in), on screen as in the background;
+ *   - CONTROLS_CHANGED: a hash of the preset's structure (every page's
+ *     pages, controls - names, visibility, bounds, inputs, ranges, overlays
+ *     - and groups - label, colour, variant, visibility, bounds) changed, or
+ *     the source was loaded or restored (of the same preset too). A load or
+ *     restore gives no CHANGED from the poll (nor PAGE_SWITCHED; on
+ *     screen the window's may come): its CONTROLS_CHANGED says re-read
+ *     everything; later changes (a script's onReady recolouring after it)
+ *     give CHANGED as usual.
+ * A group change is CONTROLS_CHANGED (and, on the source on screen's
+ * current page, the window's CHANGED, 7E 62). A page switch gives its
+ * PAGE_SWITCHED before any CHANGED for the same page. A page's CHANGED may
+ * come twice for one change around a page switch on screen (the window's
+ * and the poll's); re-reading is harmless. Values are not part of them:
+ * those are value events.
  *
  * ANTON_VIEW_PAGE_SWITCHED (semantics fixed in API 12): the current page
  * of the source in slot changed; page is the new current page's id (1-12),

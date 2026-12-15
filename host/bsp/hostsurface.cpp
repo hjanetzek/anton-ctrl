@@ -89,14 +89,19 @@ std::map<uint16_t, uint8_t> &activeValuesOf(const PresetContext &context)
     return (entry.values);
 }
 
-uint8_t backgroundActiveIndex(const PresetContext &context, const Control &control)
+/* the control's active value index in values (a context's active values) */
+uint8_t activeIndexIn(const std::map<uint16_t, uint8_t> &values, const Control &control)
 {
-    const auto &values = activeValuesOf(context);
     auto found = values.find(control.getId());
     uint8_t index = (found != values.end())
                         ? found->second
                         : (control.inputs.empty() ? 0 : control.inputs[0].getValueId());
     return ((index < control.values.size()) ? index : 0);
+}
+
+uint8_t backgroundActiveIndex(const PresetContext &context, const Control &control)
+{
+    return (activeIndexIn(activeValuesOf(context), control));
 }
 
 /* the knob's control and value on the context's current page and control
@@ -627,28 +632,54 @@ uint32_t hostStructureHash(int slot)
     return (hash.h);
 }
 
-bool hostViewState(int slot, uint32_t *viewHash, int *page)
+bool hostViewState(int slot,
+                   uint32_t structure,
+                   uint32_t *viewHash,
+                   int *page,
+                   uint32_t looks[hostViewPages],
+                   uint32_t actives[hostViewPages])
 {
     PresetContext *context = contextWithPreset(slot);
     if (!context) {
         return (false);
     }
     Hash hash;
-    hashStructure(hash, *context->preset);
+    hash.number((int32_t)structure);
     const uint8_t current = context->delegate->getCurrentPageId();
     hash.number(current);
     hash.number(context->delegate->getCurrentControlSetId());
     hash.number(context->preset->getDetailPageId());
-    /* what else the page view of the current page shows, values aside */
+    /* what else the page views show, values aside: the current page's in
+     * the one hash, every page's in its own (one pass over the controls) */
+    const bool background = !onScreen(*context);
+    const std::map<uint16_t, uint8_t> *active = background ? &activeValuesOf(*context) : nullptr;
+    Hash look[hostViewPages];
+    Hash activeOf[hostViewPages];
     for (const Control &control : context->preset->controls) {
-        if (control.getPageId() != current) {
-            continue;
+        const int32_t colour = (int32_t)control.getColour();
+        const int32_t variant = (int32_t)control.getVariant();
+        const int32_t index = active ? activeIndexIn(*active, control) : -1;
+        const uint8_t pageId = control.getPageId();
+        if (pageId == current) {
+            hash.number(colour);
+            hash.number(variant);
+            if (active) {
+                hash.number(index);
+            }
         }
-        hash.number((int32_t)control.getColour());
-        hash.number((int32_t)control.getVariant());
-        if (!onScreen(*context)) {
-            hash.number(backgroundActiveIndex(*context, control));
+        if (pageId >= 1 && pageId < hostViewPages) {
+            look[pageId].number(control.getId());
+            look[pageId].number(colour);
+            look[pageId].number(variant);
+            if (active) {
+                activeOf[pageId].number(control.getId());
+                activeOf[pageId].number(index);
+            }
         }
+    }
+    for (int i = 0; i < hostViewPages; i++) {
+        looks[i] = look[i].h;
+        actives[i] = activeOf[i].h;
     }
     *viewHash = hash.h;
     *page = current;

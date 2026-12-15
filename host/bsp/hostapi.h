@@ -275,10 +275,21 @@ bool hostSwitchPreset(int slot);
  * visibility, bounds, inputs, ranges, overlays; not their values); 0 for
  * none */
 uint32_t hostStructureHash(int slot);
-/* what the slot's page view shows besides the values (the structure, the
- * current page and control set, the colours, variants and active values of
- * the page's controls) as a hash, and the current page; false for none */
-bool hostViewState(int slot, uint32_t *hash, int *page);
+/* the pages hostViewState hashes one by one: 1-12 ([0] unused) */
+static const int hostViewPages = 13;
+/* what the slot's page views show besides the values, as hashes: hash the
+ * current page's (the structure as hostStructureHash gave it, the current
+ * page, control set and detail page, the colours, variants and, in the
+ * background, active values of the page's controls); looks[page] each
+ * page's controls' colours and variants, actives[page] their active values
+ * (in the background; on screen the window has them: a constant); page the
+ * current page; one pass over the controls; false for none */
+bool hostViewState(int slot,
+                   uint32_t structure,
+                   uint32_t *hash,
+                   int *page,
+                   uint32_t looks[hostViewPages],
+                   uint32_t actives[hostViewPages]);
 /* the detail page shown over the current page of the source in slot (an
  * Anton extension, pages.showDetail), 0 none, -1 no preset there */
 int hostDetailPage(int slot);

@@ -74,6 +74,12 @@
   steps, Clear turns them off, a hold opens the detail with them, close
   keeps them, Multi off drops them); with --jack a step turned off by its pad
   plays no longer, one turned on plays.
+- Step Seq's pads seen while another page is current (zynthian's Grid
+  lights them from the Steps page's view): a step toggled by its On (mk2,
+  on Velocity while Notes is current; the Mini's On store while Notes 1-8
+  is), in the background and on screen: ANTON_VIEW_CHANGED for the Steps
+  page (and the Mini's Vel page) within 300 ms, its pad's colour changed;
+  none while idle.
 
 The screens are tests/presets.sim's (tests/run.sh), with the modulations
 stopped for deterministic pixels.
@@ -1457,6 +1463,88 @@ def test_step_pads(an, jack, log, work):
         an.source_unload(slot, timeout_ms=30000)
 
 
+# a page to be current that is not the Steps page; a step's On (control,
+# value id, the on value) set by anton_set_value there; the pages whose
+# views then change besides the current one
+PAGES_CURRENT = {"mk2": 2, "mini": 3}
+PAGES_ON = {"mk2": lambda i: (33 + i, "value"), "mini": lambda i: (294, "on%d" % (i + 1))}
+PAGES_CHANGED = {"mk2": [1], "mini": [1, 5]}
+
+
+def test_step_pads_pages(an, log, work):
+    print("-- Step Seq's pads while another page is current: CHANGED for the Steps page "
+          "(background and on screen)")
+    project = json.loads((SEQUENCER / "Step_Seq.eproj").read_text(encoding="utf-8"))
+    for layout, slot in DETAIL_SLOTS.items():
+        lua = project["lua"] + ("\nlocal viewsReady = preset.onReady\nfunction preset.onReady()"
+                                "\n    viewsReady()\n    pages.display(%d)\nend\n"
+                                % PAGES_CURRENT[layout])
+        path = work / ("Step_Seq-pages-%s.eproj" % layout)
+        path.write_text(json.dumps(dict(project, lua=lua)), encoding="utf-8")
+        an.source_layout(slot, layout)
+        an.source_load(slot, path, timeout_ms=60000)
+    time.sleep(0.5)
+    an.read_view()
+
+    def changed(slot, seconds):
+        found = []
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            found += [e[2] for e in an.read_view()[0]
+                      if e[0] == slot and e[1] == z.ANTON_VIEW_CHANGED]
+            time.sleep(0.01)
+        return found
+
+    for layout, slot in DETAIL_SLOTS.items():
+        name = "Step Seq (%s)" % layout
+        current = PAGES_CURRENT[layout]
+        for where in ("in the background", "on screen"):
+            if where == "on screen":
+                log.take()
+                an.source_foreground(slot, timeout_ms=10000)
+                time.sleep(0.4)
+                # the first time a slot comes on screen the firmware makes
+                # its database file and says it found none to remove
+                log.lines += [l for l in an.read_log()[0] if "dangling file" not in l[2]]
+            an.read_view()
+            idle = changed(slot, 1.0)
+            check(an.pages(slot)["current"] == current and not idle,
+                  "%s %s: page %d current, idle 1 s: no CHANGED (%s)"
+                  % (name, where, current, idle))
+            for step, on in ((1, 0), (1, 1)):
+                control, value_id = PAGES_ON[layout](step)
+                before = pad_colors(an, slot, layout)[step]
+                an.read_view()
+                started = time.time()
+                an.set_value(slot, control, on, value_id)
+                got = []
+                while (not set(PAGES_CHANGED[layout]) <= set(got)
+                       and time.time() - started < 0.5):
+                    got += changed(slot, 0.01)
+                took = time.time() - started
+                got += changed(slot, 0.3)
+                after = pad_colors(an, slot, layout)[step]
+                others = sorted(set(got) - {current})
+                # the current page's: the Mini's note recoloured there, exactly one
+                mine = got.count(current)
+                check(others == PAGES_CHANGED[layout] and took < 0.3
+                      and after == (PAD_ON if on else PAD_OFF) and after != before
+                      and len(got) <= 2 * len(PAGES_CHANGED[layout]) + 1
+                      and mine == (1 if layout == "mini" else 0)
+                      and an.pages(slot)["current"] == current,
+                      "%s %s: step %d %s by its On (page %d current): CHANGED for pages %s "
+                      "after %.0f ms, %d for the current page (%s), pad %d %s -> %s"
+                      % (name, where, step + 1, "on" if on else "off", current,
+                         PAGES_CHANGED[layout], took * 1000, mine, got, step + 1, before,
+                         after))
+            an.read_view()
+            idle = changed(slot, 1.0)
+            check(not idle, "%s %s: idle again 1 s: no CHANGED (%s)" % (name, where, idle))
+        an.source_foreground(-1, timeout_ms=10000)
+    for slot in DETAIL_SLOTS.values():
+        an.source_unload(slot, timeout_ms=30000)
+
+
 def test_mini_multi(an, slot, log):
     """the Mini's Multi (context button 1): taps pick steps, Clear turns off
     the picked ones, a hold opens the detail with them, close keeps them"""
@@ -1803,6 +1891,7 @@ def main():
     test_automation_mini(an, args.jack, log)
     test_step_details(an, args.jack, log, work)
     test_step_pads(an, args.jack, log, work)
+    test_step_pads_pages(an, log, work)
     test_widgets(an, log)
     test_without_engine(an, work, log)
     for slot, *_ in EXPECT:

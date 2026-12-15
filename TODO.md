@@ -631,6 +631,16 @@ DrivenByMoss. The emulator side:
         `presets.sim`; plan §8 "Status (Steps pages)".
         The Mini's context button 1 is Multi (taps pick steps, a hold opens the detail with
         them, Clear turns off the picked ones; Random a pad on Setup).
+  - [x] View events for every page (2026-12-15, branch `viewpages`; anton.h "API next",
+        the number given at the merge): `ANTON_VIEW_CHANGED` with the page for a colour,
+        variant or (in the background) active-value change on any page, of every source, on
+        screen too, from the ten-a-second poll (one hash a page, one pass; at most one event
+        per page per poll); none for a load or restore (CONTROLS_CHANGED, now also for a
+        reload of the same preset). zynthian's Grid lit Step Seq's pads from the Steps page
+        while another page was current and missed the script's recolours. The poll for 16
+        sources: Step Seq about 0.5 ms, CARTESIAN 3 ms (was 0.8 and 6: the structure hashed
+        once a source now, not twice); the per-page hashes about 5 us a source.
+        `anton_test.py` `test_view_pages`, `presets_test.py` `test_step_pads_pages`.
   - [ ] zynthian: Step Seq's pads on its pad controller (presets/README.md "Step Seq's pads
         for a host": `anton_set_value` 1 down, 0 up; the light from the control's colour,
         re-read on `ANTON_VIEW_CHANGED` and the source's value events).
