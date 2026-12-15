@@ -49,7 +49,20 @@
   (switch_pot, switch_control: a step on or off, its knobs grey; a voice
   muted), the context buttons pushed and pressed as pads (Random, Clear,
   Mute, Prev, Next), Chance's selected step, a Mini state restored as the
-  Mini's, the widgets recorded, no impure call, no error.
+  Mini's, the widgets recorded, no impure call, no error;
+- Step Seq's step details (docs/native-sequencer-plan.md §8, S1b-2), each
+  layout, a copy with a probe that logs the pattern's steps (p:get) and
+  the notes p:render gives them: a tap (CLICK) on a step toggles it; a long
+  press (LONG; the Mini: a push held 500 ms on a step's knob) opens the
+  detail page with the step selected (ANTON_VIEW_OVERLAY, the page view's
+  "overlay"), the widget marks it; the knobs are the detail's; a tap while
+  it shows selects, with Multi on adds and removes (the last one stays;
+  the Mini: Step turned and pushed); "mixed" where the selected steps
+  differ; an edit (Note, Velocity, Gate, Ratchet, Micro, Probability, Tie)
+  set on every selected step, in the pattern at once (with --jack: the
+  notes played); every close (Close pressed or pushed, anton_detail_close,
+  a page switch) clears the selection and a tap toggles again; a short
+  push on the Mini still toggles; no impure paint, no Lua error.
 
 The screens are tests/presets.sim's (tests/run.sh), with the modulations
 stopped for deterministic pixels.
@@ -515,7 +528,7 @@ def test_sequencer_pages(an, jack):
     pages = [p["name"] for p in an.pages(SEQ_SLOT)["pages"]]
     names = {c["name"]: c for c in an.page_view(SEQ_SLOT, 1)["controls"]}
     widget = names.get("Steps")
-    check(pages == ["Notes", "Velocity", "Chance"]
+    check(pages == ["Notes", "Velocity", "Chance", "Step"]
           and all(str(i) in names for i in range(1, 17))
           and all(n in names for n in ("Length", "Division", "Swing", "Transpose", "Gate",
                                        "Channel"))
@@ -593,7 +606,8 @@ def check_mini_views(an, slot, key, names):
     views = [an.page_view(slot, p["id"]) for p in pages["pages"]]
     grids = all(v["grid"] == MINI_GRID for v in views)
     inside, buttons = True, True
-    for view in views:
+    detail = [p.get("detail", False) for p in pages["pages"]]
+    for view, is_detail in zip(views, detail):
         shown = [c for c in view["controls"] if c["visible"] and not c["button"]]
         inside = inside and len(shown) <= 8 and all(
             1 <= c["cell"]["row"] <= 2 and c["cell"]["row"] + c["span"]["rows"] - 1 <= 2
@@ -603,7 +617,9 @@ def check_mini_views(an, slot, key, names):
         by_slot = {b["slot"]: b for b in view["buttons"]}
         named = {c["id"]: c for c in view["controls"]}
         nav = [named.get(by_slot[k]["controlId"], {}) for k in (3, 4)]
-        buttons = buttons and [c.get("name") for c in nav] == ["Prev", "Next"] and all(
+        # a detail page (shown over the page, its own buttons): no Prev, Next
+        buttons = buttons and [c.get("name") for c in nav] == ([None, None] if is_detail
+                                                               else ["Prev", "Next"]) and all(
             c["type"] == "pad" and c["hasSwitchCallback"] and c["button"]
             and c["inputs"][0]["potId"] == 8 + c["button"]
             for c in view["controls"] if c["button"])
@@ -621,7 +637,8 @@ def test_sequencer_mini(an, jack, log, work):
         an.source_load(slot, SEQUENCER / (key + ".eproj"),
                        jackname=SEQ_JACK[slot] if jack else None, timeout_ms=60000)
     views = check_mini_views(an, MSEQ_SLOT, "Step Seq",
-                             ["Notes 1-8", "Notes 9-16", "Vel 1-8", "Vel 9-16", "Chance", "Setup"])
+                             ["Notes 1-8", "Notes 9-16", "Vel 1-8", "Vel 9-16", "Chance", "Setup",
+                              "Step"])
     notes = {c["name"]: c for v in views[:2] for c in v["controls"] if not c["button"]}
     vels = {c["name"]: c for v in views[2:4] for c in v["controls"] if not c["button"]}
     chance = {c["name"]: c for c in views[4]["controls"]}
@@ -775,6 +792,432 @@ def test_sequencer_mini(an, jack, log, work):
           "paint purity: no impure call (%s)" % stats["widgets"]["impure"]["byApi"])
     errors = [t for level, _, t in log.take() if level == z.ANTON_LOG_ERROR]
     check(not errors, "no error lines in the log: %s" % errors[:3])
+
+
+# Step Seq's step details (docs/native-sequencer-plan.md §8, S1b-2): a copy
+# of the preset with a probe at the end of its script (the chunk's locals in
+# reach), which logs the pattern's steps (p:get) and the notes p:render
+# gives each step whenever they change
+DETAIL_SLOTS = {"mk2": 20, "mini": 21}
+DETAIL_JACK = "anton-pt-seqd"
+DETAIL_PAGE = {"mk2": 4, "mini": 7}
+# the detail's controls: mk2 ids (the Mini's + 200; its Multi, Close 324, 325)
+DNOTE, DVEL, DGATE, DPROB, DRATCH, DMICRO, DTIE, MULTI, CLOSE, DSTEP = range(190, 200)
+PROBE = """
+-- presets_test.py's probe: each step of the pattern and the note p:render
+-- gives it, logged (a line a step) when it changes
+local probeLast = {}
+local probeTick = timer.onTick
+function timer.onTick()
+    probeTick()
+    if pat == nil then
+        return
+    end
+    local notes = {}
+    for _, e in ipairs(pat:render(1, 16, 120)) do
+        if e.velocity > 0 and notes[e.step] == nil then
+            notes[e.step] = e.note
+        end
+    end
+    for i = 1, 16 do
+        local s = pat:get(i)
+        local line = string.format("%d/%d/%.2f/%.2f/%d/%.2f/%s/%s/%s", s.note, s.velocity,
+                                   s.gate, s.probability, s.ratchet, s.offset, tostring(s.tie),
+                                   tostring(s.active), tostring(notes[i] or "-"))
+        if line ~= probeLast[i] then
+            probeLast[i] = line
+            print("probe " .. i .. " " .. line)
+        end
+    end
+end
+"""
+
+
+def probe_steps(log, wait=0.4):
+    """the pattern as the probe logged it: [{note, velocity, gate,
+    probability, ratchet, offset, tie, active, played}] a step"""
+    time.sleep(wait)
+    steps = [None] * 16
+    for _, _, t in log.take():
+        if "lua: probe " in t:
+            i, part = t.split("lua: probe ", 1)[1].split()
+            n, v, g, pr, r, o, tie, a, note = part.split("/")
+            steps[int(i) - 1] = {"note": int(n), "velocity": int(v), "gate": float(g),
+                                 "probability": float(pr), "ratchet": int(r),
+                                 "offset": float(o), "tie": tie == "true", "active": a == "true",
+                                 "played": None if note == "-" else int(note)}
+    return steps if all(steps) else []
+
+
+def detail_controls(an, slot, layout):
+    """the detail page's controls by parameter (190-199): (value, text)"""
+    out = {}
+    for c in an.page_view(slot, DETAIL_PAGE[layout])["controls"]:
+        if c["values"] and c["id"] != 99:
+            number = c["id"] - (200 if layout == "mini" and c["id"] >= 390 else 0)
+            number = {324: MULTI, 325: CLOSE}.get(number, number)
+            out[number] = (c["values"][0]["value"], c["values"][0]["text"])
+    return out
+
+
+def marked_steps(an, slot, widget):
+    """the steps the widget marks (a 2 pixel bar under the note's name)"""
+    an.widget_watch(slot, widget, True)
+    an.request_paint(slot, widget)
+    time.sleep(0.3)
+    data, _ = an.widget_frame(slot, widget)
+    an.widget_watch(slot, widget, False)
+    if not data:
+        return None
+    decoded = anton_widget.decode(data)
+    cell = (decoded.width - 8) / 16
+    return sorted(set(int(round((op.fields["x"] - 4) / cell)) + 1 for op in decoded.ops
+                      if op.name == "fillRect" and op.fields["h"] == 2
+                      and op.fields["y"] == decoded.height - 4))
+
+
+def overlay_events(an, slot, seconds=0.6):
+    time.sleep(seconds)
+    return [(e[2], e[3]) for e in an.read_view()[0]
+            if e[0] == slot and e[1] == z.ANTON_VIEW_OVERLAY]
+
+
+def step_value(an, slot, control):
+    return values_of(an, slot, control)[0]
+
+
+def test_step_details(an, jack, log, work):
+    print("-- Step Seq's step details: the widget's touches, the detail page (both layouts)")
+    project = json.loads((SEQUENCER / "Step_Seq.eproj").read_text(encoding="utf-8"))
+    project["lua"] += PROBE
+    path = work / "Step_Seq-probe.eproj"
+    path.write_text(json.dumps(project), encoding="utf-8")
+    for layout, slot in DETAIL_SLOTS.items():
+        an.source_layout(slot, layout)
+        an.source_load(slot, path, timeout_ms=60000,
+                       jackname=DETAIL_JACK if jack and layout == "mk2" else None)
+    time.sleep(0.5)
+    log.take()
+    an.read_view()
+
+    # --- the mk2 layout: the widget's touches ---
+    slot = DETAIL_SLOTS["mk2"]
+    listed = {p["name"]: p for p in an.pages(slot)["pages"]}
+    detail = an.page_view(slot, 4)
+    names = {c["name"]: c for c in detail["controls"]}
+    widget = next(c for c in an.page_view(slot, 1)["controls"] if c["id"] == 90)
+    check(listed["Step"].get("detail") is True
+          and all(listed[n].get("detail") is None for n in ("Notes", "Velocity", "Chance"))
+          and {"Note", "Velocity", "Gate", "Probability", "Ratchet", "Micro", "Tie", "Step",
+               "Multi", "Close", "Steps"} == set(names)
+          and widget["hasTouchCallback"] and names["Steps"]["hasTouchCallback"]
+          and all(names[n]["cell"]["row"] in (3, 4) for n in ("Note", "Micro", "Tie", "Close")),
+          "Step Seq: the detail page Step (\"detail\": true), its controls in rows 3-4 and the "
+          "widget again under them; the widgets have their touch callbacks")
+    width = widget["bounds"][2]
+
+    def touch(i, kind, control=90):
+        x = 4 + (i - 0.5) * (width - 8) / 16
+        events = {"tap": (z.ANTON_TOUCH_DOWN, z.ANTON_TOUCH_UP, z.ANTON_TOUCH_CLICK),
+                  "long": (z.ANTON_TOUCH_DOWN, z.ANTON_TOUCH_LONG, z.ANTON_TOUCH_UP)}[kind]
+        for e in events:
+            an.touch_control(slot, control, e, x, 30)
+        time.sleep(0.3)
+
+    before = step_value(an, slot, 34)
+    touch(2, "tap")
+    after = step_value(an, slot, 34)
+    steps = probe_steps(log)
+    touch(2, "tap")
+    check(before == 1 and after == 0 and steps and not steps[1]["active"]
+          and step_value(an, slot, 34) == 1 and not overlay_events(an, slot, 0.2)
+          and an.page_view(slot, 0)["overlay"] is None,
+          "Step Seq: a tap (CLICK) on step 2 toggles it (on %s -> %s -> %s, the pattern's step "
+          "inactive), no detail" % (before, after, step_value(an, slot, 34)))
+    touch(3, "long")
+    events = overlay_events(an, slot)
+    overlay = an.page_view(slot, 0)["overlay"]
+    values = detail_controls(an, slot, "mk2")
+    check(events == [(4, 1)] and overlay and overlay["page"] == 4
+          and overlay["controlSetId"] == 2 and values[DNOTE] == (48, "C3")
+          and values[DSTEP] == (3, "3") and step_value(an, slot, 35) == 1
+          and marked_steps(an, slot, 90) == [3] and marked_steps(an, slot, 99) == [3],
+          "Step Seq: a long press (LONG) on step 3 opens the detail (ANTON_VIEW_OVERLAY %s, "
+          "overlay %s), step 3 selected and marked, its values loaded (Note %s, Step %s), "
+          "not toggled" % (events, overlay and (overlay["page"], overlay["cell"],
+                                                overlay["span"]),
+                           values[DNOTE], values[DSTEP]))
+    knobs = {k["potId"]: k["controlId"] for k in an.page_view(slot, 4)["knobs"] if k["controlId"]}
+    page_knobs = [k for k in an.page_view(slot, 0)["knobs"] if k["controlId"]]
+    an.turn_pot(slot, 1, 2, z.ANTON_POT_KNOB_STEPS)
+    time.sleep(0.3)
+    steps = probe_steps(log)
+    check(knobs == {1: DNOTE, 2: DVEL, 3: DGATE, 4: DPROB, 5: DRATCH, 6: DMICRO, 7: DTIE,
+                    8: DSTEP, 11: MULTI, 12: CLOSE} and not page_knobs
+          and step_value(an, slot, 3) > 48 and steps
+          and steps[2]["note"] == steps[2]["played"] == step_value(an, slot, 3)
+          and step_value(an, slot, 1) == 36,
+          "Step Seq: the knobs are the detail's while it shows (%s); knob 1 turns step 3's "
+          "note to %s (the pattern's step %s, p:render plays %s), step 1's unchanged"
+          % (knobs, step_value(an, slot, 3), steps and steps[2]["note"],
+             steps and steps[2]["played"]))
+    touch(5, "tap")
+    values = detail_controls(an, slot, "mk2")
+    check(values[DNOTE] == (39, "D#2") and values[DVEL] == (120, "120")
+          and values[DSTEP] == (5, "5") and marked_steps(an, slot, 90) == [5]
+          and step_value(an, slot, 37) == 1 and an.page_view(slot, 0)["overlay"],
+          "Step Seq: a tap on step 5 while the detail shows selects it (Note %s, Velocity %s, "
+          "Step %s; not toggled)" % (values[DNOTE], values[DVEL], values[DSTEP]))
+    an.set_value(slot, MULTI, 1)
+    time.sleep(0.3)
+    touch(7, "tap")
+    values = detail_controls(an, slot, "mk2")
+    check(marked_steps(an, slot, 90) == [5, 7] and values[DNOTE][1] == "mixed"
+          and values[DVEL][1] == "mixed" and values[DPROB][1] == "100%"
+          and values[DGATE][1] == "Pat 50%" and values[DSTEP][1] == "7 (2 sel)",
+          "Step Seq: Multi on, a tap on step 7 adds it (marked %s); \"mixed\" where they "
+          "differ (Note %r, Velocity %r), the shared values shown (Probability %r, Gate %r), "
+          "Step %r" % (marked_steps(an, slot, 90), values[DNOTE][1], values[DVEL][1],
+                       values[DPROB][1], values[DGATE][1], values[DSTEP][1]))
+    # an edit: absolute, on every selected step, in the pattern at once
+    for number, value in ((DNOTE, 60), (DVEL, 90), (DGATE, 80), (DRATCH, 2), (DMICRO, -20)):
+        an.set_value(slot, number, value)
+    time.sleep(0.3)
+    steps = probe_steps(log)
+    values = detail_controls(an, slot, "mk2")
+    want = {"note": 60, "velocity": 90, "gate": 0.8, "probability": 1.0, "ratchet": 2,
+            "offset": -0.2, "tie": False, "active": True}
+    got = [{k: steps[i][k] for k in want} for i in (4, 6)] if steps else []
+    check(got == [want, want] and steps[5]["note"] == SEQ_NOTES[5]
+          and steps[5]["gate"] == 0.5 and steps[4]["played"] == 60
+          and [step_value(an, slot, c) for c in (5, 7, 21, 23)] == [60, 60, 90, 90]
+          and values[DNOTE][1] == "C4" and values[DVEL][1] == "90"
+          and values[DGATE][1] == "80%" and values[DMICRO][1] == "-20%",
+          "Step Seq: Note, Velocity, Gate, Ratchet, Micro set on steps 5 and 7 "
+          "(the pattern's steps %s; step 6 as it was; the Notes and Velocity pages' values "
+          "theirs), shown no longer mixed (%s)" % (got, [values[n][1] for n in (DNOTE, DVEL)]))
+    if jack:
+        test_detail_jack(an, steps)
+    an.set_value(slot, DPROB, 70)
+    time.sleep(0.3)
+    steps = probe_steps(log)
+    check(steps and steps[4]["probability"] == steps[6]["probability"] == 0.7
+          and steps[5]["probability"] == 1.0
+          and detail_controls(an, slot, "mk2")[DPROB][1] == "70%",
+          "Step Seq: Probability 70%% set on both (the pattern's %s)"
+          % (steps and [steps[i]["probability"] for i in (4, 5, 6)]))
+    an.set_value(slot, DTIE, 1)
+    time.sleep(0.3)
+    steps = probe_steps(log)
+    stores = values_of(an, slot, 95)
+    check(steps and steps[4]["tie"] and steps[6]["tie"] and not steps[5]["tie"]
+          and steps[4]["gate"] == 0.8 and stores[4] == stores[6] == 128 + 80,
+          "Step Seq: Tie on for both (the pattern's ties %s, the gates kept; stored %s)"
+          % (steps and [steps[i]["tie"] for i in (4, 5, 6)], stores[4:7]))
+    touch(5, "tap")
+    values = detail_controls(an, slot, "mk2")
+    marked = marked_steps(an, slot, 90)
+    touch(7, "tap")  # the last one stays
+    check(marked == [7] and values[DNOTE] == (60, "C4") and values[DSTEP][1] == "5 (1 sel)"
+          and marked_steps(an, slot, 90) == [7],
+          "Step Seq: Multi on, a tap on a selected step removes it (%s; Step %r), the last "
+          "one stays" % (marked, values[DSTEP][1]))
+    touch(9, "tap", control=99)  # the panel's own widget: adds step 9
+    marked = marked_steps(an, slot, 99)
+    an.set_value(slot, MULTI, 0)
+    time.sleep(0.3)
+    touch(1, "tap", control=99)
+    check(marked == [7, 9] and marked_steps(an, slot, 99) == [1],
+          "Step Seq: the panel's widget takes the taps as the page's (added: %s); Multi off, "
+          "a tap selects one step again" % marked)
+
+    # every close clears the selection: Close, the host's back button
+    for how in ("Close", "anton_detail_close"):
+        an.read_view()
+        if how == "Close":
+            an.set_value(slot, CLOSE, 1)
+            time.sleep(0.15)
+            an.set_value(slot, CLOSE, 0)
+        else:
+            an.detail_close(slot)
+        events = overlay_events(an, slot)
+        marked = marked_steps(an, slot, 90)
+        before = step_value(an, slot, 36)
+        touch(4, "tap")
+        check(events == [(4, 0)] and an.page_view(slot, 0)["overlay"] is None
+              and marked == [] and before == 0 and step_value(an, slot, 36) == 1,
+              "Step Seq: closed by %s (%s): the selection cleared (marked %s), a tap toggles "
+              "again (step 4 %s -> %s)" % (how, events, marked, before,
+                                           step_value(an, slot, 36)))
+        touch(4, "tap")
+        touch(6, "long")
+        check(overlay_events(an, slot) == [(4, 1)] and marked_steps(an, slot, 90) == [6],
+              "Step Seq: opened again on step 6, only it selected")
+    an.detail_close(slot)
+    overlay_events(an, slot)
+
+    # --- the Mini: a held push on a step's knob ---
+    slot = DETAIL_SLOTS["mini"]
+    an.read_view()
+    an.switch_pot(slot, 2, True)  # Notes 1-8: step 2's knob held
+    time.sleep(0.8)
+    events = overlay_events(an, slot, 0.1)
+    an.switch_pot(slot, 2, False)
+    time.sleep(0.3)
+    values = detail_controls(an, slot, "mini")
+    knobs = {k["potId"]: k["controlId"] for k in an.page_view(slot, 7)["knobs"]
+             if k["controlId"]}
+    check(events == [(7, 1)] and values_of(an, slot, 294)[1] == 1
+          and values[DNOTE] == (36, "C2") and values[DSTEP] == (2, "2")
+          and knobs == {1: 390, 2: 391, 3: 392, 4: 393, 5: 394, 6: 395, 7: 396, 8: 399,
+                        9: 324, 10: 325}
+          and marked_steps(an, slot, 290) == [2],
+          "Step Seq (Mini): a push held on step 2's knob opens the detail (%s), step 2 "
+          "selected and not toggled; the knobs and buttons the detail's: %s" % (events, knobs))
+    an.turn_pot(slot, 2, -5, z.ANTON_POT_KNOB_STEPS)  # Vel
+    time.sleep(0.3)
+    vel = step_value(an, slot, 218)
+    an.switch_pot(slot, 9, True)  # Multi
+    an.switch_pot(slot, 9, False)
+    time.sleep(0.3)
+    an.set_value(slot, 399, 3)  # Step: the cursor on 3
+    time.sleep(0.3)
+    cursor = marked_steps(an, slot, 290)
+    an.switch_pot(slot, 8, True)  # a push on Step: 3 added
+    an.switch_pot(slot, 8, False)
+    time.sleep(0.3)
+    values = detail_controls(an, slot, "mini")
+    marked = marked_steps(an, slot, 290)
+    an.set_value(slot, 391, 77)
+    time.sleep(0.3)
+    steps = probe_steps(log)
+    check(vel < 100 and cursor == [2] and values[MULTI][0] == 1 and marked == [2, 3]
+          and values[DNOTE][1] == "mixed" and steps and steps[1]["velocity"] == 77
+          and steps[2]["velocity"] == 77 and step_value(an, slot, 218) == 77
+          and step_value(an, slot, 219) == 77,
+          "Step Seq (Mini): knob 2 turns step 2's velocity (%s); Multi pushed on, Step turned "
+          "to 3 (the selection kept: %s) and pushed: 3 added (%s, Note %r); Vel set on both "
+          "(the pattern's %s)" % (vel, cursor, marked, values[DNOTE][1],
+                                  steps and [steps[i]["velocity"] for i in (1, 2)]))
+    an.switch_pot(slot, 7, True)  # Tie pushed
+    an.switch_pot(slot, 7, False)
+    time.sleep(0.3)
+    an.switch_pot(slot, 8, True)  # Step pushed again: 3 removed
+    an.switch_pot(slot, 8, False)
+    time.sleep(0.4)
+    steps = probe_steps(log)
+    check(marked_steps(an, slot, 290) == [2] and steps and steps[1]["tie"]
+          and steps[2]["tie"],
+          "Step Seq (Mini): Tie pushed on (both tied), Step pushed again removes 3")
+    an.switch_pot(slot, 9, True)  # Multi off
+    an.switch_pot(slot, 9, False)
+    # the closes: Close pushed, pressed as a pad, the host's back, a page switch
+    CLOSES = {"pushed": "Close pushed", "pressed": "Close pressed as a pad",
+              "back": "anton_detail_close", "page": "a page switch (Next pushed)"}
+    for how in ("pushed", "pressed", "back", "page"):
+        if how == "pushed":
+            an.switch_pot(slot, 10, True)
+            an.switch_pot(slot, 10, False)
+        elif how == "pressed":
+            an.set_value(slot, 325, 1)
+            time.sleep(0.15)
+            an.set_value(slot, 325, 0)
+        elif how == "back":
+            an.detail_close(slot)
+        else:
+            an.switch_control(slot, 303, 12, True)  # page 1's Next
+            an.switch_control(slot, 303, 12, False)
+        events = overlay_events(an, slot)
+        marked = marked_steps(an, slot, 290)
+        check(events[:1] == [(7, 0)] and an.page_view(slot, 0)["overlay"] is None
+              and marked == [1],
+              "Step Seq (Mini): %s closes the detail (%s), the selection cleared "
+              "(marked %s: Chance's step 1 again)" % (CLOSES[how], events, marked))
+        an.read_view()
+        an.set_value(slot, 288, 4)  # Chance's Step: the held push on Step opens step 4
+        time.sleep(0.3)
+        an.switch_control(slot, 288, 5, True)
+        time.sleep(0.8)
+        an.switch_control(slot, 288, 5, False)
+        time.sleep(0.3)
+        events = overlay_events(an, slot, 0.1)
+        marked = marked_steps(an, slot, 290)
+        check(events == [(7, 1)] and marked == [4] and values_of(an, slot, 294)[3] == 0,
+              "Step Seq (Mini): a push held on Chance's Step opens step 4's detail, only it "
+              "selected, not toggled (%s, marked %s)" % (events, marked))
+        an.set_value(slot, 288, 1)
+        time.sleep(0.3)
+    an.detail_close(slot)
+    overlay_events(an, slot)
+    push(an, slot, 201, 1)  # a short push still toggles step 1 (when let go)
+    toggled = values_of(an, slot, 294)[0]
+    push(an, slot, 201, 1)
+    events = overlay_events(an, slot, 0.2)
+    check(toggled == 0 and values_of(an, slot, 294)[0] == 1 and not events,
+          "Step Seq (Mini): a short push toggles the step (off, on again), no detail (%s, %s, "
+          "%s)" % (toggled, values_of(an, slot, 294)[0], events))
+
+    # without the extension (a unit: no pages.showDetail): a tap toggles, a
+    # long press does nothing, a push on the Mini toggles at once
+    for layout, slot in DETAIL_SLOTS.items():
+        unit = json.loads(json.dumps(project))
+        unit["lua"] = "pages.showDetail = nil\n" + unit["lua"]
+        path = work / "Step_Seq-unit.eproj"
+        path.write_text(json.dumps(unit), encoding="utf-8")
+        an.source_layout(slot, layout)
+        an.source_load(slot, path, timeout_ms=60000)
+        time.sleep(0.3)
+        an.read_view()
+        if layout == "mk2":
+            touch(2, "tap")
+            toggled = step_value(an, slot, 34)
+            touch(2, "long")
+            kept = step_value(an, slot, 34)
+        else:
+            an.switch_pot(slot, 2, True)
+            time.sleep(0.2)
+            toggled = values_of(an, slot, 294)[1]
+            time.sleep(0.6)
+            an.switch_pot(slot, 2, False)
+            time.sleep(0.2)
+            kept = values_of(an, slot, 294)[1]
+        check(toggled == 0 and kept == 0 and not overlay_events(an, slot, 0.3)
+              and an.page_view(slot, 0)["overlay"] is None,
+              "Step Seq (%s) without pages.showDetail: %s toggles step 2, a long one opens "
+              "nothing" % (layout, "a tap" if layout == "mk2" else "a push (at once)"))
+
+    stats = an.stats()
+    check(stats["widgets"]["impure"]["total"] == 0,
+          "paint purity: no impure call (%s)" % stats["widgets"]["impure"]["byApi"])
+    errors = [t for level, _, t in log.take() if level == z.ANTON_LOG_ERROR]
+    lua = [t for _, _, t in log.lines if "lua" in t.lower() and ("error" in t.lower()
+                                                                  or "attempt" in t)]
+    check(not errors and not lua, "no error lines, no Lua error: %s" % (errors + lua)[:3])
+    for slot in DETAIL_SLOTS.values():
+        an.source_unload(slot, timeout_ms=30000)
+
+
+def test_detail_jack(an, steps):
+    """the notes played after a detail edit (steps 5 and 7 note 60, micro
+    timing -0.2): each step's note the pattern's, 60 on steps 5 and 7"""
+    master = jacktest(DETAIL_JACK, "--master", 120, "0.2:locate=0", "0.5:start", seconds=3.0)
+    rate, events = jack_events(master)
+    seq = note_ons(events, 1)
+    _, latency = grid_offsets([f for f, _ in seq], rate, 120, 0.125, 0.25)
+    lb = latency / 1000 * 2
+    by_step, wrong = {}, []
+    for f, n in seq:
+        position = (f / rate * 2 - lb) / 0.25
+        k = int(round(position))
+        if abs(position - k) > 0.3:
+            continue  # a ratchet's second note
+        step = k % 16
+        by_step.setdefault(step, set()).add(n)
+        if steps[step]["active"] and n != steps[step]["note"]:
+            wrong.append((k, n))
+    check(len(seq) >= 10 and by_step.get(4) == {60} and by_step.get(6) == {60} and not wrong,
+          "Step Seq (JACK): the edited steps 5 and 7 play note 60, the others their notes "
+          "(%d note ons, wrong %s)" % (len(seq), wrong[:4]))
 
 
 # the Automation bank's Mini layouts: slot, file, pages, toggles pushed
@@ -1011,6 +1454,7 @@ def main():
         test_sequencer_jack(an)
     test_sequencer_mini(an, args.jack, log, work)
     test_automation_mini(an, args.jack, log)
+    test_step_details(an, args.jack, log, work)
     test_widgets(an, log)
     test_without_engine(an, work, log)
     for slot, *_ in EXPECT:
