@@ -507,8 +507,10 @@ an.source_unload(0); an.read_log(); an.destroy()
   14 53-14 56 of docs/surface-link.md §6c as calls; `anton_turn_pot` with `ANTON_POT_KNOB_STEPS`
   scales a turn of a source off screen as the unit's knob does, as on screen; without it, off
   screen is a value step per delta), lanes, state. Value events (7E 63) and
-  view events carry their source's slot: page view changed and page switched (the screen's from
-  7E 62, the others' from their page views), row and selection (7E 60/7E 61, the screen's),
+  view events carry their source's slot: page view changed and page switched (the screen's
+  current page from 7E 62, the rest from their page views ten times a second: a colour,
+  variant or active value changed on any page, not only the current one, gives page view
+  changed for that page), row and selection (7E 60/7E 61, the screen's),
   "controls changed" per source (a hash of each one's controls and groups, ten times a
   second). The page view lists the page's groups too (`groups`: label, colour, variant,
   visibility, bounds, cell and span, live after Lua's changes). The state

@@ -132,10 +132,10 @@ Notes:
   selection are the script's. Light the pad from the control's `"color"` in
   `anton_page_view(slot, page)` (the states above; the page view's `"mode"` is
   `"momentary"`, its value only says whether it is held). Re-read the view on
-  `ANTON_VIEW_CHANGED` of its page (a colour change on the current page; a source off the
-  screen: the ten-a-second poll) and, for a Steps page not shown (the Mini's other one),
-  on the source's value events (every change of a step's state comes with one: the step's
-  On, the Length, the detail's controls when the selection changes); `ANTON_VIEW_OVERLAY`
+  `ANTON_VIEW_CHANGED` of its page (a colour change on any page, the current one or not, on
+  screen or not: the screen's current page at once, the others within the ten-a-second
+  poll; API 16; before it a page not current gave none, and the source's value
+  events were the hint); `ANTON_VIEW_OVERLAY`
   tells when the details open and close. After a hold opens the details the script lets
   the pad go itself (its value 0), so the hardware's letting go changes nothing.
 - **Euclid Drums**: each voice is a pattern of its own length (polymeters: a voice of 8 steps

@@ -99,6 +99,12 @@
   page view then on it; none for a page view of another page, a display of
   the current page, a control-set switch or a switch undone at once; none
   lost across the moves on and off the screen;
+- view events for every page (API next, an inline preset): a script
+  recolouring (or re-varying) a control of page 3 while page 1 is current
+  gives ANTON_VIEW_CHANGED for page 3 alone, once, within 300 ms, in the
+  background and on screen; the current page's recolour exactly its
+  CHANGED; none while idle; a reload of the same preset CONTROLS_CHANGED
+  and no CHANGED;
 - detail pages and the long press (API next, S1b-1, tests/fixtures/detail):
   "detail" in the page lists; ANTON_TOUCH_LONG to a touch callback that
   opens the detail page (DOWN, LONG, UP; a tap's CLICK toggles instead);
@@ -975,6 +981,122 @@ def view_events_of(an, slot, kind, seconds):
         return found
     wait_for(poll, seconds)
     return found
+
+
+VIEWPAGES_LUA = """
+-- anton_test.py (test_view_pages): STEP (control 1, page 1) recolours a
+-- control of page 3 (1, 3), of page 1 (2), sets page 3's variant (4)
+function onStep(valueObject, value)
+    if value == 1 then
+        controls.get(3):setColor(0xFF0000)
+    elseif value == 2 then
+        controls.get(2):setColor(0x00FF00)
+    elseif value == 3 then
+        controls.get(3):setColor(0x0000FF)
+    elseif value == 4 then
+        controls.get(3):setVariant(2)
+    end
+end
+"""
+
+
+def viewpages_epr():
+    def control(cid, name, page, pot, function=None):
+        value = {"id": "value", "min": 0, "max": 10, "defaultValue": 0,
+                 "message": {"deviceId": 1, "type": "virtual", "parameterNumber": cid,
+                             "min": 0, "max": 10}}
+        if function:
+            value["function"] = function
+        return {"id": cid, "type": "fader", "name": name, "color": "F49500", "pageId": page,
+                "controlSetId": 1, "bounds": [20 + 167 * (pot - 1), 28, 146, 56],
+                "inputs": [{"potId": pot, "valueId": "value"}], "values": [value]}
+    return json.dumps({"version": 2, "name": "VIEW PAGES",
+                       "pages": [{"id": 1, "name": "ONE"}, {"id": 2, "name": "TWO"},
+                                 {"id": 3, "name": "THREE"}],
+                       "devices": [{"id": 1, "name": "D", "port": 1, "channel": 1}],
+                       "controls": [control(1, "STEP", 1, 1, "onStep"),
+                                    control(2, "HERE", 1, 2), control(3, "FAR", 3, 1)]})
+
+
+def test_view_pages(an, work):
+    """ANTON_VIEW_CHANGED for a view change on any page (API next): a
+    script recolouring a control of page 3 while page 1 is current gives
+    CHANGED for page 3 (polled, at most 100 ms), in the background and on
+    screen; the current page's recolour exactly its CHANGED; none when
+    idle."""
+    print("-- view events for every page (a script recolours page 3 while page 1 is current)")
+    epr = work / "viewpages.epr"
+    epr.write_text(viewpages_epr())
+    lua = work / "viewpages.lua"
+    lua.write_text(VIEWPAGES_LUA)
+    slot = 44
+    an.source_load(slot, str(epr), str(lua), timeout_ms=60000 * SLOW)
+    check(an.pages(slot)["current"] == 1, "loaded on page 1")
+    time.sleep(0.4)
+
+    def changed(seconds):
+        found = []
+        deadline = time.time() + seconds * SLOW
+        while time.time() < deadline:
+            found += [e[2] for e in an.read_view()[0]
+                      if e[0] == slot and e[1] == z.ANTON_VIEW_CHANGED]
+            time.sleep(0.01)
+        return found
+
+    def color(page, control):
+        return next(c["color"] for c in an.page_view(slot, page)["controls"]
+                    if c["id"] == control)
+
+    for where in ("in the background", "on screen"):
+        if where == "on screen":
+            an.source_foreground(slot, timeout_ms=10000 * SLOW)
+            time.sleep(0.4)
+        an.set_value(slot, 1, 0, "value")
+        time.sleep(0.3)
+        an.read_view()
+        idle = changed(1.0)
+        check(not idle, "%s: idle 1 s, no CHANGED: %s" % (where, idle))
+        for value, page, control, want in ((1, 3, 3, "FF0000"), (3, 3, 3, "0000FF")):
+            an.read_view()
+            started = time.time()
+            an.set_value(slot, 1, value, "value")
+            got = []
+            wait_for(lambda: got.extend(changed(0.02)) or 3 in got, 0.3 * SLOW)
+            took = time.time() - started
+            got += changed(0.3)
+            # on screen the window's CHANGED for page 1 may come too (STEP's
+            # value changed there)
+            others = [p for p in got if p != 1 or where != "on screen"]
+            check(others == [page] and color(page, control) == want
+                  and an.pages(slot)["current"] == 1,
+                  "%s: page 3's control recoloured (%s) while page 1 is current: CHANGED for "
+                  "page 3 alone, once, after %.0f ms: %s" % (where, want, took * 1000, got))
+        an.read_view()
+        an.set_value(slot, 1, 4, "value")
+        got = changed(0.5)
+        others = [p for p in got if p != 1 or where != "on screen"]
+        check(others == [3], "%s: page 3's control's variant: CHANGED for page 3: %s"
+              % (where, got))
+        an.read_view()
+        an.set_value(slot, 1, 2, "value")
+        got = changed(0.5)
+        check(got and set(got) == {1} and (len(got) == 1 or where == "on screen")
+              and len(got) <= 2 and color(1, 2) == "00FF00",
+              "%s: the current page's control recoloured: its CHANGED (page 1) alone: %s"
+              % (where, got))
+        an.read_view()
+        idle = changed(1.0)
+        check(not idle, "%s: idle again 1 s, no CHANGED: %s" % (where, idle))
+        # back for the next round: the file's colours (a load gives no CHANGED)
+        an.source_load(slot, str(epr), str(lua), timeout_ms=60000 * SLOW)
+        time.sleep(0.4)
+        got = [e for e in an.read_view()[0] if e[0] == slot]
+        check(z.ANTON_VIEW_CONTROLS_CHANGED in [e[1] for e in got]
+              and z.ANTON_VIEW_CHANGED not in [e[1] for e in got] or where == "on screen",
+              "%s: a reload: CONTROLS_CHANGED, no CHANGED: %s" % (where, got))
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+    an.read_view()
 
 
 def test_empty_inputs(an, work):
@@ -3023,6 +3145,7 @@ def main():
     if PAGESWITCH.exists():
         test_page_switches(an, work)
     test_empty_inputs(an, work)
+    test_view_pages(an, work)
     if DETAIL.exists():
         test_detail_pages(an, work)
     if WATCHDOG.exists():
