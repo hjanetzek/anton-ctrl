@@ -20,10 +20,10 @@ name: CI
 on:
   push:
     branches-ignore: [packaged]
-    # every push runs, docs-only ones too: the rename gate checks the docs, and a push to
-    # main must always be able to release (pull requests skip docs-only changes)
+    # every push and pull request runs, docs-only ones too: the rename gate checks the docs
+    # (a docs-only pull request would otherwise merge unchecked), and a push to main must
+    # always be able to release
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
 
 # a newer push to a branch or pull request cancels its older run; main's and testing's runs
