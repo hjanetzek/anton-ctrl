@@ -353,6 +353,23 @@ void MainWindow::retireDetailPageWindow(void)
     detailPageWindow = nullptr;
 }
 
+/* the retired detail windows deleted (false: there were none); never from
+ * inside one of their own controls' callbacks */
+bool MainWindow::deleteRetiredDetailPages(void)
+{
+    if (retiredDetailPages.empty()) {
+        return (false);
+    }
+    std::vector<DetailPageWindow *> retired;
+    retired.swap(retiredDetailPages);
+    for (DetailPageWindow *window : retired) {
+        System::logger.write(LOG_INFO, "detail page %d: its window deleted",
+                             window->getPageId());
+        Window::close(window);
+    }
+    return (true);
+}
+
 void MainWindow::lockDetail(void)
 {
     if (detailWindow) {
@@ -1228,6 +1245,14 @@ void MainWindow::switchPreset(uint8_t bankNumber, uint8_t slot)
     preset->setDetailPageId(0);
     closeAllWindows();
     preset->setDetailPageId(keptDetailPageId);
+    /* and the retired detail windows deleted now, not at the next
+     * flushSurfaceEvents: their components hold the preset's controls (a
+     * momentary pad's destructor sends its off value through the preset's
+     * map), and the preset leaving the screen may end before that (a
+     * source reloaded or unloaded while on screen: the library's next pass
+     * ends the old context, at times before the 1 ms task has run; on
+     * musl the pad's destructor then crashed in the freed map) */
+    deleteRetiredDetailPages();
 
     // Free the memory used by the active page
     if (pageView) {
@@ -1848,11 +1873,7 @@ bool MainWindow::selectControl(uint16_t controlId)
  * (Controller::runScheduled), so the API's own 7E 07 has gone out first. */
 void MainWindow::flushSurfaceEvents(void)
 {
-    if (!retiredDetailPages.empty()) {
-        for (DetailPageWindow *window : retiredDetailPages) {
-            Window::close(window);
-        }
-        retiredDetailPages.clear();
+    if (deleteRetiredDetailPages()) {
         /* a window's end clears the repaint queue: the page asks again */
         if (System::windowManager.getActiveWindow() == this) {
             repaint();

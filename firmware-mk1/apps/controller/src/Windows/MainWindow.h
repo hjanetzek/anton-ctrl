@@ -461,6 +461,7 @@ private:
     std::vector<DetailPageWindow *> retiredDetailPages;
     void openDetailPageWindow(void);
     void retireDetailPageWindow(void);
+    bool deleteRetiredDetailPages(void);
     SnapshotsWindow *snapshotsWindow;
     UsbHostWindow *usbHostWindow;
     PresetFunctionsWindow *presetFunctionsWindow;

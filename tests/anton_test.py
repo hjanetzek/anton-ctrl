@@ -1847,8 +1847,22 @@ def test_detail_pages(an, work):
     turned(4)
     check(value(GATE, 2) > gate and value(LEVEL, 1) == level,
           "back on screen: knob 4 still the panel's GATE")
+    an.read_log()
     an.source_load(slot, DETAIL, timeout_ms=60000 * SLOW)
     closed("on screen", "a reload")
+    # the panel's window deleted while the old preset lives: in the switch
+    # off the screen, before the park slot loads, not at the next 1 ms task
+    # (the old preset could have ended by then: its momentary Close pad's
+    # destructor read the freed preset and map, the Alpine CI's segfault)
+    lines = [line[2] for line in an.read_log()[0]]
+
+    def first(needle):
+        return next((i for i, text in enumerate(lines) if needle in text), len(lines))
+    deleted, park, ended = (first("detail page 2: its window deleted"),
+                            first("loadPresetById: "), first("end: slot %d ended" % (slot + 1)))
+    check(deleted < park < ended, "on screen, a reload: the panel's window deleted in the switch "
+          "off the screen (log lines %d, %d, %d: deleted, the park slot loaded, the old preset "
+          "ended)" % (deleted, park, ended))
     level = value(LEVEL, 1)
     turned(4)
     check(value(LEVEL, 1) > level, "on screen, reloaded: knob 4 on the page's LEVEL")
