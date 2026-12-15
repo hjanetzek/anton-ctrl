@@ -60,6 +60,10 @@ int parameterMap_set(lua_State *L)
 
     ctx(L).map->setValue(
         deviceId, (Message::Type)type, parameterNumber, midiValue, Origin::lua);
+    /* its value functions at the next pass, as anton_set_value's: a
+     * script's change (a tap toggling a step on its release) reaches the
+     * view hook's CHANGED a few ms later, not up to 25 ms */
+    ParameterMap::passSoon();
     return (0);
 }
 
@@ -75,6 +79,7 @@ int parameterMap_apply(lua_State *L)
 
     ctx(L).map->applyToValue(
         deviceId, (Message::Type)type, parameterNumber, midiValue, Origin::lua);
+    ParameterMap::passSoon();
     return (0);
 }
 

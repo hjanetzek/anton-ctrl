@@ -584,7 +584,10 @@ int anton_detail_close(anton_runtime *rt, int slot, int timeout_ms);
  * on the surface: the MIDI goes out, the value's function and callbacks
  * run, a value event follows. API 17: the value's function runs at the
  * firmware's next pass (not at the map pass, up to 25 ms later), so what it
- * recolours is reported (ANTON_VIEW_CHANGED) about 1 ms after the call. */
+ * recolours is reported (ANTON_VIEW_CHANGED) about 1 ms after the call. A
+ * script's parameterMap.set and .apply do the same (since 2026-12-15, still
+ * API 17): a change a value function makes in turn (Step Seq's tap toggling
+ * its step on the release) is reported about 1 ms later, not 25 ms. */
 int anton_set_value(anton_runtime *rt, int slot, int control, const char *value_id,
                  double display_value, int timeout_ms);
 /* the same by steps (a relative value takes only steps) */
