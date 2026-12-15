@@ -20,13 +20,17 @@ name: CI
 on:
   push:
     branches-ignore: [packaged]
+    # docs-only changes build nothing (and release nothing on main)
+    paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
 
-# a pull request's newer push cancels its older run; pushes to branches each
-# run (a run id is its own group: main's runs queue for nura-builds-release)
+# a newer push to a branch or pull request cancels its older run; main's and testing's runs
+# each have their own group (a run id), so they queue for the package builds and are never
+# cancelled half-way through a release
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testing')) && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:

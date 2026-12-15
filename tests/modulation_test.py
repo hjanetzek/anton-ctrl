@@ -402,8 +402,17 @@ def test_lane_rules(an, ids):
     missed0 = modulation_stats(an)["missed"]
     an.lane_rules([L(lane_id=ids[3], max_rate_hz=100), L(slot=7)])
     an.read_lane_samples()
+    raw_reader = an.lane_reader([L(lane_id=ids[3])])  # (the same lane, every sample)
+    raw_reader.read()
     t0 = time.monotonic_ns() // 1000
-    got, over = read_bursts(an, 2.0)
+    got, over, raw = [], False, []
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        time.sleep(0.1)
+        samples, o = an.read_lane_samples()
+        got += samples
+        over = over or o
+        raw += raw_reader.read()[0]
     span = (time.monotonic_ns() // 1000 - t0) / 1e6
     missed = modulation_stats(an)["missed"] - missed0
     kept = [s for s in got if s.lane_id == ids[3]]
@@ -412,22 +421,20 @@ def test_lane_rules(an, ids):
     check(not over and 95 <= rate <= 102 and len(seven) >= 1900 / SLOW,
           "slot 3 at max 100/s: %.1f a second (%d in %.2f s); slot 7 beside it every sample "
           "(%d)" % (rate, len(kept), span, len(seven)))
-    # (the firmware's stamps reach CLOCK_MONOTONIC through an offset the library refines when
-    # it sees a smaller difference of paired readings: in a VM a later, better reading moves
-    # every later stamp by some tens of us once; REFINE allows for that)
-    REFINE = 100
+    raw_reader.close()
+    # The rule, not timing margins: each kept sample is one of the two raw samples next to its
+    # grid point (a multiple of 10 ms), one per grid point; the mean spacing is the period.
+    # Missed engine ticks, load and the clock mapping's refinement (a stamp moving once by
+    # tens of us) only change which raw samples exist, not the rule.
     gaps = [b.time_us - a.time_us for a, b in zip(kept, kept[1:])]
-    odd = [g for g in gaps if abs(g - 10000) > REFINE]
-    check(gaps and abs(sum(gaps) / len(gaps) - 10000) < 100 * SLOW
-          and len(odd) <= 2 * missed + (0 if SLOW == 1 else 10),
-          "evenly spaced: 10 ms apart, within the clock mapping's refinement (mean %.3f ms; %d "
-          "more than %d us off, %d ticks missed)"
-          % (sum(gaps) / max(1, len(gaps)) / 1000, len(odd), REFINE, missed))
-    off = [min(s.time_us % 10000, 10000 - s.time_us % 10000) for s in kept]
-    far = [d for d in off if d > 500 + REFINE]
-    check(kept and len(far) <= missed + (0 if SLOW == 1 else 10),
-          "each the sample nearest its grid point (a multiple of 10 ms): within 0.5 ms (the "
-          "half of the lane's 1 ms) and the clock mapping's refinement (largest %d us)" % max(off or [0]))
+    wrong, doubled, checked = decimation_exact(kept, raw, 10000)
+    check(gaps and abs(sum(gaps) / len(gaps) - 10000) < 100 * SLOW,
+          "about 10 ms apart on average (mean %.3f ms, %d ticks missed)"
+          % (sum(gaps) / max(1, len(gaps)) / 1000, missed))
+    check(checked > 100 and not wrong and not doubled,
+          "each kept sample one of the two raw samples next to its grid point, one per point "
+          "(%d checked against the undecimated lane; %d not, %d doubled%s)"
+          % (checked, len(wrong), doubled, (": %s" % wrong[:3]) if wrong else ""))
     _, worst = sine_fit(kept, 2.0) if kept else (0, 1)
     check(worst < 1e-5, "the values on the 2 Hz sine at their stamps (%.2g)" % worst)
     lane_seqs_consecutive(seven, "slot 7's every sample beside")
@@ -439,18 +446,23 @@ def test_lane_rules(an, ids):
 
     an.lane_rules([L(lane_id=ids[3], max_rate_hz=300)])
     an.read_lane_samples()
-    missed0 = modulation_stats(an)["missed"]
+    raw_reader = an.lane_reader([L(lane_id=ids[3])])
+    raw_reader.read()
     t0 = time.monotonic_ns() // 1000
-    got, _ = read_bursts(an, 1.0)
+    got, raw = [], []
+    deadline = time.time() + 1.0
+    while time.time() < deadline:
+        time.sleep(0.1)
+        got += an.read_lane_samples()[0]
+        raw += raw_reader.read()[0]
     span = (time.monotonic_ns() // 1000 - t0) / 1e6
-    missed = modulation_stats(an)["missed"] - missed0
+    raw_reader.close()
     period = round(1e6 / 300)  # (whole microseconds: the library's grid)
-    off = [abs(s.time_us - round(s.time_us / period) * period) for s in got]
-    # (a tick the engine missed next to a grid point leaves a farther sample the nearest one)
-    far = [d for d in off if d > 500 + REFINE + (0 if SLOW == 1 else 1000)]
-    check(got and 285 <= len(got) / span <= 305 and len(far) <= missed,
+    wrong, doubled, checked = decimation_exact(got, raw, period)
+    check(got and 285 <= len(got) / span <= 305 and checked > 100 and not wrong and not doubled,
           "max 300/s (a period of 3333 us, not a whole number of the lane's): %.1f a second, "
-          "each within %.0f us of its grid point" % (len(got) / span, max(off or [0])))
+          "each one of the two raw samples next to its grid point (%d checked; %d not, %d "
+          "doubled)" % (len(got) / span, checked, len(wrong), doubled))
 
     for rules, what in (([L()] * 65, "65 rules"), ([L(max_rate_hz=-1)], "a rate below 0"),
                         ([L(slot=72)], "slot 72")):
@@ -544,6 +556,29 @@ def test_lane_readers(an, ids, jack):
     check(n == z.ANTON_EINVAL, "a closed reader's read refused (%d)" % n)
     check(an.stats()["rings"]["lanes"]["samples"]["readers"] == [],
           "all closed: no readers in anton_stats")
+
+
+def decimation_exact(kept, raw, period):
+    """API 14's decimation rule, independent of timing: each kept sample is one of the two
+    raw samples next to its grid point (the last before it or the first at or after it), and
+    no grid point keeps two. kept and raw are one lane's samples (raw undecimated, read by a
+    second reader at the same time). Returns (wrong, doubled, checked)."""
+    times = sorted(r.time_us for r in raw)
+    import bisect
+    wrong, seen, doubled, checked = [], set(), 0, 0
+    for k in kept:
+        if not times or k.time_us < times[0] or k.time_us > times[-1]:
+            continue  # (before or after the raw reader's window)
+        g = round(k.time_us / period) * period
+        i = bisect.bisect_left(times, g)
+        near = set(times[max(0, i - 1):i + 1])
+        checked += 1
+        if k.time_us not in near:
+            wrong.append((k.time_us, g))
+        if g in seen:
+            doubled += 1
+        seen.add(g)
+    return wrong, doubled, checked
 
 
 def read_bursts_with(read, seconds, interval=0.1):
