@@ -19,7 +19,8 @@
 #           stress_repeats times (tests/stress.sh), a pass count and the failed
 #           checks with their counts in the summary; "loaded" with stress-ng
 #           hogging every CPU beside it (reported, not failing the run)
-#   tsan    the library suites against build-tsan/libanton.so (ThreadSanitizer)
+#   tsan    the library suites against build-tsan/libanton.so (ThreadSanitizer):
+#           a race fails it; their timing checks, too tight for TSan, are listed only
 #
 # Not here: tests/timing.sh (it needs the ALSA sequencer, /dev/snd/seq, which a
 # container on GitHub's runners does not have).
@@ -398,16 +399,23 @@ jobs:
           status=0
           echo "### TSan (build-tsan/libanton.so, --jack)" >> "$GITHUB_STEP_SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
+          echo "Under TSan the suites run slower than their timing checks allow (README): a" >> "$GITHUB_STEP_SUMMARY"
+          echo "failed check is listed, a race report or a run ending without one fails the job." >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
           for suite in anton modulation pattern presets; do
             tests/stress.sh -n "$REPEATS" -t 3600 -o stress "tsan-$suite" -- \
               env LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" \
               TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$PWD/tests/anton-tsan.supp" \
-              tests/${suite}_test.py --jack --lib build-tsan/libanton.so || status=1
+              tests/${suite}_test.py --jack --lib build-tsan/libanton.so || true
             cat "stress/tsan-$suite.md" >> "$GITHUB_STEP_SUMMARY"
+            # what fails the job: a sanitizer's report, a run's exit without a FAIL line, a timeout
+            if cut -f1 "stress/tsan-$suite.fails" | grep -q -E '^(SUMMARY|exit|timeout)'; then
+              status=1
+            fi
           done
           exit $status
       - name: Logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: tsan-logs

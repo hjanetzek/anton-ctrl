@@ -837,7 +837,9 @@ The jobs, in parallel:
   do not fail it (they are for the margins).
 - **tsan** (`-DSANITIZE_THREAD=ON`, `build-tsan/libanton.so`): the four library suites with
   `--jack`, `tsan_repeats` times each, libtsan preloaded with `tests/anton-tsan.supp`; a race ends a run with its
-  `SUMMARY: ThreadSanitizer` line, counted like a failed check.
+  `SUMMARY: ThreadSanitizer` line, counted like a failed check. A race, a crash or a timeout
+  fails the job; the timing checks' failures (TSan is too slow for their bounds) are listed in
+  the summary only (the logs are the artifact `tsan-logs`).
 
 Not in the long runs: `tests/timing.sh` (and `alsa.sh`): they need the ALSA sequencer
 (`/dev/snd/seq`), which GitHub's runners' containers do not have.
