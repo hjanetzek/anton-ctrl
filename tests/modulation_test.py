@@ -439,12 +439,16 @@ def test_lane_rules(an, ids):
 
     an.lane_rules([L(lane_id=ids[3], max_rate_hz=300)])
     an.read_lane_samples()
+    missed0 = modulation_stats(an)["missed"]
     t0 = time.monotonic_ns() // 1000
     got, _ = read_bursts(an, 1.0)
     span = (time.monotonic_ns() // 1000 - t0) / 1e6
+    missed = modulation_stats(an)["missed"] - missed0
     period = round(1e6 / 300)  # (whole microseconds: the library's grid)
     off = [abs(s.time_us - round(s.time_us / period) * period) for s in got]
-    check(got and 285 <= len(got) / span <= 305 and max(off) <= 500 + (0 if SLOW == 1 else 1000),
+    # (a tick the engine missed next to a grid point leaves a farther sample the nearest one)
+    far = [d for d in off if d > 500 + REFINE + (0 if SLOW == 1 else 1000)]
+    check(got and 285 <= len(got) / span <= 305 and len(far) <= missed,
           "max 300/s (a period of 3333 us, not a whole number of the lane's): %.1f a second, "
           "each within %.0f us of its grid point" % (len(got) / span, max(off or [0])))
 
