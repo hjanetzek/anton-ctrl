@@ -20,6 +20,7 @@ their recorded page views (tests/fixtures/grid, README.md there):
   each (mk2 and Mini): their page views the same as recorded in
   tests/fixtures/presets-pages (README.md there), so the Mini layouts stay
   as reviewed and the mk2 layouts as they were before the Mini's came;
+  Step Seq's with step 3's pad held (the detail shown), each layout;
 - with data/ (never committed): Acid Machine's setup page recorded with its
   rows 3 and 5 empty, as zynthian's bug report had them.
 
@@ -59,6 +60,11 @@ PRESETS = [("Sequencer/Step_Seq.eproj", "step-seq"),
            ("Automation/Random.eproj", "random")]
 PRESET_VIEWS = [(REPO / "presets" / preset, layout, "%s-%s-pages-native.json" % (name, layout))
                 for preset, name in PRESETS for layout in ("mk2", "mini")]
+# Step Seq with step 3's pad held (record_page_views.py --hold-step 3): the
+# current page's view with the detail shown over it, and the detail page's
+HELD_STEP = 3
+PRESET_DETAILS = [(REPO / "presets" / "Sequencer" / "Step_Seq.eproj", layout,
+                   "step-seq-%s-detail-native.json" % layout) for layout in ("mk2", "mini")]
 
 failures = []
 
@@ -207,6 +213,19 @@ def main():
                          "(differences: %s; re-record: tests/fixtures/presets-pages/README.md)"
                          % "; ".join(rec.differences(json.loads(old), views))))
             check_grid_test_mini(recorded["Grid_Test_Mini.eproj"])
+            base += len(PRESET_VIEWS)
+            for slot, (preset, layout, recording) in enumerate(PRESET_DETAILS, base):
+                views, errors = rec.record_held(an, slot, preset, layout, HELD_STEP)
+                check(not errors, "%s (%s, step %d held): no errors logged %s"
+                      % (preset.name, layout, HELD_STEP, errors))
+                text = rec.dump(views)
+                old = (PRESET_PAGES / recording).read_text(encoding="utf-8")
+                check(text == old and views[0]["overlay"]["page"] == views[1]["page"]["id"],
+                      "%s (%s, step %d held): the page view with the detail shown and the "
+                      "detail page's as recorded in %s %s"
+                      % (preset.name, layout, HELD_STEP, recording, "" if text == old else
+                         "(differences: %s; re-record: tests/fixtures/presets-pages/README.md)"
+                         % "; ".join(rec.differences(json.loads(old), views))))
 
             # the lane: declared by the modulation from the start
             slot = len(FIXTURES)

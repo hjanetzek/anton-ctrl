@@ -363,6 +363,14 @@ struct SlotState {
     uint32_t viewHash = 0;
     int viewPage = -1;
     bool wasShown = false;
+    /* every page's (hostViewState's looks and actives), as the last poll
+     * saw them; pagesKnown false: none seen yet (a source new, loaded,
+     * restored), and activesKnown false also after a move on or off the
+     * screen (the active values are the window's there) */
+    uint32_t pageLooks[hostViewPages] = {};
+    uint32_t pageActives[hostViewPages] = {};
+    bool pagesKnown = false;
+    bool activesKnown = false;
     /* the current page last reported (PAGE_SWITCHED), -1 none yet; the
      * preset loads it was taken for (a load sets it again, silently) */
     int reportedPage = -1;
@@ -955,9 +963,11 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
     (void)cable;
 }
 
-/* ten times a second: each source's controls ("controls changed"), and for
- * the ones in the background what their page views show (the window tells
- * the screen's, 7E 62) */
+/* ten times a second: each source's controls ("controls changed"); for
+ * the ones in the background what the page view of their current page
+ * shows (the window tells the screen's, 7E 62); for every source, on screen
+ * too, what the page views of its other pages show (a script recolouring
+ * the controls of a page not shown: CHANGED for that page) */
 void pollViews(anton_runtime *rt)
 {
     const int shown = rt->foregroundSlot;
@@ -967,8 +977,12 @@ void pollViews(anton_runtime *rt)
             continue;
         }
         refreshDefaultMap(rt, slot);
+        /* a load or a restore (of the same preset too: its controls are
+         * the file's again): CONTROLS_CHANGED says it all */
+        const unsigned loads = hostPresetLoads(slot + 1);
+        const bool loaded = loads != state.pageLoads;
         uint32_t structure = hostStructureHash(slot + 1);
-        if (structure != state.structureHash) {
+        if (structure != state.structureHash || (loaded && structure)) {
             /* overlays made or changed (a script's overlays.create, a
              * load): those in the unit's port vocabulary relabelled */
             if (hostRelabelOverlays(slot + 1) > 0) {
@@ -979,26 +993,45 @@ void pollViews(anton_runtime *rt)
                 pushView(rt, slot, ANTON_VIEW_CONTROLS_CHANGED, 0, 0);
             }
         }
+        if (loaded) {
+            /* no PAGE_SWITCHED, no CHANGED for it: the hashes taken again */
+            state.pageLoads = loads;
+            state.reportedPage = -1;
+            state.pagesKnown = false;
+            state.viewPage = -1;
+        }
         const bool isShown = shown == slot + 1;
         if (isShown != state.wasShown) {
             state.wasShown = isShown;
             state.viewHash = 0;
             state.viewPage = -1;
+            state.activesKnown = false;
         }
         uint32_t hash = 0;
         int page = 0;
-        if (!hostViewState(slot + 1, &hash, &page)) {
+        uint32_t looks[hostViewPages];
+        uint32_t actives[hostViewPages];
+        if (!hostViewState(slot + 1, structure, &hash, &page, looks, actives)) {
             continue;
         }
         /* the current page, on screen too (the window's 7E 62 may come
          * later, or have come while the slot moved on or off the screen) */
-        const unsigned loads = hostPresetLoads(slot + 1);
-        if (loads != state.pageLoads) {
-            state.pageLoads = loads;
-            state.reportedPage = -1;
-        }
         noteDetail(rt, slot);
         notePage(rt, slot, page);
+        /* the other pages, after the PAGE_SWITCHED (the current page's
+         * CHANGED is the window's on screen, the hash's below in the
+         * background): one CHANGED per page whose view changed */
+        for (int other = 1; other < hostViewPages; other++) {
+            if (other != page && state.pagesKnown
+                && (looks[other] != state.pageLooks[other]
+                    || (state.activesKnown && actives[other] != state.pageActives[other]))) {
+                pushView(rt, slot, ANTON_VIEW_CHANGED, other, 0);
+            }
+        }
+        memcpy(state.pageLooks, looks, sizeof looks);
+        memcpy(state.pageActives, actives, sizeof actives);
+        state.pagesKnown = true;
+        state.activesKnown = true;
         if (isShown) {
             continue;
         }

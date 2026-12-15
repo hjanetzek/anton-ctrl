@@ -877,7 +877,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -901,7 +901,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -925,7 +925,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Prev",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {
@@ -949,7 +949,7 @@
    "type": "pad",
    "mode": "momentary",
    "name": "Next",
-   "color": "FFFFFF",
+   "color": "529DEC",
    "visible": true,
    "values": [
     {

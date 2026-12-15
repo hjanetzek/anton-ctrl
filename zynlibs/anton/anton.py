@@ -41,7 +41,7 @@ import json
 import os
 import struct
 
-ANTON_API_VERSION = 15
+ANTON_API_VERSION = 16
 
 ANTON_OK = 0
 ANTON_EINVAL = -1

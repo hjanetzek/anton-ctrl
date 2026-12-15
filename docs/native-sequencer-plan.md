@@ -298,6 +298,66 @@ change):** Step Seq (`tools/presets/step_seq.lua`, `tools/make_presets.py`; pres
   `presets-step-seq-mini-detail`; the page as before after a tap outside), the page views
   re-recorded (only Step Seq's changed: the new page, the stores, `hasTouchCallback`).
 
+**Status (Steps pages, 2026-12-15, branch `steppads`; presets only, no firmware or library
+change):** asked by the owner: "toggle a single note slot, with long press opening the menu,
+so that it could be mapped by an 8x8 pad controller to make a hw step sequencer mode". Step
+Seq (presets/README.md "Step Seq's Steps page", "Step Seq's pads for a host"):
+- **New first pages:** the mk2's **Steps** (page 1: sixteen pads in rows 1-3, six a row,
+  controls 171-186; Length and Division in the two cells after them; a second widget, 91,
+  in rows 4-6); the Mini's **Steps 1-8** and **Steps 9-16** (pages 1-2, two rows of four,
+  controls 471-486: a row of eight on an 8 x 8 grid each). The other pages moved on: the
+  mk2's Notes 2, Velocity 3, Chance 4, the detail page Step 5; the Mini's Notes 3-4, Vel
+  5-6, Chance 7, Setup 8, Step 9 (its Multi and Close buttons 332, 333, as the context
+  buttons of eight pages take 300-331).
+- **The pads:** momentary pads (`onStepPad`, a parameter each, 171-186), so the value
+  function sees the press (1) and the letting go (0) from every input: a touch in Anton's
+  window (`PadControl`: on at the touch, off at its end), a host's `anton_set_value` 1 then
+  0, a knob. A tap toggles the step (`ON + i`, the On pads' and the widget's); held 500 ms
+  (`schedule.after`, the Mini's `HOLD_MS`) it opens the detail with that step; while the
+  detail shows a press selects (Multi: adds, removes). Each pad and each knob holds its
+  own press (several down at once). Two findings: value functions run in the parameter
+  map's repaint pass with the last value only, so a press and its letting go within one
+  pass arrive as a lone 0: taken as a tap; and a touch held until the detail opens ends on
+  the panel, not on the pad (its value stayed 1, the next press no change): the script lets
+  the pad go (`setParam` 0) when the hold opens the detail. The Mini's pushes on the pads
+  (switch callbacks) and on the step knobs share the same press logic; while the detail
+  shows, a push on a step's knob (`anton_switch_control`) selects too.
+- **The state:** the pad's colour (`control:setColor`, set only when it changes):
+  `F49500` on, `5A5A5A` off, `262626` past the length, `03A598` selected while the detail
+  shows; the page view's `"color"`. A colour change of the current page gives
+  `ANTON_VIEW_CHANGED` (the ten-a-second poll for a source off the screen); one on another
+  page gives none, but every state change comes with a value event (the step's On: the mk2's
+  control 33 + i - 1, the Mini's store 294 `on<i>`; Length; the detail's controls). No
+  playhead on the pads: it would be two colour changes a step, a page view re-read by every
+  host at the step rate (up to 16 a second at 1/32, 120 BPM); the widget shows it.
+- **The panel** (mk2): rows 4-6, the widget's copy in row 4 (one row high: drawn compact,
+  no title), the controls in rows 5-6 (control set 3: knobs 1-8, 11, 12 as before). Over
+  Steps the pads stay uncovered (a host's pad presses select while it shows, the panel
+  stays: `test_step_pads`); over Notes it covers the page's widget, the copy takes the taps.
+  In Anton's window a touch outside the panel closes it (`DetailPagePanel::onTouchDown`)
+  and does not reach the pad below, so on the screen the steps are chosen on the panel's
+  widget. The Mini's detail page covers its whole grid, as before (no touch on a Mini).
+- **Tests:** `presets_test.py` `test_step_pads` (both layouts: tap, a press let go at once,
+  the colours in the page view and `ANTON_VIEW_CHANGED`, Length, hold with the detail
+  opened and the pad let go, the panel's rows, presses selecting with the detail open,
+  Multi adding and removing, the close, the Mini's push on a pad, without the extension;
+  with `--jack` a step turned off by its pad silent, one turned on playing); the existing
+  tests moved to the new page numbers; `presets.sim` (`presets-step-seq`: the Steps page,
+  `presets-step-seq-detail`: the detail over it, held on pad 3; `presets-step-seq-notes`;
+  `presets-step-seq-mini`: Steps 1-8, `presets-step-seq-mini-detail`: a held push on pad
+  1); `tests/fixtures/presets-pages` re-recorded (only Step Seq's changed).
+
+**The Mini's Multi (2026-12-15, branch `steppads`, the owner: "instead of the 'Random'
+button it should be used for Multi: then tap a few items, then long press to open the
+menu, or Clear to clear the selected ones at once"):** the Mini's context button 1 is Multi
+on every page (a toggle of parameter 197, the detail page's Multi too). With it on and no
+detail showing, taps on the steps (pads, knob pushes, the widget) pick them (`pickStep`,
+the pads `03A598`, the widget's marks); a hold opens the detail with the picked steps and
+the held one; Clear turns off only the picked ones and keeps them picked; closing the
+detail keeps the selection while Multi is on; Multi off drops it. Random moved to a pad on
+Setup (control 297, row 2 cell 3, over the hidden On store). The mk2 keeps its behaviour
+(`picking()` is the Mini's only). `test_mini_multi` in `presets_test.py`.
+
 **What S1b-3 (zynthian, electra-engine) needs:** read `"overlay"` of the current page view
 (and react to `ANTON_VIEW_OVERLAY`): draw the detail page's controls (`anton_page_view(slot,
 overlay.page)`) as native cells in a panel over the Grid page at `overlay.cell`/`span`
@@ -307,7 +367,7 @@ already goes there), send `ANTON_TOUCH_LONG` after its own long press on a widge
 close event put the page's cells back. The panel's touches: a cell's own (native cells
 set values, widget cells forward `anton_touch_control` as on the page); a touch outside
 calls `anton_detail_close`. Step Seq (S1b-2) adds nothing new to this: its detail page's
-view has a widget cell (the steps, rows 5-6 under the controls: its taps forwarded as the
+view has a widget cell (the steps, row 4 above the controls: its taps forwarded as the
 page's widget's select steps), Multi and Close are pads, the rest knobs; on the Mini layout
 the held push is the host's switch down, a hold, and up (`anton_switch_pot`), as any push.
 

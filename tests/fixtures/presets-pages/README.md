@@ -27,4 +27,20 @@ for p in Sequencer/Step_Seq Sequencer/Euclid_Drums Automation/Basic_LFO Automati
 done
 ```
 
+**With the detail shown** (Step Seq, the S1b detail page over a Steps page):
+`step-seq-mk2-detail-native.json` and `step-seq-mini-detail-native.json`, a JSON list of
+two views: the current page's (page 1, Steps / Steps 1-8, its `"overlay"` the detail page,
+step 3's pad in the selected colour `03A598`) and the detail page's own (`anton_page_view`
+of the overlay's page: Note, Velocity, ... with step 3's values, Step "3"). Recorded after
+the load with step 3's pad held past the script's hold time (`anton_set_value` 1, 0.8 s,
+0) until two rounds are the same; `tests/grid_fixtures_test.py` compares them too.
+Re-record:
+
+```
+for l in mk2 mini; do
+  tools/record_page_views.py presets/Sequencer/Step_Seq.eproj --layout $l --strict \
+    --hold-step 3 -o tests/fixtures/presets-pages/step-seq-$l-detail-native.json
+done
+```
+
 GPL-3.0-only, as the rest of Anton.
