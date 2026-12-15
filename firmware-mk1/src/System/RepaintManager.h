@@ -105,8 +105,13 @@ private:
     void repaintQueueEntries(Window *window);
     void paintComponent(Component *component);
     void clearArea(const Rectangle &area);
+    uint8_t findDimmingWindow(void);
+    bool isQueuedBelow(uint8_t index);
 
     std::vector<RepaintRequest> repaintQueue;
     Graphics &g;
     WindowManager &wm;
+    /* the window that dimmed the windows below it in the last frame (a new
+     * one dims them afresh) */
+    Window *dimmedBelow = nullptr;
 };

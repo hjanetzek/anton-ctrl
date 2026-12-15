@@ -110,9 +110,24 @@ public:
     {
         const int x = panel.getX(), y = panel.getY();
         const int w = panel.getWidth(), h = panel.getHeight();
+
+        g.setColour(Colours565::black);
+        g.fillRect(x, y, w, h);
+        g.setColour(Colours565::darkgrey);
+        g.drawRect(x, y, w, h);
+        g.drawRect(x + 1, y + 1, w - 2, h - 2);
+    }
+
+    /* the page below dimmed, around the panel: once, by the RepaintManager,
+     * over a page it has just painted (DetailPageWindow::dimWindowsBelow);
+     * dimmed again in every frame, a control repainted under it would show
+     * brighter than the rest until enough frames had darkened it too */
+    void dimAround(Graphics &g)
+    {
+        const int x = panel.getX(), y = panel.getY();
+        const int w = panel.getWidth(), h = panel.getHeight();
         const int width = getWidth(), height = getHeight();
 
-        /* the page below dimmed, around the panel */
         if (y > 0) {
             g.dim(0, 0, width, y, Colours565::black);
         }
@@ -125,11 +140,6 @@ public:
         if (x + w < width) {
             g.dim(x + w, y, width - (x + w), h, Colours565::black);
         }
-        g.setColour(Colours565::black);
-        g.fillRect(x, y, w, h);
-        g.setColour(Colours565::darkgrey);
-        g.drawRect(x, y, w, h);
-        g.drawRect(x + 1, y + 1, w - 2, h - 2);
     }
 
     void resized(void) override
@@ -189,6 +199,16 @@ public:
     void onTouchOutside(void) override
     {
         delegate.closeDetailPage();
+    }
+
+    bool dimsWindowsBelow(void) const override
+    {
+        return (true);
+    }
+
+    void dimWindowsBelow(Graphics &g) override
+    {
+        content->dimAround(g);
     }
 
     /* closed: nothing of the preset's is held any longer, the window leaves

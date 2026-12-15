@@ -83,10 +83,8 @@ wait 300
 potSwitch 8 1
 potSwitch 8 0
 wait 300
-# the status line under the dimmed page drawn again (the panel reaches down
-# to it; whether it was drawn before the panel depends on timing)
-lua 1 info.setText("")
-wait 500
+# the page under the panel dimmed once, whole, in each frame that paints on
+# it: the pads recoloured under it show dimmed as the rest
 expect screenshot presets-step-seq-detail
 touch 510 125 50
 wait 300
