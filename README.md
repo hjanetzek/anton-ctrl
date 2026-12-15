@@ -746,8 +746,8 @@ tests/presetfiles_test.sh           # the core's preset and state files against 
 tests/timing.sh                     # MIDI clock jitter and CC latency during page switches
                                     # (ALSA; tests/tools/seqtiming.c stamps each event)
 EXTRA_OPTIONS="--hires 2" tests/run.sh   # the same with the hi-res display running
-tools/vm-test.sh                    # all of them in a throwaway Nura VM (musl, Qt, jackd; local:
-                                    # "Testing in a Nura VM" below)
+tools/vm-test.sh                    # the quick set in a throwaway zynthian VM, Arch by default
+                                    # (--distro nura: musl; local: "Testing in a VM" below)
 ```
 
 A `.sim` script holds control-port commands, `wait MS` and expectations
@@ -774,8 +774,9 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   `grid_fixtures_test.py`, `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
 
-The Nura VM run (below, `tools/vm-test.sh`) is local, not part of CI: it adds JACK, Qt and
-PySide6 on musl, which the `alpine` job has not.
+The VM run (below, `tools/vm-test.sh`) is local, not part of CI: it runs the suites on the
+system zynthian runs (Arch's packages and the arch-builds package by default; with
+`--distro nura` JACK, Qt and PySide6 on musl, which the `alpine` job has not).
 
 data/ is not in the repository, so CI runs without the community presets. Two presets of our
 own stand in for them (`tests/fixtures/lanelfo`, LANE LFO: a Lua LFO on a lane, two pages,
@@ -872,60 +873,84 @@ tools/hires_compare.py data/euclidean3.svg /tmp/hi.png --scale 2 --out /tmp/cmp
                                     # the hi-res frame against the web editor's SVG preview
 ```
 
-### Testing in a Nura VM
+### Testing in a VM (Arch by default, Nura for musl)
 
-`tools/vm-test.sh` runs the suites in a throwaway QEMU VM of zynthian on Nura (postmarketOS on
-Alpine edge, x86_64 under KVM): musl, the Alpine packages, Qt 6.12, PySide6 and Python as on the
-devices, before nura-builds or a device finds a difference. It is local: it needs zynthian-ui's
-base VM on this machine (`$ZYN_VM_BASE/base/base-current`, zynthian-ui's
-`docs/qemu-testing.md`) and only calls zynthian-ui's scripts. GitHub CI keeps its own `alpine`
-job (a container, no JACK server, no Qt).
+`tools/vm-test.sh` runs the suites in a throwaway QEMU VM of zynthian (x86_64 under KVM) made
+with zynthian-ui's VM tools. **Arch is the default**: an overlay of arch-builds' zynthian base
+(glibc, Arch's Qt 6.12, PySide6 and Python, the arch-builds repository with our package).
+**Nura is second** (`--distro nura`: postmarketOS on Alpine edge, musl, the Alpine packages as on
+the devices), checked before releases; until Alpine edge's libxml2 soname transition is through
+for Nura's packages (2026-12), the Nura VM can't install the build dependencies (`apk add` stops
+on libxml2, and the script says so). It is local: it needs zynthian-ui's tools and the distro's
+base VM on this machine (Arch: `$ZYN_VM_BASE/arch-zynthian/arch-zynthian-current`, made by
+arch-builds' `tools/vm.sh`; Nura: `$ZYN_VM_BASE/base/base-current`; zynthian-ui's
+`docs/qemu-testing.md` and `docs/test-vm.md`) and only calls zynthian-ui's scripts.
 
 ```sh
-tools/vm-test.sh                      # build this tree in the VM, run every suite
+tools/vm-test.sh                      # Arch: build this tree in the VM, run the quick set
 tools/vm-test.sh anton-jack modulation   # only these suites
-tools/vm-test.sh --apk                # the published anton-ctrl package: the library suites
-                                      # against /usr/lib/libanton.so.1
-tools/vm-test.sh --build --apk        # both in one VM
-tools/vm-test.sh --apk ./anton-ctrl-0.1.0_git...-r0.apk   # a local package (--allow-untrusted)
+tools/vm-test.sh --pkg                # the published anton-ctrl package (pacman, arch-builds):
+                                      # the library suites against /usr/lib/libanton.so.1
+tools/vm-test.sh --build --pkg        # both in one VM
+tools/vm-test.sh --pkg ./anton-ctrl-0.1.0.r...-1-x86_64.pkg.tar.zst   # a local package (pacman -U)
 tools/vm-test.sh --all                # every suite (default: the quick set, see below)
 tools/vm-test.sh --data               # data/ synced too (local runs only)
 tools/vm-test.sh --keep               # leave the VM for debugging (it says how to remove it)
+tools/vm-test.sh --distro nura        # the same on Nura (musl); --pkg: apk from nura-builds,
+                                      # --pkg ./x.apk: apk add --allow-untrusted
 ```
 
-What it does: `vm_new.sh -c 4 -m 4G anton-vmtest-PID` (a copy-on-write overlay of the base, a
-unique name, 4 vCPUs and 4 GB; `-c N` for others), zynthian-ui's `test_vm.sh -d DIR setup` on it (the kiosk off,
-Alpine's `jack` unpacked to `/opt/jack` with its libjack first in musl's library path, since it
-conflicts with pipewire-jack, and the `/usr/local/bin/jackd` wrapper), `apk add` of
-`packaging/alpine/APKBUILD`'s makedepends and the test tools, an rsync of the tree (no `.git`,
-no build directories, no data/ without `--data`), `cmake -G Ninja` (HIRES, the window and
-AntonWidget on: the image has Qt 6.12; through a ccache shared by the VMs, `build-vm/ccache`
-here, synced in before and back after, `--no-ccache` without), then the suites in one SSH session on a private
-`jackd --no-realtime -n anton_vmtest -d dummy -r48000 -p256` (`JACK_DEFAULT_SERVER`; the
-driver's values attached: musl's getopt misparses `-r 48000 -p 256`), with Qt on `offscreen`.
-The logs go to `build-vm/NAME/` (each suite's, jackd's, `results.txt`, the tests' work files).
+`--apk` and `--apk-tests` are the older names of `--pkg` and `--pkg-tests` (`apk-SUITE` of
+`pkg-SUITE`); they work on both distros.
+
+What it does: `vm_new.sh --distro D -c 4 -m 4G anton-vmtest-D-PID` (a copy-on-write overlay of
+the base, a unique name, 4 vCPUs and 4 GB; `-c N` for others; the SSH port from the VM's
+`vm.env`, picked free at the creation, never a fixed one), zynthian-ui's `test_vm.sh -d DIR setup`
+on it (the kiosk off, and a private jackd: jack2 unpacked to `/opt/jack`, since it conflicts with
+pipewire-jack, with the `/usr/local/bin/jackd` wrapper; Arch: the test dependencies are in the
+base already, and jack2's libjack is used only by who sources `/opt/jack/env.sh`; Nura: Alpine's
+`jack`, its libjack first in musl's library path), then the build dependencies: on Arch
+`packaging/arch/PKGBUILD`'s depends and makedepends with the test tools (PySide6, Qt SVG and
+Quick, bc, rsync, git, ccache; `pacman -Sy`, then `pacman -S` of the missing ones), on Nura
+`apk add` of `packaging/alpine/APKBUILD`'s makedepends and the test tools. Then an rsync of the
+tree (no `.git`, no build directories, no data/ without `--data`), `cmake -G Ninja` (HIRES, the
+window and AntonWidget on when Qt Quick is there: both bases have Qt 6.12; through a ccache
+shared by the VMs of a distro, `build-vm/ccache-arch` or `build-vm/ccache-nura` here since the
+compilers differ, synced in before and back after, `--no-ccache` without), then the suites in
+one SSH session on a private `jackd --no-realtime -n anton_vmtest -d dummy -r48000 -p256`
+(`JACK_DEFAULT_SERVER`, `/opt/jack/env.sh` sourced where there is one; the driver's values
+attached: musl's getopt misparses `-r 48000 -p 256`), with Qt on `offscreen`. The logs go to
+`build-vm/NAME/` (each suite's, jackd's, `results.txt`, the tests' work files, `vm-info.txt`).
 The VM is removed at the end, also on a failure or Ctrl-C, unless `--keep`.
 
 The suites (`-h` lists them): `run` (tests/run.sh), `anton`, `anton-jack`, `modulation`,
 `pattern`, `presets` (the last three with `--jack`), `widget`, `presetfiles`, `fuzz`,
 `engine`, `jack`, `grid`. The default is the quick set, all but `run`, `presetfiles` and `fuzz`
-(the CI's Alpine job runs those on every push); `--all` runs every suite. With `--apk`: `anton`, `anton-jack`, `modulation`, `pattern`,
-`presets`, `grid` with `--lib /usr/lib/libanton.so.1` (and `ANTON_LIB`), and `widget-lib`
-(`widget_test.py --plugin-only` on the package's `/usr/lib/zynthian/qml/AntonWidget`; the frame
-comparisons need `build/anton --hires`, which the package doesn't ship). They run with the
-tests of the package's own commit (its version's `_git<time>` is the commit's UTC time; `git
-fetch` when the package is newer than the clone; `--apk-tests REF|tree` for others): the tree's
-tests may need newer API than the package has (`anton_read_lane_samples` before API 13), and a
-test the commit doesn't have yet is a SKIP.
+(CI runs those on every push); `--all` runs every suite. With `--pkg`: `pkg-anton`,
+`pkg-anton-jack`, `pkg-modulation`, `pkg-pattern`, `pkg-presets`, `pkg-grid` with `--lib
+/usr/lib/libanton.so.1` (and `ANTON_LIB`), and `pkg-widget-lib` (`widget_test.py --plugin-only`
+on the package's `/usr/lib/zynthian/qml/AntonWidget`; the frame comparisons need `build/anton
+--hires`, which the package doesn't ship). They run with the tests of the package's own commit:
+both builders put the commit's UTC time into the version (arch-builds `0.1.0.r20261215164711-1`,
+nura-builds `0.1.0_git20261214172957-r0`); `git fetch` when the package is newer than the clone;
+`--pkg-tests REF|tree` for others. The tree's tests may need newer API than the package has
+(`anton_read_lane_samples` before API 13), and a test the commit doesn't have yet is a SKIP.
 
 Two settings of the VM are not the devices': the suites run with an unlimited memlock limit
-(`--memlock-default` keeps the VM's 8 MB: jackd2's libjack then prints "Cannot lock down ...
-memory area" on stderr, which `anton_test.py`'s quiet-library check counts; the devices use
-pipewire-jack), and the JACK server is jackd2 from `/opt/jack`, whose clock is
+(Arch's VM has that already; `--memlock-default` keeps Nura's 8 MB: jackd2's libjack then prints
+"Cannot lock down ... memory area" on stderr, which `anton_test.py`'s quiet-library check counts;
+the devices use pipewire-jack), and the JACK server is jackd2 from `/opt/jack`, whose clock is
 CLOCK_MONOTONIC_RAW, not CLOCK_MONOTONIC (in a VM a second apart minutes after the boot; see
 `anton_read_lane_samples` in `include/anton.h`).
 
-Measured 2026-12-14 (base zynthian-base-20261213-2: Nura edge, musl, Qt 6.12.1, PySide6 6.12.1,
+Measured on Arch 2026-12-15 (base arch-zynthian-20261215-4: glibc 2.44, GCC 16.2, Qt 6.12.1,
+PySide6 6.12.1, Python 3.14, jackd2 1.9.22; 4 vCPUs): the quick set on the tree 755 s in all (the
+VM and setup 28 s, packages 2 s, the build with a cold ccache 2 min, the suites 10 min), every
+suite passed (the SKIP lines: data/ only); `--pkg` with the published 0.1.0.r20261215195227-1 and
+the tests of its commit (6d7fe79) 555 s, its 7 library suites passed. `--distro nura` stops at
+`apk add` after 46 s (libxml2, see above).
+
+On Nura, measured 2026-12-14 (base zynthian-base-20261213-2: Nura edge, musl, Qt 6.12.1, PySide6 6.12.1,
 Python 3.14, jackd2 1.9.22; 2 vCPUs, `--build --apk`): 1145 s in all (the VM, setup and
 packages 1.5 min, the build 3.5 min, the suites 14 min). Every suite passed on the tree except
 `run`; the published package (0.1.0_git20261214172957, e9a6052) passed its library suites,
