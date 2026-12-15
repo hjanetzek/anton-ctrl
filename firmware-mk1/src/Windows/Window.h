@@ -51,6 +51,19 @@ public:
     virtual void paint(Graphics &g) override;
     void setVisible(bool shouldBeVisible);
 
+    /* Anton: a window that dims the windows below it (a detail page over
+     * the page). The RepaintManager dims them once, in its window's
+     * coordinates (the active window set to its bounds), in a frame that
+     * painted them; the window's own paint must not dim what is below it,
+     * or every frame would darken it again. */
+    virtual bool dimsWindowsBelow(void) const
+    {
+        return (false);
+    }
+    virtual void dimWindowsBelow([[maybe_unused]] Graphics &g)
+    {
+    }
+
     // Event processing
     void setActive(bool shouldBeActive);
     bool isActive(void) const;

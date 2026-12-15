@@ -48,11 +48,41 @@ void RepaintManager::processRepaintQueue(void)
 {
     if (!repaintQueue.empty()) {
         g.switchWriteLayer();
+
+        /* Anton: a window that dims the windows below it (a detail page
+         * over the page) dims them once, over a page painted in the same
+         * frame: in a frame that paints anything below it the windows
+         * below are painted whole, then dimmed, then the window drawn on
+         * top; in a frame that paints only above, what is below stays as
+         * it was (dimmed once). Dimmed in every frame instead, a control
+         * repainted under it (a pad recoloured by the script) would show
+         * brighter than the page around it until enough frames had
+         * darkened it as well. */
+        const uint8_t dimmerIndex = findDimmingWindow();
+        Window *dimmer = wm.getWindow(dimmerIndex);
+        bool dimBelow = false;
+
+        if (dimmer) {
+            dimBelow = (dimmer != dimmedBelow) || isQueuedBelow(dimmerIndex);
+            if (dimBelow) {
+                for (uint8_t i = 0; i < dimmerIndex; i++) {
+                    scheduleRepaint(wm.getWindow(i));
+                }
+            }
+        }
+        dimmedBelow = dimmer;
+
         unfoldNestedComponents();
 
         uint8_t zLevel = 0;
         for (auto window : wm.getWindows()) {
-            if (zLevel == 1) {
+            if (dimBelow && (window == dimmer)) {
+                g.setActiveWindowPosition(window->getScreenX(), window->getScreenY());
+                g.setActiveWindowSize(window->getWidth(), window->getHeight());
+                window->dimWindowsBelow(g);
+                scheduleRepaint(window->getOwnedContent());
+                unfoldComponent(window->getOwnedContent());
+            } else if (zLevel == 1) {
                 scheduleRepaint(window->getOwnedContent());
                 unfoldComponent(window->getOwnedContent());
             }
@@ -62,6 +92,50 @@ void RepaintManager::processRepaintQueue(void)
         repaintQueue.clear();
         g.showPreparedLayer(0, 0, 1024, 600);
     }
+}
+
+/* the topmost visible window that dims the windows below it (its index;
+ * none: the number of windows) */
+uint8_t RepaintManager::findDimmingWindow(void)
+{
+    const uint8_t count = wm.getNumWindows();
+
+    for (uint8_t i = count; i > 0; i--) {
+        Window *window = wm.getWindow(i - 1);
+        if (window && window->isVisible() && window->dimsWindowsBelow()) {
+            return (i - 1);
+        }
+    }
+    return (count);
+}
+
+/* whether the queue holds anything painted in the pass of a window below
+ * the one at index (as repaintQueueEntries() takes them: a component of no
+ * window, a window itself among them, in the first pass; an area to clear
+ * too) */
+bool RepaintManager::isQueuedBelow(uint8_t index)
+{
+    for (const RepaintRequest &request : repaintQueue) {
+        if (!request.valid) {
+            continue;
+        }
+        if (!request.component) {
+            return (true);
+        }
+        Window *window = dynamic_cast<Window *>(request.component);
+        if (!window) {
+            window = request.component->getWindow();
+        }
+        if (!window) {
+            return (true);
+        }
+        for (uint8_t i = 0; i < index; i++) {
+            if (wm.getWindow(i) == window) {
+                return (true);
+            }
+        }
+    }
+    return (false);
 }
 
 void RepaintManager::clearRepaintQueue(void)
