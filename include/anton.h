@@ -720,7 +720,11 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  * time.monotonic_ns() // 1000), the sender's stamp: a native modulation's
  * sample the exact time on the engine's 1 ms grid it was computed for
  * (consecutive samples of a lane exactly 1000 apart, unless the engine
- * missed a tick: anton_stats "modulation" "missed"), a script's
+ * missed a tick: anton_stats "modulation" "missed"; and but for the
+ * mapping's refinement: the firmware stamps in micros(), which the library
+ * maps to CLOCK_MONOTONIC by the smallest difference of paired readings it
+ * has seen, so a later, better reading moves every later stamp once, by a
+ * few us on a machine, some tens of us in a VM), a script's
  * pipe.send the time of the call. JACK's own clock (jack_get_time) is not
  * always CLOCK_MONOTONIC: pipewire-jack's is, jackd2's on Linux is
  * CLOCK_MONOTONIC_RAW, apart from it by what NTP has slewed since the boot

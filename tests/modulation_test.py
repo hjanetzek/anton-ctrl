@@ -412,17 +412,22 @@ def test_lane_rules(an, ids):
     check(not over and 95 <= rate <= 102 and len(seven) >= 1900 / SLOW,
           "slot 3 at max 100/s: %.1f a second (%d in %.2f s); slot 7 beside it every sample "
           "(%d)" % (rate, len(kept), span, len(seven)))
+    # (the firmware's stamps reach CLOCK_MONOTONIC through an offset the library refines when
+    # it sees a smaller difference of paired readings: in a VM a later, better reading moves
+    # every later stamp by some tens of us once; REFINE allows for that)
+    REFINE = 100
     gaps = [b.time_us - a.time_us for a, b in zip(kept, kept[1:])]
-    odd = [g for g in gaps if g != 10000]
+    odd = [g for g in gaps if abs(g - 10000) > REFINE]
     check(gaps and abs(sum(gaps) / len(gaps) - 10000) < 100 * SLOW
           and len(odd) <= 2 * missed + (0 if SLOW == 1 else 10),
-          "evenly spaced: 10 ms apart (mean %.3f ms; %d not 10 ms, %d ticks missed)"
-          % (sum(gaps) / max(1, len(gaps)) / 1000, len(odd), missed))
+          "evenly spaced: 10 ms apart, within the clock mapping's refinement (mean %.3f ms; %d "
+          "more than %d us off, %d ticks missed)"
+          % (sum(gaps) / max(1, len(gaps)) / 1000, len(odd), REFINE, missed))
     off = [min(s.time_us % 10000, 10000 - s.time_us % 10000) for s in kept]
-    far = [d for d in off if d > 500]
+    far = [d for d in off if d > 500 + REFINE]
     check(kept and len(far) <= missed + (0 if SLOW == 1 else 10),
           "each the sample nearest its grid point (a multiple of 10 ms): within 0.5 ms (the "
-          "half of the lane's 1 ms; largest %d us)" % max(off or [0]))
+          "half of the lane's 1 ms) and the clock mapping's refinement (largest %d us)" % max(off or [0]))
     _, worst = sine_fit(kept, 2.0) if kept else (0, 1)
     check(worst < 1e-5, "the values on the 2 Hz sine at their stamps (%.2g)" % worst)
     lane_seqs_consecutive(seven, "slot 7's every sample beside")
