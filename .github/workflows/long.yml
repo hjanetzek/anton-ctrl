@@ -315,9 +315,12 @@ jobs:
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build
           ccache -s
-      - name: JACK server (dummy driver)
+      # 256 frames (as tools/vm-test.sh), not ci.yml's 1024: pattern_test's All Notes Off
+      # check wants an off within 100 ms, which 1024-frame periods (3-4 cycles, 85-107 ms)
+      # miss every time (known, not this workflow's to change)
+      - name: JACK server (dummy driver, 256 frames)
         run: |
-          jackd --no-realtime -d dummy -r 48000 -p 1024 > jackd.log 2>&1 &
+          jackd --no-realtime -d dummy -r 48000 -p 256 > jackd.log 2>&1 &
           sleep 2
           cat jackd.log
       - name: Load (stress-ng on every CPU)
@@ -379,13 +382,17 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build-tsan --target libanton
           ccache -s
-      - name: JACK server (dummy driver)
+      # 256 frames (as tools/vm-test.sh), not ci.yml's 1024: pattern_test's All Notes Off
+      # check wants an off within 100 ms, which 1024-frame periods (3-4 cycles, 85-107 ms)
+      # miss every time (known, not this workflow's to change)
+      - name: JACK server (dummy driver, 256 frames)
         run: |
-          jackd --no-realtime -d dummy -r 48000 -p 1024 > jackd.log 2>&1 &
+          jackd --no-realtime -d dummy -r 48000 -p 256 > jackd.log 2>&1 &
           sleep 2
           cat jackd.log
-      # the tests preload libtsan with tests/anton-tsan.supp (halt_on_error: a race
-      # ends the run with its SUMMARY line, which tests/stress.sh counts)
+      # libtsan preloaded and tests/anton-tsan.supp, as the tests do themselves (all but
+      # presets_test, which would fail to dlopen the library); halt_on_error: a race ends
+      # the run with its SUMMARY line, which tests/stress.sh counts
       - name: The library suites under TSan (tests/stress.sh)
         run: |
           status=0
@@ -393,6 +400,8 @@ jobs:
           echo >> "$GITHUB_STEP_SUMMARY"
           for suite in anton modulation pattern presets; do
             tests/stress.sh -n "$REPEATS" -t 3600 -o stress "tsan-$suite" -- \
+              env LD_PRELOAD="$(gcc -print-file-name=libtsan.so)" \
+              TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$PWD/tests/anton-tsan.supp" \
               tests/${suite}_test.py --jack --lib build-tsan/libanton.so || status=1
             cat "stress/tsan-$suite.md" >> "$GITHUB_STEP_SUMMARY"
           done

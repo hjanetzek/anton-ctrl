@@ -78,8 +78,9 @@ summary=$out/$name.md
 		echo
 		echo "| check | failed | runs | first seen as |"
 		echo "| --- | --: | --- | --- |"
-		cut -f1 "$fails" | sort | uniq -c | sort -rn | while read -r count key; do
-			which=$(awk -F'\t' -v k="$key" '$1 == k { print $2 }' "$fails" | paste -sd, -)
+		# a check counted once per run (with its numbers folded, two slots' lines can be one)
+		cut -f1,2 "$fails" | sort -u | cut -f1 | sort | uniq -c | sort -rn | while read -r count key; do
+			which=$(awk -F'\t' -v k="$key" '$1 == k { print $2 }' "$fails" | sort -nu | paste -sd, -)
 			first=$(awk -F'\t' -v k="$key" '$1 == k { print $3; exit }' "$fails")
 			printf '| `%s` | %s of %s | %s | `%s` |\n' "${key//|/\\|}" "$count" "$runs" "$which" "${first//|/\\|}"
 		done

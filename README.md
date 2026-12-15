@@ -825,7 +825,9 @@ The jobs, in parallel:
   summary lists each input with the sanitizer's `SUMMARY` line and the commands to reproduce
   it, the inputs and logs are the artifact `fuzz-findings-TARGET` (docs/fuzzing.md "Findings
   from CI").
-- **stress** (one per suite and load; the `arch` job's container and JACK server):
+- **stress** (one per suite and load; the `arch` job's container, the JACK server at 256
+  frames rather than 1024: `pattern_test.py --jack`'s All Notes Off check, an off within
+  100 ms, fails every time at 1024-frame periods, a known open item):
   `anton_test.py --jack`, `modulation_test.py --jack`, `pattern_test.py --jack`,
   `presets_test.py --jack` and `tests/run.sh`, each `stress_repeats` times through
   `tests/stress.sh`, which runs them all to the end and writes a pass count and a table of the
@@ -834,7 +836,7 @@ The jobs, in parallel:
   failure of an idle suite fails the run; the loaded ones (stress-ng) report their counts but
   do not fail it (they are for the margins).
 - **tsan** (`-DSANITIZE_THREAD=ON`, `build-tsan/libanton.so`): the four library suites with
-  `--jack`, `tsan_repeats` times each, with `tests/anton-tsan.supp`; a race ends a run with its
+  `--jack`, `tsan_repeats` times each, libtsan preloaded with `tests/anton-tsan.supp`; a race ends a run with its
   `SUMMARY: ThreadSanitizer` line, counted like a failed check.
 
 Not in the long runs: `tests/timing.sh` (and `alsa.sh`): they need the ALSA sequencer
