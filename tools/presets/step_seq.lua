@@ -364,11 +364,17 @@ function onClose(valueObject, value)
     end
 end
 
--- shown, replaced or closed, whoever did it: closed, the selection goes
+-- shown, replaced or closed, whoever did it: closed, the selection goes;
+-- shown by another (a script, a host) with none selected, the Step knob's
+-- step is
 function pages.onDetailChange(new, old)
     detailShown = new ~= 0
     if not detailShown then
         selected = {}
+    elseif #selection() == 0 then
+        cursor = param(DSTEP)
+        selected = { [cursor] = true }
+        loadDetail()
     end
     repaintWidget()
 end

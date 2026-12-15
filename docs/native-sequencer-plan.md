@@ -270,7 +270,8 @@ change):** Step Seq (`tools/presets/step_seq.lua`, `tools/make_presets.py`; pres
 - **The widget's touches** (both layouts' widgets, the copy too): `CLICK` toggles a step
   while no detail shows, selects it while one does (Multi on: adds it, or removes it while
   another stays); `LONG` selects the step alone and `pages.showDetail`s the page (while
-  one shows: as `CLICK` without Multi). The widget marks the selection (the note's name in
+  one shows: as `CLICK` without Multi); a detail shown by someone else (a script, a host)
+  with nothing selected selects the Step knob's step. The widget marks the selection (the note's name in
   green, a bar under it; the cursor a second bar), and on the Mini with no detail
   Chance's step as before.
 - **The Mini's long press:** a push held 500 ms on a step's knob (Notes, Vel, Chance's

@@ -57,17 +57,29 @@ lua 1 local s = modulation.stats() print("stepseq=" .. s.patterns)
 expect log lua: stepseq=1
 expect screenshot presets-step-seq
 # Step Seq's step details (S1b-2): a touch held on step 3 of the widget (a
-# LONG) shows the detail page over the Notes page, step 3 selected; Multi
-# on and a tap on step 5 (the panel's own widget) adds it: Note and Velocity
-# "mixed"; a tap outside the panel closes it and clears the selection (the
-# page as before, once the control set the tap on the widget made active is
-# the first again)
+# LONG) shows the detail page over the Notes page; closed again. For the
+# screenshot it is shown by the script (a touch's control set change
+# repaints the status line under the panel at its own time), the Step
+# knob's step (3) selected; Multi on, Step on 5 and pushed (knob 8 of the
+# panel's control set) adds step 5: Note and Velocity "mixed"; a tap outside
+# the panel closes it and clears the selection (the page as before)
 touch 176 458 800
 expect log detail page 4 shown over page 1
-lua 1 parameterMap.set(1, PT_VIRTUAL, 197, 1)
-wait 200
-touch 298 458 100
+lua 1 pages.closeDetail() pages.setActiveControlSet(1)
 wait 300
+lua 1 pages.showDetail(4)
+wait 300
+lua 1 parameterMap.set(1, PT_VIRTUAL, 197, 1)
+wait 300
+lua 1 parameterMap.set(1, PT_VIRTUAL, 199, 4)
+wait 300
+potSwitch 8 1
+potSwitch 8 0
+wait 300
+# the status line under the dimmed page drawn again (the panel reaches down
+# to it; whether it was drawn before the panel depends on timing)
+lua 1 info.setText("")
+wait 500
 expect screenshot presets-step-seq-detail
 touch 500 100 50
 wait 300
