@@ -372,6 +372,10 @@ public:
      * 
      */
     void enable(bool newPresetLoaded = false);
+    /** @brief The maps' pass (the value functions of the values changed) at
+     *  the next chance instead of up to 25 ms later: the host's value
+     *  change (libanton's anton_set_value, a pad pressed on a controller). */
+    static void passSoon(void);
 
     /**
      * @brief Disable parameter map repainting

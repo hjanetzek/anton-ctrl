@@ -61,6 +61,16 @@ static_assert(sizeof(Control) == 32,
 
 char Control::nameBuffer[Control::MaxNameLength + 1];
 
+void (*controlViewHook)(const Preset *preset, uint8_t pageId, uint8_t what) = nullptr;
+
+/* the host told (Control.h: controlViewHook) */
+static inline void viewChanged(const Preset *preset, uint8_t pageId, uint8_t what)
+{
+    if (controlViewHook && preset) {
+        controlViewHook(preset, pageId, what);
+    }
+}
+
 Control::Control()
     : id(0), pageId(0), controlSetId(0), nameHandle(VramStore::invalidHandle)
 {
@@ -116,7 +126,9 @@ uint16_t Control::getId(void) const
 
 void Control::setPageId(uint8_t newPageId)
 {
+    viewChanged(preset, pageId, ControlView::structure);
     pageId = newPageId;
+    viewChanged(preset, pageId, ControlView::structure);
 }
 
 uint8_t Control::getPageId(void) const
@@ -142,6 +154,7 @@ Control::Mode Control::getMode(void) const
 void Control::setColour(uint32_t newColour)
 {
     colour = newColour;
+    viewChanged(preset, pageId, ControlView::look);
 }
 
 uint32_t Control::getColour(void) const
@@ -156,6 +169,7 @@ uint16_t Control::getColour565(void) const
 
 void Control::setName(const char *newName)
 {
+    viewChanged(preset, pageId, ControlView::structure);
     if ((newName == nullptr) || (newName[0] == '\0')) {
         /* A control without a name takes nothing in the store; one that had
          * a name keeps its record and the record is emptied. */
@@ -195,6 +209,7 @@ const char *Control::getName(void) const
 void Control::setControlSetId(uint8_t newControlSetId)
 {
     controlSetId = newControlSetId;
+    viewChanged(preset, pageId, ControlView::structure);
 }
 
 uint8_t Control::getControlSetId(void) const
@@ -210,11 +225,13 @@ Control::Variant Control::getVariant(void) const
 void Control::setVariant(Control::Variant newVariant)
 {
     variant = (uint8_t)newVariant;
+    viewChanged(preset, pageId, ControlView::look);
 }
 
 void Control::setVisible(bool shouldBeVisible)
 {
     visible = shouldBeVisible;
+    viewChanged(preset, pageId, ControlView::structure);
 }
 
 bool Control::isVisible(void) const
@@ -230,6 +247,7 @@ Rectangle Control::getBounds(void) const
 void Control::setBounds(const Rectangle &newBounds)
 {
     bounds = newBounds;
+    viewChanged(preset, pageId, ControlView::structure);
 }
 
 void Control::setValues(std::vector<ControlValue> &newValues)

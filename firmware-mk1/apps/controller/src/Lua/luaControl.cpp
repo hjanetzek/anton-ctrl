@@ -532,7 +532,11 @@ int control_setActiveValueId(lua_State *L)
     if (!control) {
         return (luaL_error(L, "failed: not a valid control"));
     }
-    lua_pushboolean(L, ctx(L).delegate->setActiveValue(control->getId(), valueId));
+    const bool active = ctx(L).delegate->setActiveValue(control->getId(), valueId);
+    if (active && controlViewHook) {
+        controlViewHook(ctx(L).preset, control->getPageId(), ControlView::active);
+    }
+    lua_pushboolean(L, active);
     return (1);
 }
 
