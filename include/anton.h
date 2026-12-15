@@ -4,7 +4,22 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 13 (this version): timestamped lanes, anton_read_lane_samples: every
+ * API 14 (this version): the timestamped lanes slimmer for a host that
+ * reads them often (zynthian's modulation manager): anton_lane_rules, the
+ * reader's choice of lanes (by id, or by slot and name) and a decimation
+ * per lane (at most max_rate_hz, the samples nearest an even time grid),
+ * applied in the library as the ring is read, before any sample is
+ * converted; each sample's lane_seq (its number in its lane) and
+ * ANTON_LANE_LOST (samples of that lane lost before it), so an overflow's
+ * lanes are known; anton_read_lane_samples_slim, the samples without the
+ * name (anton_lane_slim, 48 bytes: names from anton_lanes by lane_id).
+ * anton_read_lane_samples (API 13) is unchanged but for the rules and
+ * ANTON_LANE_LOST in its flags; readers of their own (anton_lane_reader_open:
+ * up to 4 beside the default one, each with its own position in the ring,
+ * its own rules and its own overflow; one falling behind loses only its
+ * own samples); jack_frames' basis documented. See "Timestamped lanes".
+ *
+ * API 13: timestamped lanes, anton_read_lane_samples: every
  * sample of every lane (data pipe) with its time (CLOCK_MONOTONIC us, the
  * sender's own stamp: a native modulation's exact 1 ms grid) and, when a
  * JACK client runs, its JACK frame time, from one ring for all lanes
@@ -232,7 +247,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 13
+#define ANTON_API_VERSION 14
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -672,13 +687,82 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  * process cycle is its offset into that cycle (negative: in the past).
  *
  * seq: the sample's number in the ring (all lanes), consecutive; a gap
- * means samples not handed out (overflow, or a lane gone). lane_id and
+ * means samples not handed out (overflow, a lane gone, API 14: the rules). lane_id and
  * name: the lane's (anton_lanes "id" maps it to the range); slot: the
  * sender's. The samples of a lane gone (its source unloaded, or another
  * preset loaded or a state restored into its slot) are dropped from the
  * ring, also those not yet read. Values are the raw floats sent
- * (anton_lanes "range"). */
+ * (anton_lanes "range").
+ *
+ * API 14:
+ *
+ * lane_seq (anton_lane_slim): the sample's number in its lane, 0, 1, 2 ...
+ * from the lane's first sample, given as it is sent (anton_lanes "samples"
+ * counts them); consecutive per lane but where samples of the lane were
+ * lost in the ring, or left out by a rule (below). ANTON_LANE_LOST in
+ * flags (both calls): samples of this lane were lost in the ring (an
+ * overflow) since the lane's last sample handed out, not those a rule left
+ * out: a reader restarts that lane only (its ramp from this sample). The
+ * ring's seq stays as it was (all lanes; *overflow as before).
+ *
+ * jack_frames' basis (API 14, documented; unchanged since API 13): the
+ * frame time of the JACK server the runtime's own clients run on (the
+ * sources' clients, anton_source_load's jackname: the server the host
+ * uses too), by jack_time_to_frames of the first of them running, so
+ * against that server's frame clock, as the host's own client sees it.
+ * JACK's clock (jack_get_time) is CLOCK_MONOTONIC_RAW with jackd2 and
+ * CLOCK_MONOTONIC with pipewire-jack (apart by NTP's slewing since the
+ * boot: up to seconds), so time_us is not passed as it is: the library
+ * measures the offset between the two clocks (CLOCK_MONOTONIC, then
+ * jack_get_time, back to back) at every read call that maps frames, once
+ * per 256 samples, and maps time_us minus it; right under both servers.
+ * Accuracy: the offset's own reading, a microsecond or two (the two
+ * calls' distance), plus the clocks' drift over a sample's age at the read
+ * (slewing is at most 500 ppm, usually far less: under 50 us for a sample
+ * 100 ms old, typically about 1), plus jack_time_to_frames' own estimate
+ * of the current cycle (its DLL: a frame or two, more where the period
+ * jitters). A host converting time_us itself does the same: offset =
+ * CLOCK_MONOTONIC now - jack_get_time() now. None without a running client
+ * (MIDI transport, or before the first source's client starts).
+ *
+ * Rules (anton_lane_rules): the reader's choice of lanes and their rate,
+ * applied in the library as the ring is read, before the samples are
+ * converted or copied: the producer is untouched (lock-free, no
+ * allocation, every sample into the ring as before), and the samples left
+ * out are read from the ring and dropped (they count as read: no overflow
+ * from them). The rules are a reader's (below): anton_lane_rules sets the
+ * default reader's (both its read calls), anton_lane_reader_rules an
+ * opened reader's; n = 0 (the default) is every sample of every lane, API
+ * 13's behaviour. Each rule matches a lane by
+ * lane_id (not 0: that lane only, slot and name not looked at) or, with
+ * lane_id 0, by slot (-1: any) and name ("": any); a lane takes the first
+ * rule that matches it, and a lane no rule matches is left out. Rules
+ * naming ids or slots that have no lane (none yet, or gone) match nothing
+ * and are harmless. Lane ids are per runtime and never reused: a source
+ * loaded again (or a state restored into its slot: its script makes its
+ * pipes again) has new ids, which a rule by id does not match until it is
+ * set again with them; a rule by slot and name matches the new lane at
+ * once. The rules by slot and name are the robust choice for a host that
+ * routes "slot S's lane NAME" (zynthian's modulation manager); by id is
+ * for one lane exactly, the instance it saw. A new set of rules replaces
+ * the old at once (the samples still in the ring are read under it).
+ *
+ * Decimation (max_rate_hz > 0): at most one sample per point of an evenly
+ * spaced grid, the multiples of the period (1e6 / max_rate_hz us, rounded
+ * to whole us) on CLOCK_MONOTONIC (the same points for every lane), and of
+ * the samples around a point the one nearest it (not the first N of a
+ * second): a sample before the point is kept when the lane's next one
+ * (expected the lane's last interval later) would be farther from it, else
+ * the first at or after it. None is held back to decide (a kept sample is
+ * handed out at the read that finds it). A 1 kHz LFO at max_rate_hz 100
+ * gives 100 a second, 10 ms apart, each within half the lane's interval
+ * of its grid point; a lane slower than max_rate_hz keeps every sample.
+ * The values are the samples' own (not averaged), at their own time_us: a
+ * reader interpolating between them stays on the waveform. Under a new set
+ * of rules a lane's first kept sample is the one at (or nearest) the next
+ * grid point. max_rate_hz 0: every sample. */
 #define ANTON_LANE_JACK_FRAMES 1 /* anton_lane_stamped.flags: jack_frames is set */
+#define ANTON_LANE_LOST 2        /* API 14: samples of this lane lost in the ring before it */
 typedef struct {
     uint64_t seq;
     uint64_t time_us;     /* CLOCK_MONOTONIC, us */
@@ -693,6 +777,61 @@ typedef struct {
 /* up to max samples, oldest first: the number read (0: none waiting) */
 int anton_read_lane_samples(anton_runtime *rt, anton_lane_stamped *samples, int max,
                             int *overflow);
+
+/* API 14: a sample without the name (the lane's from anton_lanes by
+ * lane_id), with its lane_seq; 48 bytes */
+typedef struct {
+    uint64_t seq;         /* the ring's (all lanes) */
+    uint64_t lane_seq;    /* the sample's number in its lane */
+    uint64_t time_us;     /* CLOCK_MONOTONIC, us */
+    uint32_t lane_id;     /* anton_lanes "id" */
+    int32_t slot;
+    float value;
+    uint32_t jack_frames; /* with ANTON_LANE_JACK_FRAMES */
+    int32_t flags;        /* ANTON_LANE_* */
+    int32_t reserved;
+} anton_lane_slim;
+/* as anton_read_lane_samples, the same ring and rules */
+int anton_read_lane_samples_slim(anton_runtime *rt, anton_lane_slim *samples, int max,
+                                 int *overflow);
+
+/* API 14: a rule of a reader's (see above) */
+typedef struct {
+    uint32_t lane_id;    /* not 0: this lane only */
+    int32_t slot;        /* with lane_id 0: the sender's slot, -1 any */
+    char name[64];       /* with lane_id 0: the lane's name, "" any */
+    float max_rate_hz;   /* 0: every sample; else at most this many a second */
+    int32_t reserved;    /* 0 */
+} anton_lane_rule;
+/* the default reader's rules, up to 64, replacing the last (n = 0: every
+ * lane, every sample). ANTON_EINVAL: more than 64, max_rate_hz not 0..1e6,
+ * a slot not -1..71 (with lane_id 0), a name without its NUL. */
+int anton_lane_rules(anton_runtime *rt, const anton_lane_rule *rules, int n);
+
+/* API 14: readers of their own. Each has its own read position in the
+ * ring, its own rules and its own overflow and lost accounting: a reader
+ * that falls behind (more than the ring's 8192 samples) loses only its own
+ * samples, the others none; the producer never waits for any of them (it
+ * does not know them). Up to 4 opened beside the default reader (the one
+ * anton_read_lane_samples, anton_read_lane_samples_slim and
+ * anton_lane_rules read, open from the runtime's start). An opened reader
+ * starts at the ring's newest sample (none older), with no rules; its
+ * lane_seq continuity from there (ANTON_LANE_LOST only for its own
+ * losses). Reads, rules and close of one reader are serialised (a lock
+ * each); different readers read side by side from any threads. The
+ * readers go with the runtime (anton_destroy); a reader closed or of a
+ * runtime gone is ANTON_EINVAL. anton_stats "rings" "lanes" "samples":
+ * the default reader's "queued", "lost", "rules" and "readers", the opened
+ * ones' [{"queued","lost","rules"}]. */
+typedef struct anton_lane_reader anton_lane_reader;
+/* NULL when 4 are open (ANTON_EBUSY, anton_last_error) */
+anton_lane_reader *anton_lane_reader_open(anton_runtime *rt);
+int anton_lane_reader_close(anton_lane_reader *reader);
+/* as anton_lane_rules, the reader's own */
+int anton_lane_reader_rules(anton_lane_reader *reader, const anton_lane_rule *rules, int n);
+/* as anton_read_lane_samples_slim, from the reader's own position */
+int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, int max,
+                           int *overflow);
 
 /* view events: what the page views of the source in slot show has
  * changed. The source on screen's come from the window (7E 60-7E 62) at

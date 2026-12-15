@@ -1506,3 +1506,117 @@ another source's loads (the ticks the engine itself missed while the firmware th
 the ring lost none); a Lua LFO's (10 ms timer) samples all there, each value the sine at its
 stamp within 70 us idle, 640 us during loads (its phase from schedule.now(), whole ms); Send
 LFO's 50 a second all there. No overflow at a 100 ms read interval.
+
+## 21. Lane rules, per-lane continuity, slim samples (API 14, 2026-12-14)
+
+Branch `api14`. `ANTON_API_VERSION` 14. What zynthian's modulation manager asked for after
+integrating §20 (it measured 1005 of 1008 ticks on the curve and about 7 us per lane per poll
+in Python). The reference is include/anton.h ("Timestamped lanes", "API 14").
+
+**Rules** (`anton_lane_rules(rt, rules, n)`): the reader's choice of lanes and their rates,
+one call with an array of `anton_lane_rule` {`lane_id`, `slot`, `name[64]`, `max_rate_hz`},
+replacing the last set; `n = 0` (the default) is every sample of every lane (API 13). A rule
+matches a lane by `lane_id` (not 0), or by `slot` (-1: any) and `name` ("": any); a lane takes
+the first rule that matches, a lane none matches is left out; ids or slots without a lane
+match nothing (harmless). Applied in the library as the ring is read, before any sample is
+converted or copied: the producer (the pipe tap, lock-free, no allocation) is untouched,
+the samples left out are read from the ring and dropped (no overflow from them). The lane's
+rule is resolved once per set of rules (cached per reader and lane). The rules are a
+reader's: `anton_lane_rules` sets the default reader's, `anton_lane_reader_rules` an opened
+reader's (below).
+
+**Readers** (zynthian will have two: the Python modulation manager and later a native
+renderer feeding a timed-automation ring in jalv): `anton_lane_reader_open(rt)` →
+`anton_lane_reader *` (NULL and `ANTON_EBUSY` when 4 are open), `anton_lane_reader_rules(r,
+rules, n)`, `anton_lane_reader_read(r, anton_lane_slim *, max, &overflow)`,
+`anton_lane_reader_close(r)`. Each has its own read position in the ring (a cursor:
+host/core/lanering.h's ring is now one producer, any number of consumers, each slot a seqlock
+they all read), its own rules and per-lane state (lane_seq continuity, decimation grid), its
+own overflow and lost count: a reader that falls behind skips ahead alone, the producer never
+waits and knows nothing of the readers. A reader opens at the ring's newest sample, with each
+lane's count taken under the lane table's lock at the same moment (no false `lost`). The
+default reader (`anton_read_lane_samples`, `_slim`, `anton_lane_rules`) is the first of five
+fixed reader slots in the runtime, always open, from the runtime's start: API 13 unchanged.
+The slots are part of the runtime (no allocation at open, none in the producer). One lock per
+reader serialises its reads, rules and close; readers read side by side. `anton_stats`
+`rings.lanes.samples`: the default's `queued`, `lost`, `rules`, and `readers`, the opened
+ones' figures. Python: `an.lane_reader(rules)` → `LaneReader` (`read()`, `rules()`,
+`close()`, a context manager). Filter and decimation stay one call with the rule array
+rather than two (`filter`, `decimate`): a rule by slot and name with its own rate covers both
+and a reloaded source's new lane, which per-id calls would need redoing.
+
+**jack_frames' basis** (anton.h): the frame time of the JACK server the runtime's own source
+clients run on (the server the host uses), through `jack_time_to_frames` of the first running
+one. jackd2's `jack_get_time` is CLOCK_MONOTONIC_RAW, pipewire-jack's CLOCK_MONOTONIC, so the
+library maps `time_us` minus the offset of the two clocks, measured back to back at every
+read call that maps frames (once per 256 samples). Accuracy: the offset reading a microsecond
+or two, the clocks' drift over the sample's age (NTP slews at most 500 ppm: under 50 us at
+100 ms), `jack_time_to_frames`' own estimate (a frame or two). Valid under both servers.
+
+*By id or by slot and name:* both. Ids are per runtime and never reused, so a source loaded
+again (or a state restored into its slot: its script makes its pipes again) has new ids, which
+a rule by id does not match until it is set again. A rule by slot and name matches the new
+lane at once, with nothing to redo; zynthian routes "slot S's lane NAME", so that is its
+choice (a snapshot load restores states into slots, which renews every lane). By id is for
+exactly the instance seen.
+
+*Decimation* (`max_rate_hz` > 0): one sample per point of an even grid, the multiples of
+the period (1e6 / max_rate_hz us, rounded) on CLOCK_MONOTONIC, the same points for every lane;
+the sample nearest each point, decided as it is read without holding any back: a sample
+before the point is kept when the lane's next one, expected its last interval later, would be
+farther; otherwise the first at or after the point. The values are the samples' own at
+their own stamps (no averaging), so interpolation between them stays on the waveform; a lane
+slower than the rate keeps every sample.
+
+**Per-lane continuity:** each sample carries `lane_seq`, its number in its lane (0, 1, 2 ...;
+given by the tap under the lane table's lock where the id is, carried in the ring slot), and
+`ANTON_LANE_LOST` (2) in `flags` when samples of that lane were lost in the ring since the
+lane's previous sample read; samples a rule left out are not "lost" (the flag waits for the
+lane's next delivered sample if its first after the loss is decimated away). A reader
+restarts the ramps of those lanes only. The ring's `seq` and `*overflow` are as before.
+
+**Slim samples:** `anton_read_lane_samples_slim(rt, anton_lane_slim *, max, &overflow)`:
+{`seq`, `lane_seq`, `time_us`, `lane_id`, `slot`, `value`, `jack_frames`, `flags`,
+`reserved`}, 48 bytes, no name (names from `anton_lanes` by `lane_id`).
+`anton_read_lane_samples` and `anton_lane_stamped` are unchanged (binary-compatible; the
+rules and the LOST flag apply to it too).
+
+**Python** (zynlibs/anton/anton.py, still copyable unchanged): `read_lane_samples()` uses the
+slim call by default (`slim=False`: the API 13 call), unpacks with `struct.iter_unpack`
+into `LaneSample(slot, lane_id, name, time_us, jack_frames|None, value, seq, lane_seq, lost)`
+(two fields added at the end; `lane_seq` None from the full call), the names from a cached
+`lanes()` lookup (`lane_names()`), looked up again when an unknown id turns up.
+`lane_rules([LaneRule(lane_id=0, slot=-1, name="", max_rate_hz=0.0), ...])` (plain ints are
+lane ids).
+
+**What zynthian does with it:** `lane_rules([LaneRule(slot=S, name=N, max_rate_hz=R)
+for each routed lane])` when its routes change (not when a source reloads); on a sample with
+`lost`, restart that lane's ramp; `overflowed` alone no longer means every lane.
+
+**Tests** (`tests/modulation_test.py`): the slim and the full read taking turns on one ring
+(each sample handed out once, the same lanes, slots, names, times, values; `lane_seq`
+consecutive within a read and across a full read the number of the lane's samples there;
+`anton_lane_stamped` still 104 bytes); `lane_seq` consecutive per lane in the 2 s of reads; a
+filter by id (only those; an id with no lane harmless; `n = 0` all again, the left-out lane's
+next sample a jump in `lane_seq` but not lost), by slot and name, rules that match nothing;
+decimation of a 1 kHz LFO to 100/s (about 100 a second, each 10 ms after the last, each
+within 0.5 ms of its grid point, the values the sine at their stamps; the other lane's every
+sample beside it) and to 300/s (a period that is not a whole number of the lane's); rules
+refused (65, a negative rate, slot 72); an overflow of the two engine lanes with a Lua lane
+loaded after it (its samples whole from `lane_seq` 0, none lost; each engine lane's first
+sample `lost` with the jump, then consecutive); after a reload a rule by the old id matches
+nothing, one by slot and name the new lane; readers: beside the default reader (every sample,
+read every 100 ms) reader A (slot 3 by id, every sample, every 100 ms) and reader B (slot 7 by
+slot at 50/s, not read for more than the ring): A complete and the same samples of slot 3 as
+the default reader's, neither overflowed, B alone overflowed (its first sample `lost`; its
+lost count in `anton_stats`, the others' 0), then 50 a second; a fifth reader refused, a closed
+one's read refused; with `--jack` A's frame times those of the default reader's for the same
+samples (each read mapping with its own offset; within 2 frames).
+
+**Measured** (x86, 8 engine LFOs at 1 kHz in 8 slots, `read_lane_samples()` every 100 ms for
+4 s, the time in the call; the machine shared, five runs): API 13's wrapper (the full struct,
+ctypes field access) 1010-1160 us per 1000 samples; the slim call with `struct.iter_unpack`
+and the cached names 490-560 us per 1000 (about half), of which the library's read itself
+50-90 us; `slim=False` (the API 13 call, now with `lane_seq` and `lost`) 1150-1290; with
+`LaneRule(max_rate_hz=100)` on all eight 100-160 us per 100 ms read against 810-930 (80
+samples a read instead of 800).

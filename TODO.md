@@ -388,8 +388,16 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         8192 (host/core/lanering.h), each with its time on CLOCK_MONOTONIC (the engine's
         exact 1 ms grid stamps, a script's pipe.send time) and its JACK frame time when a
         client runs, the lane's id (`anton_lanes` "id"); overflow drops the oldest;
-        anton_read_lanes unchanged. Python `read_lane_samples()`. Open: per-subscriber
-        decimation (none: one reader takes all; zynthian reads every 100 ms).
+        anton_read_lanes unchanged. Python `read_lane_samples()`.
+  - [x] **Lane rules, per-lane continuity, slim samples** (API 14; anton.h, §21):
+        `anton_lane_rules` (the reader's lanes by id or by slot and name, decimation to
+        `max_rate_hz` on an even grid, the sample nearest each point; applied at the read,
+        the producer untouched), `lane_seq` and `ANTON_LANE_LOST` per sample (which lanes an
+        overflow hit), `anton_read_lane_samples_slim` (48 bytes, no name). Python
+        `read_lane_samples()` slim by default (about 0.55 us a sample, was 1.1),
+        `lane_rules()`. Readers of their own (`anton_lane_reader_open`, up to 4: their own
+        position, rules and overflow; Python `LaneReader`) for zynthian's Python manager and
+        its later native renderer into jalv. jack_frames' basis documented (anton.h).
   - [ ] **Sample-accurate 14-bit MIDI out from the JACK callback:** a parameter target
         rendered into the source's JACK MIDI port in the process callback, at the frame of
         each sample's time (the engine's function of time evaluated there), 14 bit where the
