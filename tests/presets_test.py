@@ -1348,7 +1348,9 @@ def grid_offsets(onsets, rate, bpm, step, latency_step=None):
     """the onsets' offsets (ms) from the step grid, the latency (a constant:
     found on the latency_step grid as the one that puts most of them
     nearest, so a ratchet's note between steps does not move it) out; the
-    roll's first beat left out (pattern_test.py's grid_spread)"""
+    roll's first beat left out (pattern_test.py's grid_spread). The
+    latency is known only up to whole latency steps: the smallest that
+    fits is taken (pattern_test.py's least_latency)"""
     beat_ms = 60000.0 / bpm
     beats = [f / rate * bpm / 60.0 for f in onsets]
     beats = [b for b in beats if b >= 1.0]
@@ -1362,10 +1364,32 @@ def grid_offsets(onsets, rate, bpm, step, latency_step=None):
     def most(latency_ms):
         o = sorted(abs(x) for x in offsets(latency_ms, latency_step or step))
         return o[int(len(o) * 0.8)]
-    best = min((x * 0.25 for x in range(0, 800)), key=most)
+    best = least_latency(most)
     o = offsets(best, step)
     middle = sorted(o)[len(o) // 2]
     return max(abs(x - middle) for x in o), best + middle
+
+
+def least_latency(score):
+    """the smallest latency (ms, a quarter-ms step, under 200 ms) whose
+    score (the onsets' distance from the grid) is the least: a latency a
+    whole grid step more scores the same but for floating-point noise, and
+    min() alone took such a one when the noise made it smaller by 1e-13,
+    moving every step one back (CI, jackd2 with 1024 frames: Euclid Drums'
+    hits on step -1); the latency (two or three JACK periods, 20-64 ms) is
+    less than a step at the tempi tested"""
+    scores = [(x * 0.25, score(x * 0.25)) for x in range(0, 800)]
+    least = min(s for _, s in scores)
+    return next(x for x, s in scores if s <= least + 1e-6)
+
+
+def test_least_latency():
+    """notes exactly on the sixteenths at 120 BPM, 13 ms late: the latency
+    13 ms, not 138 (one step more, which min() took for its 1e-13 less)"""
+    onsets = [i * 6000 + 13 * 48 for i in range(40)]
+    _, latency = grid_offsets(onsets, 48000, 120, 0.25)
+    check(abs(latency - 13) < 0.01,
+          "grid_offsets: the latency the smallest that fits (13 ms: %.2f)" % latency)
 
 
 def note_ons(events, channel):
@@ -1432,6 +1456,7 @@ def main():
     args = parser.parse_args()
 
     test_files()
+    test_least_latency()
     an = z.anton(args.lib)
     work = Path(tempfile.mkdtemp(prefix="anton-presets-"))
     an.create(str(work), lane_rate=1000,
