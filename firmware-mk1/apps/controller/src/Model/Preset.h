@@ -59,6 +59,36 @@ public:
     const Page &getPage(uint8_t pageId) const;
 
     /**
+     * @brief The detail page shown over the current page (an Anton
+     * extension, pages.showDetail), 0 for none.
+     *
+     * The preset context's state, whether it is on screen or not: the
+     * window draws it, a context in the background only keeps it. Not
+     * written anywhere: a new load starts without one.
+     */
+    uint8_t getDetailPageId(void) const
+    {
+        return (detailPageId);
+    }
+    void setDetailPageId(uint8_t pageId)
+    {
+        detailPageId = pageId;
+    }
+
+    /**
+     * @brief The control set whose knobs a detail page's controls take: the
+     * lowest one any of its shown controls with an input is in (0-based).
+     */
+    uint8_t getDetailControlSetId(uint8_t pageId) const;
+
+    /**
+     * @brief The panel a detail page is drawn in: its shown controls' and
+     * groups' bounds together, with a margin, within the page area.
+     * Empty (0 x 0) for a page with nothing shown.
+     */
+    Rectangle getDetailBounds(uint8_t pageId) const;
+
+    /**
      * @brief The control set to put a page on when a preset is entered.
      *
      * The one preferred if the page has controls in it, or else the page's
@@ -287,6 +317,7 @@ private:
     TargetDevice targetDevice = TargetDevice::mk2;
     char name[MaxNameLength + 1];
     bool controlSetIndicatorVisible = true;
+    uint8_t detailPageId = 0;
     char projectId[MaxProjectIdLength + 1];
     bool valid;
 

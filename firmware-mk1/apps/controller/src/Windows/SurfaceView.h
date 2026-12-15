@@ -29,10 +29,14 @@ struct SurfaceViewSource {
     uint8_t currentControlSetId = 0;
     uint8_t row = 1;
     uint16_t selectedControlId = 0;
+    /** The detail page shown over the current page (an Anton extension), 0
+     *  none: the page view's "overlay"; the knobs are its controls'. */
+    uint8_t detailPageId = 0;
     /** The value a control's knob turns (its handle). */
     std::function<uint8_t(const Control &)> activeValueIndex;
-    /** The control and value knob @p potId (0-based) turns on the current
-     *  page; null: no knob names a control. */
+    /** The control and value knob @p potId (0-based) turns now (on the
+     *  current page, or on the detail page shown over it); null: no knob
+     *  names a control. */
     std::function<bool(uint8_t potId, const Control *&target, uint8_t &valueIndex)> knobTarget;
 };
 

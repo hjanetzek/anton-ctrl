@@ -9,6 +9,11 @@
  * and the modulation fixture (8: its FUZZ control's value picks a call of
  * the modulation engine's Lua API and its options). Slot 7 takes the state
  * of another source now and then (anton_state_get, anton_state_set).
+ * Slot 9 has the detail fixture (detail pages, the long press): reached by
+ * the calls' wider slot choice (-2..80), its widget STEPS (control 1) shows
+ * the detail page on a LONG, its CMD (control 3) runs pages.showDetail,
+ * closeDetail and page switches by value; each input ends with
+ * anton_detail_close of it (none of this changes how an input decodes).
  *
  * With FUZZ_SEED_DIR set, the first run writes seeds for the other
  * harnesses there: each source's state (load/, staging/) and its widgets'
@@ -31,6 +36,7 @@ namespace
 const int sources = 7;
 const int stateSlot = 7;
 const int modulationSlot = 8;
+const int detailSlot = 9;
 
 void writeSeeds(anton_runtime *rt)
 {
@@ -93,6 +99,7 @@ void setup(void)
     fuzz::loadFixture(5, "tests/fixtures/groups/groups.epr");
     fuzz::loadFixture(6, "tests/fixtures/surface/surface-view.epr");
     fuzz::loadFixture(modulationSlot, "tests/fixtures/modulation/modtest.epr");
+    fuzz::loadFixture(detailSlot, "tests/fixtures/detail/detail.epr");
     writeSeeds(fuzz::runtime());
     fuzz::drain();
 }
@@ -440,6 +447,8 @@ FUZZ_TARGET(api)(const uint8_t *data, size_t size)
     /* what was queued has run */
     char *json = nullptr;
     freeJson(fuzz::check(anton_pages(rt, 3, &json, fuzz::timeoutMs), "anton_pages"), json);
+    /* a detail shown by the calls closed by the host (EREFUSED: none) */
+    fuzz::check(anton_detail_close(rt, detailSlot, fuzz::timeoutMs), "anton_detail_close");
     fuzz::drain();
     return 0;
 }

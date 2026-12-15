@@ -28,7 +28,7 @@ libanton.so, as zynthian will run them:
   unchanged); clip, save and restore (a list made by hand); a theme
   replacing the palette's colours;
 - a mouse click on the item: touched(Down, Up, Click) in the frame's logical
-  coordinates.
+  coordinates; a press held 600 ms: Down, Long (while held), Up, no Click.
 
 The images go to tests/build/widgets/ (NAME-item.png, NAME-python.png,
 NAME-hires.png). The step grid checks run on STEP GRID (ours, made for CI:
@@ -413,6 +413,22 @@ def grid_checks(app, renderer, frames, grid):
           and all(abs(x - want_x) < 1 and abs(y - want_y) < 1 for _, x, y in events),
           "a click at (150, 60) of 300 x 120: touched %s, at the control's (%.1f, %.1f)"
           % (events, want_x, want_y))
+    # a long press: held 600 ms without moving, Long while held, no Click
+    renderer.touches.clear()
+    QtTest.QTest.mousePress(renderer.view, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier,
+                            QtCore.QPoint(150, 60))
+    deadline = time.time() + 0.6
+    while time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    held = [e for e, _, _, _ in renderer.touches]
+    QtTest.QTest.mouseRelease(renderer.view, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier,
+                              QtCore.QPoint(150, 60))
+    app.processEvents()
+    events = [e for e, _, _, _ in renderer.touches]
+    check(held == [1, 4] and events == [1, 4, 3],
+          "a press held 600 ms: touched %s while held, %s in all (Down, Long, Up; no Click)"
+          % (held, events))
     renderer.item.setProperty("preserveAspect", True)
     point = renderer.item.toLogical(150, 60)
     renderer.item.setProperty("preserveAspect", False)

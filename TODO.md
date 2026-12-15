@@ -604,6 +604,22 @@ DrivenByMoss. The emulator side:
 
 ## Zynthian integration (`docs/zynthian-integration.md`)
 
+- [ ] **Step details: a detail overlay and the long press** (`docs/native-sequencer-plan.md` §8):
+  - [x] S1b-1 (2026-12-14, branch `s1b`; API 15 at the
+        merge): detail pages (`"detail": true`, `pages.showDetail`/`closeDetail`/`getDetail`,
+        `pages.onDetailChange`), the panel in Anton's window (`Windows/DetailPageWindow.h`),
+        `LONG`/`ANTON_TOUCH_LONG` (also the AntonWidget item), the page view's `overlay`,
+        `ANTON_VIEW_OVERLAY`, the knobs on the panel, `anton_detail_close`;
+        `tests/fixtures/detail`, `tests/detail-page.sim`, `test_detail_pages`.
+  - [ ] S1b-2 (presets): Step Seq reworked: short press on/off, long press into detail mode,
+        selection and Multi, the detail page (Note, Velocity, Gate, Probability, Ratchet,
+        Micro timing, Tie, Multi, Close).
+  - [ ] S1b-3 (zynthian-ui, electra-engine): the overlay drawn over the Grid page from
+        `overlay` and the detail page's view, the encoders on it, `ANTON_TOUCH_LONG` from its
+        own long press on a widget cell, the back button through `anton_detail_close`.
+  - [ ] Later: a detail page as a Lua call too (`page:setDetail`), a panel title or close
+        button drawn by the firmware, a Mini push held mapped to `LONG`.
+
 - [ ] **MIDI ports that mean something in zynthian** (`docs/port-map-plan.md`):
   - [x] P1 (2026-12-08, API 10): `anton_source_ports` - per source each output (`midi1`,
         `midi2`, `usbdev1`, `usbdev2`, `usbhost1`, `usbhost2`, `ctrl`) to the chain's

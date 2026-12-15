@@ -60,6 +60,16 @@ SKIP_KEYS = {"id", "reference", "span", "vspan", "primaryValue", "deviceId", "pl
              "importOrder"}
 
 
+def page_entry(page_id, page):
+    """A page of the preset: its id and name, and "detail": true for a detail
+    page (an Anton extension, pages.showDetail), passed through when the
+    project's page entry has it (host/linux/eproj.cpp the same)."""
+    entry = {"id": page_id, "name": page.get("name", "")}
+    if page.get("detail"):
+        entry["detail"] = True
+    return entry
+
+
 def mk2_place(slot, tile, kind):
     page, index = divmod(slot, 72)
     band, column = divmod(index, 6)
@@ -215,7 +225,7 @@ def convert_v2(project):
     if mini:
         preset["targetDevice"] = "mini"
     preset.update({
-        "pages": [{"id": p["id"], "name": p.get("name", "")} for p in project.get("pages", [])],
+        "pages": [page_entry(p["id"], p) for p in project.get("pages", [])],
         "groups": groups,
         "devices": devices,
         "overlays": overlays,
@@ -317,7 +327,7 @@ def convert(project, layout_name=None):
             event.pop("mode", None)
         controls.append(control)
 
-    pages = [{"id": int(k), "name": v.get("name", "")}
+    pages = [page_entry(int(k), v)
              for k, v in sorted(layout.get("pages", {}).items(), key=lambda kv: int(kv[0]))]
     devices = [{k: v for k, v in d.items() if k != "instrumentId"}
                for d in project.get("devices", [])]

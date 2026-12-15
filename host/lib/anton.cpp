@@ -367,6 +367,8 @@ struct SlotState {
      * preset loads it was taken for (a load sets it again, silently) */
     int reportedPage = -1;
     unsigned pageLoads = 0;
+    /* the detail page last reported open (ANTON_VIEW_OVERLAY), 0 none */
+    int reportedDetail = 0;
     /* the loads seen to have run their onReady (the transport's joins) */
     unsigned readyLoads = 0;
 };
@@ -849,6 +851,26 @@ void notePage(anton_runtime *rt, int slot, int page)
     state.reportedPage = page;
 }
 
+/* firmware thread: the detail page shown over the source's current page
+ * (pages.showDetail), as the window's event (7E 62) or the poll sees it:
+ * ANTON_VIEW_OVERLAY once for each change, a close (arg 0, page the one
+ * closed) before an open (arg 1) */
+void noteDetail(anton_runtime *rt, int slot)
+{
+    const int detail = hostDetailPage(slot + 1);
+    SlotState &state = rt->slots[slot];
+    if (detail < 0 || detail == state.reportedDetail) {
+        return;
+    }
+    if (state.reportedDetail > 0) {
+        pushView(rt, slot, ANTON_VIEW_OVERLAY, state.reportedDetail, 0);
+    }
+    if (detail > 0) {
+        pushView(rt, slot, ANTON_VIEW_OVERLAY, detail, 1);
+    }
+    state.reportedDetail = detail;
+}
+
 /* firmware thread: whether the source with tag has a JACK client (which
  * places a pattern's notes at their frame: midiSetTimedTap) */
 bool timedTap(int tag)
@@ -922,6 +944,7 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
     const int shownPage = std::max(0, rt->slots[shown - 1].reportedPage);
     if (kind == 0x62) {
         const int page = message[6];
+        noteDetail(rt, shown - 1);
         notePage(rt, shown - 1, page);
         pushView(rt, shown - 1, ANTON_VIEW_CHANGED, page, 0);
     } else if (kind == 0x60) {
@@ -974,6 +997,7 @@ void pollViews(anton_runtime *rt)
             state.pageLoads = loads;
             state.reportedPage = -1;
         }
+        noteDetail(rt, slot);
         notePage(rt, slot, page);
         if (isShown) {
             continue;
@@ -1354,6 +1378,10 @@ void forgetSource(anton_runtime *rt, int slot)
 #ifdef HOST_WITH_JACK
     setJackClient(rt, slot, "", 0);
 #endif
+    /* a detail shown is closed with its source */
+    if (rt->slots[slot].reportedDetail > 0) {
+        pushView(rt, slot, ANTON_VIEW_OVERLAY, rt->slots[slot].reportedDetail, 0);
+    }
     rt->slots[slot] = SlotState();
     hostSetPortMap(slot + 1, nullptr);
     dropWidgets(rt, slot);
@@ -2182,6 +2210,26 @@ ANTON_EXPORT int anton_switch_control(anton_runtime *rt, int slot, int control, 
                 return self.failWith(ANTON_EREFUSED, "control " + std::to_string(control)
                                                       + " has no switch callback");
         }
+    });
+    return submit(rt, c, timeout_ms);
+}
+
+ANTON_EXPORT int anton_detail_close(anton_runtime *rt, int slot, int timeout_ms)
+{
+    int problem = checkSource(rt, slot);
+    if (problem) {
+        return problem;
+    }
+    CommandPtr c = command([slot](Command &self) {
+        const int result = hostDetailClose(slot + 1);
+        if (result < 0) {
+            return self.failWith(ANTON_EREFUSED, "no preset in the slot");
+        }
+        if (result == 0) {
+            return self.failWith(ANTON_EREFUSED, "no detail page shown in slot "
+                                                  + std::to_string(slot));
+        }
+        return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
 }

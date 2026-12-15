@@ -11,6 +11,8 @@
 /* a tap: released within this long, and not moved further (item pixels) */
 static const int tapMs = 500;
 static const qreal tapDistance = 12;
+/* a long press: held this long without moving further than a tap may */
+static const int longMs = 500;
 
 AntonWidget::AntonWidget(QQuickItem *parent) : QQuickPaintedItem(parent)
 {
@@ -18,6 +20,12 @@ AntonWidget::AntonWidget(QQuickItem *parent) : QQuickPaintedItem(parent)
     setAcceptedMouseButtons(Qt::LeftButton);
     /* the frame decides every pixel: no background from Qt */
     setFillColor(Qt::transparent);
+    longTimer.setSingleShot(true);
+    longTimer.setInterval(longMs);
+    connect(&longTimer, &QTimer::timeout, this, [this]() {
+        longFired = true;
+        emitTouch(Long, lastAt);
+    });
 }
 
 void AntonWidget::setFrame(const QByteArray &frame)
@@ -98,17 +106,22 @@ void AntonWidget::emitTouch(int event, const QPointF &position)
 void AntonWidget::mousePressEvent(QMouseEvent *event)
 {
     pressedAt = event->position();
+    lastAt = pressedAt;
     pressedFor.start();
     moved = false;
     secondTap = false;
+    longFired = false;
+    longTimer.start();
     emitTouch(Down, event->position());
     event->accept();
 }
 
 void AntonWidget::mouseMoveEvent(QMouseEvent *event)
 {
+    lastAt = event->position();
     if (QLineF(pressedAt, event->position()).length() > tapDistance) {
         moved = true;
+        longTimer.stop();
     }
     emitTouch(Move, event->position());
     event->accept();
@@ -116,8 +129,9 @@ void AntonWidget::mouseMoveEvent(QMouseEvent *event)
 
 void AntonWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    longTimer.stop();
     emitTouch(Up, event->position());
-    if (!moved && pressedFor.isValid() && pressedFor.elapsed() <= tapMs) {
+    if (!longFired && !moved && pressedFor.isValid() && pressedFor.elapsed() <= tapMs) {
         emitTouch(secondTap ? DoubleClick : Click, event->position());
     }
     secondTap = false;
@@ -128,9 +142,12 @@ void AntonWidget::mouseReleaseEvent(QMouseEvent *event)
 void AntonWidget::mouseDoubleClickEvent(QMouseEvent *event)
 {
     pressedAt = event->position();
+    lastAt = pressedAt;
     pressedFor.start();
     moved = false;
     secondTap = true;
+    longFired = false;
+    longTimer.start();
     emitTouch(Down, event->position());
     event->accept();
 }

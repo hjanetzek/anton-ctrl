@@ -108,8 +108,11 @@ bool backgroundKnobTarget(const PresetContext &context,
                           const Control *&target,
                           uint8_t &valueIndex)
 {
-    const uint8_t page = context.delegate->getCurrentPageId();
-    const uint8_t set = context.delegate->getCurrentControlSetId();
+    /* a detail page shown over the page has the knobs, on its control set */
+    const uint8_t detail = context.preset->getDetailPageId();
+    const uint8_t page = detail ? detail : context.delegate->getCurrentPageId();
+    const uint8_t set = detail ? context.preset->getDetailControlSetId(detail)
+                               : context.delegate->getCurrentControlSetId();
 
     for (const Control &control : context.preset->controls) {
         if ((control.getPageId() != page) || (control.getControlSetId() != set)
@@ -131,6 +134,13 @@ bool backgroundKnobTarget(const PresetContext &context,
         }
     }
     return (false);
+}
+
+/* a control of the current page or of the detail page shown over it */
+bool onKnobPages(const PresetContext &context, const Control &control)
+{
+    return ((control.getPageId() == context.delegate->getCurrentPageId())
+            || (control.getPageId() == context.preset->getDetailPageId()));
 }
 
 /* a JSON string as ReplyWriter writes one: the 7-bit printable characters,
@@ -203,6 +213,7 @@ bool hostPageView(int slot, int page, std::string *json)
         source.currentControlSetId = context->delegate->getCurrentControlSetId();
         source.row = 1;
         source.selectedControlId = 0;
+        source.detailPageId = context->preset->getDetailPageId();
         source.activeValueIndex = [context](const Control &control) {
             return (backgroundActiveIndex(*context, control));
         };
@@ -241,7 +252,8 @@ bool hostPages(int slot, std::string *json)
         first = false;
         out += std::to_string(entry.first) + ",\"name\":";
         jsonString(out, entry.second.getName());
-        out += entry.second.isHidden() ? ",\"hidden\":true}" : ",\"hidden\":false}";
+        out += entry.second.isHidden() ? ",\"hidden\":true" : ",\"hidden\":false";
+        out += entry.second.isDetail() ? ",\"detail\":true}" : "}";
     }
     out += "]}";
     *json = out;
@@ -285,7 +297,7 @@ bool hostSurfaceSetActiveValue(int slot, int controlId, const char *valueId)
         return (context->delegate->setActiveValue((uint16_t)controlId, valueId));
     }
     const Control &control = context->preset->getControl((uint16_t)controlId);
-    if (!control.isValid() || (control.getPageId() != context->delegate->getCurrentPageId())) {
+    if (!control.isValid() || !onKnobPages(*context, control)) {
         return (false);
     }
     int index = -1;
@@ -316,8 +328,7 @@ bool hostSurfaceStepActiveValue(int slot, int controlId, int direction)
         return (context->delegate->stepActiveValue((uint16_t)controlId, direction > 0 ? 1 : -1));
     }
     const Control &control = context->preset->getControl((uint16_t)controlId);
-    if (!control.isValid() || (control.getPageId() != context->delegate->getCurrentPageId())
-        || control.values.size() < 2) {
+    if (!control.isValid() || !onKnobPages(*context, control) || control.values.size() < 2) {
         return (false);
     }
     const int count = control.values.size();
@@ -550,6 +561,7 @@ void hashStructure(Hash &hash, const Preset &preset)
         hash.number(entry.first);
         hash.text(entry.second.getName());
         hash.number(entry.second.isHidden());
+        hash.number(entry.second.isDetail());
     }
     for (const Control &control : preset.controls) {
         const Rectangle bounds = control.getBounds();
@@ -626,6 +638,7 @@ bool hostViewState(int slot, uint32_t *viewHash, int *page)
     const uint8_t current = context->delegate->getCurrentPageId();
     hash.number(current);
     hash.number(context->delegate->getCurrentControlSetId());
+    hash.number(context->preset->getDetailPageId());
     /* what else the page view of the current page shows, values aside */
     for (const Control &control : context->preset->controls) {
         if (control.getPageId() != current) {
@@ -640,6 +653,25 @@ bool hostViewState(int slot, uint32_t *viewHash, int *page)
     *viewHash = hash.h;
     *page = current;
     return (true);
+}
+
+int hostDetailPage(int slot)
+{
+    PresetContext *context = contextWithPreset(slot);
+    if (!context) {
+        return (-1);
+    }
+    return (context->preset->getDetailPageId());
+}
+
+int hostDetailClose(int slot)
+{
+    PresetContext *context = contextWithPreset(slot);
+    if (!context) {
+        return (-1);
+    }
+    SurfaceOrigin::Scope origin(SurfaceOrigin::sysex);
+    return (context->delegate->closeDetailPage() ? 1 : 0);
 }
 
 int hostShownSlot(void)

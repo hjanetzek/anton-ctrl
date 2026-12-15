@@ -99,6 +99,16 @@
   page view then on it; none for a page view of another page, a display of
   the current page, a control-set switch or a switch undone at once; none
   lost across the moves on and off the screen;
+- detail pages and the long press (API next, S1b-1, tests/fixtures/detail):
+  "detail" in the page lists; ANTON_TOUCH_LONG to a touch callback that
+  opens the detail page (DOWN, LONG, UP; a tap's CLICK toggles instead);
+  the page view's "overlay", ANTON_VIEW_OVERLAY once per open and close,
+  the detail page's view and its knobs, anton_turn_pot on its controls while
+  it shows and on the page's after; closed by anton_detail_close (EREFUSED
+  when none), pages.closeDetail, the panel's Close pad, a page switch (the
+  close before PAGE_SWITCHED), a reload, a state restore, an unload;
+  pages.onDetailChange; refusals; in the background and on screen, kept
+  across moves off the screen and back;
 - the log ring drained; nothing on stdout or stderr from the library (the
   child process's output is checked); unload; destroy.
 
@@ -1334,6 +1344,217 @@ def test_page_switches(an, work):
           "on screen again, at once back to page 1: one PAGE_SWITCHED: %s" % got)
     an.source_foreground(-1, timeout_ms=10000 * SLOW)
     an.source_unload(slot, timeout_ms=30000 * SLOW)
+
+
+DETAIL = HERE / "fixtures" / "detail" / "detail.epr"
+
+
+def test_detail_pages(an, work):
+    """Detail pages and the long press (API next, S1b-1;
+    docs/native-sequencer-plan.md §8): a page marked "detail" is listed so
+    and kept out of navigation; a Custom control's touch callback hears
+    ANTON_TOUCH_LONG and opens the detail with pages.showDetail; the page
+    view's "overlay", ANTON_VIEW_OVERLAY once per open and close, the detail
+    page's own view with the knobs, anton_turn_pot on its controls while it
+    is open and on the page's after; anton_detail_close, the panel's Close
+    pad, a script's closeDetail, a page switch (the close before the
+    PAGE_SWITCHED), refusals; in the background and on screen; kept across
+    moves on and off the screen; closed by a reload, a state restore and an
+    unload."""
+    print("-- detail pages and the long press (tests/fixtures/detail)")
+    slot = 48
+    STEPS, LEVEL, CMD, NOTE, GATE, CLOSE = 1, 2, 3, 10, 12, 13
+    an.read_log()
+    an.source_load(slot, DETAIL, timeout_ms=60000 * SLOW)
+    check(lua_lines(an, "detail fixture ready LONG=4"), "Lua's LONG is 4 (ANTON_TOUCH_LONG %d)"
+          % z.ANTON_TOUCH_LONG)
+    listed = {p["id"]: p for p in an.pages(slot)["pages"]}
+    check(listed[2].get("detail") is True and "detail" not in listed[1]
+          and "detail" not in listed[3], "anton_pages: page 2 \"detail\": true, 1 and 3 not")
+    view = an.page_view(slot, 0)
+    check(view["overlay"] is None and {p["id"]: p.get("detail") for p in view["pages"]}[2],
+          "the page view: \"overlay\": null, page 2 listed as a detail page")
+
+    def overlays(count, seconds=1.0):
+        found = []
+
+        def poll():
+            found.extend(e for e in an.read_view()[0]
+                         if e[0] == slot and e[1] in (z.ANTON_VIEW_OVERLAY,
+                                                      z.ANTON_VIEW_PAGE_SWITCHED))
+            return len([e for e in found if e[1] == z.ANTON_VIEW_OVERLAY]) >= count
+        wait_for(poll, seconds * SLOW)
+        time.sleep(0.25 * SLOW)
+        poll()
+        return found
+
+    def value(control, page):
+        c = next(c for c in an.page_view(slot, page)["controls"] if c["id"] == control)
+        return c["values"][0]["value"]
+
+    def cmd(v):
+        """CMD set to v (a script action), its function waited for (a value
+        function runs at the next repaint pass, with the latest value), then
+        back to 0: the script's lines"""
+        lines = []
+
+        def poll():
+            lines.extend(line[2] for line in an.read_log()[0] if "detail " in line[2])
+            return any(("detail cmd %d " % v) in line for line in lines)
+        an.set_value(slot, CMD, v, "value")
+        wait_for(poll, 2 * SLOW)
+        an.set_value(slot, CMD, 0, "value")
+        return lines
+
+    def opened(where, how):
+        got = overlays(1)
+        check(got == [(slot, z.ANTON_VIEW_OVERLAY, 2, 1)],
+              "%s: %s: one OVERLAY open of page 2: %s" % (where, how, got))
+        overlay = an.page_view(slot, 0)["overlay"]
+        check(overlay and overlay["page"] == 2 and overlay["name"] == "STEP"
+              and len(overlay["bounds"]) == 4 and overlay["cell"] == {"row": 3, "column": 2}
+              and overlay["span"] == {"columns": 3, "rows": 2} and overlay["controlSetId"] == 2,
+              "%s: the overlay in the current page view: %s" % (where, overlay))
+        return overlay
+
+    def closed(where, how, extra=()):
+        got = overlays(1)
+        want = [(slot, z.ANTON_VIEW_OVERLAY, 2, 0)] + list(extra)
+        check(got == want, "%s: %s: one OVERLAY close of page 2%s: %s"
+              % (where, how, " then PAGE_SWITCHED" if extra else "", got))
+        check(an.page_view(slot, 0)["overlay"] is None, "%s: %s: \"overlay\": null"
+              % (where, how))
+
+    def turned(pot, steps=8):
+        an.turn_pot(slot, pot, steps, z.ANTON_POT_KNOB_STEPS)
+        time.sleep(0.1 * SLOW)
+
+    def round_(where):
+        an.read_view()
+        an.read_log()
+        # a tap: DOWN, UP, CLICK; no detail
+        for event in (z.ANTON_TOUCH_DOWN, z.ANTON_TOUCH_UP, z.ANTON_TOUCH_CLICK):
+            an.touch_control(slot, STEPS, event, 20, 20)
+        lines = lua_lines(an, "detail lit")
+        check(lines and not overlays(1, 0.3) and an.page_view(slot, 0)["overlay"] is None,
+              "%s: a tap toggles the widget (%s), no detail" % (where, lines))
+        # a long press: DOWN, LONG, UP
+        an.read_log()
+        for event in (z.ANTON_TOUCH_DOWN, z.ANTON_TOUCH_LONG, z.ANTON_TOUCH_UP):
+            an.touch_control(slot, STEPS, event, 20, 20)
+        lines = lua_lines(an, "lua: detail ")
+        time.sleep(0.1 * SLOW)
+        lines += [line[2] for line in an.read_log()[0] if "lua: detail " in line[2]]
+        check([line.split("lua: ")[-1] for line in lines]
+              == ["detail touch 1", "detail touch 4", "detail change 2 0", "detail show true",
+                  "detail touch 3"],
+              "%s: DOWN, LONG (pages.showDetail(2): onDetailChange(2, 0)), UP: %s"
+              % (where, lines))
+        overlay = opened(where, "the long press")
+        current = an.page_view(slot, 0)
+        check(current["page"]["id"] == 1 and all(k["controlId"] is None for k in current["knobs"]),
+              "%s: still page 1, its view names no knobs" % where)
+        detail = an.page_view(slot, 2)
+        knobs = {k["potId"]: k["controlId"] for k in detail["knobs"] if k["controlId"]}
+        check(sorted(c["id"] for c in detail["controls"]) == [10, 11, 12, 13]
+              and knobs == {2: 10, 3: 11, 4: 12, 10: 13}
+              and all(c["cell"]["row"] in (3, 4) for c in detail["controls"]),
+              "%s: the detail page's view: its controls in rows 3-4, the knobs theirs: %s"
+              % (where, knobs))
+        note = next(c for c in detail["controls"] if c["id"] == NOTE)
+        check(note["values"][0]["text"] == "C-1", "%s: NOTE's formatter: %r"
+              % (where, note["values"][0]["text"]))
+        # the knobs: knob 4 turns GATE, not LEVEL
+        level, gate = value(LEVEL, 1), value(GATE, 2)
+        an.read_log()
+        turned(4)
+        check(value(GATE, 2) > gate and value(LEVEL, 1) == level and lua_lines(an, "detail gate"),
+              "%s: knob 4 turns the panel's GATE (%s -> %s, its value function ran), not LEVEL"
+              % (where, gate, value(GATE, 2)))
+        # closed by the host: the script hears it (pages.onDetailChange)
+        an.read_log()
+        an.detail_close(slot)
+        closed(where, "anton_detail_close")
+        check(lua_lines(an, "detail change 0 2"), "%s: pages.onDetailChange(0, 2) for the "
+              "host's close" % where)
+        ok, text = expect_error(z.ANTON_EREFUSED, an.detail_close, slot)
+        check(ok, "%s: anton_detail_close with none shown: EREFUSED (%s)" % (where, text))
+        level = value(LEVEL, 1)
+        turned(4)
+        check(value(LEVEL, 1) > level, "%s: knob 4 back on the page's LEVEL (%s -> %s)"
+              % (where, level, value(LEVEL, 1)))
+        # the script: refusals, its own show and close, the Close pad
+        lines = cmd(3) + cmd(6)
+        check(any("detail show3 false" in line for line in lines)
+              and any("detail isDetail true false" in line for line in lines),
+              "%s: pages.showDetail(3) refused (no detail page), page:isDetail(): %s"
+              % (where, lines))
+        check(not overlays(1, 0.3), "%s: no OVERLAY for a refusal" % where)
+        cmd(1)
+        opened(where, "pages.showDetail from a value function")
+        cmd(2)
+        closed(where, "pages.closeDetail")
+        cmd(1)
+        opened(where, "pages.showDetail again")
+        an.read_log()
+        an.set_value(slot, CLOSE, 1, "value")
+        check(lua_lines(an, "detail close true"), "%s: the panel's Close pad closes it" % where)
+        an.set_value(slot, CLOSE, 0, "value")
+        closed(where, "the Close pad")
+        # a page switch closes it: the close before the PAGE_SWITCHED
+        cmd(1)
+        opened(where, "shown before a page switch")
+        cmd(4)
+        closed(where, "pages.display(3)", [(slot, z.ANTON_VIEW_PAGE_SWITCHED, 3, 0)])
+        cmd(5)
+        time.sleep(0.3 * SLOW)
+        an.read_view()
+        return overlay
+
+    round_("background")
+    an.source_foreground(slot, timeout_ms=10000 * SLOW)
+    time.sleep(0.3 * SLOW)
+    round_("on screen")
+    # kept across moves on and off the screen, no events for the moves
+    cmd(1)
+    opened("on screen", "shown before the moves")
+    an.read_log()
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    time.sleep(0.3 * SLOW)
+    an.source_foreground(slot, timeout_ms=10000 * SLOW)
+    time.sleep(0.3 * SLOW)
+    got = overlays(1, 0.3)
+    overlay = an.page_view(slot, 0)["overlay"]
+    changes = [line[2] for line in an.read_log()[0] if "detail change" in line[2]]
+    check(not got and overlay and overlay["page"] == 2 and not changes,
+          "off the screen and back: still shown, no OVERLAY, no onDetailChange: %s %s %s"
+          % (got, overlay, changes))
+    level, gate = value(LEVEL, 1), value(GATE, 2)
+    turned(4)
+    check(value(GATE, 2) > gate and value(LEVEL, 1) == level,
+          "back on screen: knob 4 still the panel's GATE")
+    an.source_load(slot, DETAIL, timeout_ms=60000 * SLOW)
+    closed("on screen", "a reload")
+    level = value(LEVEL, 1)
+    turned(4)
+    check(value(LEVEL, 1) > level, "on screen, reloaded: knob 4 on the page's LEVEL")
+    cmd(1)
+    opened("on screen", "shown before the move off the screen")
+    an.source_foreground(-1, timeout_ms=10000 * SLOW)
+    # a state restore and a reload close it
+    state = work / "detail-state.json"
+    an.state_get(slot, state)
+    an.state_set(slot, state, timeout_ms=60000 * SLOW)
+    closed("background", "a state restore")
+    cmd(1)
+    opened("background", "shown before a reload")
+    an.source_load(slot, DETAIL, timeout_ms=60000 * SLOW)
+    closed("background", "a reload")
+    cmd(1)
+    opened("background", "shown before the unload")
+    an.source_unload(slot, timeout_ms=30000 * SLOW)
+    got = overlays(1)
+    check(got == [(slot, z.ANTON_VIEW_OVERLAY, 2, 0)], "the unload: an OVERLAY close: %s" % got)
 
 
 def test_groups(an, work):
@@ -2802,6 +3023,8 @@ def main():
     if PAGESWITCH.exists():
         test_page_switches(an, work)
     test_empty_inputs(an, work)
+    if DETAIL.exists():
+        test_detail_pages(an, work)
     if WATCHDOG.exists():
         test_lua_watchdog(an, work)
     if not have_community():

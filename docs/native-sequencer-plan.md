@@ -201,6 +201,68 @@ the overlay's Close).
 | S1b-2 | Step Seq reworked: short press on/off, long press into detail mode, selection and Multi, the detail page | here (presets) |
 | S1b-3 | the overlay in zynthian's Grid, encoders, long press, back | zynthian-ui |
 
+**Status (S1b-1 done, 2026-12-14, branch `s1b`; the API number is given at the merge, "API
+next (S1b-1)" in `include/anton.h`):**
+- **Detail pages:** a page's `"detail": true` in the preset (both converters pass an editor
+  project's page field through); left out of the page selection, next and previous;
+  `anton_pages` and the page view's `pages` list it with `"detail":true`; Lua
+  `pages.showDetail(pageId)` (`true`/`false`: no detail page, or the current page),
+  `pages.closeDetail()` (`true` when one was shown), `pages.getDetail()` (a `Page` or nil),
+  `page:isDetail()`, the callback `pages.onDetailChange(new, old)` (0 none: shown, replaced,
+  closed, whoever did it). The state is the preset's (`Preset::getDetailPageId`), so it works on
+  screen and in the background alike; one per source; closed by a page switch, a load, a
+  reload, a state restore, an unload, `anton_detail_close`, a touch outside the panel, the
+  page selection's button; kept when a pinned source moves off the screen and back.
+- **Drawn in Anton's window** (`Windows/DetailPageWindow.h`): a window of its own, as the
+  unit's detail windows: the detail page's controls and groups at their bounds in a black
+  panel with a dark grey frame (their bounds together, a 10 pixel margin), the rest of the
+  screen dimmed. Touches on the panel are its controls', one outside closes it; the
+  knobs turn its controls of its control set (the lowest one its shown controls with an
+  input are in) and return to the page when it closes. `tests/detail-page.sim`
+  (`tests/fixtures/screens/detail-page.png`, `detail-page-closed.png`).
+- **The long press:** the firmware's touch layer already made `LongHold` after 500 ms
+  without moving (Anton's window feeds it the panel's touches), and `CustomControl` hands
+  it to the touch callback: Lua's `LONG` (4) is new, `ANTON_TOUCH_LONG` (4, the name of
+  `ANTON_TOUCH_LONG_HOLD`) for `anton_touch_control`. The sequence: `DOWN`, `MOVE`...,
+  `LONG`, `MOVE`..., `UP`, no `CLICK` after a `LONG`. The AntonWidget item sends `Long`
+  after a 500 ms hold (widget_test).
+- **Page view and events:** `"overlay"`: `null` or `{"page","name","bounds","cell","span",
+  "controlSetId"}` in every page view (the cells on the page's own grid: the detail page's
+  view has its controls with their cells, the panel covering them); the knobs: the current
+  page's view names none while a detail shows, the detail page's view names its controls;
+  `anton_turn_pot`, `anton_touch_pot`, `anton_switch_pot` and the hardware knobs turn them,
+  `anton_set_active_value`/`step_active_value` take them. `ANTON_VIEW_OVERLAY` (7): arg 1
+  open, 0 closed, page the detail page; one per change, a close before the `PAGE_SWITCHED`
+  of the switch that closed it. `anton_detail_close(rt, slot, timeout_ms)` (a back button;
+  `ANTON_EREFUSED` when none shows). zynlibs/anton/anton.py: the constants, `detail_close`.
+- **Tests:** `tests/fixtures/detail` (STEPS: CLICK toggles, LONG opens the detail page
+  STEP: NOTE with a value function and a formatter, VELO, GATE, a CLOSE pad;
+  `anton_test.py` `test_detail_pages`: background and on screen, the events, the overlay's
+  views, the knobs there and back, the closes); the sim; widget_test's held press; the
+  fuzz api target loads the fixture into slot 9 and closes its detail after each input.
+
+**What S1b-2 (Step Seq, presets) needs:** a detail page in `tools/presets/` (marked
+`"detail": true` in the generated project's pages) with Note, Velocity, Gate, Probability,
+Ratchet, Micro timing, Tie, Multi and Close as ordinary controls laid out in one control set
+(two rows: twelve knobs) where the panel should be; the widget's touch callback: `CLICK`
+toggles a step while `pages.getDetail()` is nil, selects (or with Multi adds/removes) while
+it is not; `LONG` selects the step and calls `pages.showDetail`; the detail controls' value
+functions write `p:set{step=…}` for every selected step, and the step's values are put into
+the detail controls (`setValue` without feedback loops, "mixed" via a formatter) when the
+selection changes; Close calls `pages.closeDetail()`; the widget marks the selection and
+clears it when `pages.onDetailChange(0, page)` says the detail closed (a tap outside, the
+host's back button, a page switch). Guard with `if pages.showDetail then` for the unit.
+
+**What S1b-3 (zynthian, electra-engine) needs:** read `"overlay"` of the current page view
+(and react to `ANTON_VIEW_OVERLAY`): draw the detail page's controls (`anton_page_view(slot,
+overlay.page)`) as native cells in a panel over the Grid page at `overlay.cell`/`span`
+(dimming the rest), move the encoders to the panel (its view's `knobs`; `anton_turn_pot`
+already goes there), send `ANTON_TOUCH_LONG` after its own long press on a widget cell (no
+`CLICK` after it), and close it with the back button through `anton_detail_close`; on the
+close event put the page's cells back. The panel's touches: a cell's own (native cells
+set values, widget cells forward `anton_touch_control` as on the page); a touch outside
+calls `anton_detail_close`.
+
 **Separate, for built-in envelopes:** zynthian draws a single-cell envelope (WAVE's `adsr`/`ar`)
 as an envelope with its active section lit; the encoder turns the active section, a push or long
 press opens a section picker that calls `anton_set_active_value` (or steps with

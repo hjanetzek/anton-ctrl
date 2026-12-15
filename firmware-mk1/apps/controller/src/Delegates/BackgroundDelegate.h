@@ -90,6 +90,9 @@ public:
     void closeDetail(void) override
     {
     }
+    /* the detail page: the preset's state only, drawn when it comes forward */
+    bool showDetailPage(uint8_t pageId) override;
+    bool closeDetailPage(void) override;
     void openPresetSelection(void) override
     {
     }
@@ -270,6 +273,8 @@ public:
     }
 
 private:
+    void detailChanged(uint8_t pageId, uint8_t previous);
+
     Preset &preset;
     uint8_t currentPageId = 1;
     uint8_t currentControlSetId = 0;

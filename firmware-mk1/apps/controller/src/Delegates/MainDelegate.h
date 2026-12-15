@@ -25,6 +25,23 @@ public:
     virtual void openDetail(uint16_t controlId) = 0;
     virtual void lockDetail(void) = 0;
     virtual void closeDetail(void) = 0;
+
+    /**
+     * @brief A detail page (an Anton extension, pages.showDetail) shown
+     * as a panel over the current page; the one shown before closes.
+     * False when pageId is no detail page of the preset, or is the
+     * current page. The state is the preset's (Preset::getDetailPageId);
+     * the window draws it, a context in the background keeps it.
+     */
+    virtual bool showDetailPage([[maybe_unused]] uint8_t pageId)
+    {
+        return (false);
+    }
+    /** @brief The detail page closed: false when none was shown. */
+    virtual bool closeDetailPage(void)
+    {
+        return (false);
+    }
     virtual void openPresetSelection(void) = 0;
     virtual void closePresetSelection(void) = 0;
     virtual void openPageSelection(void) = 0;

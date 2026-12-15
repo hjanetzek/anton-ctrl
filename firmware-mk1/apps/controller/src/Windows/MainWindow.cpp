@@ -178,6 +178,11 @@ bool MainWindow::switchPage(uint8_t pageId, uint8_t controlSetId)
     }
 
     uint8_t prevCurrentPageId = currentPageId;
+
+    /* a page switch closes the detail page shown over the page */
+    if (prevCurrentPageId != pageId) {
+        closeDetailPage();
+    }
     currentPageId = pageId;
     currentControlSetId = controlSetId;
     /* a page asked for: the performance page is left */
@@ -283,6 +288,69 @@ void MainWindow::openDetail(uint16_t controlId)
         detailWindow = DetailWindow::createDetailWindow(control, *this);
         detailWindow->setBounds(getDetailBounds(control));
     }
+}
+
+/*
+ * A detail page (an Anton extension): its panel over the current page, a
+ * window of its own, so the knobs and touches are its controls' while it
+ * is open (the PotBroadcaster and the touch task serve the active window).
+ */
+bool MainWindow::showDetailPage(uint8_t pageId)
+{
+    const Page &page = preset->getPage(pageId);
+
+    if (!page.isValid() || !page.isDetail() || (pageId == currentPageId)) {
+        return (false);
+    }
+    const uint8_t previous = preset->getDetailPageId();
+
+    retireDetailPageWindow();
+    preset->setDetailPageId(pageId);
+    openDetailPageWindow();
+    pageViewChanged();
+    System::logger.write(LOG_INFO, "detail page %d shown over page %d", pageId, currentPageId);
+    if (lua_State *L = lua()) {
+        pages_onDetailChange(L, pageId, previous);
+    }
+    return (true);
+}
+
+bool MainWindow::closeDetailPage(void)
+{
+    const uint8_t previous = preset->getDetailPageId();
+    const bool shown = previous || detailPageWindow;
+
+    preset->setDetailPageId(0);
+    retireDetailPageWindow();
+    if (shown) {
+        pageViewChanged();
+    }
+    if (previous) {
+        if (lua_State *L = lua()) {
+            pages_onDetailChange(L, 0, previous);
+        }
+    }
+    return (shown);
+}
+
+void MainWindow::openDetailPageWindow(void)
+{
+    /* the control's detail and the page selection give way */
+    closeDetail();
+    closePageSelection();
+    detailPageWindow = new DetailPageWindow(*preset, preset->getDetailPageId(), *this);
+}
+
+/* out of the window manager now (the knobs and touches go back to the page),
+ * deleted later (flushSurfaceEvents) */
+void MainWindow::retireDetailPageWindow(void)
+{
+    if (!detailPageWindow) {
+        return;
+    }
+    detailPageWindow->retire();
+    retiredDetailPages.push_back(detailPageWindow);
+    detailPageWindow = nullptr;
 }
 
 void MainWindow::lockDetail(void)
@@ -445,7 +513,8 @@ void MainWindow::closeMainMenu(void)
  */
 void MainWindow::handleSwipe(bool down, uint8_t zone)
 {
-    const bool windowOpen = detailWindow || presetSelectionWindow || pageSelectionWindow
+    const bool windowOpen = detailWindow || detailPageWindow || presetSelectionWindow
+                            || pageSelectionWindow
                             || usbHostWindow || snapshotsWindow || presetFunctionsWindow
                             || mainMenuWindow;
 
@@ -1151,8 +1220,14 @@ void MainWindow::switchPreset(uint8_t bankNumber, uint8_t slot)
 
         /* Everything on screen holds references into the preset - a detail
      * window keeps the Control it shows - so it all goes before the preset
-     * does, not after. */
+     * does, not after. A detail page shown is the preset's state: a pinned
+     * preset going to the background keeps it (a load starts without): its
+     * window goes, the state stays, and its script is not told. */
+    retireDetailPageWindow();
+    const uint8_t keptDetailPageId = preset->getDetailPageId();
+    preset->setDetailPageId(0);
     closeAllWindows();
+    preset->setDetailPageId(keptDetailPageId);
 
     // Free the memory used by the active page
     if (pageView) {
@@ -1179,8 +1254,16 @@ void MainWindow::switchPreset(uint8_t bankNumber, uint8_t slot)
         /* a pinned preset back on screen: the page, control set and info
          * text it had, or set from its script meanwhile */
         const BackgroundDelegate &kept = preset->context->state->background;
+        const uint8_t detailPageId = preset->getDetailPageId();
         setInfoText(kept.getInfoText());
+        preset->setDetailPageId(0);
         switchPage(kept.getCurrentPageId(), kept.getCurrentControlSetId());
+        /* and the detail page it showed (nothing changed for its script) */
+        if (detailPageId) {
+            preset->setDetailPageId(detailPageId);
+            openDetailPageWindow();
+            pageViewChanged();
+        }
         return;
     }
     switchPage(1, getEntryControlSet(1));
@@ -1633,6 +1716,7 @@ void MainWindow::closeWindow(Window *window)
 void MainWindow::closeAllWindows(void)
 {
     closeDetail();
+    closeDetailPage();
     closePresetSelection();
     closePageSelection();
     closeUsbHostPorts();
@@ -1764,6 +1848,16 @@ bool MainWindow::selectControl(uint16_t controlId)
  * (Controller::runScheduled), so the API's own 7E 07 has gone out first. */
 void MainWindow::flushSurfaceEvents(void)
 {
+    if (!retiredDetailPages.empty()) {
+        for (DetailPageWindow *window : retiredDetailPages) {
+            Window::close(window);
+        }
+        retiredDetailPages.clear();
+        /* a window's end clears the repaint queue: the page asks again */
+        if (System::windowManager.getActiveWindow() == this) {
+            repaint();
+        }
+    }
     if (rowEventDue) {
         rowEventDue = false;
         if (subscribedEvents & SubscribedEvents::controlSet) {

@@ -34,10 +34,17 @@ int pages_getAll(lua_State *L);
 int pages_getActive(lua_State *L);
 int pages_display(lua_State *L);
 void pages_onChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId);
+/* pages.onDetailChange(newDetailPageId, oldDetailPageId), 0 for none: a
+ * detail page shown, replaced or closed (an Anton extension) */
+void pages_onDetailChange(lua_State *L, uint8_t newPageId, uint8_t oldPageId);
 int pages_setActiveControlSet(lua_State *L);
 int pages_getActiveControlSet(lua_State *L);
 int pages_setControlSetIndicatorVisible(lua_State *L);
 int pages_isControlSetIndicatorVisible(lua_State *L);
+int pages_showDetail(lua_State *L);
+int pages_closeDetail(lua_State *L);
+int pages_getDetail(lua_State *L);
+int page_isDetail(lua_State *L);
 int page_delete(lua_State *L);
 int page_getId(lua_State *L);
 int page_setName(lua_State *L);
@@ -61,6 +68,9 @@ static const luaL_Reg pages_functions[] = {
     { "getActiveControlSet", pages_getActiveControlSet },
     { "setControlSetIndicatorVisible", pages_setControlSetIndicatorVisible },
     { "isControlSetIndicatorVisible", pages_isControlSetIndicatorVisible },
+    { "showDetail", pages_showDetail },
+    { "closeDetail", pages_closeDetail },
+    { "getDetail", pages_getDetail },
     { NULL, NULL }
 };
 
@@ -69,6 +79,7 @@ static const luaL_Reg page_functions[] = { { "getId", page_getId },
                                            { "setName", page_setName },
                                            { "setHidden", page_setHidden },
                                            { "isHidden", page_isHidden },
+                                           { "isDetail", page_isDetail },
                                            { "lockActiveControlSet",
                                              page_lockActiveControlSet },
                                            { "isActiveControlSetLocked",
