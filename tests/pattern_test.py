@@ -203,11 +203,23 @@ def grid_spread(onsets, rate, bpm, grid, skip_beats=1.0):
     def worst(latency_ms):
         lb = latency_ms / beat_ms
         return [(b - lb - grid(b - lb)) * beat_ms for b in beats]
-    best = min((x * 0.25 for x in range(0, 800)), key=lambda l: max(abs(o) for o in worst(l)))
+    best = least_latency(lambda l: max(abs(o) for o in worst(l)))
     offsets = worst(best)
     middle = sorted(offsets)[len(offsets) // 2]
     offsets = [o - middle for o in offsets]
     return max(abs(o) for o in offsets), best + middle, offsets
+
+
+def least_latency(score):
+    """the smallest latency (ms, a quarter-ms step, under 200 ms) whose
+    score is the least: one a whole grid period more scores the same but
+    for floating-point noise, and min() alone took such a one when the
+    noise made it smaller by 1e-13, every step then counted one back (CI,
+    jackd2 with 1024 frames); the latency (two or three JACK periods,
+    20-64 ms) is less than a step at the tempi tested"""
+    scores = [(x * 0.25, score(x * 0.25)) for x in range(0, 800)]
+    least = min(s for _, s in scores)
+    return next(x for x, s in scores if s <= least + 1e-6)
 
 
 def straight(step):
