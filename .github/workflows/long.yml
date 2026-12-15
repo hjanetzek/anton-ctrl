@@ -1,0 +1,408 @@
+# Long runs: fuzzing and stress testing (README "Long runs", docs/fuzzing.md).
+# Not on every push (ci.yml is the quick CI); started by
+#
+#   - the label long-ci on a pull request to main: adding it starts a run, and
+#     every push to the pull request runs again while the label is on;
+#   - workflow_dispatch (Actions -> Long runs -> Run workflow, or
+#     gh workflow run long.yml --ref BRANCH -f fuzz_seconds=600 ...), with the
+#     inputs below;
+#   - a weekly schedule on main: the fuzz targets only (their corpora grow in
+#     main's cache, which every pull request's run starts from).
+#
+#   plan    the settings (inputs, else the defaults in env) as matrices
+#   fuzz    a job per libFuzzer target (clang, -DFUZZ=ON): seeded from our
+#           fixtures and presets (no data/ here), its corpus from the cache,
+#           tests/fuzz/run.sh for fuzz_seconds; a crash, leak, timeout or
+#           out-of-memory fails the job, its input in the artifact
+#           fuzz-findings-TARGET and named in the job summary
+#   stress  a job per suite (the timing-sensitive ones) and load: the suite
+#           stress_repeats times (tests/stress.sh), a pass count and the failed
+#           checks with their counts in the summary; "loaded" with stress-ng
+#           hogging every CPU beside it (reported, not failing the run)
+#   tsan    the library suites against build-tsan/libanton.so (ThreadSanitizer)
+#
+# Not here: tests/timing.sh (it needs the ALSA sequencer, /dev/snd/seq, which a
+# container on GitHub's runners does not have).
+name: Long runs
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: "seconds of fuzzing per target (0: no fuzzing)"
+        default: "900"
+      fuzz_targets:
+        description: "fuzz targets (of: staging load midi sysexapi api display)"
+        default: "staging load midi sysexapi api display"
+      fuzz_jobs:
+        description: "libFuzzer processes per target (a runner has 4 CPUs, 16 GB)"
+        default: "2"
+      stress_repeats:
+        description: "runs of each stress suite (0: no stress jobs)"
+        default: "10"
+      stress_suites:
+        description: "stress suites (of: anton modulation pattern presets run)"
+        default: "anton modulation pattern presets run"
+      loaded:
+        description: "also each suite with every CPU busy (stress-ng)"
+        type: boolean
+        default: true
+      tsan_repeats:
+        description: "runs of each library suite under TSan (0: no TSan job)"
+        default: "2"
+  schedule:
+    - cron: "17 3 * * 1"   # Monday 03:17 UTC, fuzzing only
+
+# a pull request's newer push cancels its older run (another label added is a run
+# of its own, skipped at once, which cancels nothing)
+concurrency:
+  group: long-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'long-ci') && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+  # the defaults of a run from the label or the schedule
+  FUZZ_SECONDS: "900"
+  FUZZ_TARGETS: "staging load midi sysexapi api display"
+  FUZZ_JOBS: "2"
+  STRESS_REPEATS: "10"
+  STRESS_SUITES: "anton modulation pattern presets run"
+  LOADED: "true"
+  TSAN_REPEATS: "2"
+  SCHEDULE_FUZZ_SECONDS: "1200"
+
+jobs:
+  plan:
+    # a pull request only with the label long-ci, and only when it was this label
+    # that was added
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'long-ci') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'long-ci'))
+    runs-on: ubuntu-24.04
+    outputs:
+      fuzz_seconds: ${{ steps.plan.outputs.fuzz_seconds }}
+      fuzz_jobs: ${{ steps.plan.outputs.fuzz_jobs }}
+      fuzz_targets: ${{ steps.plan.outputs.fuzz_targets }}
+      stress_repeats: ${{ steps.plan.outputs.stress_repeats }}
+      stress_matrix: ${{ steps.plan.outputs.stress_matrix }}
+      tsan_repeats: ${{ steps.plan.outputs.tsan_repeats }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_FUZZ_SECONDS: ${{ inputs.fuzz_seconds }}
+          IN_FUZZ_TARGETS: ${{ inputs.fuzz_targets }}
+          IN_FUZZ_JOBS: ${{ inputs.fuzz_jobs }}
+          IN_STRESS_REPEATS: ${{ inputs.stress_repeats }}
+          IN_STRESS_SUITES: ${{ inputs.stress_suites }}
+          IN_LOADED: ${{ inputs.loaded }}
+          IN_TSAN_REPEATS: ${{ inputs.tsan_repeats }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          e = os.environ
+          def get(name):
+              v = e.get("IN_" + name, "").strip()
+              return v if v else e[name]
+          seconds = int(get("FUZZ_SECONDS"))
+          repeats, tsan = int(get("STRESS_REPEATS")), int(get("TSAN_REPEATS"))
+          loaded = get("LOADED") == "true"
+          if e["EVENT"] == "schedule":
+              seconds, repeats, tsan = int(e["SCHEDULE_FUZZ_SECONDS"]), 0, 0
+          # a job has 6 hours: the fuzzing at most 5
+          seconds = min(seconds, 5 * 3600)
+          known = "staging load midi sysexapi api display".split()
+          targets = [t for t in get("FUZZ_TARGETS").split() if t in known] if seconds > 0 else []
+          suites = [s for s in get("STRESS_SUITES").split()
+                    if s in ("anton", "modulation", "pattern", "presets", "run")] if repeats > 0 else []
+          stress = [{"suite": s, "load": "idle"} for s in suites]
+          if loaded:
+              stress += [{"suite": s, "load": "loaded"} for s in suites]
+          out = {
+              "fuzz_seconds": seconds,
+              "fuzz_jobs": int(get("FUZZ_JOBS")),
+              "fuzz_targets": json.dumps(targets, separators=(",", ":")),
+              "stress_repeats": repeats,
+              "stress_matrix": json.dumps({"include": stress}, separators=(",", ":")),
+              "tsan_repeats": tsan,
+          }
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              for k, v in out.items():
+                  f.write(f"{k}={v}\n")
+          with open(e["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("### Plan\n\n")
+              f.write(f"- fuzz: {', '.join(targets) or 'none'}, {seconds} s each, {out['fuzz_jobs']} processes\n")
+              f.write(f"- stress: {', '.join(suites) or 'none'}, {repeats} runs each"
+                      f"{', idle and loaded' if loaded and suites else ''}\n")
+              f.write(f"- TSan: {tsan} runs of each library suite\n" if tsan else "- TSan: none\n")
+          EOF
+
+  fuzz:
+    needs: plan
+    if: needs.plan.outputs.fuzz_targets != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.fuzz_targets) }}
+    container:
+      image: archlinux:latest
+    env:
+      TARGET: ${{ matrix.target }}
+      SECONDS_EACH: ${{ needs.plan.outputs.fuzz_seconds }}
+      JOBS: ${{ needs.plan.outputs.fuzz_jobs }}
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache bc zlib \
+            clang compiler-rt llvm alsa-lib jack2 qt6-base python \
+            ttf-liberation ttf-dejavu ttf-opensans
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: ccache-fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-fuzz-${{ matrix.target }}-
+            ccache-fuzz-
+      - name: Build (clang, -DFUZZ=ON)
+        run: |
+          cmake -S . -B build-fuzz -G Ninja -DFUZZ=ON -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          # the target, and fuzz_api for the seeds it writes (states, display lists)
+          cmake --build build-fuzz --target fuzz_$TARGET fuzz_api
+          ccache -s
+      - name: Corpus (from the cache)
+        id: corpus
+        uses: actions/cache/restore@v5
+        with:
+          path: build-fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Seeds (tests/fuzz/seeds.sh; our fixtures and presets, no data/)
+        run: tests/fuzz/seeds.sh build-fuzz
+      - name: Fuzz (tests/fuzz/run.sh)
+        run: |
+          echo "fuzz_$TARGET: $SECONDS_EACH s, $JOBS processes, $(ls build-fuzz/corpus/$TARGET | wc -l) inputs to start from"
+          tests/fuzz/run.sh "$TARGET" "$SECONDS_EACH" "$JOBS"
+          tail -n 5 build-fuzz/logs/$TARGET-*.log
+      - name: Corpus minimized (tests/fuzz/merge.sh)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        run: tests/fuzz/merge.sh "$TARGET"
+      - name: Corpus (to the cache)
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: build-fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+      - name: Findings
+        id: findings
+        if: always()
+        env:
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          a=build-fuzz/artifacts/$TARGET
+          found=$(ls "$a" 2> /dev/null | grep -E '^(crash|leak|timeout|oom)-' || true)
+          slow=$(ls "$a" 2> /dev/null | grep -c '^slow-unit-' || true)
+          {
+            echo "### fuzz_$TARGET"
+            echo
+            echo "$SECONDS_EACH s, $JOBS processes; corpus $(ls build-fuzz/corpus/$TARGET | wc -l) inputs (cache: ${{ steps.corpus.outputs.cache-matched-key || 'none, seeds only' }})"
+            echo
+            echo '```'
+            grep -h -E '^#[0-9]+.*(DONE|pulse)' build-fuzz/logs/$TARGET-*.log | tail -n "$JOBS"
+            grep -h -E 'stat::number_of_executed_units' build-fuzz/logs/$TARGET-*.log \
+              | awk '{ n += $2 } END { print "executions:", n }'
+            grep -h -c 'started again' build-fuzz/logs/$TARGET-*.log | awk '{ n += $1 } END { print "restarts after a finding:", n }'
+            echo '```'
+            echo
+            if [ -z "$found" ]; then
+              echo "No crash, leak, timeout or out-of-memory. ($slow slow inputs, over 30 s, not counted.)"
+            else
+              echo "**Found $(echo "$found" | wc -l)** (artifact \`fuzz-findings-$TARGET\`):"
+              echo
+              for f in $found; do
+                echo "- \`artifacts/$TARGET/$f\` ($(stat -c %s "$a/$f") bytes)"
+              done
+              echo
+              echo "What the sanitizers and the harness said:"
+              echo
+              echo '```'
+              grep -h -E '^SUMMARY: |^==[0-9]+==ERROR|^fuzz: .*(timed out|died|does not)|ALARM: working on the last Unit|out-of-memory' \
+                build-fuzz/logs/$TARGET-*.log | sort | uniq -c | sort -rn | head -20
+              echo '```'
+              echo
+              echo "Reproduce (docs/fuzzing.md \"Findings from CI\"):"
+              echo
+              echo '```sh'
+              echo "gh run download $RUN_ID -R $REPO -n fuzz-findings-$TARGET -D /tmp/fuzz-$TARGET"
+              echo "build/fuzz_replay $TARGET /tmp/fuzz-$TARGET/artifacts/$TARGET/$(echo "$found" | head -1)"
+              echo "build-fuzz/fuzz_$TARGET /tmp/fuzz-$TARGET/artifacts/$TARGET/$(echo "$found" | head -1)"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "found=$([ -n "$found" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      - name: Upload the findings and logs
+        if: always() && steps.findings.outputs.found == 'yes'
+        uses: actions/upload-artifact@v6
+        with:
+          name: fuzz-findings-${{ matrix.target }}
+          path: |
+            build-fuzz/artifacts/
+            build-fuzz/logs/
+          retention-days: 30
+      - name: Upload the logs
+        if: always() && steps.findings.outputs.found != 'yes'
+        uses: actions/upload-artifact@v6
+        with:
+          name: fuzz-logs-${{ matrix.target }}
+          path: build-fuzz/logs/
+          retention-days: 7
+      - name: A finding fails the job
+        if: steps.findings.outputs.found == 'yes'
+        run: |
+          echo "::error::fuzz_$TARGET found a crash, leak, timeout or out-of-memory: see the summary and the artifact fuzz-findings-$TARGET"
+          exit 1
+
+  stress:
+    needs: plan
+    if: needs.plan.outputs.stress_matrix != '{"include":[]}'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    # the loaded runs are for learning the margins: reported, not failing the run
+    continue-on-error: ${{ matrix.load == 'loaded' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.stress_matrix) }}
+    # as ci.yml's arch job (memlock and /dev/shm for jackd2, see there)
+    container:
+      image: archlinux:latest
+      options: --ulimit memlock=-1:-1 --shm-size=512m
+    env:
+      SUITE: ${{ matrix.suite }}
+      LOAD: ${{ matrix.load }}
+      REPEATS: ${{ needs.plan.outputs.stress_repeats }}
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache bc zlib \
+            alsa-lib jack2 qt6-base qt6-declarative pyside6 python stress-ng \
+            ttf-liberation ttf-dejavu ttf-opensans
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: ccache-long-arch-${{ matrix.suite }}-${{ matrix.load }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-long-arch-${{ matrix.suite }}-
+            ccache-long-arch-
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build
+          ccache -s
+      - name: JACK server (dummy driver)
+        run: |
+          jackd --no-realtime -d dummy -r 48000 -p 1024 > jackd.log 2>&1 &
+          sleep 2
+          cat jackd.log
+      - name: Load (stress-ng on every CPU)
+        if: matrix.load == 'loaded'
+        run: |
+          nohup stress-ng --cpu "$(nproc)" --cpu-method all --timeout 6h > stress-ng.log 2>&1 &
+          sleep 1
+          echo "stress-ng: $(nproc) CPU hogs"
+      - name: The suite, ${{ needs.plan.outputs.stress_repeats }} times (tests/stress.sh)
+        run: |
+          case $SUITE in
+          anton) set -- tests/anton_test.py --jack ;;
+          modulation) set -- tests/modulation_test.py --jack ;;
+          pattern) set -- tests/pattern_test.py --jack ;;
+          presets) set -- tests/presets_test.py --jack ;;
+          run) set -- tests/run.sh ;;
+          esac
+          status=0
+          tests/stress.sh -n "$REPEATS" -o stress "$SUITE-$LOAD" -- "$@" || status=$?
+          { echo "### $SUITE ($LOAD): \`$*\`"; echo; cat "stress/$SUITE-$LOAD.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: stress-${{ matrix.suite }}-${{ matrix.load }}
+          path: |
+            stress/
+            tests/build/*.log
+            tests/build/*.out
+            jackd.log
+          retention-days: 14
+
+  tsan:
+    needs: plan
+    if: needs.plan.outputs.tsan_repeats != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    container:
+      image: archlinux:latest
+      options: --ulimit memlock=-1:-1 --shm-size=512m
+    env:
+      REPEATS: ${{ needs.plan.outputs.tsan_repeats }}
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja ccache bc zlib \
+            alsa-lib jack2 qt6-base python
+          git config --global --add safe.directory '*'
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: ccache-tsan-${{ github.run_id }}
+          restore-keys: ccache-tsan-
+      - name: Build (TSan)
+        run: |
+          cmake -S . -B build-tsan -G Ninja -DSANITIZE_THREAD=ON -DZERO_MALLOC=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-tsan --target libanton
+          ccache -s
+      - name: JACK server (dummy driver)
+        run: |
+          jackd --no-realtime -d dummy -r 48000 -p 1024 > jackd.log 2>&1 &
+          sleep 2
+          cat jackd.log
+      # the tests preload libtsan with tests/anton-tsan.supp (halt_on_error: a race
+      # ends the run with its SUMMARY line, which tests/stress.sh counts)
+      - name: The library suites under TSan (tests/stress.sh)
+        run: |
+          status=0
+          echo "### TSan (build-tsan/libanton.so, --jack)" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          for suite in anton modulation pattern presets; do
+            tests/stress.sh -n "$REPEATS" -t 3600 -o stress "tsan-$suite" -- \
+              tests/${suite}_test.py --jack --lib build-tsan/libanton.so || status=1
+            cat "stress/tsan-$suite.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $status
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tsan-logs
+          path: |
+            stress/
+            jackd.log
+          retention-days: 14

@@ -4,7 +4,8 @@
  * value ids, display values (NaN, infinities, huge), pots, deltas, flags,
  * touch events and coordinates, chosen by the input (FuzzedDataProvider),
  * against sources that stay loaded: Euclidean 1.2 (slot 0), CARTESIAN 1.0
- * (1), Send LFO (2) from data/ (when the link is there), the widget
+ * (1), Send LFO (2) from data/ (when the link is there; without it, as in
+ * CI, our stand-ins: STEP GRID, Step Seq and LANE LFO), the widget
  * fixtures widgets (3) and text (4), groups (5), the surface fixture (6)
  * and the modulation fixture (8: its FUZZ control's value picks a call of
  * the modulation engine's Lua API and its options). Slot 7 takes the state
@@ -91,9 +92,16 @@ void setup(void)
         return;
     }
     done = true;
-    fuzz::loadFixture(0, "data/Euclidean 1.2.eproj");
-    fuzz::loadFixture(1, "data/CARTESIAN 1.0.eproj");
-    fuzz::loadFixture(2, "data/Send LFO.eproj");
+    // the community presets when data/ has them, else ours (README "CI")
+    if (!fuzz::loadFixture(0, "data/Euclidean 1.2.eproj")) {
+        fuzz::loadFixture(0, "tests/fixtures/stepgrid/stepgrid.epr");
+    }
+    if (!fuzz::loadFixture(1, "data/CARTESIAN 1.0.eproj")) {
+        fuzz::loadFixture(1, "presets/Sequencer/Step_Seq.eproj");
+    }
+    if (!fuzz::loadFixture(2, "data/Send LFO.eproj")) {
+        fuzz::loadFixture(2, "tests/fixtures/lanelfo/lanelfo.epr");
+    }
     fuzz::loadFixture(3, "tests/fixtures/widgets/widgets.epr");
     fuzz::loadFixture(4, "tests/fixtures/widgets/text.epr");
     fuzz::loadFixture(5, "tests/fixtures/groups/groups.epr");
