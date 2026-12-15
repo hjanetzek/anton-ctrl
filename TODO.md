@@ -621,6 +621,21 @@ DrivenByMoss. The emulator side:
         the pattern's), tie and micro timing (hidden stores). `presets_test.py`
         `test_step_details`, `presets.sim` (`presets-step-seq-detail`,
         `presets-step-seq-mini-detail`).
+  - [x] Step Seq's Steps pages (2026-12-15, branch `steppads`; presets only): a momentary
+        pad a step for a hardware step sequencer (the mk2's first page Steps, controls
+        171-186; the Mini's Steps 1-8 and 9-16, 471-486): a tap toggles, held 500 ms opens the
+        detail with that step, a press while it shows selects (Multi: adds, removes); the
+        step's state in the pad's colour (the page view's `"color"`); the mk2's panel moved
+        to rows 4-6 under the pads (the widget's copy one row high). The other pages moved on
+        (mk2 detail page 5, Mini 9; the Mini's Multi, Close 332, 333). `test_step_pads`,
+        `presets.sim`; plan §8 "Status (Steps pages)".
+        The Mini's context button 1 is Multi (taps pick steps, a hold opens the detail with
+        them, Clear turns off the picked ones; Random a pad on Setup).
+  - [ ] zynthian: Step Seq's pads on its pad controller (presets/README.md "Step Seq's pads
+        for a host": `anton_set_value` 1 down, 0 up; the light from the control's colour,
+        re-read on `ANTON_VIEW_CHANGED` and the source's value events).
+  - [ ] Later: a playhead on Step Seq's pads, if a host wants one without the page view
+        re-read a step (e.g. a lane or value of its own for the step playing).
   - [ ] S1b-3 (zynthian-ui, electra-engine): the overlay drawn over the Grid page from
         `overlay` and the detail page's view, the encoders on it, `ANTON_TOUCH_LONG` from its
         own long press on a widget cell, the back button through `anton_detail_close`. Step

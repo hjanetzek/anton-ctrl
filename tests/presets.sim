@@ -55,19 +55,26 @@ expect log preset loaded: name='Step Seq'
 wait 500
 lua 1 local s = modulation.stats() print("stepseq=" .. s.patterns)
 expect log lua: stepseq=1
+# the pads' colours at the load: the steps' state (13-16 on with Length 16;
+# row 3 is control set 2, drawn dimmed while set 1 is the active one, as
+# the Notes page's faders 13-16)
+lua 1 print(string.format("pads=%06X %06X %06X", controls.get(171):getColor(), controls.get(174):getColor(), controls.get(183):getColor()))
+expect log lua: pads=F49500 5A5A5A F49500
 expect screenshot presets-step-seq
-# Step Seq's step details (S1b-2): a touch held on step 3 of the widget (a
-# LONG) shows the detail page over the Notes page; closed again. For the
-# screenshot it is shown by the script (a touch's control set change
-# repaints the status line under the panel at its own time), the Step
-# knob's step (3) selected; Multi on, Step on 5 and pushed (knob 8 of the
-# panel's control set) adds step 5: Note and Velocity "mixed"; a tap outside
-# the panel closes it and clears the selection (the page as before)
-touch 176 458 800
-expect log detail page 4 shown over page 1
+# Step Seq's Steps page (the first) and its step details (S1b-2): a touch
+# held on step 3's pad shows the detail page over the Steps page, its panel
+# under the pads (rows 4-6); closed again. For the screenshot it is shown by
+# the script (a touch's control set change repaints the status line under
+# the panel at its own time), the Step knob's step (3) selected; Multi on,
+# Step on 5 and pushed (knob 8 of the panel's control set) adds step 5:
+# Note and Velocity "mixed", the pads of steps 3 and 5 green; a tap outside
+# the panel (between the pads) closes it and clears the selection (the page
+# as before)
+touch 425 80 800
+expect log detail page 5 shown over page 1
 lua 1 pages.closeDetail() pages.setActiveControlSet(1)
 wait 300
-lua 1 pages.showDetail(4)
+lua 1 pages.showDetail(5)
 wait 300
 lua 1 parameterMap.set(1, PT_VIRTUAL, 197, 1)
 wait 300
@@ -81,11 +88,15 @@ wait 300
 lua 1 info.setText("")
 wait 500
 expect screenshot presets-step-seq-detail
-touch 500 100 50
+touch 510 125 50
 wait 300
 lua 1 parameterMap.set(1, PT_VIRTUAL, 197, 0) pages.setActiveControlSet(1)
 wait 300
 expect screenshot presets-step-seq
+# the Notes page: the notes, the pattern's options, the widget
+lua 1 pages.display(2)
+wait 500
+expect screenshot presets-step-seq-notes
 load presets/Sequencer/Euclid_Drums.eproj 1
 expect log preset loaded: name='Euclid Drums'
 wait 500
@@ -103,16 +114,17 @@ wait 500
 lua 1 local s = modulation.stats() print("stepseqmini=" .. s.patterns)
 expect log lua: stepseqmini=1
 expect screenshot presets-step-seq-mini
-# the Mini: a push held on step 1's knob opens the detail page (step 1)
+# the Mini: a push held on step 1's pad (Steps 1-8, the first page) opens
+# the detail page (step 1)
 potSwitch 1 1
 wait 800
 potSwitch 1 0
-expect log detail page 7 shown over page 1
+expect log detail page 9 shown over page 1
 wait 300
 expect screenshot presets-step-seq-mini-detail
 lua 1 pages.closeDetail()
 wait 300
-lua 1 pages.display(5)
+lua 1 pages.display(7)
 wait 300
 expect screenshot presets-step-seq-mini-chance
 load presets/Sequencer/Euclid_Drums.eproj 1 mini

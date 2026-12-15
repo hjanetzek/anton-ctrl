@@ -11,21 +11,27 @@ local SGATE, MICRO, TIED = 130, 150, 128
 -- the detail page's controls (the steps selected: their values)
 local DNOTE, DVEL, DGATE, DPROB, DRATCH, DMICRO, DTIE, MULTI, CLOSE, DSTEP =
     190, 191, 192, 193, 194, 195, 196, 197, 198, 199
+-- the Steps pages' pads: step i's momentary pad, base + i
+local STEPPAD = 170
 
--- the controls of each layout: the mk2's three pages and its detail page
--- (4: the widget again, 99); the Mini's six (Notes 1-8 and 9-16, Vel 1-8
--- and 9-16: step i's knob base + i - 1; Chance; Setup), four buttons a page
--- from 300 (Random, Clear, Prev, Next), and its detail page (7: the buttons
--- Multi and Close)
+-- the controls of each layout: the mk2's four pages (Steps: step i's pad
+-- pads + i - 1, a widget; Notes: the widget; Velocity; Chance) and its
+-- detail page (5: the widget again, 99); the Mini's eight (Steps 1-8 and
+-- 9-16: the pads; Notes 1-8 and 9-16, Vel 1-8 and 9-16: step i's knob
+-- base + i - 1; Chance; Setup), four buttons a page from 300 (Random,
+-- Clear, Prev, Next), and its detail page (9: the buttons Multi and Close)
 local ID = layoutIds{
-    mk2 = { probe = 90, widgets = { 90, 99 }, detail = 4, dtie = 196, dstep = 199 },
-    mini = { probe = 290, widgets = { 290 }, notes = 201, vels = 217, step = 288,
-             buttons = 300, pages = 6, detail = 7, dtie = 396, dstep = 399, multi = 324,
-             close = 325 },
+    mk2 = { probe = 90, widgets = { 91, 90, 99 }, pads = 171, detail = 5, dtie = 196,
+            dstep = 199 },
+    mini = { probe = 290, widgets = { 290 }, pads = 471, notes = 201, vels = 217, step = 288,
+             buttons = 300, pages = 8, random = 297, detail = 9, dtie = 396, dstep = 399, multi = 332,
+             close = 333 },
 }
 
 local BRIGHT, DIM, OFF = 0x529DEC, 0x2C5A88, 0x262626
 local NOTE_ON, VEL_ON, STEP_OFF = 0x529DEC, 0xF49500, 0x5A5A5A
+-- a step's pad: on, off, past the length, selected (while the detail shows)
+local PAD_ON, PAD_OFF, PAD_PAST, PAD_SELECTED = 0xF49500, 0x5A5A5A, 0x262626, 0x03A598
 
 local pat = nil -- the pattern: sixteen steps of notes
 
@@ -61,17 +67,44 @@ local function isOn(i)
     return param(ON + i) > 0 and param(VEL + i) > 0
 end
 
--- the Mini: a step's knobs (its note's, its velocity's) in its colour when
--- on, grey when off (the mk2 has its on pads)
+-- the step details' selection (below): [step] = true while the detail shows
+local selected = {}
+local detailShown = false
+local multi = false
+
+-- the Mini's Multi (context button 1, and the detail page's): while it is
+-- on, taps on the steps select them (no detail needed), a hold opens the
+-- detail with them, Clear turns off only them; the mk2's Multi acts in the
+-- detail only
+local function picking()
+    return ID.mini and multi
+end
+
+-- the steps' pads (both layouts) in their state's colour, so the page view
+-- (a host's pad lights) shows it: on, off, past the length, selected while
+-- the detail shows. The Mini: a step's knobs (its note's, its velocity's)
+-- in its colour when on, grey when off (the mk2 has its on pads). Only
+-- the changes are set (a colour change is a view change for a host)
 local shownOn = {}
+local shownPad = {}
 
 local function showSteps()
-    if not ID.mini then
-        return
-    end
+    local length = param(LENGTH)
     for i = 1, 16 do
         local on = isOn(i)
-        if shownOn[i] ~= on then
+        local colour = PAD_OFF
+        if (detailShown or picking()) and selected[i] then
+            colour = PAD_SELECTED
+        elseif i > length then
+            colour = PAD_PAST
+        elseif on then
+            colour = PAD_ON
+        end
+        if shownPad[i] ~= colour then
+            shownPad[i] = colour
+            controls.get(ID.pads + i - 1):setColor(colour)
+        end
+        if ID.mini and shownOn[i] ~= on then
             shownOn[i] = on
             controls.get(ID.notes + i - 1):setColor(on and NOTE_ON or STEP_OFF)
             controls.get(ID.vels + i - 1):setColor(on and VEL_ON or STEP_OFF)
@@ -145,7 +178,15 @@ local function randomNotes()
     end
 end
 
+-- Clear: with the Mini's Multi on and steps selected, those turned off (the
+-- selection kept: Multi off drops it)
 local function clearSteps()
+    if picking() and next(selected) then
+        for i in pairs(selected) do
+            setParam(ON + i, 0)
+        end
+        return
+    end
     local any = false
     for i = 1, 16 do
         any = any or param(ON + i) > 0
@@ -165,9 +206,6 @@ end
 -- page switch): the selection cleared.
 local DETAIL = pages.showDetail ~= nil
 local HOLD_MS = 500
-local selected = {} -- [step] = true
-local detailShown = false
-local multi = false
 local cursor = 1 -- the step the detail's Step knob shows
 local shown = {} -- [detail parameter] = the value the script put there
 local mixed = {} -- [detail parameter] = true: the selected steps differ
@@ -320,21 +358,47 @@ local function selectStep(i)
     end
     cursor = i
     loadDetail()
+    showSteps()
     repaintWidget()
 end
 
--- the detail shown with step i selected (a long press, a held push)
+-- a step chosen with the Mini's Multi on and no detail showing: selected
+-- or deselected
+local function pickStep(i)
+    selected[i] = not selected[i] or nil
+    cursor = i
+    showSteps()
+    repaintWidget()
+end
+
+-- a tap with no detail showing: the step on or off, or with the Mini's
+-- Multi on picked
+local function tap(i)
+    if picking() then
+        pickStep(i)
+    else
+        toggle(i)
+    end
+end
+
+-- the detail shown with step i selected (a long press, a held push; with
+-- the Mini's Multi on: added to the steps selected)
 local function openDetail(i)
     if detailShown then
         selectStep(i)
         return
     end
-    selected = { [i] = true }
+    if picking() then
+        selected[i] = true
+    else
+        selected = { [i] = true }
+    end
     cursor = i
     loadDetail()
-    if not pages.showDetail(ID.detail) then
+    if not pages.showDetail(ID.detail) and not picking() then
         selected = {}
     end
+    showSteps()
     repaintWidget()
 end
 
@@ -349,12 +413,24 @@ function onDetailStep(valueObject, value)
     if detailShown and not multi then
         selected = { [value] = true }
         loadDetail()
+        showSteps()
     end
     repaintWidget()
 end
 
+-- Multi (the parameter of every Multi button): turned off on the Mini with
+-- no detail showing, the selection goes
 function onMulti(valueObject, value)
-    multi = value > 0
+    local now = value > 0
+    if now == multi then
+        return
+    end
+    multi = now
+    if ready and ID.mini and not multi and not detailShown then
+        selected = {}
+        showSteps()
+        repaintWidget()
+    end
 end
 
 function onClose(valueObject, value)
@@ -370,12 +446,15 @@ end
 function pages.onDetailChange(new, old)
     detailShown = new ~= 0
     if not detailShown then
-        selected = {}
+        if not picking() then
+            selected = {}
+        end
     elseif #selection() == 0 then
         cursor = param(DSTEP)
         selected = { [cursor] = true }
         loadDetail()
     end
+    showSteps()
     repaintWidget()
 end
 
@@ -395,7 +474,7 @@ local function touchSteps(c, event)
         if detailShown then
             selectStep(i)
         else
-            toggle(i)
+            tap(i)
         end
     elseif DETAIL and event.type == LONG then
         openDetail(stepAt(c, event.x))
@@ -424,45 +503,107 @@ local function startDetailPushes()
     end
 end
 
--- the Mini: a push on a step's knob toggles it when let go before
--- HOLD_MS; held that long it opens the detail with the step selected
--- (and the letting go does nothing). Without the extension: toggled at
--- the push, as before
-local held = nil
+-- a step pressed and let go: a step's pad (its value function: 1 pressed,
+-- 0 let go, from a touch, a host's anton_set_value, a knob), a push on a
+-- step's knob (the Mini; any host's anton_switch_pot). Let go before
+-- HOLD_MS it toggles the step; held that long it opens the detail with the
+-- step selected (and the letting go does nothing). While the detail shows
+-- a press selects the step at once (with Multi on: adds or removes it).
+-- Without the extension a pad toggles when let go (a knob's push at the
+-- push, below). Each key (a pad, a knob) holds its own press, so several
+-- pads may be down at once
+local held = {} -- [key] = { step, handle, done }
 
+local function stepDown(key, i, pad)
+    if not DETAIL then
+        held[key] = { step = i }
+        return
+    end
+    -- (the Mini's Multi on, no detail: a tap picks the step, a hold opens
+    -- the detail with the steps picked and this one)
+    if detailShown then
+        held[key] = { step = i, done = true }
+        selectStep(i)
+        return
+    end
+    local press = { step = i }
+    held[key] = press
+    press.handle = schedule.after(HOLD_MS, function()
+        if held[key] == press then
+            press.done = true
+            openDetail(i)
+            if pad then
+                -- a pad held on the screen: the panel takes the touch's
+                -- end, the pad would stay down (and its next press be no
+                -- change); let go here (a host's letting go then changes
+                -- nothing)
+                setParam(STEPPAD + i, 0)
+            end
+        end
+    end)
+end
+
+-- let go: a tap (shorter than HOLD_MS) toggles; without a press seen (the
+-- press and the letting go in one pass of the value functions, which see
+-- only the last value: a quick tap) it is a tap as well
+local function stepUp(key, i)
+    local press = held[key]
+    held[key] = nil
+    if press then
+        if not press.done then
+            if press.handle then
+                schedule.cancel(press.handle)
+            end
+            tap(press.step)
+        end
+    elseif detailShown then
+        selectStep(i)
+    else
+        tap(i)
+    end
+end
+
+-- a step's pad: pressed (1) or let go (0)
+function onStepPad(valueObject, value)
+    if not ready then
+        return
+    end
+    local i = valueObject:getMessage():getParameterNumber() - STEPPAD
+    if value > 0 then
+        stepDown(i, i, true)
+    else
+        stepUp(i, i)
+    end
+end
+
+-- a push on a step's knob or pad (the Mini): as a pad's press
 local function stepPush(id, stepFn)
     if not DETAIL then
         onPush(id, function()
-            toggle(stepFn())
+            tap(stepFn())
         end)
         return
     end
+    local key = "push" .. id
+    local step = nil
     controls.get(id):setSwitchCallback(function(c, event)
         if not ready then
             return
         end
         if event.type == 1 then
-            local press = { step = stepFn() }
-            held = press
-            press.handle = schedule.after(HOLD_MS, function()
-                if held == press then
-                    press.opened = true
-                    openDetail(press.step)
-                end
-            end)
-        elseif event.type == 3 then
-            local press = held
-            held = nil
-            if press and not press.opened then
-                schedule.cancel(press.handle)
-                toggle(press.step)
-            end
+            step = stepFn()
+            stepDown(key, step)
+        elseif event.type == 3 and held[key] then
+            stepUp(key, step)
         end
     end)
 end
 
 local function startMini()
     for i = 1, 16 do
+        stepPush(ID.pads + i - 1, function()
+            return i
+        end)
         stepPush(ID.notes + i - 1, function()
             return i
         end)
@@ -473,7 +614,14 @@ local function startMini()
     stepPush(ID.step, function()
         return param(STEP_SEL)
     end)
-    contextButton(buttonIds(ID.buttons, ID.pages, 0), RANDOM, randomNotes)
+    -- button 1 Multi (a toggle of MULTI, as the detail page's), 2 Clear;
+    -- Random a pad on Setup
+    for _, id in ipairs(buttonIds(ID.buttons, ID.pages, 0)) do
+        onPush(id, function()
+            setParam(MULTI, param(MULTI) > 0 and 0 or 1)
+        end)
+    end
+    contextButton({ ID.random }, RANDOM, randomNotes)
     contextButton(buttonIds(ID.buttons, ID.pages, 1), CLEAR, clearSteps)
     pageButtons(ID.buttons, ID.pages)
     onSelect()
@@ -502,7 +650,13 @@ local function paintSteps(c)
     end
     local span = max(12, highest - lowest)
     local cell = (w - 8) / 16
+    -- a widget one row high (the mk2's detail panel's copy): no title, the
+    -- bars from the top
+    local compact = h < 100
     local top, bottom = 22, h - 22
+    if compact then
+        top, bottom = 8, h - 23
+    end
     for i = 1, 16 do
         local x = floor(4 + (i - 1) * cell)
         local bw = floor(cell) - 4
@@ -532,13 +686,13 @@ local function paintSteps(c)
         -- marked: the steps the detail edits while it shows, else (the
         -- Mini) the step Chance's knobs edit
         local marked
-        if detailShown then
+        if detailShown or picking() then
             marked = selected[i]
         else
             marked = ID.mini and i == param(STEP_SEL)
         end
         graphics.setColor(marked and GREEN or (i <= length and WHITE or DIMMED))
-        graphics.print(x, bottom + 4, noteName(note), bw, ALIGN_CENTER)
+        graphics.print(x, bottom + (compact and 0 or 4), noteName(note), bw, ALIGN_CENTER)
         if marked then
             graphics.fillRect(x, h - 4, bw, 2)
             if detailShown and i == cursor then
@@ -550,10 +704,12 @@ local function paintSteps(c)
             graphics.drawRect(x - 2, top - 4, bw + 4, bottom - top + 22)
         end
     end
-    graphics.setColor(BRIGHT)
-    graphics.print(8, 4, format("Step Seq  %d x %s  ch %d", length,
-                                SEQ_DIVISIONS[param(DIV) + 1], param(CHANNEL)),
-                   floor(w / 2), ALIGN_LEFT)
+    if not compact then
+        graphics.setColor(BRIGHT)
+        graphics.print(8, 4, format("Step Seq  %d x %s  ch %d", length,
+                                    SEQ_DIVISIONS[param(DIV) + 1], param(CHANNEL)),
+                       floor(w / 2), ALIGN_LEFT)
+    end
 end
 
 function preset.onReady()
