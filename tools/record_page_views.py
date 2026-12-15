@@ -85,7 +85,9 @@ def differences(a, b, path="", out=None, limit=20):
 
 
 def check_pages(views, pages, preset):
-    listed = [{k: p.get(k) for k in ("id", "name", "hidden")} for p in pages["pages"]]
+    # a detail page (API next, S1b-1) is listed with "detail": true
+    listed = [{k: p.get(k) for k in ("id", "name", "hidden", "detail") if k != "detail" or k in p}
+              for p in pages["pages"]]
     for view in views:
         if view.get("pages") != listed:
             raise SystemExit("%s: page %s's view lists other pages than anton_pages: %s"

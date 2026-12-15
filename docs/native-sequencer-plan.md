@@ -253,6 +253,50 @@ selection changes; Close calls `pages.closeDetail()`; the widget marks the selec
 clears it when `pages.onDetailChange(0, page)` says the detail closed (a tap outside, the
 host's back button, a page switch). Guard with `if pages.showDetail then` for the unit.
 
+**Status (S1b-2 done, 2026-12-15, branch `s1b2`; presets only, no firmware or library
+change):** Step Seq (`tools/presets/step_seq.lua`, `tools/make_presets.py`; presets/README.md
+"Step details"):
+- **The detail page "Step"** (`"detail": true`; the mk2's page 4, the Mini's page 7): Note,
+  Velocity (0: a rest), Gate (0: the pattern's Gate, "Pat 50%"; 1-100 %), Probability,
+  Ratchet (1-4), Micro (-50..50 % of a step), Tie (Off/On), Step (the step shown: the
+  selection's cursor, "7 (2 sel)"), Multi, Close. The mk2: rows 3-4 (control set 2: knobs
+  1-8 and 11-12) and a copy of the widget (control 99) in rows 5-6 under them, so the
+  panel holds the widget and a tap on a step is the panel's (Anton's window closes the
+  detail on a touch outside the panel, which the page's own widget would be); the Mini:
+  the eight knobs, Multi and Close on context buttons 1-2. New per-step values behind them:
+  a step's own gate and its tie (`130 + i`: gate + 128 when tied) and micro timing
+  (`150 + i`), hidden stores on Chance (mk2) / Chance and Setup (Mini); the pattern's
+  steps get `gate`, `offset` and `tie` from them.
+- **The widget's touches** (both layouts' widgets, the copy too): `CLICK` toggles a step
+  while no detail shows, selects it while one does (Multi on: adds it, or removes it while
+  another stays); `LONG` selects the step alone and `pages.showDetail`s the page (while
+  one shows: as `CLICK` without Multi). The widget marks the selection (the note's name in
+  green, a bar under it; the cursor a second bar), and on the Mini with no detail
+  Chance's step as before.
+- **The Mini's long press:** a push held 500 ms on a step's knob (Notes, Vel, Chance's
+  Step) opens the detail with that step (`schedule.after`, cancelled by the letting go); a
+  short push toggles the step when let go (it did at the push). In the detail the Step knob
+  turned selects that step (Multi on: moves only the cursor) and pushed adds or removes
+  it; a push on Tie toggles it. Chosen over a context button "Edit" because the buttons
+  are full (Random, Clear, Prev, Next) and a held push names the step itself; a firmware
+  `LONG` for held pushes would replace the script's timing (TODO "Later").
+- **Values:** the selection's values are put into the detail's controls (`parameterMap.set`)
+  when it changes; a value function ignores the value the script put there (`shown`), so
+  nothing is written back; a control whose steps differ shows "mixed" (its formatter; the
+  value set to another and back so the label is formatted again). A change: the value on
+  every selected step (absolute: the step pages' controls, the stores) and `p:set{step=i}`
+  at once for each; the next `onParam` sets the whole pattern as before.
+- **Closing:** Close (pressed or pushed), a tap outside, `anton_detail_close`, a page switch:
+  `pages.onDetailChange(0, page)` clears the selection; a tap toggles again. Multi stays as
+  set.
+- **Without the extension** (`pages.showDetail` nil): a tap toggles, `LONG` is ignored, a
+  Mini push toggles at once. Paints stay pure (they read Lua tables and parameters only).
+- **Tests:** `presets_test.py` `test_step_details` (a probe appended to a copy logs the
+  pattern's `p:get` steps and `p:render`'s notes; with `--jack` the notes played),
+  `tests/presets.sim` (`presets-step-seq-detail`: the detail with two steps, "mixed";
+  `presets-step-seq-mini-detail`; the page as before after a tap outside), the page views
+  re-recorded (only Step Seq's changed: the new page, the stores, `hasTouchCallback`).
+
 **What S1b-3 (zynthian, electra-engine) needs:** read `"overlay"` of the current page view
 (and react to `ANTON_VIEW_OVERLAY`): draw the detail page's controls (`anton_page_view(slot,
 overlay.page)`) as native cells in a panel over the Grid page at `overlay.cell`/`span`
@@ -261,7 +305,10 @@ already goes there), send `ANTON_TOUCH_LONG` after its own long press on a widge
 `CLICK` after it), and close it with the back button through `anton_detail_close`; on the
 close event put the page's cells back. The panel's touches: a cell's own (native cells
 set values, widget cells forward `anton_touch_control` as on the page); a touch outside
-calls `anton_detail_close`.
+calls `anton_detail_close`. Step Seq (S1b-2) adds nothing new to this: its detail page's
+view has a widget cell (the steps, rows 5-6 under the controls: its taps forwarded as the
+page's widget's select steps), Multi and Close are pads, the rest knobs; on the Mini layout
+the held push is the host's switch down, a hold, and up (`anton_switch_pot`), as any push.
 
 **Separate, for built-in envelopes:** zynthian draws a single-cell envelope (WAVE's `adsr`/`ar`)
 as an envelope with its active section lit; the encoder turns the active section, a push or long
