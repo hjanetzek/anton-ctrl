@@ -109,7 +109,7 @@ instead of zctrls.
       the set);
     - `reset`: the default value.
 - **The screen** (optional, `--window`): AntonWidget (PySide6) on the same runtime, so the
-  Electra screen and the controller show the same source; without it, headless.
+  Anton screen and the controller show the same source; without it, headless.
 
 **The grid packing** (the decision in §7):
 - **mk2:** pages are 6x6; on the JAM they're 6 of 8 columns, the layout HOST_PAGE_PLAN §5 has.
@@ -138,7 +138,7 @@ instead of zctrls.
 - The C++ backend (`host/dbm/`, optional in CMake: `-DANTON_DBM=ON`, found by pkg-config): the
   same provider as B, reading the firmware's objects directly (no rings); the core ticked by
   Anton's loop (`DBM_FLAG_HOST_TICK`).
-- Standalone: `build/anton --controller jam --load preset.eproj`, an Electra screen plus a JAM
+- Standalone: `build/anton --controller jam --load preset.eproj`, Anton's screen plus a JAM
   on a desktop or a small box.
 - Only after B: B's mapping, tests and decisions port 1:1; B's tests run against C as well (the
   same scenarios over the control port).
