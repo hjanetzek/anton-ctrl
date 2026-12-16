@@ -94,6 +94,7 @@
  *                     presets are up: "ok state restored foreground N pinned
  *                     M", or an error
  *   jack           -> the JACK client: rate, period, transport, tempo, counts
+ *   hosttransport ... -> a simulated host transport, the tests' (simtransport.h)
  *   purity         -> the paint purity check (--paint-purity): its mode and
  *                     counts as JSON, {"mode","total","byApi","byControl"}
  *                     (include/anton.h "Paint purity")
@@ -106,6 +107,7 @@
 #include "load.h"
 #include "midi.h"
 #include "panelmux.h"
+#include "simtransport.h"
 #include "state.h"
 #ifdef HOST_WITH_JACK
 #include "jackmidi.h"
@@ -1003,6 +1005,9 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     if (strcmp(word, "purity") == 0) {
         return hostPaintPurityJson();
     }
+    if (strcmp(word, "hosttransport") == 0) {
+        return simTransportCommand(command + strlen("hosttransport"));
+    }
     if (strcmp(word, "pin") == 0 || strcmp(word, "unpin") == 0) {
         int slot = 0;
         if (sscanf(command, "%*s %d", &slot) != 1 || slot < 1 || slot > 72) {
@@ -1059,6 +1064,7 @@ static std::string handle(const char *command, const sockaddr_in &sender)
     }
     if (strcmp(word, "quit") == 0) {
         quitRequested = true;
+        simTransportEnd();
         return "bye";
     }
     return std::string("error: unknown command: ") + command;

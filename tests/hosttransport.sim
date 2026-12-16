@@ -1,0 +1,96 @@
+# options: --load tests/fixtures/patterns/pattest.epr --slot 1
+# The host's transport as a position at a frame (S2: host/bsp/hosttransport.h,
+# docs/patterns.md "Timing"), driven by the control port's simulated backend
+# (host/linux/simtransport.h) instead of a JACK server:
+# - the position a cycle: a start from frame 0 (a starting cycle first, as
+#   jackd2 gives it), a relocation, a stop, a continue elsewhere (the next
+#   sixteenth), a start at a bar (the engine's beat 0 there);
+# - where a pattern's note goes in a cycle by its beat and generation: at
+#   its frame, later, late at frame 0, a note on made for a position left
+#   dropped (its note off at frame 0), what was due before a stop or a
+#   relocation still played;
+# - the engine's steps on it, at real time: every note on with its beat (a
+#   sixteenth's) and its time from the transport's position (the tempo's
+#   step apart), at a tempo change the new tempo's, after a relocation
+#   from the new place's sixteenth on, none while stopped, a continue
+#   from the next sixteenth.
+expect log App initialisation completed
+wait 300
+# --- the position, a cycle at a time (256 frames at 48 kHz) ---
+expect reply hosttransport reset = ^ok
+expect reply hosttransport cycle stop 0 120 = ^position stopped change 0 start 0.0000 beats 0.0000
+expect reply hosttransport cycle start 0 120 = ^position starting change 1 start 0.0000 beats 0.0000 origin 0.0000 gen \d+ genBeats 0.0000
+# starting: the notes of the start wait for the cycle that rolls
+expect reply hosttransport place 0 cur on = ^later$
+expect reply hosttransport cycle roll 0 120 = ^position rolling change 0 start 0.0000
+expect reply hosttransport place 0 cur on = ^frame 0$
+# a hundredth of a beat at 120 BPM: 240 frames; past the cycle: later
+expect reply hosttransport place 0.01 cur on = ^frame 240$
+expect reply hosttransport place 0.0107 cur on = ^later$
+expect reply hosttransport place -0.1 cur on = ^frame 0 late$
+expect reply hosttransport cycle roll 256 120 = ^position rolling change 0 start 0.0107
+expect reply hosttransport place 0.0107 cur on = ^frame 1$
+# a relocation while rolling (to beat 2): what was due before it still
+# plays (late, at once), a note on made for after it does not, its off goes
+expect reply hosttransport cycle roll 48000 120 = ^position rolling change 4 start 2.0000 beats 2.0000 origin 0.0000 gen \d+ genBeats 2.0000 prevGen \d+ prevEnd 0.0213
+expect reply hosttransport place 0.02 prev on = ^frame 0 late$
+expect reply hosttransport place 0.5 prev on = ^drop$
+expect reply hosttransport place 0.5 prev off = ^frame 0$
+expect reply hosttransport place 2 cur on = ^frame 0$
+# a stop: the same
+expect reply hosttransport cycle stop 48256 120 = ^position stopped change 3 start 2.0107 beats 2.0107 origin 0.0000 gen \d+ genBeats 2.0107 prevGen \d+ prevEnd 2.0107
+expect reply hosttransport place 2.005 prev on = ^frame 0 late$
+expect reply hosttransport place 2.02 prev on = ^drop$
+expect reply hosttransport place 2.02 cur on = ^drop$
+expect reply hosttransport place 2.02 cur off = ^frame 0$
+# a start elsewhere (beat 3.3): MIDI's Continue at the next sixteenth
+expect reply hosttransport cycle start 79200 120 = ^position starting change 2 start 3.3000 beats 3.3000 origin 0.0000 gen \d+ genBeats 3.5000
+expect reply hosttransport cycle roll 79200 120 = ^position rolling change 0 start 3.3000
+expect reply hosttransport place 3.5 cur on = ^later$
+# a start at a bar (bar 3): the engine's beat 0 there (MIDI's Start)
+expect reply hosttransport cycle stop 79456 120 = ^position stopped change 3
+expect reply hosttransport cycle roll 192000 120 = ^position rolling change 1 start 8.0000 beats 0.0000 origin 8.0000 gen \d+ genBeats 0.0000
+expect reply hosttransport place 0.0106 cur on = ^frame 254$
+expect reply hosttransport cycle stop 192256 120 = ^position stopped change 3
+expect reply hosttransport reset = ^ok
+# --- the engine's steps on it, at real time ---
+# check(bpm, from): the note ons of the log from the `from`th on: each with
+# its beat (a sixteenth's), each the next sixteenth, each the tempo's step
+# after the one before; "ok N FIRST LAST" or what is wrong
+send ctrl F0 00 21 45 08 0D 'function stepsOf(log) local out = {} for _, e in ipairs(log) do if e.velocity > 0 and e.channel == 1 then out[rawlen(out) + 1] = e end end return out end function check(ons, bpm, from, to) from = from or 1 to = to or rawlen(ons) if to - from < 3 then return "few " .. (to - from + 1) end for i = from, to do local e = ons[i] if not e.beat then return "nobeat " .. i end if math.abs(e.beat * 4 - math.floor(e.beat * 4 + 0.5)) > 1e-6 then return "offgrid " .. e.beat end if e.note ~= 60 + math.floor(e.beat * 4 + 0.5) % 16 then return "note " .. e.note .. "@" .. e.beat end if i > from then local p = ons[i - 1] if math.abs(e.beat - p.beat - 0.25) > 1e-6 then return "skip " .. p.beat .. ">" .. e.beat end if math.abs((e.at - p.at) - 15000 / bpm) > 1.0 then return string.format("time %.3f %.3f", e.at - p.at, 15000 / bpm) end end end return string.format("ok %d %.2f %.2f", to - from + 1, ons[from].beat, ons[to].beat) end function sixteenths() local steps = {} for i = 1, 16 do steps[i] = { note = 59 + i, gate = 0.5 } end return steps end print("checks=" .. type(check))' F7
+expect ctrl F0 00 21 45 7F 00 ~ checks=function
+# a pattern made while stopped; the transport starts from frame 0 at 120 BPM:
+# the downbeat plays, every sixteenth on its time
+send ctrl F0 00 21 45 08 0D 'modulation.noteLog() P = modulation.pattern{steps = sixteenths(), division = "1/16", device = 1} print("made=" .. tostring(P))' F7
+expect ctrl F0 00 21 45 7F 00 ~ made=Pattern 16 steps
+expect reply hosttransport run 120 256 = ^ok
+wait 900
+send ctrl F0 00 21 45 08 0D 'local ons = stepsOf(modulation.noteLog()) local r = check(ons, 120) print("roll=" .. r:sub(1, 2) .. " first=" .. ons[1].beat .. " (" .. r .. ")")' F7
+expect ctrl F0 00 21 45 7F 00 ~ roll=ok first=0.0 (
+# the tempo to 90: the steps on at the new tempo, from the first a 90 BPM
+# step after the one before
+expect reply hosttransport tempo 90 = ^ok
+wait 900
+send ctrl F0 00 21 45 08 0D 'local ons = stepsOf(modulation.noteLog()) local from = rawlen(ons) for i = 2, rawlen(ons) do if ons[i].at - ons[i - 1].at > 165 then from = i - 1 break end end print("tempo=" .. check(ons, 90, from) .. " from " .. from)' F7
+expect ctrl F0 00 21 45 7F 00 ~ tempo=ok
+# back to frame 4000 (beat 0.17 at 90 BPM: the Song Position 0.25): the
+# steps from there on, none for the old place after it
+expect reply hosttransport locate 4000 = ^ok
+wait 700
+send ctrl F0 00 21 45 08 0D 'local ons = stepsOf(modulation.noteLog()) local at = nil for i = 2, rawlen(ons) do if ons[i].beat < ons[i - 1].beat then at = i end end print("locate=" .. tostring(at and ons[at].beat) .. " " .. (at and check(ons, 90, at) or "none"))' F7
+expect ctrl F0 00 21 45 7F 00 ~ locate=0.25 ok
+# a stop: no note on after it, every note off
+expect reply hosttransport stop = ^ok
+wait 300
+send ctrl F0 00 21 45 08 0D 'drain() local log, ons, offs, hanging = drain() print("stopped=" .. ons .. " hanging=" .. hanging .. " playing=" .. tostring(P:isPlaying()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ stopped=0 hanging=0 playing=true
+# a start where it stopped (not at a bar): from the next sixteenth
+send ctrl F0 00 21 45 08 0D 'S = P:position() print("at=" .. select(3, P:position()))' F7
+expect ctrl F0 00 21 45 7F 00 ~ at=
+expect reply hosttransport start = ^ok
+wait 700
+send ctrl F0 00 21 45 08 0D 'local ons = stepsOf(modulation.noteLog()) print("continue=" .. check(ons, 90))' F7
+expect ctrl F0 00 21 45 7F 00 ~ continue=ok
+send ctrl F0 00 21 45 08 0D 'P:remove() print("removed")' F7
+expect ctrl F0 00 21 45 7F 00 ~ removed
+expect reply hosttransport reset = ^ok

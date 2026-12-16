@@ -86,7 +86,11 @@ size_t pattern_describe(char *buffer, size_t size);
  * library's JACK client places them at their frame), and the send. With it
  * the engine sends notes up to its lookahead early, stamped, so a stall of
  * the firmware thread (another preset's load) does not move them; without
- * it they are sent when due, from the interrupt.
+ * it they are sent when due, from the interrupt. On the host's transport
+ * (luaTransport.h transport_hostAnchor) a pattern's note also carries its
+ * beat and the transport's generation it was made in (gen 0, beats -1:
+ * none): the host places it where the transport reaches that beat
+ * (host/bsp/hosttransport.h hostTransportPlace).
  */
 extern bool (*patternTimedOutput)(uint8_t tag);
 extern bool (*patternSendAt)(uint8_t tag,
@@ -94,4 +98,6 @@ extern bool (*patternSendAt)(uint8_t tag,
                              uint8_t port,
                              const uint8_t *bytes,
                              uint8_t length,
-                             uint64_t micros64);
+                             uint64_t micros64,
+                             double beats,
+                             uint32_t gen);

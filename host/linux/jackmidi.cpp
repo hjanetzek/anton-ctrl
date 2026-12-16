@@ -64,6 +64,7 @@
  */
 #include "jackmidi.h"
 #include "hostapi.h"
+#include "hosttransport.h"
 #include "midi.h"
 
 #include <jack/jack.h>
@@ -97,10 +98,13 @@ uint64_t monotonicMicros(void)
 
 struct RecordHeader {
     uint64_t timeUs;  /* CLOCK_MONOTONIC: when it is due (in) or was sent (out) */
+    double beats;     /* out, timed, gen not 0: its beat on the host's transport */
     uint32_t length;  /* bytes after the header */
+    uint32_t gen;     /* out, timed: the transport's generation it was made in (0: none) */
     uint8_t port;     /* board port; in: | 0x80 for the transport's own */
     uint8_t tag;      /* in, the transport's own: its context, 0 all, 0xFF the clock */
-    uint8_t pad[2];
+    uint8_t noteOn;   /* out: a note on (dropped when made for a position left) */
+    uint8_t pad[5];
 };
 
 class Ring
@@ -289,28 +293,42 @@ std::atomic<uint64_t> pulses{ 0 }, starts{ 0 }, stops{ 0 }, continues{ 0 }, relo
 /* the firmware thread's: the tempo given last */
 float applied = -1;
 
-/* the follower's state: the owner's process thread's (followerBusy) */
+/* the follower's state: the owner's process thread's (followerBusy); the
+ * position it follows is the process's (hosttransport.h) */
 struct TransportFollower {
-    bool wasRolling = false;
-    double lastEnd = 0;     /* quarter notes at the end of the last cycle */
     int64_t nextPulse = 0;  /* the next pulse to send, in 1/24 quarter notes */
-    double fallbackBpm = 120;
-    /* the last BBT seen, and where it was last seen to move */
-    bool haveBbt = false;
-    int32_t lastBar = 0, lastBeat = 0, lastTick = 0;
-    double anchorQuarter = 0;
-    jack_nframes_t anchorFrame = 0;
     bool interpolating = false;
     /* joins waiting for the next bar */
     uint64_t pendingJoins[2] = { 0, 0 };
-    /* pulses in a bar (the BBT's meter; 4/4 without one) */
-    int64_t pulsesPerBar = 96;
 } follower;
 
-bool isPowerOfTwoBeat(float beatType)
+/* the transport for the shared position (hostTransportCycle), from the
+ * client's process thread */
+HostTransportInput queryTransport(void *arg)
 {
-    return beatType == 1 || beatType == 2 || beatType == 4 || beatType == 8 || beatType == 16
-           || beatType == 32;
+    JackMidiClient::Impl *self = (JackMidiClient::Impl *)arg;
+    jack_position_t position;
+    const jack_transport_state_t state = jack_transport_query(self->client, &position);
+    HostTransportInput in;
+    in.rolling = state == JackTransportRolling;
+    in.starting = state == JackTransportStarting;
+    in.frame = position.frame;
+    in.bbt = (position.valid & JackPositionBBT) != 0;
+    if (in.bbt) {
+        in.bar = position.bar;
+        in.beat = position.beat;
+        in.tick = position.tick;
+        in.ticksPerBeat = position.ticks_per_beat;
+        in.beatsPerBar = position.beats_per_bar;
+        in.beatType = position.beat_type;
+        in.bpm = position.beats_per_minute;
+        transportBar = position.bar;
+        transportBeat = position.beat;
+        transportTick = position.tick;
+    }
+    in.bbtOffsetValid = (position.valid & JackBBTFrameOffset) != 0;
+    in.bbtOffset = in.bbtOffsetValid ? position.bbt_offset : 0;
+    return in;
 }
 
 void songPosition(JackMidiClient::Impl *self, uint64_t timeUs, uint8_t tag, int64_t sixteenths)
@@ -325,97 +343,23 @@ void songPosition(JackMidiClient::Impl *self, uint64_t timeUs, uint8_t tag, int6
 }
 
 void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nframes_t rate,
-                     uint64_t cycleStart, uint64_t latency)
+                     uint64_t cycleStart, uint64_t latency, const HostTransportPosition &position)
 {
     if (followerFresh.exchange(false, std::memory_order_acq_rel)) {
         follower = TransportFollower();
     }
-    jack_position_t position;
-    const jack_transport_state_t state = jack_transport_query(self->client, &position);
-    const bool rolling = state == JackTransportRolling;
-    const bool bbt = (position.valid & JackPositionBBT) && position.beats_per_minute > 0
-                     && position.ticks_per_beat > 0 && position.beats_per_bar > 0;
-
-    double quarterPerBeat = 1;
-    double beatsPerBar = 4;
-    double bpm = follower.fallbackBpm;
-    double start;
-    if (bbt) {
-        if (isPowerOfTwoBeat(position.beat_type)) {
-            quarterPerBeat = 4.0 / position.beat_type;
-        }
-        bpm = position.beats_per_minute;
-        follower.fallbackBpm = bpm;
-        beatsPerBar = position.beats_per_bar;
-        const double beatStart =
-            (position.bar - 1) * (double)position.beats_per_bar + (position.beat - 1);
-        double beats = beatStart + position.tick / position.ticks_per_beat;
-        /* the BBT of a frame before this cycle's (JackBBTFrameOffset): that
-         * many frames at the tempo since */
-        const bool offset = (position.valid & JackBBTFrameOffset) != 0;
-        if (offset) {
-            beats += position.bbt_offset / (double)rate * bpm / 60.0;
-        } else if (position.tick == 0) {
-            /* a tick at the beat's start may be one that does not advance
-             * (stock zynseq): where in the beat the transport is, from the
-             * frames at the tempo, when that falls inside the beat the BBT
-             * names (a master that changed tempo before does not: then the
-             * beat's start). The rest of the position says no more:
-             * bar_start_tick counts the ticks to the bar's start, not the
-             * frame it began at (and pipewire's JACK passes it on only
-             * while stopped) */
-            const double fromFrames = position.frame / (double)rate * bpm / 60.0;
-            if (fromFrames >= beatStart && fromFrames < beatStart + 1) {
-                beats = fromFrames;
-            }
-        }
-        const double fromBbt = beats * quarterPerBeat;
-        const double perFrameNow = bpm / 60.0 / rate * quarterPerBeat;
-        /* a stalled tick: the BBT as in the cycle before while the frames
-         * roll on (with a frame offset the BBT says where the transport is
-         * every cycle) */
-        const bool moved = offset || !follower.haveBbt || position.bar != follower.lastBar
-                           || position.beat != follower.lastBeat
-                           || position.tick != follower.lastTick || !rolling
-                           || !follower.wasRolling;
-        if (moved) {
-            follower.anchorQuarter = fromBbt;
-            follower.anchorFrame = position.frame;
-            follower.interpolating = false;
-            start = fromBbt;
-        } else if (position.frame > follower.anchorFrame) {
-            start = follower.anchorQuarter
-                    + (double)(position.frame - follower.anchorFrame) * perFrameNow;
-            if (!follower.interpolating) {
-                stalls++;
-            }
-            follower.interpolating = true;
-            interpolatedCycles++;
-        } else {
-            start = fromBbt;
-        }
-        follower.haveBbt = true;
-        follower.lastBar = position.bar;
-        follower.lastBeat = position.beat;
-        follower.lastTick = position.tick;
-        transportBar = position.bar;
-        transportBeat = position.beat;
-        transportTick = position.tick;
-    } else {
-        follower.haveBbt = false;
-        follower.interpolating = false;
-        start = position.frame / (double)rate * bpm / 60.0;
-    }
-    const double perFrame = bpm / 60.0 / rate * quarterPerBeat; /* quarter notes */
+    const bool rolling = position.rolling;
+    const double perFrame = position.perFrame; /* quarter notes */
+    const double start = position.start;
     const double end = start + nframes * perFrame;
-    {
-        const double barPulses = beatsPerBar * quarterPerBeat * 24;
-        follower.pulsesPerBar =
-            (barPulses >= 1 && fabs(barPulses - floor(barPulses + 0.5)) < 1e-6)
-                ? (int64_t)floor(barPulses + 0.5)
-                : 96;
+    if (position.interpolating) {
+        if (!follower.interpolating) {
+            stalls++;
+        }
+        interpolatedCycles++;
     }
-    transportBpm = bbt ? (float)position.beats_per_minute : 0.0f;
+    follower.interpolating = position.interpolating;
+    transportBpm = (float)position.bpm;
     transportRolling = rolling;
     transportQuarter = start;
 
@@ -433,48 +377,36 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
 
     const uint64_t at = cycleStart + latency; /* frame 0 of this cycle, delivered */
     bool everyoneTold = false;
-    if (rolling && !follower.wasRolling) {
-        /* a roll that starts at a bar, or less than a pulse or a cycle
-         * after it (a master that starts a cycle late), starts from the
-         * top */
-        const double late = std::max(1.0 / 24, nframes * perFrame) + 1e-9;
-        const double barStart =
-            bbt ? (position.bar - 1) * (double)position.beats_per_bar * quarterPerBeat : 0;
-        const bool nearBar = start - barStart > -1e-9 && start - barStart < late;
-        const bool fromTheTop = nearBar || position.frame == 0 || start < 1e-9;
-        if (fromTheTop) {
-            /* MIDI: the first Clock after Start is the downbeat. Near a bar
-             * that is the bar's pulse, not the next pulse after the position
-             * (a roll that began a fraction of a pulse into the bar had every
-             * source started then a pulse behind the grid, and so behind a
-             * source that joined later); a pulse already past goes out at
-             * once */
+    switch (position.change) {
+        case HostTransportStart:
+            /* MIDI: the first Clock after Start is the downbeat (the bar's
+             * pulse near a bar; a pulse already past goes out at once) */
             self->addOwn(at, 0, 0xFA);
-            follower.nextPulse = nearBar ? (int64_t)floor(barStart * 24 + 1e-6)
-                                         : (int64_t)ceil(start * 24 - 1e-6);
+            follower.nextPulse = position.startPulse;
             starts++;
-        } else {
-            int64_t sixteenth = (int64_t)ceil(start * 4 - 1e-6);
-            songPosition(self, at, 0, sixteenth);
+            everyoneTold = true;
+            break;
+        case HostTransportContinue:
+            songPosition(self, at, 0, position.startPulse / 6);
             self->addOwn(at, 0, 0xFB);
-            follower.nextPulse = sixteenth * 6;
+            follower.nextPulse = position.startPulse;
             continues++;
-        }
-        everyoneTold = true;
-    } else if (!rolling && follower.wasRolling) {
-        self->addOwn(at, 0, 0xFC);
-        stops++;
-    } else if (rolling && fabs(start - follower.lastEnd) > 2.0 / 24 + nframes * perFrame) {
-        /* relocated while rolling (a cycle that repeats or skips a period's
-         * position, as at the start of a roll, is not one: the pulses
-         * already sent are not sent again, the ones missed go out late) */
-        int64_t sixteenth = (int64_t)ceil(start * 4 - 1e-6);
-        self->addOwn(at, 0, 0xFC);
-        songPosition(self, at, 0, sixteenth);
-        self->addOwn(at, 0, 0xFB);
-        follower.nextPulse = sixteenth * 6;
-        relocations++;
-        everyoneTold = true;
+            everyoneTold = true;
+            break;
+        case HostTransportStop:
+            self->addOwn(at, 0, 0xFC);
+            stops++;
+            break;
+        case HostTransportRelocate:
+            self->addOwn(at, 0, 0xFC);
+            songPosition(self, at, 0, position.startPulse / 6);
+            self->addOwn(at, 0, 0xFB);
+            follower.nextPulse = position.startPulse;
+            relocations++;
+            everyoneTold = true;
+            break;
+        default:
+            break;
     }
     if (everyoneTold) {
         /* the position is everyone's now */
@@ -491,7 +423,7 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
                 frame = nframes - 1;
             }
             const uint64_t when = at + (uint64_t)(frame * 1e6 / rate);
-            if (follower.nextPulse % follower.pulsesPerBar == 0
+            if (follower.nextPulse % position.pulsesPerBar == 0
                 && (follower.pendingJoins[0] | follower.pendingJoins[1])) {
                 /* the contexts that joined: where the transport is, before
                  * this bar's downbeat clock. At a bar, not at the next
@@ -523,8 +455,6 @@ void followTransport(JackMidiClient::Impl *self, jack_nframes_t nframes, jack_nf
             follower.nextPulse = (int64_t)ceil(end * 24);
         }
     }
-    follower.wasRolling = rolling;
-    follower.lastEnd = end;
 }
 
 int process(jack_nframes_t nframes, void *arg)
@@ -545,8 +475,22 @@ int process(jack_nframes_t nframes, void *arg)
         cycleStart = (uint64_t)((int64_t)currentUsecs + offset);
     } else {
         cycleStart = now - (uint64_t)jack_frames_since_cycle_start(self->client) * 1000000 / rate;
+        currentFrames = jack_last_frame_time(self->client);
     }
     const uint64_t latency = (uint64_t)nframes * 1000000 / rate;
+
+    /* the transport's position for this cycle: the process's one (the
+     * first client in the cycle that follows the transport computes it) */
+    HostCycle cycle;
+    cycle.frameTime = currentFrames;
+    cycle.nframes = nframes;
+    cycle.rate = rate;
+    /* the time the output below puts at frame 0 */
+    cycle.usAt0 = cycleStart - latency;
+    cycle.clockPort = transportClockPort.load(std::memory_order_relaxed);
+    HostTransportPosition position;
+    const bool havePosition =
+        hostTransportCycle(cycle, self->options.transport, queryTransport, self, position);
 
     /* in: every input port's events, and the transport's */
     self->cycleCount = 0;
@@ -564,9 +508,10 @@ int process(jack_nframes_t nframes, void *arg)
             }
         }
     }
-    if (self->options.transport && transportOwner.load(std::memory_order_acquire) == self
+    if (self->options.transport && havePosition
+        && transportOwner.load(std::memory_order_acquire) == self
         && !followerBusy.exchange(true, std::memory_order_acquire)) {
-        followTransport(self, nframes, rate, cycleStart, latency);
+        followTransport(self, nframes, rate, cycleStart, latency, position);
         followerBusy.store(false, std::memory_order_release);
     }
     if (self->cycleCount) {
@@ -591,7 +536,8 @@ int process(jack_nframes_t nframes, void *arg)
     }
 
     /* out: what the firmware sent, a period later at its frame; the timed
-     * messages at theirs, the two merged in time order */
+     * messages at theirs (a pattern's note on the transport where this
+     * cycle's transport reaches its beat), the two merged in time order */
     for (int p = 0; p <= outPorts; p++) {
         jack_port_t *port = p < outPorts ? self->outPortsOf[p] : self->mergedOut;
         void *buffer = jack_port_get_buffer(port, nframes);
@@ -600,19 +546,42 @@ int process(jack_nframes_t nframes, void *arg)
         jack_nframes_t last = 0;
         int written = 0;
         RecordHeader header;
+        /* a ring's next one and its frame (INT64_MAX: a later cycle's) */
+        auto next = [&](Ring *ring, RecordHeader &head, int64_t &frame) {
+            while (ring && ring->peek(head)) {
+                if (head.gen != 0 && havePosition) {
+                    const int64_t at = hostTransportPlace(position, head.beats, head.gen,
+                                                          head.noteOn != 0);
+                    if (at == HostPlaceDrop) {
+                        ring->pop(head);
+                        continue;
+                    }
+                    frame = at == HostPlaceLater ? INT64_MAX : at;
+                    return true;
+                }
+                frame = ((int64_t)(head.timeUs + latency) - (int64_t)cycleStart) * (int64_t)rate
+                        / 1000000;
+                return true;
+            }
+            return false;
+        };
         for (;;) {
             /* the earlier of the two rings' next ones */
             RecordHeader heads[2];
-            const bool have[2] = { rings[0]->peek(heads[0]), rings[1] && rings[1]->peek(heads[1]) };
+            int64_t frames[2] = { 0, 0 };
+            const bool have[2] = { next(rings[0], heads[0], frames[0]),
+                                   next(rings[1], heads[1], frames[1]) };
             if (!have[0] && !have[1]) {
                 break;
             }
-            const int which =
-                !have[0] ? 1 : !have[1] ? 0 : (heads[1].timeUs < heads[0].timeUs ? 1 : 0);
+            const int which = !have[0]                ? 1
+                              : !have[1]              ? 0
+                              : frames[1] < frames[0] ? 1
+                              : frames[0] < frames[1] ? 0
+                                                      : (heads[1].timeUs < heads[0].timeUs ? 1 : 0);
             Ring &ring = *rings[which];
             header = heads[which];
-            int64_t frame = ((int64_t)(header.timeUs + latency) - (int64_t)cycleStart)
-                            * (int64_t)rate / 1000000;
+            const int64_t frame = frames[which];
             if (frame >= (int64_t)nframes) {
                 break; /* next cycle's (the other ring's next is later still) */
             }
@@ -850,6 +819,7 @@ bool JackMidiClient::start(const JackMidiOptions &requested)
         if (owner) {
             transportOwner = nullptr;
             followerFresh = true;
+            hostTransportReset();
         }
         {
             std::lock_guard<std::mutex> guard(registryLock);
@@ -900,6 +870,7 @@ void JackMidiClient::stop(void)
                 followerFresh = true;
                 transportRolling = false;
                 transportBpm = 0;
+                hostTransportReset();
             }
             transportOwner = next;
             if (next) {
@@ -930,15 +901,15 @@ void JackMidiClient::send(int port, const uint8_t *message, size_t length)
 }
 
 void JackMidiClient::sendAt(int port, const uint8_t *message, size_t length,
-                            uint64_t monotonicUs)
+                            uint64_t monotonicUs, double beats, uint32_t gen)
 {
     const bool main = impl->options.mainOut < 0 ? (port != 2 && port < boardPorts)
                                                 : port == impl->options.mainOut;
-    sendRouted(port, message, length, true, main, monotonicUs);
+    sendRouted(port, message, length, true, main, monotonicUs, beats, gen);
 }
 
 void JackMidiClient::sendRouted(int port, const uint8_t *message, size_t length, bool own,
-                                bool chain, uint64_t monotonicUs)
+                                bool chain, uint64_t monotonicUs, double beats, uint32_t gen)
 {
     Impl *self = impl;
     if (!self->client || port < 0 || port >= outPorts || length == 0 || length > 0xFFFFFF) {
@@ -948,8 +919,11 @@ void JackMidiClient::sendRouted(int port, const uint8_t *message, size_t length,
         /* stamped: the timed rings, at its frame */
         RecordHeader header = {};
         header.timeUs = monotonicUs;
+        header.beats = beats;
+        header.gen = gen;
         header.length = (uint32_t)length;
         header.port = (uint8_t)port;
+        header.noteOn = length == 3 && (message[0] & 0xF0) == 0x90 && message[2] > 0;
         if (own && !self->timedRings[port]->write(header, message)) {
             self->droppedOut++;
         }
@@ -1114,9 +1088,10 @@ void jackMidiSend(int port, const uint8_t *message, size_t length)
     standalone().send(port, message, length);
 }
 
-void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs)
+void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
+                    double beats, uint32_t gen)
 {
-    standalone().sendAt(port, message, length, monotonicUs);
+    standalone().sendAt(port, message, length, monotonicUs, beats, gen);
 }
 
 std::string jackMidiClientName(void)

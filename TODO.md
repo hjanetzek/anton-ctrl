@@ -688,6 +688,32 @@ DrivenByMoss. The emulator side:
         own with `schedule.after`); Step Seq's relative edits (velocity, micro timing moved
         by the same amount on every selected step).
 
+- [ ] **S2: the native sequencer on the transport's grid** (`docs/native-sequencer-plan.md` §3,
+      docs/patterns.md "Timing"):
+  - [x] The core (2026-12-16, branch `wip/s2-timing`): steps timed in transport frames. One
+        transport input, a position at a frame (`host/bsp/hosttransport.h`: the JACK clients
+        feed it, the follower's clock made from it; BBT dejittered within its tick), the
+        engine's patterns made ahead from it (the anchor, a generation per start, stop,
+        relocation), each note placed by its beat in the cycle that renders it (a tempo
+        change rescheduled, a note on for a position left dropped, jackd2's starting cycle
+        used). Latency 42.77 / 10.78 / 5.44 ms (1024 / 256 / 128 frames) to 0.00 ms, every
+        note within 0.013 ms. `pattern_test.py` (latency asserted, tempo change, relocation,
+        stop and continue, the roll's first beat), `tests/hosttransport.sim` (the control
+        port's simulated backend). anton_stats `jack.placed`, `placedLate`, `placeDropped`
+        (API next).
+  - [ ] MIDI clock as the transport (`ANTON_TRANSPORT_MIDI`, an external master): the
+        pulses' times predicted (tempo from their intervals, phase from the latest), the
+        steps made ahead at the predicted frames; the first ones after a Start as soon as
+        possible. Today the steps are made from the latest pulse, which the JACK input hands
+        over a period after its frame, and go out a period after they are sent: two periods
+        behind the clock.
+  - [ ] Pipewire: the latency and spread on the desktop's pipewire-jack (zynthian's devices);
+        its repeated first cycle of a roll; whether it has a starting cycle (without one a
+        roll's first steps come up to a period late).
+  - [ ] The LV2 backend (docs/lv2-plugin-plan.md P1): `time:Position` into
+        `hostTransportCycle`, the output ring drained by `hostTransportPlace`.
+  - [ ] The modulation engine's timed lanes and `midi.at` on the same anchor.
+
 - [ ] **MIDI ports that mean something in zynthian** (`docs/port-map-plan.md`):
   - [x] P1 (2026-12-08, API 10): `anton_source_ports` - per source each output (`midi1`,
         `midi2`, `usbdev1`, `usbdev2`, `usbhost1`, `usbhost2`, `ctrl`) to the chain's

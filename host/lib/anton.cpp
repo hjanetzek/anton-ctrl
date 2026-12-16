@@ -53,6 +53,7 @@
 #include "anton.h"
 
 #include "hostapi.h"
+#include "hosttransport.h"
 #include "lanering.h"
 #include "load.h"
 #include "midi.h"
@@ -101,7 +102,8 @@ public:
     void send(int, const uint8_t *, size_t)
     {
     }
-    void sendRouted(int, const uint8_t *, size_t, bool, bool, uint64_t = 0)
+    void sendRouted(int, const uint8_t *, size_t, bool, bool, uint64_t = 0, double = -1,
+                    uint32_t = 0)
     {
     }
 };
@@ -952,9 +954,12 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
                     state.mapDropped++;
                 }
             } else if (state.jack) {
-                /* a pattern's note stamped ahead goes at its frame */
+                /* a pattern's note stamped ahead goes at its frame (on the
+                 * host's transport: where it reaches the note's beat) */
+                double beats = -1;
+                const uint32_t gen = hostMidiOutputBeat(&beats);
                 state.jack->sendRouted(output, message, length, true, route == HostRouteChain,
-                                       hostMidiOutputTime());
+                                       hostMidiOutputTime(), beats, gen);
             }
         }
     }
@@ -3269,6 +3274,7 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                + ",\"sysexIgnored\":" + std::to_string(midiSysexIgnored()) + "}";
 #ifdef HOST_WITH_JACK
         const JackTransportStats transport = jackTransportStats();
+        const HostTransportStats placed = hostTransportStats();
         int clients = 0;
         uint64_t xruns = 0;
         for (const SlotState &state : rt->slots) {
@@ -3281,7 +3287,8 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                  ",\"jack\":{\"running\":%s,\"clients\":%d,\"xruns\":%llu,\"following\":%s,"
                  "\"bpm\":%.3f,\"rolling\":%s,\"quarter\":%.4f,\"pulses\":%llu,\"starts\":%llu,"
                  "\"stops\":%llu,\"continues\":%llu,\"relocations\":%llu,\"joins\":%llu,"
-                 "\"interpolatedCycles\":%llu,\"stalls\":%llu,\"client\":",
+                 "\"interpolatedCycles\":%llu,\"stalls\":%llu,\"placed\":%llu,"
+                 "\"placedLate\":%llu,\"placeDropped\":%llu,\"client\":",
                  clients ? "true" : "false", clients, (unsigned long long)xruns,
                  transport.following ? "true" : "false", (double)transport.bpm,
                  transport.rolling ? "true" : "false", transport.quarter,
@@ -3289,7 +3296,8 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                  (unsigned long long)transport.stops, (unsigned long long)transport.continues,
                  (unsigned long long)transport.relocations, (unsigned long long)transport.joins,
                  (unsigned long long)transport.interpolatedCycles,
-                 (unsigned long long)transport.stalls);
+                 (unsigned long long)transport.stalls, (unsigned long long)placed.placed,
+                 (unsigned long long)placed.late, (unsigned long long)placed.dropped);
         out += text + jsonText(transport.client) + "}";
 #else
         out += ",\"jack\":{\"running\":false,\"clients\":0}";

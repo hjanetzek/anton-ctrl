@@ -381,16 +381,19 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
 #ifdef HOST_WITH_JACK
     /* a note of the engine's patterns, stamped ahead: at its frame */
     const uint64_t at = hostMidiOutputTime();
+    double beats = -1;
+    const uint32_t gen = hostMidiOutputBeat(&beats);
     if (midiJack && port < hostMidiHostPort1) {
         if (at) {
-            jackMidiSendAt(port, message, length, at);
+            jackMidiSendAt(port, message, length, at, beats, gen);
         } else {
             jackMidiSend(port, message, length);
         }
     } else if (midiJack && port >= hostMidiHostOut1) {
         /* the USB HOST ports as such: the client's usbhost1, usbhost2 */
         if (at) {
-            jackMidiSendAt(hostMidiPorts + port - hostMidiHostOut1, message, length, at);
+            jackMidiSendAt(hostMidiPorts + port - hostMidiHostOut1, message, length, at, beats,
+                           gen);
         } else {
             jackMidiSend(hostMidiPorts + port - hostMidiHostOut1, message, length);
         }

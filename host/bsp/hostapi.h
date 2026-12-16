@@ -421,6 +421,10 @@ int hostMidiOutputOwner(void);
  * for now. A sink that cannot place a message in time never gets one
  * (hostMidiTimedCheck says which can) */
 uint64_t hostMidiOutputTime(void);
+/* and, a pattern's note on the host's transport (hosttransport.h), the
+ * transport's generation it was made in (0: none) and its beat (into
+ * *beats): the host places it by them */
+uint32_t hostMidiOutputBeat(double *beats);
 /* whether the MIDI out of the context with tag (1-72) places messages at a
  * time ahead (the library's JACK client of that source, the standalone's
  * JACK client; not ALSA): set by the host's MIDI layer (midi.cpp), nullptr

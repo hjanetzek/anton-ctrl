@@ -80,7 +80,9 @@ bool (*patternSendAt)(uint8_t tag,
                       uint8_t port,
                       const uint8_t *bytes,
                       uint8_t length,
-                      uint64_t micros64) = nullptr;
+                      uint64_t micros64,
+                      double beats,
+                      uint32_t gen) = nullptr;
 
 namespace
 {
@@ -100,6 +102,10 @@ namespace
     /* without it: how far ahead the steps are made into events (they are
      * sent when due) */
     constexpr uint32_t AheadUs = 2000;
+    /* on the host's transport (transport_hostAnchor): how far past the
+     * latest position it gave the steps are made (one that stops coming,
+     * a server gone, makes no more after this) */
+    constexpr uint32_t PredictUs = 250000;
     /* a note made more than half a step after its time is not played */
     constexpr double SkipLateSteps = 0.5;
     constexpr const char *MetaName = "Pattern";
@@ -139,6 +145,10 @@ namespace
         bool synced = false;
         bool fromEpoch = false;
         uint32_t epoch = 0;
+        /* on the host's transport: its generation last seen (0: none yet),
+         * and whether the pattern plays by it (else by the clock pulses) */
+        uint32_t hostGen = 0;
+        bool anchored = false;
         int64_t nextStep = 0;      /* the next step (since beat 0) to make */
         double floorBeats = 0;     /* no onset before (a roll's start) */
         double lastOnsetBeats = 0; /* the onsets stay in step order */
@@ -166,6 +176,10 @@ namespace
          * onset); -1 for the others */
         int32_t k;
         uint8_t sub;
+        /* on the host's transport: its beat and the transport's generation
+         * it was made in (the host places it by them); gen 0: none */
+        double beats;
+        uint32_t gen;
     };
 
     Pattern patterns[MaxPatterns];
@@ -209,20 +223,21 @@ namespace
         uint8_t channel;
         int8_t step;
         bool timed;
+        double beats; /* on the host's transport, else -1 */
     };
     constexpr size_t MaxLogged = 512;
     Logged logged[MaxLogged];
     size_t loggedCount = 0;
     volatile uint64_t loggedLost = 0;
 
-    void logSent(const Pattern &p, uint64_t sent, uint64_t at, uint8_t note, uint8_t velocity, uint8_t channel, int8_t step, bool timed)
+    void logSent(const Pattern &p, uint64_t sent, uint64_t at, uint8_t note, uint8_t velocity, uint8_t channel, int8_t step, bool timed, double beats = -1)
     {
         if (loggedCount == MaxLogged) {
             memmove(&logged[0], &logged[1], sizeof(Logged) * (MaxLogged - 1));
             loggedCount--;
             loggedLost = loggedLost + 1;
         }
-        logged[loggedCount++] = { p.owner, sent, at, note, velocity, channel, step, timed };
+        logged[loggedCount++] = { p.owner, sent, at, note, velocity, channel, step, timed, beats };
     }
 
     /* --- the hash: probability and the generators' randomness --- */
@@ -277,7 +292,9 @@ namespace
                  uint8_t note,
                  uint8_t velocity,
                  bool timed,
-                 uint64_t stamp)
+                 uint64_t stamp,
+                 double beats = -1,
+                 uint32_t gen = 0)
     {
         const uint8_t tag = contextTag(*p.owner);
         MidiOwnerScope owner(tag);
@@ -291,7 +308,7 @@ namespace
             }
             const auto interface = (MidiInterface::Type)i;
             if (timed) {
-                patternSendAt(tag, interface, p.port, bytes, 3, stamp);
+                patternSendAt(tag, interface, p.port, bytes, 3, stamp, beats, gen);
             } else {
                 MidiOutput::sendNow(interface, p.port, type, channel, note, velocity);
             }
@@ -414,8 +431,8 @@ namespace
         if (e.kind != KindOn) {
             if (isSounding(p, e.note)) {
                 const uint64_t stamp = timed ? stampFor(e.us) : now;
-                sendRaw(p, MidiMessage::Type::NoteOff, e.channel, e.note, 0, timed, stamp);
-                logSent(p, stamp, e.us, e.note, 0, e.channel, e.step, timed);
+                sendRaw(p, MidiMessage::Type::NoteOff, e.channel, e.note, 0, timed, stamp, e.beats, e.gen);
+                logSent(p, stamp, e.us, e.note, 0, e.channel, e.step, timed, e.beats);
                 setSounding(p, e.note, false, -1);
                 notesOff = notesOff + 1;
             }
@@ -431,15 +448,15 @@ namespace
                 && isSounding(other, e.note)) {
                 dropOffs(q, e.note);
                 const uint64_t stamp = timed ? stampFor(e.us) : now;
-                sendRaw(other, MidiMessage::Type::NoteOff, e.channel, e.note, 0, timed, stamp);
-                logSent(other, stamp, e.us, e.note, 0, e.channel, other.soundingStep[e.note], timed);
+                sendRaw(other, MidiMessage::Type::NoteOff, e.channel, e.note, 0, timed, stamp, e.beats, e.gen);
+                logSent(other, stamp, e.us, e.note, 0, e.channel, other.soundingStep[e.note], timed, e.beats);
                 setSounding(other, e.note, false, -1);
                 notesOff = notesOff + 1;
             }
         }
         const uint64_t stamp = timed ? stampFor(e.us) : 0;
-        sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp);
-        logSent(p, timed ? stamp : now, e.us, e.note, e.velocity, e.channel, e.step, timed);
+        sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp, e.beats, e.gen);
+        logSent(p, timed ? stamp : now, e.us, e.note, e.velocity, e.channel, e.step, timed, e.beats);
         setSounding(p, e.note, true, e.step);
         notesOn = notesOn + 1;
         if (timed) {
@@ -474,7 +491,7 @@ namespace
         return (sink->pattern ? *sink->pattern : patterns[index]);
     }
 
-    Event *addEvent(uint8_t index, uint8_t kind, uint64_t us, uint8_t note, uint8_t velocity, int8_t step)
+    Event *addEvent(uint8_t index, uint8_t kind, uint64_t us, uint8_t note, uint8_t velocity, int8_t step, double beats = -1, uint32_t gen = 0)
     {
         const Pattern &p = patternOf(index);
         if (*sink->count >= sink->capacity) {
@@ -492,21 +509,41 @@ namespace
         e.step = step;
         e.k = -1;
         e.sub = 0;
+        e.beats = gen ? beats : -1;
+        e.gen = gen;
         return (&e);
     }
 
     /* --- the transport: beats and times --- */
 
-    double beatsAt(const TransportPosition &t, uint64_t us)
+    /* the transport as a line: at atUs it is at beats, usPerBeat on; from
+     * the last clock pulse taken in and its length, or from the host's
+     * transport (gen: its generation, 0 for the pulses) */
+    struct Timeline {
+        uint64_t atUs;
+        double beats;
+        double usPerBeat;
+        uint32_t gen;
+    };
+
+    Timeline lineOf(const TransportPosition &t)
     {
-        const double pulses = (double)t.pulses + (double)(int64_t)(us - t.pulseUs) / t.pulseLengthUs;
-        return (pulses / 24.0);
+        return { t.pulseUs, (double)t.pulses / 24.0, 24.0 * (double)t.pulseLengthUs, 0 };
     }
 
-    uint64_t timeAt(const TransportPosition &t, double beats)
+    Timeline lineOf(const HostTransportAnchor &a)
     {
-        const double pulses = beats * 24.0 - (double)t.pulses;
-        return ((uint64_t)((int64_t)t.pulseUs + (int64_t)llround(pulses * t.pulseLengthUs)));
+        return { a.atUs, a.beats, 1.0 / a.beatsPerUs, a.gen };
+    }
+
+    double beatsAt(const Timeline &l, uint64_t us)
+    {
+        return (l.beats + (double)(int64_t)(us - l.atUs) / l.usPerBeat);
+    }
+
+    uint64_t timeAt(const Timeline &l, double beats)
+    {
+        return ((uint64_t)((int64_t)l.atUs + (int64_t)llround((beats - l.beats) * l.usPerBeat)));
     }
 
     double swingOf(const Pattern &p, int64_t k)
@@ -528,9 +565,10 @@ namespace
         return ((note < 0 || note > 127) ? -1 : note);
     }
 
-    /* step k made into events; @p now what its lateness is measured
-     * against */
-    void makeStep(uint8_t index, int64_t k, const TransportPosition &t, uint64_t now)
+    /* step k made into events, each in beats and at its time on the line
+     * (on the host's transport the host places it by its beat); @p now
+     * what its lateness is measured against */
+    void makeStep(uint8_t index, int64_t k, const Timeline &t, uint64_t now)
     {
         Pattern &p = patternOf(index);
         const int8_t i = (int8_t)(((k % p.length) + p.length) % p.length);
@@ -540,7 +578,9 @@ namespace
         /* the step's length, swung: a long one then a short one */
         const double lengthB = (1.0 + ((k & 1) ? -p.swing : p.swing)) * p.stepBeats;
         const uint64_t on = timeAt(t, onB);
-        const double stepUs = std::max(1.0, (double)(int64_t)(timeAt(t, onB + lengthB) - on));
+        const double stepUs = std::max(1.0, lengthB * t.usPerBeat);
+        /* a millisecond, the shortest note */
+        const double msB = 1000.0 / t.usPerBeat;
         const int note = clampNote((int)s.note + p.transpose + 12 * p.octave);
         bool plays = s.active && !p.mute && (note >= 0);
         if (plays && (s.probability < 1.0f)) {
@@ -563,24 +603,25 @@ namespace
                     p.carried = carried;
                     p.carriedFrom = i;
                 } else {
-                    const uint64_t off = on + (uint64_t)std::max(1000.0, (double)s.gate * stepUs);
-                    addEvent(index, KindOff, off, carried, 0, i);
+                    const double offB = onB + std::max(msB, (double)s.gate * lengthB);
+                    addEvent(index, KindOff, timeAt(t, offB), carried, 0, i, offB, t.gen);
                 }
                 if (!sink->pattern && isSounding(p, carried)) {
                     p.soundingStep[carried] = i;
                 }
                 return;
             }
-            addEvent(index, KindLegatoOff, std::max(on, timeAt(t, p.floorBeats)), carried, 0, i);
+            const double legatoB = std::max(onB, p.floorBeats);
+            addEvent(index, KindLegatoOff, timeAt(t, legatoB), carried, 0, i, legatoB, t.gen);
         }
         if (!plays) {
             return;
         }
         const uint8_t ratchets = std::max<uint8_t>(1, std::min<uint8_t>(4, s.ratchet));
-        const double sub = stepUs / ratchets;
+        const double subB = lengthB / ratchets;
         for (uint8_t r = 0; r < ratchets; r++) {
-            const uint64_t at = on + (uint64_t)llround(sub * r);
-            Event *e = addEvent(index, KindOn, at, (uint8_t)note, s.velocity, i);
+            const double atB = onB + subB * r;
+            Event *e = addEvent(index, KindOn, timeAt(t, atB), (uint8_t)note, s.velocity, i, atB, t.gen);
             if (e) {
                 e->k = (int32_t)k;
                 e->sub = r;
@@ -589,8 +630,8 @@ namespace
                 p.carried = (int16_t)note;
                 p.carriedFrom = i;
             } else {
-                const double gateUs = std::min(sub, std::max(1000.0, (double)s.gate * sub));
-                addEvent(index, KindOff, at + (uint64_t)llround(gateUs), (uint8_t)note, 0, i);
+                const double offB = atB + std::min(subB, std::max(msB, (double)s.gate * subB));
+                addEvent(index, KindOff, timeAt(t, offB), (uint8_t)note, 0, i, offB, t.gen);
             }
         }
     }
@@ -608,7 +649,7 @@ namespace
             /* where the transport is: at most a pulse past the last one
              * taken in (as transport_beatsAt has it) */
             const uint64_t at = std::min(now, t.pulseUs + (uint64_t)t.pulseLengthUs);
-            const double b = t.awaitingClock ? (double)t.pulses / 24.0 : beatsAt(t, at);
+            const double b = t.awaitingClock ? (double)t.pulses / 24.0 : beatsAt(lineOf(t), at);
             p.floorBeats = b;
             p.nextStep = (int64_t)floor(b / sb + 1e-9) + 1;
         }
@@ -631,17 +672,18 @@ namespace
     }
 
     /* the pattern's events due before a new position (a Start, Continue,
-     * Stop or Song Position: arrived at t.epochUs, the last clock before
-     * it at t.epochPulseUs) sent now, in time order: their pulse came
-     * first, so they play whenever the interrupt got to them; the note ons
-     * after it dropped (made for the old place) */
-    void sendBeforeEpoch(uint8_t index, const TransportPosition &t, uint64_t now, bool timed)
+     * Stop or Song Position, or the host transport's start, stop or
+     * relocation: arrived at epochUs, the last clock before it at
+     * epochPulseUs) sent now, in time order: their pulse came first, so
+     * they play whenever the interrupt got to them; the note ons after it
+     * dropped (made for the old place) */
+    void sendBeforeEpoch(uint8_t index, uint64_t epochUs, uint64_t epochPulseUs, uint64_t now, bool timed)
     {
         Event due[64];
         size_t n = 0;
         for (size_t i = 0; i < eventCount;) {
             const Event &e = events[i];
-            if ((e.pattern == index) && (n < 64) && ((e.us < t.epochUs) || (e.us <= t.epochPulseUs))) {
+            if ((e.pattern == index) && (n < 64) && ((e.us < epochUs) || (e.us <= epochPulseUs))) {
                 due[n++] = e;
                 removeEventAt(i);
             } else {
@@ -653,6 +695,70 @@ namespace
             emit(due[i], now, timed);
         }
         dropOns(index);
+    }
+
+    /* the interrupt's part for a pattern on the host's transport (S2): the
+     * steps made from its position, predicted ahead, each at the time (and
+     * with the beat) the transport reaches it, not from the clock pulses
+     * (which come later: through the firmware's input and main loop) */
+    void advanceAnchored(uint8_t index, uint64_t now, bool timed, const HostTransportAnchor &a)
+    {
+        Pattern &p = patterns[index];
+        if (!p.anchored) {
+            /* from the pulses to the host's transport: from the next step */
+            p.anchored = true;
+            p.synced = false;
+            p.fromEpoch = false;
+            dropOns(index);
+        }
+        if (a.gen != p.hostGen) {
+            /* a start, stop or relocation: what was made for the old
+             * place does not play, what was due before it does (the host
+             * drops the note ons it has for after it); the roll's start
+             * plays its step (a pattern that saw no position before: from
+             * the next step) */
+            const bool seen = p.hostGen != 0;
+            p.hostGen = a.gen;
+            p.synced = false;
+            p.fromEpoch = seen;
+            if (seen) {
+                sendBeforeEpoch(index, a.genUs, 0, now, timed);
+            }
+            if (p.carried >= 0) {
+                addEvent(index, KindOff, now, (uint8_t)p.carried, 0, p.carriedFrom);
+                p.carried = -1;
+                p.carriedFrom = -1;
+            }
+            if (!a.rolling) {
+                flush(index, now);
+            }
+        }
+        if (!a.rolling || !p.playing) {
+            return;
+        }
+        const Timeline line = lineOf(a);
+        if (!p.synced) {
+            const double sb = p.stepBeats;
+            if (p.fromEpoch) {
+                p.floorBeats = a.genBeats;
+                p.nextStep = (int64_t)ceil(a.genBeats / sb - 1e-9);
+            } else {
+                const double b = beatsAt(line, now);
+                p.floorBeats = b;
+                p.nextStep = (int64_t)floor(b / sb + 1e-9) + 1;
+            }
+            p.lastOnsetBeats = p.floorBeats;
+            p.synced = true;
+            p.fromEpoch = false;
+        }
+        /* how far: the lookahead, not far past the latest position */
+        const uint64_t ahead = timed ? LookaheadUs : AheadUs;
+        const uint64_t until = std::min(now + ahead, a.atUs + PredictUs);
+        const double horizon = beatsAt(line, until);
+        for (int made = 0; (made < 64) && (onsetBeats(p, p.nextStep) <= horizon); made++) {
+            makeStep(index, p.nextStep, line, now);
+            p.nextStep++;
+        }
     }
 
     /* the interrupt's part for one pattern: the steps coming up made.
@@ -671,15 +777,33 @@ namespace
             p.synced = false;
             return;
         }
+        HostTransportAnchor anchor;
+        if (transport_hostAnchor(context, anchor)) {
+            /* the follower's catch-up is the pulses' (the host's position
+             * needs none) */
+            if (catchUpAt == 0) {
+                advanceAnchored(index, now, timed, anchor);
+            }
+            return;
+        }
         TransportPosition t;
         transport_position(context, t, true);
+        if (p.anchored) {
+            /* from the host's transport to the pulses: from the next step */
+            p.anchored = false;
+            p.hostGen = 0;
+            p.synced = false;
+            p.fromEpoch = false;
+            p.epoch = t.epoch;
+            dropOns(index);
+        }
         if (t.epoch != p.epoch) {
             p.epoch = t.epoch;
             p.synced = false;
             p.fromEpoch = true;
             /* a new place: what was made for the old one does not play,
              * what was due before it does */
-            sendBeforeEpoch(index, t, now, timed);
+            sendBeforeEpoch(index, t.epochUs, t.epochPulseUs, now, timed);
             if (p.carried >= 0) {
                 addEvent(index, KindOff, now, (uint8_t)p.carried, 0, p.carriedFrom);
                 p.carried = -1;
@@ -695,6 +819,7 @@ namespace
         if (!p.synced) {
             resync(p, t, now);
         }
+        const Timeline line = lineOf(t);
         if (catchUpAt != 0) {
             /* up to the last clock (while waiting for the first after Start
              * or Continue: the position itself), and the onsets before the
@@ -704,7 +829,7 @@ namespace
             const double last = (double)t.pulses / 24.0;
             const double at = t.awaitingClock
                                   ? last
-                                  : std::min(beatsAt(t, std::max(catchUpAt, t.pulseUs)), (double)(t.pulses + 1) / 24.0);
+                                  : std::min(beatsAt(line, std::max(catchUpAt, t.pulseUs)), (double)(t.pulses + 1) / 24.0);
             auto due = [&](double onB) { return ((onB <= last + 1e-9) || (onB < at - 1e-9)); };
             /* a step made ahead from the clock before (its time a pulse's
              * length after it) whose pulse came earlier than that: its note
@@ -716,7 +841,7 @@ namespace
                     const Step &s = p.steps[(size_t)(((e.k % p.length) + p.length) % p.length)];
                     const double onB = std::max(((double)e.k + swingOf(p, e.k) + s.offset) * p.stepBeats, p.floorBeats);
                     if (due(onB)) {
-                        e.us = std::min(e.us, timeAt(t, onB));
+                        e.us = std::min(e.us, timeAt(line, onB));
                     }
                 }
             }
@@ -724,7 +849,7 @@ namespace
                 if (!due(onsetBeats(p, p.nextStep))) {
                     break;
                 }
-                makeStep(index, p.nextStep, t, t.pulseUs);
+                makeStep(index, p.nextStep, line, t.pulseUs);
                 p.nextStep++;
             }
             return;
@@ -737,9 +862,9 @@ namespace
         /* waiting for the first Clock after Start or Continue: the
          * position itself (its step plays now, the next ones wait for the
          * clock) */
-        const double horizon = t.awaitingClock ? (double)t.pulses / 24.0 : beatsAt(t, until);
+        const double horizon = t.awaitingClock ? (double)t.pulses / 24.0 : beatsAt(line, until);
         for (int made = 0; (made < 64) && (onsetBeats(p, p.nextStep) <= horizon); made++) {
-            makeStep(index, p.nextStep, t, now);
+            makeStep(index, p.nextStep, line, now);
             p.nextStep++;
         }
     }
@@ -1203,6 +1328,14 @@ namespace
         TransportPosition t;
         transport_position(context, t);
         scratch.epoch = t.epoch;
+        /* on the host's transport: its generation now (a pattern made
+         * while it rolls starts at the next step, one made while it stands
+         * plays the step a start puts it at) */
+        HostTransportAnchor anchor;
+        if (transport_hostAnchor(context, anchor)) {
+            scratch.hostGen = anchor.gen;
+            scratch.anchored = true;
+        }
         scratch.synced = false;
         scratch.fromEpoch = false;
         scratch.id = ++lastId;
@@ -1573,6 +1706,10 @@ namespace
             lua_setfield(L, -2, "step");
             lua_pushboolean(L, e.timed);
             lua_setfield(L, -2, "timed");
+            if (e.beats >= 0) {
+                lua_pushnumber(L, e.beats);
+                lua_setfield(L, -2, "beat");
+            }
             lua_rawseti(L, -2, (lua_Integer)i + 1);
         }
         lua_pushinteger(L, (lua_Integer)lost);
@@ -1768,6 +1905,24 @@ namespace
         return (1);
     }
 
+    /* where the transport the pattern plays by is now: the host's
+     * position (what the engine makes its steps from), else the clock's */
+    double beatsNow(const PresetContext &context, bool *rolling)
+    {
+        HostTransportAnchor anchor;
+        if (transport_hostAnchor(context, anchor)) {
+            if (rolling) {
+                *rolling = anchor.rolling;
+            }
+            if (!anchor.rolling) {
+                /* stopped: where it stopped */
+                return (anchor.beats);
+            }
+            return (beatsAt(lineOf(anchor), transport_micros64()));
+        }
+        return (transport_beatsAt(context, transport_micros64(), rolling, nullptr));
+    }
+
     /* the step the transport is at (1-based), the bar (1-based, 4/4) and
      * the beats */
     int p_position(lua_State *L)
@@ -1777,7 +1932,7 @@ namespace
             lua_pushnil(L);
             return (1);
         }
-        const double beats = transport_beatsAt(*p->owner, transport_micros64(), nullptr, nullptr);
+        const double beats = beatsNow(*p->owner, nullptr);
         const int64_t k = (int64_t)floor(beats / p->stepBeats + 1e-9);
         lua_pushinteger(L, (lua_Integer)(((k % p->length) + p->length) % p->length) + 1);
         lua_pushinteger(L, (lua_Integer)floor(beats / 4.0 + 1e-9) + 1);
@@ -1819,12 +1974,13 @@ namespace
         t.pulseUs = base;
         EventSink mine = { rendered, &renderedCount, 4096, &copy };
         sink = &mine;
+        const Timeline line = lineOf(t);
         for (lua_Integer k = from; k < from + count; k++) {
-            makeStep(0, k, t, 0);
+            makeStep(0, k, line, 0);
         }
         if (copy.carried >= 0) {
             /* a tie past the end: off at the end */
-            addEvent(0, KindOff, timeAt(t, (double)(from + count) * copy.stepBeats), (uint8_t)copy.carried, 0, copy.carriedFrom);
+            addEvent(0, KindOff, timeAt(line, (double)(from + count) * copy.stepBeats), (uint8_t)copy.carried, 0, copy.carriedFrom);
         }
         sink = &tableSink;
         std::stable_sort(rendered, rendered + renderedCount, [](const Event &a, const Event &b) {
@@ -2024,7 +2180,7 @@ void pattern_run(void)
             continue;
         }
         bool rolling = false;
-        const double beats = transport_beatsAt(*p.owner, transport_micros64(), &rolling, nullptr);
+        const double beats = beatsNow(*p.owner, &rolling);
         if (!rolling) {
             continue;
         }

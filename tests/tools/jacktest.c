@@ -21,10 +21,15 @@
  *     cc=NUMBER,VALUE (a control change on channel 1 into Port 1 in).
  *
  *   jacktest TARGET [--master BPM [--stall] [--bbt-offset] [--tempo-change FRAME:BPM]]
- *            [--seconds S] [--wait S] [--trace] [--from PORT] [T:ACTION ...]
+ *            [--seconds S] [--wait S] [--trace] [--from PORT] [--no-input] [T:ACTION ...]
  *
  * --from PORT: read TARGET:PORT instead of TARGET:midi_out (the port map's
  * tests: "usbhost1", "Port 2 out").
+ *
+ * --no-input: do not connect into TARGET:Port 1 in (no actions into it):
+ * the graph then has no loop, and the server runs TARGET before this
+ * client in every cycle, so what TARGET writes in a cycle is read in the
+ * same one (pipewire may order a loop either way).
  *
  * --wait S: the target's ports may come up to S seconds later (a client
  * being made); connected as soon as they are there.
@@ -258,6 +263,7 @@ int main(int argc, char **argv)
     double waitFor = 0;
     int master = 0;
     const char *fromPort = "midi_out";
+    int noInput = 0;
     struct {
         double at;
         char action[64];
@@ -275,6 +281,8 @@ int main(int argc, char **argv)
             changeBpm = atof(strchr(argv[i], ':') + 1);
         } else if (strcmp(argv[i], "--stall") == 0) {
             stallTick = 1;
+        } else if (strcmp(argv[i], "--no-input") == 0) {
+            noInput = 1;
         } else if (strcmp(argv[i], "--trace") == 0) {
             traceTransport = 1;
         } else if (strcmp(argv[i], "--wait") == 0 && i + 1 < argc) {
@@ -339,7 +347,7 @@ int main(int argc, char **argv)
         }
         usleep(1000);
     }
-    if (jack_connect(client, jack_port_name(out), to) != 0) {
+    if (!noInput && jack_connect(client, jack_port_name(out), to) != 0) {
         fprintf(stderr, "jacktest: cannot connect to %s's ports\n", target);
         return 2;
     }

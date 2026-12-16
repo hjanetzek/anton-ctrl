@@ -246,6 +246,16 @@ uint64_t transport_micros64(bool inInterrupt)
 }
 
 void (*transportBeforeEpoch)(PresetContext &context, uint64_t atUs) = nullptr;
+bool (*transportHostAnchor)(HostTransportAnchor &out) = nullptr;
+
+bool transport_hostAnchor(const PresetContext &context, HostTransportAnchor &out)
+{
+    if (!transportHostAnchor || !transportHostAnchor(out) || (out.beatsPerUs <= 0)) {
+        return (false);
+    }
+    return (fromSource(context.transport,
+                       MidiInput(static_cast<MidiInterface::Type>(out.interface), out.port)));
+}
 
 namespace
 {

@@ -15,12 +15,20 @@ by MIDI clock are tests/patterns.sim's):
   of the source's midi_out, BBT with a frame offset: the transport's exact
   position):
   - the grid: every note on of a 16-step pattern of sixteenths at 120 BPM
-    within 1 ms of the transport's sixteenths (the latency, a constant, as
-    the median taken out), each step's note on its step (phase-locked to
-    the bar); eighth triplets and swung sixteenths at 93 BPM, dotted
-    quarters, ratchets and micro timing at 174 BPM, each on its own grid;
-    probability: the steps a note played on are the ones p:render gives
-    for its seed;
+    within 1 ms of the transport's sixteenths where the master reads them
+    (the latency, their median offset, within LATENCY_MS: the notes are
+    made ahead from the transport's position and go out at the frame where
+    the cycle's transport reaches their beat, S2), each step's note on its
+    step (phase-locked to the bar); eighth triplets and swung sixteenths at
+    93 BPM, dotted quarters, ratchets and micro timing at 174 BPM, each on
+    its own grid; probability: the steps a note played on are the ones
+    p:render gives for its seed; the roll's first steps (made once the
+    engine has seen the roll start) at most two periods late;
+  - the transport moving: a tempo change mid-roll (the notes made ahead at
+    the old tempo go out where the new one puts their beat), a relocation
+    while rolling and a stop and a continue elsewhere (no note for the old
+    place after it, the new place's steps on its grid, its first ones at
+    most two periods late);
   - the same grid while other presets load into another slot over and
     over (the firmware thread stalls for milliseconds: the notes go out
     ahead, stamped, and land on their frames);
@@ -54,6 +62,8 @@ sys.path.insert(0, str(REPO / "zynlibs" / "anton"))
 import anton as z  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "patterns" / "pattest.epr"
+# the note ons' median offset from the transport's grid (ms): a few samples
+LATENCY_MS = 0.1
 JACKTEST = REPO / "build" / "jacktest"
 DATA = Path(os.environ.get("ANTON_DATA", REPO / "data"))
 LOAD_PRESETS = [DATA / "Euclidean 1.2.eproj", DATA / "CARTESIAN 1.0.eproj",
@@ -63,6 +73,7 @@ failures = []
 SLOW = 1
 PERIOD = 256  # the JACK server's, frames (jack_events)
 XRUNS = []  # the master's skipped cycles in the last recording: [(frame, periods)]
+TRACE = []  # the master's cycles in the last recording: [(frame, rolling, transport frame)]
 
 
 def check(condition, message):
@@ -162,13 +173,14 @@ def jack_events(process):
     """(rate, [(frame, transport frame, bytes, rolling)], {action: frame});
     the server's period in PERIOD, the cycles the master missed (a master
     with --trace) in XRUNS"""
-    global PERIOD, XRUNS
+    global PERIOD, XRUNS, TRACE
     out, _ = process.communicate(timeout=120 * SLOW)
     if os.environ.get("PATTERN_DUMP"):
         with open(os.environ["PATTERN_DUMP"], "a") as f:
             f.write("=== %s\n%s" % (" ".join(process.args[1:]), out))
     rate, events, acts = 48000, [], {}
     cycles = []
+    TRACE = []
     for line in out.splitlines():
         parts = line.split()
         if parts[:1] == ["rate"]:
@@ -182,6 +194,7 @@ def jack_events(process):
             acts[parts[2]] = int(parts[1])
         elif parts[:1] == ["tp"]:
             cycles.append(int(parts[1]))
+            TRACE.append((int(parts[1]), parts[2] == "1", int(parts[3])))
     XRUNS = [(a, (b - a) // PERIOD - 1) for a, b in zip(cycles, cycles[1:]) if b - a > PERIOD]
     return rate, events, acts
 
@@ -205,40 +218,31 @@ def balance(events, note):
     return ons, offs
 
 
-def grid_spread(onsets, rate, bpm, grid, skip_beats=1.0):
+def grid_spread(onsets, rate, bpm, grid, skip_beats=1.0, tempo=None):
     """onsets [(transport frame, ...)], grid(beats) -> the nearest grid
-    position: how far each is from its place on the grid (ms) once the
-    latency (a constant: a JACK period in, one out, found as the one that
-    puts them nearest) is taken out; (spread ms, latency ms, offsets).
-    The onsets of the roll's first beat are left out: the follower's first
-    pulses come a JACK period early when the server repeats a cycle's
-    position at the start of a roll (pipewire's JACK does)"""
-    beats = [o[0] / rate * bpm / 60.0 for o in onsets]
+    position: how far each note on is from its place on the transport's
+    grid where the master reads it (ms; nothing taken out: the notes are
+    made ahead and go out at the frame of their beat); (spread: the
+    largest, latency: their median, offsets). tempo: (beats(frame),
+    bpm(beats)) for a tempo map (a constant bpm without). The onsets of the
+    roll's first beat are left out (roll_start's)"""
+    beats_of, bpm_at = tempo or ((lambda f: f / rate * bpm / 60.0), (lambda b: bpm))
+    beats = [beats_of(o[0]) for o in onsets]
     beats = [b for b in beats if b >= skip_beats]
     if not beats:
-        return 99.0, 0.0, []
-    beat_ms = 60000.0 / bpm
-
-    def worst(latency_ms):
-        lb = latency_ms / beat_ms
-        return [(b - lb - grid(b - lb)) * beat_ms for b in beats]
-    best = least_latency(lambda l: max(abs(o) for o in worst(l)))
-    offsets = worst(best)
-    middle = sorted(offsets)[len(offsets) // 2]
-    offsets = [o - middle for o in offsets]
-    return max(abs(o) for o in offsets), best + middle, offsets
+        return 99.0, 99.0, []
+    offsets = [(b - grid(b)) * 60000.0 / bpm_at(b) for b in beats]
+    latency = sorted(offsets)[len(offsets) // 2]
+    return max(abs(o) for o in offsets), latency, offsets
 
 
-def least_latency(score):
-    """the smallest latency (ms, a quarter-ms step, under 200 ms) whose
-    score is the least: one a whole grid period more scores the same but
-    for floating-point noise, and min() alone took such a one when the
-    noise made it smaller by 1e-13, every step then counted one back (CI,
-    jackd2 with 1024 frames); the latency (two or three JACK periods,
-    20-64 ms) is less than a step at the tempi tested"""
-    scores = [(x * 0.25, score(x * 0.25)) for x in range(0, 800)]
-    least = min(s for _, s in scores)
-    return next(x for x, s in scores if s <= least + 1e-6)
+def roll_start(onsets, rate, bpm, grid, until_beats=1.0):
+    """the note ons of the roll's first beat: their offsets from the grid
+    (ms): the first steps after a start are made once the engine has seen
+    the roll start (a cycle of the server later), so they go out as soon as
+    they can, up to two periods late"""
+    beats = [o[0] / rate * bpm / 60.0 for o in onsets]
+    return [(b - grid(b)) * 60000.0 / bpm for b in beats if b < until_beats]
 
 
 def xrun_note():
@@ -267,9 +271,15 @@ def swung(step, swing):
     return nearest
 
 
-def master(target, bpm, seconds, *script):
-    return jacktest(target, "--master", bpm, "--trace", "--bbt-offset", "0.2:locate=0", "0.5:start",
-                    *script, seconds=seconds)
+def master(target, bpm, seconds, *script, inputs=False):
+    """build/jacktest as the timebase master (BBT in whole ticks, no frame
+    offset: the follower finds the frames within a tick) and the reader of
+    target's midi_out; without inputs (no actions into the target) nothing
+    goes back into the target, so the server runs the target before it in
+    every cycle"""
+    return jacktest(target, "--master", bpm, "--trace", "--bbt-offset",
+                    *([] if inputs else ["--no-input"]), "0.2:locate=0", "0.5:start", *script,
+                    seconds=seconds)
 
 
 class Loads(threading.Thread):
@@ -296,8 +306,7 @@ class Loads(threading.Thread):
 
 
 def test_grid(an, log, slot, name):
-    print("-- the grid: note ons on the transport's steps (JACK timebase master, BBT with a "
-          "frame offset)")
+    print("-- the grid: note ons on the transport's steps (JACK timebase master, BBT in ticks)")
     results = {}
     # a 16-step pattern of sixteenths, each step its own note, at 120 BPM
     command(an, slot, 1)
@@ -306,13 +315,17 @@ def test_grid(an, log, slot, name):
     rate, events, _ = jack_events(master(name, 120, 4))
     ons = note_ons(events, 1)
     spread, latency, _ = grid_spread(ons, rate, 120, straight(0.25))
-    lb = latency / 1000 * 2
-    steps_ok = all(n == 60 + int(round((tf / rate * 2 - lb) / 0.25)) % 16 for tf, n, _ in ons)
-    check(len(ons) >= 20 and spread < 1.0 and steps_ok,
+    steps_ok = all(n == 60 + int(round((tf / rate * 2) / 0.25)) % 16 for tf, n, _ in ons)
+    check(len(ons) >= 20 and spread < 1.0 and abs(latency) <= LATENCY_MS and steps_ok,
           "120 BPM, 1/16: %d note ons each within %.3f ms of the transport's sixteenths "
-          "(latency %.2f ms), each step's note on its step from the bar: %s"
-          % (len(ons), spread, latency, steps_ok) + xrun_note())
+          "(latency %.3f ms, at most %.1f), each step's note on its step from the bar: %s"
+          % (len(ons), spread, latency, LATENCY_MS, steps_ok) + xrun_note())
+    first = roll_start(ons, rate, 120, straight(0.25))
+    check(first and all(-1.0 < o <= 2 * PERIOD / rate * 1000 + 1.0 for o in first),
+          "the roll's first beat: %s ms late (made once the engine saw the roll start; at most "
+          "two %d-frame periods)" % (", ".join("%.2f" % o for o in first), PERIOD))
     results["idle 1/16 120"] = spread
+    results["latency 1/16 120"] = latency
     stats = an.stats()["modulation"]
     check(stats["timedNotes"] > lates0["timedNotes"],
           "sent ahead on the timed output (stamped): %d notes" % (stats["timedNotes"] - lates0["timedNotes"]))
@@ -327,15 +340,15 @@ def test_grid(an, log, slot, name):
     sw = note_ons(events, 2)
     s1, l1, _ = grid_spread(trip, rate, 93, straight(1 / 3))
     s2, l2, _ = grid_spread(sw, rate, 93, swung(0.25, 0.5))
-    # the swung ones: every second one half a step late (the latency out)
-    lb = l2 / 1000 * 93 / 60
-    late_ones = [((tf / rate * 93 / 60 - lb) / 0.25) % 2 for tf, _, _ in sw]
+    # the swung ones: every second one half a step late
+    late_ones = [((tf / rate * 93 / 60) / 0.25) % 2 for tf, _, _ in sw]
     halves = sum(1 for x in late_ones if 1.3 < x < 1.7)
-    check(len(trip) >= 8 and s1 < 1.0, "93 BPM, 1/8T: %d within %.3f ms of the triplet grid"
-          % (len(trip), s1) + xrun_note())
-    check(len(sw) >= 10 and s2 < 1.0 and halves >= len(sw) // 2 - 2,
-          "93 BPM, 1/16 swing 0.5: %d within %.3f ms of the swung grid, %d of them half a step "
-          "late" % (len(sw), s2, halves) + xrun_note())
+    check(len(trip) >= 8 and s1 < 1.0 and abs(l1) <= LATENCY_MS,
+          "93 BPM, 1/8T: %d within %.3f ms of the triplet grid (latency %.3f ms)"
+          % (len(trip), s1, l1) + xrun_note())
+    check(len(sw) >= 10 and s2 < 1.0 and abs(l2) <= LATENCY_MS and halves >= len(sw) // 2 - 2,
+          "93 BPM, 1/16 swing 0.5: %d within %.3f ms of the swung grid (latency %.3f ms), %d of "
+          "them half a step late" % (len(sw), s2, l2, halves) + xrun_note())
     results["idle 1/8T 93"] = s1
     results["idle 1/16 swing 93"] = s2
     command(an, slot, 4)
@@ -350,7 +363,7 @@ def test_grid(an, log, slot, name):
     expected = set(int(k) for k in line.split()[-1].split(",") if k) if line else set()
     rate, events, _ = jack_events(master(name, 174, 4))
     dot = note_ons(events, 3)
-    s3, _, _ = grid_spread(dot, rate, 174, straight(1.5))
+    s3, l3, _ = grid_spread(dot, rate, 174, straight(1.5))
     feat = note_ons(events, 4)
     # 1/8 steps: step 1 three ratchets (0, 1/6, 1/3 of a beat... of the
     # step), step 2 a quarter step late, step 4 a quarter step early
@@ -371,17 +384,16 @@ def test_grid(an, log, slot, name):
                 if best is None or abs(c - beats) < abs(best - beats):
                     best = c
         return best
-    s4, _, _ = grid_spread(feat, rate, 174, feature_grid)
+    s4, l4, _ = grid_spread(feat, rate, 174, feature_grid)
     ratchets = sum(1 for tf, n, _ in feat if n == 64)
-    _, l4, _ = grid_spread(feat, rate, 174, feature_grid)
-    played66 = set(int(round((tf / rate * 174 / 60 - l4 / 1000 * 174 / 60) / 0.5))
-                   for tf, n, _ in feat if n == 66)
+    played66 = set(int(round((tf / rate * 174 / 60) / 0.5)) for tf, n, _ in feat if n == 66)
     window = set(k for k in expected if k <= max(played66 or {0}))
-    check(len(dot) >= 3 and s3 < 1.0, "174 BPM, 1/4.: %d within %.3f ms of the dotted grid"
-          % (len(dot), s3) + xrun_note())
-    check(len(feat) >= 10 and s4 < 1.0 and ratchets >= 9,
+    check(len(dot) >= 3 and s3 < 1.0 and abs(l3) <= LATENCY_MS,
+          "174 BPM, 1/4.: %d within %.3f ms of the dotted grid (latency %.3f ms)"
+          % (len(dot), s3, l3) + xrun_note())
+    check(len(feat) >= 10 and s4 < 1.0 and abs(l4) <= LATENCY_MS and ratchets >= 9,
           "174 BPM, 1/8 with ratchets (3 a step: %d notes) and micro timing (+-1/4 step): "
-          "within %.3f ms of their places" % (ratchets, s4) + xrun_note())
+          "within %.3f ms of their places (latency %.3f ms)" % (ratchets, s4, l4) + xrun_note())
     check(played66 and played66 == window,
           "probability 0.5 (seed 7): the steps note 66 played on %s are the ones p:render gives "
           "%s" % (sorted(played66), sorted(window)))
@@ -390,6 +402,99 @@ def test_grid(an, log, slot, name):
     command(an, slot, 4)
     log.wait("PAT removed")
     return results
+
+
+def moves(trace):
+    """the transport frames the master's transport started rolling at or
+    jumped to while rolling (a start, a continue, a relocation)"""
+    out = []
+    prev = None
+    for frame, rolling, tf in trace:
+        if rolling and (prev is None or not prev[1] or tf != prev[2] + (frame - prev[0])):
+            out.append(tf)
+        prev = (frame, rolling, tf)
+    return out
+
+
+def off_grid(ons, rate, moved, beats_of, bpm_at, step=0.25, length=16, base=60):
+    """the note ons of the main pattern (note base + its step) not on the
+    transport's grid: more than 1 ms off it, but the first ones after a
+    start or a jump (the master's moves), which may come up to two periods
+    late; or the wrong note for their step (one made for a place left).
+    (bad ones, the latest after a move (ms), how many were late)"""
+    late_ok = 2 * PERIOD / rate * 1000 + 1.0
+    bad, latest, late = [], 0.0, 0
+    for tf, n, _ in ons:
+        b = beats_of(tf)
+        k = int(round(b / step))
+        o = (b - k * step) * 60000.0 / bpm_at(b)
+        after = any(0 <= tf - m <= 2 * PERIOD + rate * 0.001 for m in moved)
+        if n != base + k % length:
+            bad.append((tf, n, "step %d" % (k % length)))
+        elif abs(o) >= 1.0 and not (after and -1.0 < o <= late_ok):
+            bad.append((tf, n, "%.2f ms" % o))
+        elif abs(o) >= 1.0:
+            late += 1
+            latest = max(latest, o)
+    return bad, latest, late
+
+
+def test_moves(an, log, slot, name):
+    print("-- the transport moving: a tempo change, a relocation, a stop and a continue")
+    command(an, slot, 1)
+    log.wait("PAT made main")
+    # a tempo change mid-roll (120 to 150 BPM at transport frame 100000, a
+    # third into a beat): the notes made ahead at 120 go where 150 puts them
+    change = 100000
+    rate, events, _ = jack_events(master(name, 120, 4, "--tempo-change", "%d:150" % change))
+    ons = note_ons(events, 1)
+    at = change / rate * 2
+
+    def beats_of(f):
+        return f / rate * 2 if f < change else at + (f - change) / rate * 2.5
+    bad, latest, late = off_grid(ons, rate, moves(TRACE), beats_of,
+                                 lambda b: 120 if b < at else 150)
+    after = [tf for tf, _, _ in ons if tf > change]
+    check(len(after) >= 10 and not bad,
+          "120 to 150 BPM at beat %.2f: %d note ons, %d after the change, each within 1 ms of its "
+          "place on the tempo map (but the roll's first, %d late, at most %.2f ms): %s"
+          % (at, len(ons), len(after), late, latest, bad[:4]) + xrun_note())
+
+    def straight_beats(f):
+        return f / rate * 2
+
+    # a relocation while rolling: to transport frame 50000 (beat 2.08) at
+    # 2.0 s (beat 3), the Song Position the next sixteenth (2.25)
+    rate, events, _ = jack_events(master(name, 120, 4, "2.0:locate=50000"))
+    ons = note_ons(events, 1)
+    moved = moves(TRACE)
+    bad, latest, late = off_grid(ons, rate, moved, straight_beats, lambda b: 120)
+    after = [tf for tf, n, _ in ons if moved and tf >= 50000 and tf < 60000]
+    check(len(moved) >= 2 and not bad and after and min(after) >= 54000 - rate * 0.001,
+          "a relocation while rolling (to frame 50000, beat 2.08): every note on on its step's "
+          "place (the first after the start and the jump %d late, at most %.2f ms), none for "
+          "the old place, the new place from its next sixteenth (frame %s): %s"
+          % (late, latest, min(after) if after else None, bad[:4]) + xrun_note())
+
+    # a stop at 1.9 s, a locate to frame 79200 (beat 3.3) and a start
+    # elsewhere (Continue at the next sixteenth, 3.5) at 2.3 s
+    rate, events, acts = jack_events(master(name, 120, 4, "1.9:stop", "2.1:locate=79200",
+                                            "2.3:start"))
+    ons = note_ons(events, 1)
+    stopped = [e for e in events if not e[3] and len(e[2]) == 3 and e[2][0] & 0xF0 == 0x90
+               and e[2][2] > 0]
+    moved = moves(TRACE)
+    bad, latest, late = off_grid(ons, rate, moved, straight_beats, lambda b: 120)
+    after = [tf for tf, _, _ in ons if tf >= 79200]
+    first_after = min(after) if after else None
+    check(not stopped and not bad and after and first_after >= 84000 - rate * 0.001
+          and first_after <= 84000 + 2 * PERIOD + rate * 0.001,
+          "a stop and a continue at beat 3.3: no note on while stopped (%d), every note on on its "
+          "step's place (the first ones after a start %d late, at most %.2f ms), the first after "
+          "the continue the sixteenth at 3.5 (frame %s): %s"
+          % (len(stopped), late, latest, first_after, bad[:4]) + xrun_note())
+    command(an, slot, 4)
+    log.wait("PAT removed")
 
 
 def test_load(an, log, slot, name):
@@ -409,9 +514,10 @@ def test_load(an, log, slot, name):
     spread, latency, offsets = grid_spread(ons, rate, 120, straight(0.25))
     stats = an.stats()["modulation"]
     late = stats["lateNotes"] - stats0["lateNotes"]
-    check(len(ons) >= 30 and spread < 1.0 * SLOW and loads.count >= 3,
+    check(len(ons) >= 30 and spread < 1.0 * SLOW and abs(latency) <= LATENCY_MS
+          and loads.count >= 3,
           "120 BPM, 1/16 during %d loads (%s): %d note ons within %.3f ms of the grid "
-          "(latency %.2f ms); %d made late (after their time) by the engine"
+          "(latency %.3f ms); %d made late (after their time) by the engine"
           % (loads.count, ", ".join(p.stem for p in presets), len(ons), spread, latency, late)
           + xrun_note())
     an.source_unload(1, timeout_ms=30000 * SLOW)
@@ -435,7 +541,7 @@ def test_note_offs(an, log, slot, name, work):
     state = work / "pattest.json"
     an.state_get(slot, str(state), timeout_ms=10000 * SLOW)
     for label, action, script in ways:
-        rec = master(name, 120, 3.2, *script)
+        rec = master(name, 120, 3.2, *script, inputs=True)
         time.sleep(0.8 * SLOW)
         command(an, slot, 22)
         log.wait("PAT made held")
@@ -478,7 +584,7 @@ def test_two_sources(an, log, a, b, names):
     log.wait("PAT made main")
     command(an, b, 10)
     log.wait("PAT made drums")
-    rec_b = jacktest(names[b], seconds=3.5)
+    rec_b = jacktest(names[b], "--no-input", seconds=3.5)
     rate, events, _ = jack_events(master(names[a], 120, 3.5))
     _, events_b, _ = jack_events(rec_b)
     ons_a = note_ons(events)
@@ -487,13 +593,11 @@ def test_two_sources(an, log, a, b, names):
           "slot %d's client: only its own notes (channel 1, 60-75): %d" % (a, len(ons_a)))
     check(ons_b and all(c == 10 and n in (36, 42) for _, n, c in ons_b),
           "slot %d's client: only its own (channel 10, kick 36 and hat 42): %d" % (b, len(ons_b)))
-    spread, _, _ = grid_spread(ons_b, rate, 120, straight(0.25))
     spread, latency, _ = grid_spread(ons_b, rate, 120, straight(0.25))
-    kicks = [int(round((tf / rate * 2 - latency / 500) / 0.25)) % 8 for tf, n, _ in ons_b
-             if n == 36]
-    check(spread < 1.0 and set(kicks) == {0, 3, 6},
-          "slot %d's drums on the grid (within %.3f ms), the kick E(3, 8) on steps %s"
-          % (b, spread, sorted(set(kicks))) + xrun_note())
+    kicks = [int(round((tf / rate * 2) / 0.25)) % 8 for tf, n, _ in ons_b if n == 36]
+    check(spread < 1.0 and abs(latency) <= LATENCY_MS and set(kicks) == {0, 3, 6},
+          "slot %d's drums on the grid (within %.3f ms, latency %.3f ms), the kick E(3, 8) on "
+          "steps %s" % (b, spread, latency, sorted(set(kicks))) + xrun_note())
     command(an, a, 4)
     command(an, b, 4)
 
@@ -635,6 +739,7 @@ def main():
             check(False, "build/jacktest could not be built")
         else:
             summary.update(test_grid(an, log, 3, names[3]))
+            test_moves(an, log, 3, names[3])
             errors_before = [text for level, _, text in log.take() if level == z.ANTON_LOG_ERROR]
             spread, loads, late = test_load(an, log, 3, names[3])
             # what the other presets' loads logged is theirs
