@@ -82,8 +82,10 @@ perf report -i /tmp/perf.data --children --sort symbol
 `cmake --install build --prefix /usr` installs `lib/libanton.so.1` (with the dev symlink,
 `include/anton.h` and `lib/pkgconfig/anton.pc`), the AntonWidget QML module in
 `ANTON_QML_DIR/AntonWidget` (default `lib/zynthian/qml`, where zynthian looks) and, with
-`HIRES`, `bin/anton`, and the presets shipped with it (`presets/`, a bank folder each, to
-`share/anton/presets`: the modulation presets in `Automation/`, presets/README.md).
+`HIRES`, `bin/anton`, the presets shipped with it (`presets/`, a bank folder each, to
+`share/anton/presets`: the modulation presets in `Automation/`, presets/README.md) and, with
+the LV2 headers, the LV2 plugin's bundle in `lib/lv2/anton.lv2` ("The LV2 plugin" below;
+`include/anton_hostio.h` with the dev files).
 `packaging/arch/PKGBUILD` is the Arch spec arch-builds builds from
 (x86_64, aarch64). `packaging/alpine/APKBUILD` is the Alpine packaging spec nura-builds
 builds the `anton-ctrl` and `anton-ctrl-dev` packages from (aarch64, x86_64, armv7).
@@ -453,7 +455,10 @@ leftovers of §17: API 6): `build/libanton.so` beside `build/anton`, its C API i
 `include/anton.h` (the reference, in the header's comments), a ctypes wrapper in
 `zynlibs/anton/anton.py` (for zynthian-ui to carry unchanged, in the style of
 zynseq.py). One runtime per process; up to 16 sources (presets in slots of the runtime's card)
-in it at once, each with its own JACK client.
+in it at once, each with its own JACK client, or (API next) a host-I/O port instead:
+`include/anton_hostio.h`, the slot's MIDI exchanged with the caller's audio cycle (in at
+frames, out at frames, the transport from the caller's position), real-time safe; the LV2
+plugin's backend ("The LV2 plugin" below; `tests/hostio.py` drives it from Python).
 
 ```python
 import anton                                   # zynlibs/anton
@@ -723,6 +728,55 @@ standalone links with `--wrap=malloc,…` (its RAM model); the wrappers have def
 and are exported, which musl's link needs (there the linker wraps the shared libraries'
 unversioned `malloc` references too): checked with Alpine 3.22 in a container.
 
+## The LV2 plugin (anton.lv2)
+
+Anton's presets as an LV2 plugin (docs/lv2-plugin-plan.md, P1 built): libanton in the host's
+process, an instance a source slot, its MIDI through the library's host-I/O backend
+(`include/anton_hostio.h`) instead of a JACK client. Built with the rest when the LV2 headers
+are there (`lv2`; `-DLV2=OFF` leaves it out) into `build/anton.lv2/`: `anton.so` (linked to
+`libanton.so.1`), `manifest.ttl`, `anton.ttl`, `presets.ttl` and the shipped presets
+(`tools/make_lv2_presets.py` makes the manifest and the banks from `presets/`).
+`cmake --install build --prefix /usr` installs the bundle to `ANTON_LV2_DIR` (default
+`lib/lv2/anton.lv2`) next to the library it needs. To try it without installing:
+`LV2_PATH=$PWD/build/lv2path:/usr/lib/lv2` (`tests/lv2plugin_test.py` makes `build/lv2path`,
+a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and at its prompt
+`preset urn:anton:preset:sequencer:step_seq`.
+
+- **Plugin** `urn:anton:lv2` ("Anton", a MIDI plugin): port 0 `midi_in` (atom MIDI, and
+  `time:Position`, which jalv writes into it at each transport change), port 1 `midi_out`
+  (atom MIDI), port 2 `latency` (reports 0: the steps are made ahead, in the engine). No audio,
+  no control ports (a preset's controls are not ports; the UI is P2's).
+- **Presets and banks:** `urn:anton:bank:automation` and `urn:anton:bank:sequencer`, a preset
+  per shipped preset (`urn:anton:preset:sequencer:step_seq`, ...), as fm1player's. A preset's
+  state is only `<urn:anton:lv2#preset>`, its path in the bundle's `presets/`. A new instance
+  without state plays Step Seq.
+- **State:** `<urn:anton:lv2#state>` the slot's electra-state JSON (`anton_state_get` and
+  `anton_state_set`: the preset, its script, values and data), `<urn:anton:lv2#preset>` the
+  shipped preset it came from, `<urn:anton:lv2#jack_out>` the port the output carries
+  (`ANTON_PORT_*`, default Port 1: what a JACK client's `midi_out` carries).
+- **One runtime per process:** created at the first `activate()` or state restore (a host's
+  scan, which only instantiates, boots nothing), never destroyed by an instance (it ends with
+  the process). Its directory is the process's own (`$XDG_RUNTIME_DIR/anton-PID`, else
+  `/tmp/anton-UID-PID`), removed at exit; nothing an instance keeps lives there. Each instance
+  takes a free slot (up to 16, the firmware's limit) and gives it back at cleanup: Carla or
+  Ardour run several in one process, jalv (zynthian) one per process.
+- **Real time:** `run()` calls only `anton_hostio_cycle` (lock-free rings, no allocation);
+  loads and state go through `activate()`, the state interface and `cleanup()`.
+- **Timing:** the pattern notes on the host's grid (within a frame, measured: none off at
+  128, 256, 1000 and 1024 frames in jalv and Carla against a JACK timebase master, and at
+  varying block lengths in `build/lv2_harness`); the roll's first steps a period late (LV2 has
+  no "starting" state: the plugin hears of the roll in its first cycle).
+
+```sh
+tests/hostio_test.py                # the host-I/O backend from Python, no JACK: the grid at
+                                    # 64-1024 and varying blocks, state, two slots, MIDI in
+tests/lv2plugin_test.py             # the bundle: build/lv2_harness (a minimal host, no JACK), lv2lint
+tests/lv2plugin_test.py --jack      # jalv and Carla on a JACK server (a VM: "A kept VM" below)
+```
+
+`ANTON_LV2_STATS=PATH` makes each instance write `anton_stats` to `PATH.SLOT` at its cleanup
+(the tests' look inside a host's process).
+
 ## Cards and tests
 
 ```sh
@@ -767,11 +821,13 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   (the window's scripts on Qt's offscreen platform), `pipes.sh`, `engine_test.py`,
   `jack_test.py` and `anton_test.py --jack` against `jackd -d dummy`, `widget_test.py`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `grid_fixtures_test.py`,
+  `hostio_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint),
   `tools/rename_gate.py`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.
-- **alpine** (musl, `-DHIRES=OFF`): the headless build and the library; `anton_test.py`,
-  `grid_fixtures_test.py`, `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
+- **alpine** (musl, `-DHIRES=OFF`): the headless build, the library and the LV2 plugin;
+  `anton_test.py`, `grid_fixtures_test.py`, `hostio_test.py`, `lv2plugin_test.py` (no lv2lint),
+  `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
 
 The VM run (below, `tools/vm-test.sh`) is local, not part of CI: it runs the suites on the

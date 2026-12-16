@@ -4,12 +4,14 @@
 #   cmake -S . -B build -G Ninja && cmake --build build      -> build/anton
 #   options: -DSANITIZE=ON (ASan + UBSan), -DSANITIZE_THREAD=ON (TSan), -DPROFILE=ON,
 #            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF, -DWIDGET=OFF,
-#            -DOPEN_FONTS=OFF (the unit's own 1x faces)
+#            -DOPEN_FONTS=OFF (the unit's own 1x faces), -DLV2=OFF
 #   install: cmake --install build [--prefix /usr]: lib/libanton.so.1 (+ the dev
-#            symlink, include/anton.h, anton_hostio.h, lib/pkgconfig/anton.pc), the AntonWidget
-#            module in ANTON_QML_DIR (default lib/zynthian/qml), bin/anton with HIRES
+#            symlink, include/anton.h, anton_hostio.h, lib/pkgconfig/anton.pc), the
+#            AntonWidget module in ANTON_QML_DIR (default lib/zynthian/qml), bin/anton
+#            with HIRES, the LV2 plugin in ANTON_LV2_DIR (default lib/lv2/anton.lv2)
 #   also build/libanton.so: the core as a library (include/anton.h),
-#   and build/qml/AntonWidget: the QML module that draws its Lua widgets
+#   build/qml/AntonWidget: the QML module that draws its Lua widgets, and
+#   build/anton.lv2: the LV2 plugin's bundle (plugins/lv2, with LV2 headers)
 #
 # The firmware's source lists and include paths are its Makefile's, as make
 # evaluates them for APPPATH=apps/controller (cmake/MakeVars.cmake,
@@ -423,3 +425,61 @@ endif()
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/presets/"
 	DESTINATION "${CMAKE_INSTALL_DATADIR}/anton/presets" COMPONENT runtime
 	FILES_MATCHING PATTERN "*.eproj" PATTERN "*.epr" PATTERN "*.lua")
+
+# --- anton.lv2: Anton as an LV2 plugin (plugins/lv2, docs/lv2-plugin-plan.md
+# P1): build/anton.lv2/ (anton.so linked to libanton.so.1, manifest.ttl,
+# anton.ttl, presets.ttl and the shipped presets, tools/make_lv2_presets.py),
+# installed to ANTON_LV2_DIR; on by default when the LV2 headers are found
+option(LV2 "anton.lv2, the LV2 plugin, when the LV2 headers are found" ON)
+set(ANTON_LV2_DIR "${CMAKE_INSTALL_LIBDIR}/lv2/anton.lv2" CACHE STRING
+	"where the LV2 bundle is installed")
+if(LV2 AND TARGET libanton AND PkgConfig_FOUND)
+	pkg_check_modules(LV2HEADERS lv2)
+	find_program(PYTHON3 python3)
+	if(LV2HEADERS_FOUND AND PYTHON3)
+		set(LV2_BUNDLE "${CMAKE_BINARY_DIR}/anton.lv2")
+		add_library(anton_lv2 MODULE "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton_lv2.cpp")
+		target_include_directories(anton_lv2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+			${LV2HEADERS_INCLUDE_DIRS})
+		target_compile_options(anton_lv2 PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
+		# libanton.so.1 dynamically: every instance and plugin of a process
+		# shares its one runtime; never unloaded (the runtime's threads)
+		target_link_libraries(anton_lv2 PRIVATE libanton Threads::Threads)
+		target_link_options(anton_lv2 PRIVATE "LINKER:-z,nodelete" "LINKER:--no-undefined"
+			${SANITIZE_FLAGS})
+		set_target_properties(anton_lv2 PROPERTIES OUTPUT_NAME anton PREFIX ""
+			C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden
+			VISIBILITY_INLINES_HIDDEN ON LIBRARY_OUTPUT_DIRECTORY "${LV2_BUNDLE}"
+			INSTALL_RPATH "${CMAKE_INSTALL_FULL_LIBDIR}")
+		file(GLOB LV2_PRESET_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/presets/*/*.eproj"
+			"${CMAKE_CURRENT_SOURCE_DIR}/presets/*/*.epr")
+		add_custom_command(OUTPUT "${LV2_BUNDLE}/manifest.ttl" "${LV2_BUNDLE}/presets.ttl"
+			"${LV2_BUNDLE}/anton.ttl"
+			COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_lv2_presets.py"
+				"${LV2_BUNDLE}" --presets "${CMAKE_CURRENT_SOURCE_DIR}/presets"
+			COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton.ttl"
+				"${LV2_BUNDLE}/anton.ttl"
+			DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_lv2_presets.py"
+				"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton.ttl" ${LV2_PRESET_FILES}
+			COMMENT "anton.lv2: manifest, presets")
+		add_custom_target(anton_lv2_data ALL DEPENDS "${LV2_BUNDLE}/manifest.ttl"
+			"${LV2_BUNDLE}/presets.ttl" "${LV2_BUNDLE}/anton.ttl")
+		add_dependencies(anton_lv2 anton_lv2_data)
+		# the host test harness (plugins/lv2/test_harness.c): loads the bundle
+		# as a host does, no JACK (tests/lv2plugin_test.sh)
+		add_executable(lv2_harness "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/test_harness.c")
+		target_include_directories(lv2_harness PRIVATE ${LV2HEADERS_INCLUDE_DIRS})
+		target_link_libraries(lv2_harness PRIVATE ${CMAKE_DL_LIBS} m)
+		target_compile_options(lv2_harness PRIVATE -Wall ${SANITIZE_FLAGS})
+		target_link_options(lv2_harness PRIVATE ${SANITIZE_FLAGS})
+		set_target_properties(lv2_harness PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+		install(TARGETS anton_lv2 LIBRARY DESTINATION "${ANTON_LV2_DIR}" COMPONENT lv2)
+		install(FILES "${LV2_BUNDLE}/manifest.ttl" "${LV2_BUNDLE}/anton.ttl"
+			"${LV2_BUNDLE}/presets.ttl" DESTINATION "${ANTON_LV2_DIR}" COMPONENT lv2)
+		install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/presets/"
+			DESTINATION "${ANTON_LV2_DIR}/presets" COMPONENT lv2
+			FILES_MATCHING PATTERN "*.eproj" PATTERN "*.epr")
+	elseif(NOT LV2HEADERS_FOUND)
+		message(STATUS "LV2 headers not found: no anton.lv2")
+	endif()
+endif()

@@ -715,9 +715,33 @@ DrivenByMoss. The emulator side:
   - [ ] Pipewire: the latency and spread on the desktop's pipewire-jack (zynthian's devices);
         its repeated first cycle of a roll; whether it has a starting cycle (without one a
         roll's first steps come up to a period late).
-  - [ ] The LV2 backend (docs/lv2-plugin-plan.md P1): `time:Position` into
-        `hostTransportCycle`, the output ring drained by `hostTransportPlace`.
+  - [x] The LV2 backend (docs/lv2-plugin-plan.md P1, 2026-12-16, branch `wip/lv2-p1`, API
+        next): `include/anton_hostio.h` (`time:Position` into `hostTransportCycle`, the output
+        drained by `hostTransportPlace`), the JACK client's cycle moved into the
+        backend-independent `host/linux/midicycle.cpp`; anton.lv2 on the host's grid in jalv
+        and Carla (below).
   - [ ] The modulation engine's timed lanes and `midi.at` on the same anchor.
+
+- [ ] **Anton as an LV2 plugin** (`docs/lv2-plugin-plan.md`):
+  - [x] P1 (2026-12-16, branch `wip/lv2-p1`): libanton's host-I/O backend
+        (`include/anton_hostio.h`, API next: MIDI in and out at frames, the transport from a
+        position, one shared cycle and delay-locked loop for the process's ports, real-time
+        safe); `plugins/lv2` (anton.lv2: atom MIDI in with `time:Position`, MIDI out, latency 0;
+        LV2 state `#state`, `#preset`, `#jack_out`; banks and presets from presets/ by
+        `tools/make_lv2_presets.py`; one runtime per process made at the first activate or
+        restore, a slot per instance); `build/lv2_harness`, `tests/hostio_test.py`,
+        `tests/lv2plugin_test.py [--jack]` (jalv, Carla). Every note on after the roll's first
+        beat on its frame at 128, 256, 1000 and 1024 frames (jalv, Carla) and varying blocks.
+  - [ ] The API's number at the merge (anton-zynthian reviews `include/anton_hostio.h`).
+  - [ ] Packaging: `lv2` in the Arch PKGBUILD's and the APKBUILD's makedepends and the bundle
+        in a package (`lib/lv2/anton.lv2`); zynthian's LV2 list (Z).
+  - [ ] The roll's first steps a period late in LV2 hosts (no "starting" state in
+        `time:Position`): a host that sends the position a cycle ahead, or zynseq's own start
+        being known, would put them on the grid.
+  - [ ] jalv given a preset URI on its command line restores nothing (1.10: only the plugin's
+        default state); zynthian's "preset URI" command works.
+  - [ ] P2: the shm UI state and the command ring (plugin-widgets: the widget).
+  - [ ] P3: CV and control outputs for lanes; P4: cell ports, `patch:Set`.
 
 - [ ] **MIDI ports that mean something in zynthian** (`docs/port-map-plan.md`):
   - [x] P1 (2026-12-08, API 10): `anton_source_ports` - per source each output (`midi1`,

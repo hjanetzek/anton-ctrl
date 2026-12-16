@@ -1,6 +1,7 @@
 # Plan: Anton as an LV2 plugin (libanton in a host's process, the UI as shared state)
 
-Status: plan (2026-12-16), nothing built. Asked by the owner after the question "could we make an
+Status: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2-P4
+and Z open. Asked by the owner after the question "could we make an
 LV2 plugin based on libanton, with the UI state and draw commands sent to the host, as
 zynthian-fm1player does?". zynthian stays the main target; desktop LV2 hosts come for free where
 the standard mechanisms reach.
@@ -157,3 +158,73 @@ electra-engine decides with the owner after phase 2 (the UI over shm working in 
    `hostTransportCycle`; place output records carrying a generation with `hostTransportPlace`
    (jackmidi.cpp's render loop is the model), `usAt0` the stamp that renders at frame 0. A host
    without a "starting" state gives a roll's first steps up to about a period late.
+
+## 9. P1 as built (2026-12-16)
+
+**The host-I/O backend** (`include/anton_hostio.h`, API next; `host/lib/hostio.cpp`):
+- `anton_hostio_open(rt, slot, &options{rate, max_block}, timeout)` gives a slot a port (with
+  or without a source in it; loads and state restores into the slot keep it) and
+  `anton_hostio_close(io, timeout)` takes it away; both wait for the firmware thread's next
+  pass. `anton_hostio_cycle(io, &args)` once a cycle: `in` (MIDI at frames, on a port of the
+  unit's: Port 1 for a host's input), `position` (LV2's `time:Position`: rolling, frame, bar,
+  bar beat, meter, tempo, the frame of the cycle it holds at; NULL when none new), `out` and
+  `out_bytes` (the caller's arrays: what the port map routes to the chain, each message at its
+  frame; what does not fit stays). `ANTON_TRANSPORT_HOST` (= `ANTON_TRANSPORT_JACK`) has the
+  ports follow the host's transport. anton_stats `hostio` and each source's `hostio`.
+- **One cycle core for both backends:** the JACK client's rings, delivery thread, rendering at
+  frames and transport follower moved out of `jackmidi.cpp` into the backend-independent
+  `host/linux/midicycle.{h,cpp}` (`MidiCycle::cycle`: inputs, a transport query, a reserve
+  callback for the outputs). The JACK client is now ports plus `jack_transport_query` around
+  it, the host-I/O port the caller's arrays plus a position around it; the follower (MIDI clock
+  for the presets) runs in whichever port or client owns it. The input's sort is an insertion
+  sort now (the JACK callback's `std::stable_sort` could allocate).
+- **Time:** `run()` is given no time, so the library reads CLOCK_MONOTONIC at each cycle's call
+  and smooths it with the frames: a delay-locked loop for the process (the start moved 1/20 of
+  the way to the call, the rate within 1 % of the nominal; more than two periods off: afresh).
+  The "period" (the latency of messages not timed by the transport) is the cycles' mean length.
+- **Several ports in one process share the cycle** (Carla, Ardour): the first port called in a
+  cycle begins it (the process's frame counter, the position's identity in
+  `hostTransportCycle`; the loop), the others join it (a cycle begins when a port that ran in
+  the current one runs again, or half a period after it began). One transport for the process:
+  a port next to JACK clients following the JACK transport is refused, and the other way round.
+- **The transport between positions:** jalv writes `time:Position` only at a change; the port
+  carries the last one on by the frames, exact at frame 0 (a BBT with a frame offset of 0).
+  jalv's beat comes from JACK's whole ticks: where the frames at the tempo fall within a tick of
+  it (a constant tempo since frame 0, as zynseq's), they are taken (exact). A position that
+  agrees with the carried one to a frame and a tick is not taken (smoother). Before any position
+  the transport stands at frame 0: jalv gives none until the transport changes, and a pattern
+  that never saw the transport stand starts from the next step (the roll's first step lost).
+- **Real time:** `anton_hostio_cycle` takes no lock and allocates nothing (atomics, the
+  single-producer single-consumer rings, a sequence-locked shared cycle and position; a
+  `sem_post` wakes the delivery thread, as in the JACK callback). Every other call waits for the
+  firmware thread and stays out of `run()`.
+- **Slots and statics:** the runtime was already one per process with 16 sources; what was
+  JACK-only (the follower's owner, the clients' registry, the timed tap's "has a client") takes
+  host-I/O ports as well, and the plugin shares one runtime among its instances (a slot each).
+
+**anton.lv2** (`plugins/lv2`): ports `midi_in` (atom: MIDI, `time:Position`), `midi_out`,
+`latency` (0); state `<urn:anton:lv2#state>` (the electra-state JSON), `#preset` (a shipped
+preset's path in the bundle), `#jack_out`; banks Automation and Sequencer, a preset per
+shipped file (`tools/make_lv2_presets.py`, a CMake step; the files copied into the bundle).
+The runtime is made at the first `activate()` or restore (a scan boots nothing), never destroyed
+by an instance; its directory `$XDG_RUNTIME_DIR/anton-PID`, removed at exit. Linked to
+`libanton.so.1` dynamically and `-z nodelete`. The Lua watchdog and the paint purity check at
+their defaults (on). lv2lint: no FAIL (one warning: no maintainer e-mail).
+
+**Measured** (the onsets' offsets from their grid, frames, after the roll's first beat; the
+first beat's notes are a period late: LV2 has no "starting" state):
+
+| Where | Blocks / period | Step Seq | Euclid Drums |
+| --- | --- | --- | --- |
+| `tests/hostio_test.py` (host, no JACK; position at the start only, and every cycle in whole ticks) | 64, 128, 256, 1024, 1000, 333, varying 32-1024 | 0.00 | 0.00 |
+| `build/lv2_harness` (the plugin, two instances in one process) | 256, 1000, varying, 128 | 0.00 | 0.00 |
+| jalv in anton-dev, jacktest the JACK timebase master (whole ticks), 120 BPM | 128, 256, 1000, 1024 | 0.00 | 0.00 |
+| Carla (`carla --no-gui`, two instances in one process, a JACK client each) in anton-dev | 128, 256, 1000, 1024 | 0.00 | 0.00 |
+
+**For P2:** the plugin has no thread of its own yet. The shm writer needs one (the page views
+and the value and view rings are read with the ordinary calls, which wait for the firmware
+thread: not from `run()`); the runtime's rings (`anton_read_values`, `anton_read_view`) are
+the process's, one reader for every slot, so with several instances in a process one thread
+for the process should read them and hand each slot's events to its instance's shm file (a
+per-instance reader would steal the others' events).
+
