@@ -4,6 +4,15 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
+ * API next (numbered at the merge; ANTON_API_VERSION stays 17 until then):
+ * the host-I/O backend, include/anton_hostio.h: a slot's MIDI exchanged
+ * with the caller's audio cycle instead of a JACK client (anton_hostio_open,
+ * anton_hostio_cycle: MIDI in and out at frames, the transport from the
+ * caller's position; real-time safe), for an LV2 plugin's run()
+ * (docs/lv2-plugin-plan.md P1); ANTON_TRANSPORT_HOST (= ANTON_TRANSPORT_JACK:
+ * the host's transport, JACK's or the host-I/O ports'); anton_stats
+ * "hostio" (the ports' shared cycle) and each source's "hostio".
+ *
  * API 17 (this version): push-based view events:
  * ANTON_VIEW_CHANGED pushed right after the firmware pass a change ran in,
  * no longer up to 100 ms later: a hook in the setters (a control's colour,
@@ -1121,7 +1130,15 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "eventsOut","droppedIn","droppedOut"}}]}. "ports" (API 10): the port
  * map in force ("given": the host's, else the default), "to" "chain",
  * "port" or null, "dropped" the messages a null route dropped,
- * "jackPort" the output's JACK port (null without a client). "jack" is the runtime's: its
+ * "jackPort" the output's JACK port (null without a client). API next:
+ * "hostio":{"ports","cycles","resets","joined","waits","usPerFrame",
+ * "meanFrames"} the host-I/O ports and their shared cycle (anton_hostio.h:
+ * the cycles begun, the delay-locked loop's restarts, the calls that joined
+ * a cycle another port began), and a source's "hostio":{"cycles",
+ * "eventsIn","eventsOut","droppedIn","droppedOut","positions",
+ * "positionsKept"} its port's; "jack"'s transport fields are the host's
+ * transport's from either backend ("client" "hostio:SLOT" when a host-I/O
+ * port runs the follower). "jack" is the runtime's: its
  * clients and the transport follower ("client" the one that runs it;
  * API next: "placed" the pattern notes placed by their beat on the
  * transport, "placedLate" those that came after their cycle (at frame 0),

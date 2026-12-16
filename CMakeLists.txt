@@ -6,7 +6,7 @@
 #            -DZERO_MALLOC=OFF, -DHIRES=OFF, -DJACK=OFF, -DLIBRARY=OFF, -DWIDGET=OFF,
 #            -DOPEN_FONTS=OFF (the unit's own 1x faces)
 #   install: cmake --install build [--prefix /usr]: lib/libanton.so.1 (+ the dev
-#            symlink, include/anton.h, lib/pkgconfig/anton.pc), the AntonWidget
+#            symlink, include/anton.h, anton_hostio.h, lib/pkgconfig/anton.pc), the AntonWidget
 #            module in ANTON_QML_DIR (default lib/zynthian/qml), bin/anton with HIRES
 #   also build/libanton.so: the core as a library (include/anton.h),
 #   and build/qml/AntonWidget: the QML module that draws its Lua widgets
@@ -202,9 +202,12 @@ target_compile_definitions(hostmemory_lib PRIVATE HOST_NO_ZERO_MALLOC=1 HOST_NO_
 set(HOST_PRESETFILES_SOURCES "${HOST}/linux/presetfiles.cpp" "${HOST}/linux/eproj.cpp"
 	"${HOST}/linux/pyjson.cpp")
 set(HOST_CORE_SOURCES "${HOST}/core/runtime.cpp" "${HOST}/linux/midi.cpp"
+	"${HOST}/linux/midicycle.cpp"
 	"${HOST}/linux/load.cpp" "${HOST}/linux/state.cpp" "${HOST}/linux/portmap.cpp"
 	${HOST_PRESETFILES_SOURCES})
 set(HOST_CORE_JACK_SOURCES "${HOST}/linux/jackmidi.cpp")
+# the C API (include/anton.h, include/anton_hostio.h)
+set(HOST_LIB_SOURCES "${HOST}/lib/anton.cpp" "${HOST}/lib/hostio.cpp")
 
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -237,10 +240,10 @@ endif()
 # library"). No Qt, no wrapped allocator, only anton_* exported.
 option(LIBRARY "libanton.so" ON)
 if(LIBRARY)
-	add_library(libanton SHARED "${HOST}/lib/anton.cpp" ${HOST_CORE_SOURCES}
+	add_library(libanton SHARED ${HOST_LIB_SOURCES} ${HOST_CORE_SOURCES}
 		$<TARGET_OBJECTS:firmware> $<TARGET_OBJECTS:hostmemory_lib>)
 	target_include_directories(libanton PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
-		"${HOST}/core" "${HOST}/linux" "${HOST}/bsp")
+		"${HOST}/core" "${HOST}/linux" "${HOST}/bsp" "${HOST}/lib")
 	target_compile_options(libanton PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
 	# target libanton (the executable is target anton): libanton.so.1, the
 	# soname's number the ABI's (bumped on an incompatible change)
@@ -398,6 +401,7 @@ if(TARGET libanton)
 	install(TARGETS libanton
 		LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime NAMELINK_COMPONENT dev)
 	install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/anton.h"
+		"${CMAKE_CURRENT_SOURCE_DIR}/include/anton_hostio.h"
 		DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT dev)
 	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/packaging/anton.pc.in"
 		"${CMAKE_BINARY_DIR}/anton.pc" @ONLY)
