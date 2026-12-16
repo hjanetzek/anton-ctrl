@@ -892,6 +892,14 @@ DrivenByMoss. The emulator side:
       socket.
 - [ ] Decide the shared addressing (NRPN bindings in zynthian vs CC allocation), §4.
 
+## LV2 plugin widget (`docs/lv2-plugin-plan.md` P2, `plugins/lv2/widget`)
+
+- [ ] zynthian's encoders on a Lua widget's pots (`hasPotCallback`; `anton_pot_control`,
+      command 10 with arg2 = pot, arg3 = event). Missing: uniwidgets can't put a
+      `zw.DisplayList`'s pots into encoder groups (only bound nodes form groups), so the
+      widget sends touches but no pot turns. Deferred: no shipped preset uses widget pot
+      callbacks.
+
 ## Later (`PLAN.md` §3.11)
 
 - [ ] A frame and event socket for another front end (QML, PySide6, a tablet). Qt is
