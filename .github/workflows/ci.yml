@@ -104,6 +104,10 @@ jobs:
         run: tests/hostio_test.py
       - name: tests/lv2plugin_test.py (anton.lv2 in build/lv2_harness, lv2lint)
         run: tests/lv2plugin_test.py
+      - name: tests/lv2shm_test.py (anton.lv2's UI state in shared memory, the harness as the host)
+        run: tests/lv2shm_test.py
+      - name: tests/shm_reader_test.py --writer real (the reader on the plugin's writer)
+        run: tests/shm_reader_test.py --writer real
       - name: tools/rename_gate.py
         run: tools/rename_gate.py
       - name: tools/make_ci_fixtures.py --check (the CI fixtures' layouts are what it makes)
@@ -187,6 +191,10 @@ jobs:
         run: tests/hostio_test.py
       - name: tests/lv2plugin_test.py (anton.lv2 in build/lv2_harness, lv2lint)
         run: tests/lv2plugin_test.py
+      - name: tests/lv2shm_test.py (anton.lv2's UI state in shared memory, the harness as the host)
+        run: tests/lv2shm_test.py
+      - name: tests/shm_reader_test.py --writer real (the reader on the plugin's writer)
+        run: tests/shm_reader_test.py --writer real
       - name: tests/presetfiles_test.sh
         run: tests/presetfiles_test.sh
       - name: tests/fuzz_replay.sh

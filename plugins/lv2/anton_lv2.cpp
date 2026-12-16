@@ -27,11 +27,19 @@
  *     presets/ by tools/make_lv2_presets.py, carry only that); the output's
  *     port, "#jack_out" (ANTON_PORT_*, the port whose messages the output
  *     carries; default Port 1, as a JACK client's midi_out).
- *   - No UI yet (P2: the shm UI state, written from here from the slot's
- *     page views and value and view events).
+ *   - The UI (P2, docs/lv2-shm-protocol.md): the slot's UI state in shared
+ *     memory, /dev/shm/anton_<pid>_<slot> and its .cmd file (commands from
+ *     the UIs), written by the process's publisher thread
+ *     (shm_publisher.cpp, files in shm_writer.cpp) from the slot's page
+ *     views and value and view events. An instance's files are made when it
+ *     is activated or its state restored (the runtime is there), removed at
+ *     its cleanup; stale ones of processes gone are swept at instantiate.
+ *     The output port shm_slot says the slot once its files are ready (-1
+ *     before), for UIs of hosts with several instances in a process.
  */
 #include "anton.h"
 #include "anton_hostio.h"
+#include "shm_publisher.h"
 
 #include <lv2/atom/atom.h>
 #include <lv2/atom/util.h>
@@ -189,10 +197,14 @@ struct Anton {
     std::string preset;    /* the shipped preset it was loaded from, "" none */
     int jackOut = ANTON_PORT_PORT1;
 
+    /* the shared memory UI state (the publisher thread's) */
+    antonshm::Link link;
+
     /* ports */
     const LV2_Atom_Sequence *in = nullptr;
     LV2_Atom_Sequence *out = nullptr;
     float *latency = nullptr;
+    float *shmSlot = nullptr;
 
     /* run()'s */
     anton_hostio_event inEvents[maxIn];
@@ -273,10 +285,14 @@ int loadPreset(Anton *self, anton_runtime *rt, const std::string &rel)
         return ANTON_EINVAL;
     }
     const std::string path = self->bundle + "presets/" + rel;
+    self->link.loading.store(true);
     const int result = whenFree([&] {
         return anton_source_load(rt, self->slot, path.c_str(), nullptr, nullptr, self->jackOut,
                                  60000);
     });
+    /* (a failed load leaves no source in the slot) */
+    self->link.loaded.store(result == ANTON_OK);
+    self->link.loading.store(false);
     if (result != ANTON_OK) {
         lv2_log_error(&self->logger, "anton: slot %d: %s could not be loaded: %s\n", self->slot,
                       rel.c_str(), lastError().c_str());
@@ -285,6 +301,26 @@ int loadPreset(Anton *self, anton_runtime *rt, const std::string &rel)
     self->loaded = true;
     self->preset = rel;
     return ANTON_OK;
+}
+
+/* the publisher's log lines through the instance's logger */
+void shmLog(void *ctx, int level, const char *message)
+{
+    LV2_Log_Logger *logger = (LV2_Log_Logger *)ctx;
+    if (level == 0) {
+        lv2_log_error(logger, "%s", message);
+    } else if (level == 1) {
+        lv2_log_warning(logger, "%s", message);
+    } else {
+        lv2_log_note(logger, "%s", message);
+    }
+}
+
+/* the instance's shared memory UI state (its files, the publisher thread),
+ * once the runtime is there */
+void attachShm(Anton *self, anton_runtime *rt)
+{
+    antonshm::attach(rt, self->slot, &self->link, shmLog, &self->logger);
 }
 
 /* the slot's host-I/O port, once */
@@ -408,6 +444,8 @@ LV2_Handle instantiate(const LV2_Descriptor *, double rate, const char *bundlePa
         delete self;
         return nullptr;
     }
+    /* the shared memory files of processes that are gone */
+    antonshm::sweep(shmLog, &self->logger);
     return self;
 }
 
@@ -424,6 +462,9 @@ void connectPort(LV2_Handle handle, uint32_t port, void *data)
         case 2:
             self->latency = (float *)data;
             break;
+        case 3:
+            self->shmSlot = (float *)data;
+            break;
         default:
             break;
     }
@@ -436,6 +477,7 @@ void activate(LV2_Handle handle)
     if (!rt) {
         return;
     }
+    attachShm(self, rt);
     if (!self->loaded) {
         loadPreset(self, rt, DEFAULT_PRESET);
     }
@@ -448,6 +490,9 @@ void run(LV2_Handle handle, uint32_t nframes)
     const Uris &u = self->uris;
     if (self->latency) {
         *self->latency = 0;
+    }
+    if (self->shmSlot) {
+        *self->shmSlot = (float)self->link.shmSlot.load(std::memory_order_relaxed);
     }
     LV2_Atom_Sequence *out = self->out;
     uint32_t capacity = 0;
@@ -556,6 +601,8 @@ void cleanup(LV2_Handle handle)
         rt = runtime;
     }
     writeStats(self, rt);
+    /* out of the publisher's list (its files removed) before the source goes */
+    antonshm::detach(self->slot);
     if (self->io) {
         anton_hostio_close(self->io, 5000);
         self->io = nullptr;
@@ -621,9 +668,10 @@ LV2_State_Status save(LV2_Handle handle, LV2_State_Store_Function store, LV2_Sta
 }
 
 /* a string value (atom:String, or an atom:Literal as a preset's plain
- * literal may come) and its length */
-const char *text(Anton *self, LV2_State_Retrieve_Function retrieve,
-                 LV2_State_Handle state, LV2_URID key, size_t *length)
+ * literal may come) into *out; false: none. Its size counts a terminating
+ * NUL or not (Carla's custom data comes without one) */
+bool text(Anton *self, LV2_State_Retrieve_Function retrieve, LV2_State_Handle state, LV2_URID key,
+          std::string *out)
 {
     size_t size = 0;
     uint32_t type = 0, flags = 0;
@@ -634,13 +682,14 @@ const char *text(Anton *self, LV2_State_Retrieve_Function retrieve,
     } else if (value && type != self->uris.atomString) {
         lv2_log_warning(&self->logger, "anton: slot %d: a state value of an unknown type\n",
                         self->slot);
-        return nullptr;
+        return false;
     }
-    if (!value || size == 0 || value[size - 1] != 0) {
-        return nullptr;
+    if (!value) {
+        return false;
     }
-    *length = size - 1;
-    return value;
+    const char *end = (const char *)memchr(value, 0, size);
+    out->assign(value, end ? (size_t)(end - value) : size);
+    return !out->empty();
 }
 
 LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve,
@@ -652,6 +701,7 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
     if (!rt) {
         return LV2_STATE_ERR_UNKNOWN;
     }
+    attachShm(self, rt);
     {
         size_t size = 0;
         uint32_t type = 0, flags = 0;
@@ -663,17 +713,24 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
             }
         }
     }
-    size_t presetLength = 0, jsonLength = 0;
-    const char *preset = text(self, retrieve, state, u.preset, &presetLength);
-    const char *json = text(self, retrieve, state, u.state, &jsonLength);
+    std::string presetText, jsonText;
+    const char *preset =
+        text(self, retrieve, state, u.preset, &presetText) ? presetText.c_str() : nullptr;
+    const char *json = text(self, retrieve, state, u.state, &jsonText) ? jsonText.c_str() : nullptr;
+    const size_t jsonLength = jsonText.size();
     bool restored = false;
     if (json) {
         const std::string path = stateFile(self);
         FILE *f = fopen(path.c_str(), "wb");
         if (f && fwrite(json, 1, jsonLength, f) == jsonLength && fclose(f) == 0) {
             f = nullptr;
+            self->link.loading.store(true);
             const int result = whenFree(
                 [&] { return anton_state_set(rt, self->slot, path.c_str(), 60000); });
+            if (result == ANTON_OK) {
+                self->link.loaded.store(true);
+            }
+            self->link.loading.store(false);
             if (result == ANTON_OK) {
                 restored = true;
                 self->loaded = true;

@@ -13,6 +13,9 @@ frames, tests/fixtures/shm-widget). No JACK, no libanton.
 - the Tk backend on uniwidgets' tkinter stand-in and the Qt backend offscreen: the tree drawn,
   the display list's items.
 
+ANTON_WIDGET_REAL=harness (or a plugin host's pid) adds RealPlugin: the widget on anton.lv2
+itself (build/lv2_harness --serve, no JACK; or jalv in a VM), Step Seq in real time.
+
 uniwidgets 0.8 must be importable (PYTHONPATH=~/bastel/github/zynwidgets); without it the tests
 are skipped. Qt tests need PySide6.
 
@@ -421,6 +424,111 @@ class Backends(unittest.TestCase):
 		finally:
 			m.hide()
 			m.rt.w._release()
+
+
+# ---- the real plugin --------------------------------------------------------------------------------
+
+REAL = os.environ.get("ANTON_WIDGET_REAL", "")
+REAL_DIR = os.environ.get("ANTON_SHM_DIR")      # (a host's files: other tests change the variable)
+
+
+@unittest.skipUnless(HAVE_ZW and REAL, "ANTON_WIDGET_REAL not set (harness, or a plugin host's pid)")
+class RealPlugin(unittest.TestCase):
+	"""The widget (the core runtime, headless) on anton.lv2 itself, in real time, with Step Seq:
+	ANTON_WIDGET_REAL=harness runs build/lv2_harness --serve (ANTON_WIDGET_BUILD: another build
+	directory; no JACK); ANTON_WIDGET_REAL=PID attaches to a running host (jalv in a VM: its
+	files in $ANTON_SHM_DIR, else /dev/shm) whose instance has Step Seq loaded and on its first
+	page"""
+
+	def setUp(self):
+		self.host_proc = None
+		self.env = os.environ.get("ANTON_SHM_DIR")
+		if REAL == "harness":
+			sys.path.insert(0, str(HERE))
+			import lv2shm_test as L
+			L.BUILD = Path(os.environ.get("ANTON_WIDGET_BUILD", REPO / "build")).resolve()
+			self.dir = tempfile.mkdtemp(prefix="anton-widget-real-", dir=shm_base())
+			os.environ["ANTON_SHM_DIR"] = self.dir
+			self.host_proc = L.Host(self.dir)
+			self.host_proc.cmd("new")
+			self.host_proc.cmd("preset 0 Sequencer/Step_Seq.eproj")
+			self.host_proc.cmd("activate 0")
+			pid = self.host_proc.pid
+		else:
+			self.dir = None
+			pid = int(REAL)
+			if REAL_DIR:
+				os.environ["ANTON_SHM_DIR"] = REAL_DIR
+			else:
+				os.environ.pop("ANTON_SHM_DIR", None)
+		self.mod = load_decl()
+		self.p = T.processor_from_ports("Anton", [], uri="urn:anton:lv2")
+		self.p.engine.proc.pid = pid
+		self.rt, self.host = T.instance(self.mod.Anton, self.p, size=(800, 440))
+		self.clock = self.host.clock
+
+	def tearDown(self):
+		self.rt.w._release()
+		if self.host_proc is not None:
+			self.host_proc.quit()
+		if self.dir:
+			shutil.rmtree(self.dir, ignore_errors=True)
+		if self.env is None:
+			os.environ.pop("ANTON_SHM_DIR", None)
+		else:
+			os.environ["ANTON_SHM_DIR"] = self.env
+
+	def run_for(self, seconds, dt=0.02):
+		import time
+		for _ in range(max(1, int(round(seconds / dt)))):
+			time.sleep(dt)
+			self.clock.advance(dt)
+			self.rt.tick()
+
+	def until(self, cond, seconds=5.0):
+		import time
+		end = time.monotonic() + seconds
+		while time.monotonic() < end:
+			self.run_for(0.05)
+			if cond():
+				return True
+		return cond()
+
+	def test_step_seq(self):
+		w = self.rt.w
+		self.assertTrue(self.until(lambda: w.page is not None and w.viewer.attached, 10), w.status)
+		self.assertTrue(w.viewer.full)
+		self.assertEqual(w.tabs, [(1, "Steps"), (2, "Notes"), (3, "Velocity"), (4, "Chance")])
+		self.assertEqual(w.page.name, "Steps")
+		kinds = [n.kind for n in self.rt.nodes]
+		self.assertEqual((kinds.count("momentary"), kinds.count("knob"), kinds.count("displaylist")), (16, 2, 1))
+		# the Lua widget's frames reach the display list node
+		dl = next(n for n in self.rt.nodes if n.kind == "displaylist")
+		self.assertTrue(self.until(lambda: dl.id in self.rt.lists and self.rt.lists[dl.id][0] > 0))
+		self.assertEqual((self.rt.lists[dl.id][1].width, self.rt.lists[dl.id][1].height), (981, 236))
+		# a value set in the widget comes back from the plugin
+		cv = w.virtual("c188")                          # Length
+		want = 9 if cv.value != 9 else 10
+		cv.set_value(want)
+		self.assertTrue(self.until(lambda: cv.value == want and cv.get_value2label() == str(want), 3))
+		# a tab: the reader block's page, VIEW follows
+		w.tab = 2
+		self.assertTrue(self.until(lambda: w.page is not None and w.page.name == "Velocity", 3))
+		self.assertEqual(w.want, 3)
+		self.assertIn("c17", w.virtuals)
+		w.tab = 0
+		self.assertTrue(self.until(lambda: w.page is not None and w.page.name == "Steps", 3))
+		# a step pad held: the detail; BACK closes it
+		pad = w.virtual("c173")
+		pad.set_value(1)
+		self.run_for(0.7)
+		pad.set_value(0)
+		self.assertTrue(self.until(lambda: w.detail is not None, 3), "a held pad opens the detail")
+		self.assertEqual(w.detail.name, "Step")
+		self.assertTrue(self.until(lambda: 99 in [c.control for c, d in w.cells if d], 3))
+		self.assertTrue(self.rt.cuia("back"))
+		self.assertTrue(self.until(lambda: w.detail is None, 3), "BACK closes it")
+		self.assertEqual(w.status, ("", None))
 
 
 if __name__ == "__main__":

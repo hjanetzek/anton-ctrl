@@ -741,7 +741,20 @@ DrivenByMoss. The emulator side:
         cycle does for one cycle): an engine change (the plan's §9).
   - [ ] jalv given a preset URI on its command line restores nothing (1.10: only the plugin's
         default state); zynthian's "preset URI" command works.
-  - [ ] P2: the shm UI state and the command ring (plugin-widgets: the widget).
+  - [x] P2's writer (2026-12-16, branch `wip/lv2-p2`): the shm UI state
+        (`docs/lv2-shm-protocol.md`, protocol 1) in the plugin: one publisher thread per
+        process (`plugins/lv2/shm_publisher.cpp`), each instance's two files
+        (`plugins/lv2/shm_writer.cpp`), the command ring, the `shm_slot` port;
+        `tests/lv2shm_test.py [--jack]` (the harness's `--serve`, jalv, Carla),
+        `tests/shm_reader_test.py --writer real`, `tests/anton_widget_test.py` RealPlugin
+        (`ANTON_WIDGET_REAL`).
+  - [x] Carla's state strings come without a terminating NUL: the plugin took none of its
+        project's presets (both instances played Step Seq, P1's Carla runs too); fixed with P2.
+  - [ ] P2's widget (plugin-widgets) in zynthian on a device: the Sequencer presets played and
+        edited from it in a chain (the plan's "done when").
+  - [ ] jalv 1.10's console never shows the plugin's output ports (`monitors` keeps the
+        default, `-p` prints nothing for them): `shm_slot` is checked in the harness only.
+        zynthian reads the glob first (jalv hosts one instance).
   - [ ] P3: CV and control outputs for lanes; P4: cell ports, `patch:Set`.
 
 - [ ] **MIDI ports that mean something in zynthian** (`docs/port-map-plan.md`):

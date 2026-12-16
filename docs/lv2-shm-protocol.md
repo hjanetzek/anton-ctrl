@@ -5,7 +5,9 @@ Status: **protocol 1, final for implementation (2026-12-16).** zynthian-host wro
 (findings F1-F14, the flock command ring, the answers to the draft's open points; experiments on
 x86_64 and the Duet, aarch64) and anton-zynthian as the plan's author (the publisher thread, buffer
 alternation, display-only readers, the memory-ordering note). Part of P2 of
-`docs/lv2-plugin-plan.md` §3. Nothing is built yet.
+`docs/lv2-plugin-plan.md` §3. Built: the reader (`zynlibs/anton/anton_shm.py`) and the
+plugin's writer (`plugins/lv2/shm_writer.cpp`, `shm_publisher.cpp`; `docs/lv2-plugin-plan.md`
+§10).
 
 Context for P2: the reader is a uniwidgets declaration, and uniwidgets 0.7 lacks what it needs.
 plugin-widgets builds these for **uniwidgets API 0.8**: a tick hook for declarations

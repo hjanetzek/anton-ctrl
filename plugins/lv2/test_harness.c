@@ -6,6 +6,7 @@
  * checks what comes out. No JACK, no lilv: runs in CI.
  *
  *   build/lv2_harness build/anton.lv2 [--quick]
+ *   build/lv2_harness build/anton.lv2 --serve
  *
  * Checks:
  *   - a scan: instantiate and cleanup without activate do not boot the
@@ -25,6 +26,19 @@
  *   - cleanup of every instance, and an instance made again afterwards (the
  *     runtime kept).
  * Exit status 1 on a failed check.
+ *
+ * --serve (tests/lv2shm_test.py): a host driven over stdin, one command a
+ * line, each answered by a line "done ..." on stdout; its instances run in
+ * cycles of 256 frames at real time on a thread of their own meanwhile
+ * (the position in every cycle), so the plugin's UI state (shared memory,
+ * docs/lv2-shm-protocol.md) can be read from another process:
+ *   new                 an instance: "done inst I" (or "done fail")
+ *   preset I REL        the shipped preset REL applied (state restore)
+ *   activate I          activated
+ *   roll 0|1            the transport stopped or rolling
+ *   slot I              "done slot I S": its shm_slot output port
+ *   free I              deactivated, cleaned up
+ *   quit                every instance left cleaned up; exit 0
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -107,6 +121,7 @@ typedef struct {
         uint8_t buf[OUTSIZE];
     } out;
     float latency;
+    float shm_slot;
     /* note ons, offs seen: transport frames */
     long ons[4096];
     int nons;
@@ -128,6 +143,8 @@ static Inst *make(void)
     desc->connect_port(x->h, 0, &x->in);
     desc->connect_port(x->h, 1, &x->out);
     desc->connect_port(x->h, 2, &x->latency);
+    x->shm_slot = -2;
+    desc->connect_port(x->h, 3, &x->shm_slot);
     return x;
 }
 
@@ -468,6 +485,98 @@ static void apply_preset(Inst *x, const char *rel)
     store_free(&s);
 }
 
+/* --- --serve --- */
+
+#define SERVED 16
+static Inst *served[SERVED];
+static pthread_mutex_t serve_lock = PTHREAD_MUTEX_INITIALIZER;
+static int serving = 1; /* (atomic) */
+
+static void *serve_cycles(void *arg)
+{
+    (void)arg;
+    const int block = 256;
+    t0 = now_s();
+    elapsed = 0;
+    while (__atomic_load_n(&serving, __ATOMIC_RELAXED)) {
+        pace();
+        pthread_mutex_lock(&serve_lock);
+        for (int i = 0; i < SERVED; i++) {
+            if (served[i]) {
+                in_clear(served[i]);
+                in_position(served[i]);
+                served[i]->out.seq.atom.size = OUTSIZE - sizeof(LV2_Atom);
+                desc->run(served[i]->h, block);
+            }
+        }
+        elapsed += block;
+        if (rolling)
+            host_frame += block;
+        pthread_mutex_unlock(&serve_lock);
+    }
+    return NULL;
+}
+
+static int serve(void)
+{
+    pthread_t cycler;
+    pthread_create(&cycler, NULL, serve_cycles, NULL);
+    char line[1024];
+    while (fgets(line, sizeof line, stdin)) {
+        char word[32] = "", rel[512] = "";
+        int i = -1;
+        sscanf(line, "%31s %d %511s", word, &i, rel);
+        const int ok = i >= 0 && i < SERVED;
+        pthread_mutex_lock(&serve_lock);
+        if (!strcmp(word, "new")) {
+            int k = 0;
+            while (k < SERVED && served[k])
+                k++;
+            Inst *x = k < SERVED ? make() : NULL;
+            if (x) {
+                served[k] = x;
+                printf("done inst %d\n", k);
+            } else {
+                printf("done fail\n");
+            }
+        } else if (!strcmp(word, "preset") && ok && served[i]) {
+            apply_preset(served[i], rel);
+            printf("done preset\n");
+        } else if (!strcmp(word, "activate") && ok && served[i]) {
+            desc->activate(served[i]->h);
+            printf("done activate\n");
+        } else if (!strcmp(word, "roll")) {
+            rolling = i > 0;
+            printf("done roll %d\n", rolling);
+        } else if (!strcmp(word, "slot") && ok && served[i]) {
+            printf("done slot %d %d\n", i, (int)served[i]->shm_slot);
+        } else if (!strcmp(word, "free") && ok && served[i]) {
+            desc->deactivate(served[i]->h);
+            destroy(served[i]);
+            served[i] = NULL;
+            printf("done free\n");
+        } else if (!strcmp(word, "quit")) {
+            pthread_mutex_unlock(&serve_lock);
+            break;
+        } else {
+            printf("done unknown\n");
+        }
+        fflush(stdout);
+        pthread_mutex_unlock(&serve_lock);
+    }
+    __atomic_store_n(&serving, 0, __ATOMIC_RELAXED);
+    pthread_join(cycler, NULL);
+    for (int k = 0; k < SERVED; k++) {
+        if (served[k]) {
+            desc->deactivate(served[k]->h);
+            destroy(served[k]);
+            served[k] = NULL;
+        }
+    }
+    printf("done quit\n");
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -475,6 +584,7 @@ int main(int argc, char **argv)
         return 2;
     }
     const int quick = argc > 2 && !strcmp(argv[2], "--quick");
+    const int serving_mode = argc > 2 && !strcmp(argv[2], "--serve");
     static char bundle[4096];
     snprintf(bundle, sizeof bundle, "%s/", argv[1]);
     setenv("BUNDLE", bundle, 1);
@@ -508,6 +618,9 @@ int main(int argc, char **argv)
     features[0] = &map_feature;
     features[1] = &options_feature;
     features[2] = NULL;
+
+    if (serving_mode)
+        return serve();
 
     /* a scan: no runtime */
     char dir[512];
