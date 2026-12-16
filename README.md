@@ -770,7 +770,7 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   `tools/rename_gate.py`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.
-- **alpine** (disabled for now; musl, `-DHIRES=OFF`): the headless build and the library; `anton_test.py`,
+- **alpine** (musl, `-DHIRES=OFF`): the headless build and the library; `anton_test.py`,
   `grid_fixtures_test.py`, `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
 

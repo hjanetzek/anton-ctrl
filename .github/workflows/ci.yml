@@ -6,7 +6,7 @@
 #           converter, zynthian's Grid test presets, the rename gate
 #   asan    Arch Linux, -DSANITIZE=ON: the library test and the fuzz regressions
 #           under ASan + UBSan
-#   alpine  (disabled for now) Alpine (musl, zynthian's targets' libc), -DHIRES=OFF: headless and
+#   alpine  Alpine (musl, zynthian's targets' libc), -DHIRES=OFF: headless and
 #           the library, zynthian's Grid test presets
 #
 # Without data/ (the community presets, never published) our own fixtures
@@ -147,9 +147,6 @@ jobs:
         run: tests/fuzz_replay.sh
 
   alpine:
-    # disabled for now (the owner, 2026-12-15): nura-builds builds the Alpine package anyway;
-    # remove the `if` to bring it back (and add it to the package jobs' needs again)
-    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container: alpine:latest
@@ -197,7 +194,7 @@ jobs:
   # branch to the commit on success.
   nura-builds-testing:
     if: github.event_name == 'push' && github.ref == 'refs/heads/testing' && github.repository == 'hjanetzek/anton-ctrl'
-    needs: [arch, asan]
+    needs: [arch, asan, alpine]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     concurrency: { group: nura-builds-testing, cancel-in-progress: true }
@@ -210,7 +207,7 @@ jobs:
 
   nura-builds-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hjanetzek/anton-ctrl'
-    needs: [arch, asan]
+    needs: [arch, asan, alpine]
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     concurrency: { group: nura-builds-release, cancel-in-progress: false }
@@ -221,7 +218,7 @@ jobs:
 
   arch-builds-testing:
     if: github.event_name == 'push' && github.ref == 'refs/heads/testing' && github.repository == 'hjanetzek/anton-ctrl'
-    needs: [arch, asan]
+    needs: [arch, asan, alpine]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     concurrency: { group: arch-builds-testing, cancel-in-progress: true }
@@ -235,7 +232,7 @@ jobs:
 
   arch-builds-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hjanetzek/anton-ctrl'
-    needs: [arch, asan]
+    needs: [arch, asan, alpine]
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     concurrency: { group: arch-builds-release, cancel-in-progress: false }
