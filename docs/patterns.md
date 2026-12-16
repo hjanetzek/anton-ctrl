@@ -109,8 +109,8 @@ much behind the transport. Instead:
   once a cycle of its audio thread, where the transport is at the cycle's frame 0 (rolling or
   starting, the frame, BBT and tempo, the BBT's frame offset). The JACK clients feed it from
   `jack_transport_query` (the first client in a cycle that follows the transport computes it,
-  the others take the same one); an LV2 plugin's `run()` will feed it from `time:Position`
-  (docs/lv2-plugin-plan.md). Out of it come the cycle's position in quarter notes (the BBT,
+  the others take the same one); libanton's host-I/O ports (anton.lv2's `run()`,
+  `include/anton_hostio.h`) feed it from `time:Position` (docs/lv2-plugin-plan.md §9). Out of it come the cycle's position in quarter notes (the BBT,
   dejittered: JACK's tick is a whole number, so the position is the last one continued at the
   tempo where that falls inside the tick the BBT names, which narrows it to a few frames; with
   a frame offset it is exact), what changed (a start from the top, a start elsewhere, a stop, a

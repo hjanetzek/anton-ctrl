@@ -6,8 +6,8 @@
  * its audio thread, where the host's transport is at the cycle's frame 0
  * (rolling, the transport's frame, BBT and tempo when the host has them).
  * The JACK clients feed it from jack_transport_query (host/linux/
- * jackmidi.cpp); an LV2 plugin's run() would feed it from time:Position
- * (docs/lv2-plugin-plan.md). Out of it come:
+ * jackmidi.cpp), libanton's host-I/O ports (an LV2 plugin's run():
+ * host/lib/hostio.cpp) from time:Position (docs/lv2-plugin-plan.md). Out of it come:
  *
  *   - the position for the cycle (hostTransportCycle): quarter notes at
  *     frame 0 and per frame, and what changed (a start, a stop, a

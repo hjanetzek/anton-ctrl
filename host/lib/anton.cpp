@@ -51,12 +51,15 @@
  * re-recorded between passes at most widget_rate times a second.
  */
 #include "anton.h"
+#include "anton_hostio.h"
 
 #include "hostapi.h"
+#include "hostio.h"
 #include "hosttransport.h"
 #include "lanering.h"
 #include "load.h"
 #include "midi.h"
+#include "midicycle.h"
 #include "runtime.h"
 #include "state.h"
 #include "portmap.h"
@@ -319,6 +322,13 @@ struct anton_lane_reader {
     ReaderLane lanes[maxLanes];
 };
 
+/* a host-I/O port (anton_hostio_open) */
+struct anton_hostio {
+    anton_runtime *rt = nullptr;
+    int slot = -1;
+    HostIo io;
+};
+
 namespace
 {
 
@@ -357,6 +367,9 @@ typedef std::pair<int, int> WidgetKey; /* slot 0-71, control */
 struct SlotState {
     bool source = false;
     JackMidiClient *jack = nullptr;
+    /* the slot's host-I/O port (anton_hostio_open): it outlives the
+     * sources loaded into the slot */
+    anton_hostio *hostio = nullptr;
     /* the port map: the host's, the routes in force (the host's or the
      * default from jackOut and the devices' ports), the outputs dropped by
      * a null route */
@@ -931,7 +944,8 @@ void noteDetail(anton_runtime *rt, int slot)
 bool timedTap(int tag)
 {
     anton_runtime *rt = current;
-    return rt && tag >= 1 && tag <= 72 && rt->slots[tag - 1].jack != nullptr;
+    return rt && tag >= 1 && tag <= 72
+           && (rt->slots[tag - 1].jack != nullptr || rt->slots[tag - 1].hostio != nullptr);
 }
 
 /* firmware thread: that client's period (the engine's patterns on MIDI
@@ -939,9 +953,13 @@ bool timedTap(int tag)
 uint32_t timedPeriodTap(int tag)
 {
     anton_runtime *rt = current;
-    return (rt && tag >= 1 && tag <= 72 && rt->slots[tag - 1].jack)
-               ? rt->slots[tag - 1].jack->periodUs()
-               : 0;
+    if (!rt || tag < 1 || tag > 72) {
+        return 0;
+    }
+    const SlotState &state = rt->slots[tag - 1];
+    return state.hostio ? state.hostio->io.core.periodUs()
+           : state.jack ? state.jack->periodUs()
+                        : 0;
 }
 
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
@@ -966,6 +984,14 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
             if (route == HostRouteOff) {
                 if (state.source) {
                     state.mapDropped++;
+                }
+            } else if (state.hostio) {
+                /* the host-I/O port's one output is the chain's */
+                if (route == HostRouteChain) {
+                    double beats = -1;
+                    const uint32_t gen = hostMidiOutputBeat(&beats);
+                    state.hostio->io.core.sendRouted(output, message, length, false, true,
+                                                     hostMidiOutputTime(), beats, gen);
                 }
             } else if (state.jack) {
                 /* a pattern's note stamped ahead goes at its frame (on the
@@ -1198,11 +1224,9 @@ void pollJoins(anton_runtime *rt)
         const unsigned loads = hostPresetLoads(slot + 1);
         if (loads != state.readyLoads && hostSlotRunning(slot + 1)) {
             state.readyLoads = loads;
-#ifdef HOST_WITH_JACK
             if (rt->transport == ANTON_TRANSPORT_JACK) {
-                jackTransportJoin(slot + 1);
+                midiCycleTransportJoin(slot + 1);
             }
-#endif
         }
     }
 }
@@ -1527,6 +1551,17 @@ std::string setJackClient(anton_runtime *rt, int slot, const std::string &jackna
     if (jackname.empty()) {
         return "";
     }
+    if (state.hostio) {
+        return "slot " + std::to_string(slot) + " has a host-I/O port (anton_hostio_open)";
+    }
+    if (rt->transport == ANTON_TRANSPORT_JACK) {
+        for (const SlotState &other : rt->slots) {
+            if (other.hostio) {
+                return "host-I/O ports follow the host's transport: a JACK client following "
+                       "JACK's too would be a second transport";
+            }
+        }
+    }
     JackMidiOptions options;
     options.clientName = jackname;
     options.transport = rt->transport == ANTON_TRANSPORT_JACK;
@@ -1556,7 +1591,9 @@ void forgetSource(anton_runtime *rt, int slot)
     if (rt->slots[slot].reportedDetail > 0) {
         pushView(rt, slot, ANTON_VIEW_OVERLAY, rt->slots[slot].reportedDetail, 0);
     }
+    anton_hostio *hostio = rt->slots[slot].hostio;
     rt->slots[slot] = SlotState();
+    rt->slots[slot].hostio = hostio;
     hostSetPortMap(slot + 1, nullptr);
     dropWidgets(rt, slot);
     {
@@ -1905,6 +1942,21 @@ ANTON_EXPORT void anton_destroy(anton_runtime *rt)
 {
     if (!rt || rt != current.load()) {
         return;
+    }
+    /* the host-I/O ports: nothing sent to them any more; they stay (a
+     * host's audio thread may still run their cycles: anton_hostio_close
+     * frees them) */
+    if (!rt->dead) {
+        CommandPtr c = command([rt](Command &) {
+            for (SlotState &state : rt->slots) {
+                if (state.hostio) {
+                    state.hostio->rt = nullptr;
+                    state.hostio = nullptr;
+                }
+            }
+            return ANTON_OK;
+        });
+        submit(rt, c, 5000);
     }
 #ifdef HOST_WITH_JACK
     /* the JACK clients first, on the firmware thread (its tap sends to
@@ -3286,16 +3338,18 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                + ",\"sysex\":" + std::to_string(sysexTaken)
                + ",\"sysexDropped\":" + std::to_string(sysexDropped)
                + ",\"sysexIgnored\":" + std::to_string(midiSysexIgnored()) + "}";
-#ifdef HOST_WITH_JACK
-        const JackTransportStats transport = jackTransportStats();
+        const MidiTransportStats transport = midiCycleTransportStats();
         const HostTransportStats placed = hostTransportStats();
-        int clients = 0;
+        int clients = 0, hostioPorts = 0;
         uint64_t xruns = 0;
         for (const SlotState &state : rt->slots) {
+#ifdef HOST_WITH_JACK
             if (state.jack && state.jack->running()) {
                 clients++;
                 xruns += state.jack->stats().xruns;
             }
+#endif
+            hostioPorts += state.hostio ? 1 : 0;
         }
         snprintf(text, sizeof text,
                  ",\"jack\":{\"running\":%s,\"clients\":%d,\"xruns\":%llu,\"following\":%s,"
@@ -3313,9 +3367,18 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                  (unsigned long long)transport.stalls, (unsigned long long)placed.placed,
                  (unsigned long long)placed.late, (unsigned long long)placed.dropped);
         out += text + jsonText(transport.client) + "}";
-#else
-        out += ",\"jack\":{\"running\":false,\"clients\":0}";
-#endif
+        {
+            /* API 18: the host-I/O ports (anton_hostio.h) and their shared
+             * cycle */
+            const HostIoSharedStats shared = hostIoSharedStats();
+            snprintf(text, sizeof text,
+                     ",\"hostio\":{\"ports\":%d,\"cycles\":%llu,\"resets\":%llu,"
+                     "\"joined\":%llu,\"waits\":%llu,\"usPerFrame\":%.5f,\"meanFrames\":%.2f}",
+                     hostioPorts, (unsigned long long)shared.cycles,
+                     (unsigned long long)shared.resets, (unsigned long long)shared.joined,
+                     (unsigned long long)shared.waits, shared.usPerFrame, shared.meanFrames);
+            out += text;
+        }
         int watched = 0;
         for (const auto &entry : rt->widgets) {
             watched += entry.second.watched ? 1 : 0;
@@ -3395,6 +3458,19 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                 out += text + jsonText(client->name()) + "}";
             }
 #endif
+            if (const anton_hostio *io = rt->slots[source.slot].hostio) {
+                const MidiCycleStats stats = io->io.core.stats();
+                snprintf(text, sizeof text,
+                         ",\"hostio\":{\"cycles\":%llu,\"eventsIn\":%llu,\"eventsOut\":%llu,"
+                         "\"droppedIn\":%llu,\"droppedOut\":%llu,\"positions\":%llu,"
+                         "\"positionsKept\":%llu}",
+                         (unsigned long long)stats.cycles, (unsigned long long)stats.eventsIn,
+                         (unsigned long long)stats.eventsOut, (unsigned long long)stats.droppedIn,
+                         (unsigned long long)stats.droppedOut,
+                         (unsigned long long)io->io.positions.load(),
+                         (unsigned long long)io->io.positionsKept.load());
+                out += text;
+            }
             out += "}";
         }
         out += "]}";
@@ -3403,6 +3479,145 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
         return ANTON_OK;
     });
     return withOutput(rt, c, json, 5000);
+}
+
+/* --- the host-I/O backend (include/anton_hostio.h; API 18) --- */
+
+ANTON_EXPORT void anton_hostio_options_init(anton_hostio_options *options)
+{
+    if (!options) {
+        return;
+    }
+    memset(options, 0, sizeof *options);
+    options->struct_size = (int)sizeof *options;
+    options->rate = 48000;
+    options->max_block = 1024;
+}
+
+ANTON_EXPORT anton_hostio *anton_hostio_open(anton_runtime *rt, int slot,
+                                             const anton_hostio_options *given, int timeout_ms)
+{
+    int problem = checkRuntime(rt);
+    if (problem) {
+        return nullptr;
+    }
+    anton_hostio_options options;
+    anton_hostio_options_init(&options);
+    if (!given || given->struct_size < (int)(offsetof(anton_hostio_options, max_block) + sizeof(int))) {
+        fail(ANTON_EINVAL, "anton_hostio_open needs options with struct_size");
+        return nullptr;
+    }
+    memcpy(&options, given,
+           (size_t)given->struct_size < sizeof options ? (size_t)given->struct_size
+                                                       : sizeof options);
+    if (slot < 0 || slot > 71) {
+        fail(ANTON_EINVAL, "anton_hostio_open: slot 0-71");
+        return nullptr;
+    }
+    if (!(options.rate >= 1000 && options.rate <= 768000)) {
+        fail(ANTON_EINVAL, "anton_hostio_open: rate 1000-768000 Hz");
+        return nullptr;
+    }
+    if (options.max_block < 1 || options.max_block > 65536) {
+        fail(ANTON_EINVAL, "anton_hostio_open: max_block 1-65536");
+        return nullptr;
+    }
+    anton_hostio *io = new anton_hostio;
+    io->rt = rt;
+    io->slot = slot;
+    io->io.slot = slot;
+    const uint32_t rate = (uint32_t)llround(options.rate);
+    const uint32_t maxBlock = (uint32_t)options.max_block;
+    CommandPtr c = command([rt, slot, io, rate, maxBlock](Command &self) {
+        SlotState &state = rt->slots[slot];
+        if (state.hostio) {
+            return self.failWith(ANTON_EBUSY, "slot " + std::to_string(slot)
+                                                  + " has a host-I/O port already");
+        }
+        if (state.jack) {
+            return self.failWith(ANTON_EBUSY, "slot " + std::to_string(slot)
+                                                  + " has a JACK client (its source's jackname)");
+        }
+        if (rt->transport == ANTON_TRANSPORT_JACK) {
+            for (const SlotState &other : rt->slots) {
+                if (other.jack) {
+                    return self.failWith(ANTON_EBUSY,
+                                         "JACK clients follow the JACK transport: a host-I/O "
+                                         "port following the host's too would be a second "
+                                         "transport");
+                }
+            }
+        }
+        MidiCycleOptions options;
+        options.clientName = "hostio:" + std::to_string(slot);
+        options.transport = rt->transport == ANTON_TRANSPORT_JACK;
+        options.clockPort = rt->clockPort;
+        options.mainOut = state.jackOut;
+        options.tagged = true;
+        options.tag = slot + 1;
+        options.ctrlIn = false;
+        options.ownOutputs = false;
+        options.threadName = "anton-hostin";
+        options.source = "hostio";
+        if (!io->io.start(options, rate, maxBlock)) {
+            return self.failWith(ANTON_EIO, "the host-I/O port could not be started");
+        }
+        state.hostio = io;
+        hostLogf("host: slot %d: a host-I/O port (%u Hz, up to %u frames a cycle), transport %s",
+                 slot, rate, maxBlock, options.transport ? "followed" : "ignored");
+        return ANTON_OK;
+    });
+    c->done = [io](int result) {
+        if (result != ANTON_OK) {
+            /* never handed out (a dead runtime's: never started either) */
+            io->io.stop();
+            delete io;
+        }
+    };
+    /* until it is done (the next pass): a port the caller never got must
+     * not be left in the slot */
+    (void)timeout_ms;
+    if (submit(rt, c, -1) != ANTON_OK) {
+        return nullptr;
+    }
+    return io;
+}
+
+ANTON_EXPORT int anton_hostio_close(anton_hostio *io, int timeout_ms)
+{
+    if (!io) {
+        return fail(ANTON_EINVAL, "anton_hostio_close: no port");
+    }
+    anton_runtime *rt = io->rt;
+    if (rt && rt == current.load() && !rt->dead) {
+        CommandPtr c = command([rt, io](Command &) {
+            SlotState &state = rt->slots[io->slot];
+            if (state.hostio == io) {
+                state.hostio = nullptr;
+            }
+            return ANTON_OK;
+        });
+        /* until it is done: the firmware thread sends to it no more */
+        (void)timeout_ms;
+        const int result = submit(rt, c, -1);
+        if (result != ANTON_OK) {
+            /* the firmware thread may still send to it: kept */
+            return result;
+        }
+    }
+    io->io.stop();
+    delete io;
+    return ANTON_OK;
+}
+
+ANTON_EXPORT int anton_hostio_cycle(anton_hostio *io, anton_hostio_cycle_args *args)
+{
+    if (!io || !args
+        || args->struct_size < (int)(offsetof(anton_hostio_cycle_args, out_count) + sizeof(int))
+        || args->nframes == 0 || args->in_count < 0 || (args->in_count > 0 && !args->in)) {
+        return ANTON_EINVAL;
+    }
+    return io->io.cycle(args);
 }
 
 /* --- Lua widgets (L3) --- */

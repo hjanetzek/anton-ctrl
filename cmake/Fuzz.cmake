@@ -14,7 +14,7 @@ set(FUZZ_RUNTIME_TARGETS load midi sysexapi api)
 # the core without JACK (the harnesses make no clients) as objects: the C
 # API, the firmware thread, the MIDI ports, the loads and the state
 function(fuzz_core_objects NAME)
-	add_library(${NAME} OBJECT "${HOST}/lib/anton.cpp" ${HOST_CORE_SOURCES})
+	add_library(${NAME} OBJECT ${HOST_LIB_SOURCES} ${HOST_CORE_SOURCES})
 	target_include_directories(${NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
 		"${HOST}/core" "${HOST}/linux" "${HOST}/bsp")
 	target_compile_options(${NAME} PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})

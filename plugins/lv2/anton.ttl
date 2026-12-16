@@ -1,0 +1,71 @@
+@prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
+@prefix bufsz: <http://lv2plug.in/ns/ext/buf-size#> .
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix foaf:  <http://xmlns.com/foaf/0.1/> .
+@prefix log:   <http://lv2plug.in/ns/ext/log#> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix midi:  <http://lv2plug.in/ns/ext/midi#> .
+@prefix opts:  <http://lv2plug.in/ns/ext/options#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rsz:   <http://lv2plug.in/ns/ext/resize-port#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix time:  <http://lv2plug.in/ns/ext/time#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
+
+# Anton as an LV2 plugin (docs/lv2-plugin-plan.md P1): a preset of the
+# controller's runtime (libanton) in a source slot of the host's process,
+# MIDI in (with the host's transport) and MIDI out; the preset is LV2 state
+# (the banks and presets: presets.ttl, made by tools/make_lv2_presets.py):
+# the keys <urn:anton:lv2#state> (the slot's electra-state JSON),
+# <urn:anton:lv2#preset> (a shipped preset's path in the bundle's presets/)
+# and <urn:anton:lv2#jack_out> (the port the output carries, ANTON_PORT_*).
+
+<urn:anton:lv2>
+    a lv2:Plugin , lv2:MIDIPlugin ;
+    doap:name "Anton" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    doap:maintainer [
+        foaf:name "The Anton project" ;
+        foaf:homepage <https://github.com/hjanetzek/anton-ctrl>
+    ] ;
+    lv2:minorVersion 1 ;
+    lv2:microVersion 0 ;
+    rdfs:comment "Anton's presets (modulation sources, note sequencers) as an LV2 plugin: MIDI in and out on the host's transport; the preset is chosen with the banks and presets (LV2 state)." ;
+    lv2:requiredFeature urid:map ;
+    # live (lv2:isLive, as a hint: hosts give no such feature, so it is not
+    # required): the firmware runs on wall-clock time; no freewheel, no
+    # offline export faster than real time
+    lv2:optionalFeature lv2:isLive , lv2:hardRTCapable , log:log , opts:options ;
+    opts:supportedOption bufsz:maxBlockLength ;
+    lv2:extensionData state:interface ;
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ;
+        atom:bufferType atom:Sequence ;
+        atom:supports midi:MidiEvent , time:Position ;
+        lv2:designation lv2:control ;
+        lv2:index 0 ;
+        lv2:symbol "midi_in" ;
+        lv2:name "MIDI in" ;
+    ] , [
+        a lv2:OutputPort , atom:AtomPort ;
+        atom:bufferType atom:Sequence ;
+        atom:supports midi:MidiEvent ;
+        rsz:minimumSize 65536 ;
+        lv2:index 1 ;
+        lv2:symbol "midi_out" ;
+        lv2:name "MIDI out" ;
+    ] , [
+        # latency 0: the pattern notes are made ahead in the engine and go
+        # out on their frame; MIDI in is taken one cycle later (as a JACK
+        # client's input), which is not reported
+        a lv2:OutputPort , lv2:ControlPort ;
+        lv2:index 2 ;
+        lv2:symbol "latency" ;
+        lv2:name "Latency" ;
+        lv2:designation lv2:latency ;
+        lv2:portProperty lv2:reportsLatency , lv2:integer ;
+        lv2:minimum 0 ;
+        lv2:maximum 65536 ;
+        units:unit units:frame ;
+    ] .

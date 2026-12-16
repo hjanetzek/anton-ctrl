@@ -41,7 +41,7 @@ import json
 import os
 import struct
 
-ANTON_API_VERSION = 17
+ANTON_API_VERSION = 18
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -74,6 +74,8 @@ ANTON_PORT_PORT2 = 1
 ANTON_PORT_CTRL = 2
 ANTON_PORT_DIN1 = 3
 ANTON_PORT_DIN2 = 4
+ANTON_PORT_USBHOST1 = 5  # API 18: outputs only (the host-I/O output events' port)
+ANTON_PORT_USBHOST2 = 6
 ANTON_JACK_OUT_MERGE = -1
 
 ANTON_POT_FINE = 1

@@ -3,9 +3,7 @@
  */
 #include "runtime.h"
 #include "midi.h"
-#ifdef HOST_WITH_JACK
-#include "jackmidi.h"
-#endif
+#include "midicycle.h"
 
 #include <pthread.h>
 #include <sys/syscall.h>
@@ -65,9 +63,7 @@ static void firmwareIdle(void)
     /* the firmware's set and page, for the front ends and the row muxing */
     hostControlSetPoll();
     midiPoll();
-#ifdef HOST_WITH_JACK
-    jackMidiPoll();
-#endif
+    midiCyclePoll();
     if (hooks.idleLate) {
         hooks.idleLate();
     }

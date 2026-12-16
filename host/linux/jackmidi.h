@@ -46,40 +46,16 @@
  */
 #pragma once
 
+#include "midicycle.h"
+
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
 
-struct JackMidiOptions {
-    std::string clientName = "anton";
-    /* follow JACK transport (--transport jack): this client may run the
-     * process's transport follower */
-    bool transport = false;
-    /* the board port (0-4) the transport's clock comes in on */
-    int clockPort = 3;
-    /* what midi_out carries: a board port (0-4), or -1 for 0, 1, 3, 4
-     * merged */
-    int mainOut = 0;
-    /* the library: input as tagged messages (hostMidiInTagged), reaching
-     * only the context of tag (a slot 1-72); the transport's with its own
-     * tags. false: into the board's ports for every context (the
-     * standalone) */
-    bool tagged = false;
-    int tag = 0;
-    /* read CTRL in (the SysEx API); the library does not: its calls act on
-     * the runtime, and the API would act on all of it */
-    bool ctrlIn = true;
-};
-
-/* a client's counts so far (anton_stats) */
-struct JackMidiStats {
-    bool running = false;
-    bool shutDown = false;
-    uint64_t xruns = 0, cycles = 0, eventsIn = 0, eventsOut = 0, droppedIn = 0,
-             droppedOut = 0, pulses = 0;
-    float bpm = 0;
-    bool rolling = false;
-};
+/* the client's options (clientName its JACK name, used exactly) and counts:
+ * midicycle.h's */
+typedef MidiCycleOptions JackMidiOptions;
+typedef MidiCycleStats JackMidiStats;
 
 class JackMidiClient
 {
@@ -131,29 +107,21 @@ private:
  * "MIDI 2 out", "usbhost1", "usbhost2"; "" for none */
 const char *jackMidiOutputName(int port);
 
-/* --- the process's transport follower --- */
+/* --- the process's transport follower (midicycle.h: every backend's) --- */
 
-/* firmware thread, often: the transport's tempo into the firmware, a
- * client shut down by the server told */
-void jackMidiPoll(void);
-/* a context (tag: its slot 1-72) has run its onReady: while the transport
- * rolls, it gets Song Position and Continue just before the downbeat clock
- * of the next bar, and no other context does (the shared clock reaches it
- * from then on: hostMidiInWaitForTransport); nothing while it is stopped.
- * Any thread. */
-void jackTransportJoin(int tag);
-struct JackTransportStats {
-    bool following = false;  /* a client runs the follower */
-    std::string client;      /* which */
-    bool rolling = false;
-    float bpm = 0;           /* 0: no BBT */
-    double quarter = 0;      /* the position in quarter notes */
-    uint64_t pulses = 0, starts = 0, stops = 0, continues = 0, relocations = 0, joins = 0;
-    /* cycles whose position came from the frames because the timebase
-     * master's BBT did not move (a stalled tick), and stalls begun */
-    uint64_t interpolatedCycles = 0, stalls = 0;
-};
-JackTransportStats jackTransportStats(void);
+inline void jackMidiPoll(void)
+{
+    midiCyclePoll();
+}
+inline void jackTransportJoin(int tag)
+{
+    midiCycleTransportJoin(tag);
+}
+typedef MidiTransportStats JackTransportStats;
+inline JackTransportStats jackTransportStats(void)
+{
+    return midiCycleTransportStats();
+}
 
 /* --- the standalone's one client --- */
 
