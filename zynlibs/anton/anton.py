@@ -41,7 +41,10 @@ import json
 import os
 import struct
 
-ANTON_API_VERSION = 18
+# additions only: a library of this API or newer works (anton.h "Versions")
+ANTON_API_VERSION = 19
+# breaking changes: required exactly (a library without anton_abi_version is ABI 1)
+ANTON_ABI_VERSION = 1
 
 ANTON_OK = 0
 ANTON_EINVAL = -1
@@ -314,9 +317,11 @@ class anton:
 		self.libanton = ctypes.cdll.LoadLibrary(path or library_path())
 		self.rt = None
 		self._declare()
-		if self.libanton.anton_api_version() != ANTON_API_VERSION:
-			raise RuntimeError("libanton API %d, the wrapper speaks %d" % (
-				self.libanton.anton_api_version(), ANTON_API_VERSION))
+		api = self.libanton.anton_api_version()
+		abi = self.libanton.anton_abi_version() if hasattr(self.libanton, "anton_abi_version") else 1
+		if api < ANTON_API_VERSION or abi != ANTON_ABI_VERSION:
+			raise RuntimeError("libanton API %d ABI %d; the wrapper needs API >= %d, ABI %d" % (
+				api, abi, ANTON_API_VERSION, ANTON_ABI_VERSION))
 		self._values = (anton_value_event * self.VALUES_RING)()
 		self._view = (anton_view_event * self.VIEW_RING)()
 		self._log = (anton_log_line * self.LOG_RING)()

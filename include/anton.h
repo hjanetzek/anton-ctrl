@@ -4,7 +4,19 @@
  * presets as "sources", driven by calls instead of the control port
  * (docs/zynthian-inprocess-plan.md; README.md "The library").
  *
- * API 18 (this version): anton_hostio.h (the host-I/O backend):
+ * Versions (API 19): ANTON_API_VERSION counts **additions** only (functions,
+ * constants, enum values, struct fields appended to structs the library
+ * allocates or takes a size for); a caller built for API N works with any
+ * library of API >= N. ANTON_ABI_VERSION counts **breaking** changes (a
+ * changed signature or struct layout, a struct the caller allocates growing,
+ * a removed call, changed semantics); a caller requires it exactly. The
+ * caller-allocated arrays anton_value_event, anton_view_event, anton_log_line,
+ * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
+ * change. A library without anton_abi_version (API <= 18) is ABI 1.
+ *
+ * API 19 (this version): anton_abi_version() and the rule above.
+ *
+ * API 18: anton_hostio.h (the host-I/O backend):
  * include/anton_hostio.h, a slot's MIDI exchanged
  * with the caller's audio cycle instead of a JACK client (anton_hostio_open,
  * anton_hostio_cycle: MIDI in and out at frames, the transport from the
@@ -297,7 +309,8 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 18
+#define ANTON_API_VERSION 19
+#define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
 #define ANTON_OK 0
@@ -404,8 +417,11 @@ typedef struct {
 /* the defaults into *options */
 void anton_options_init(anton_options *options);
 
-/* ANTON_API_VERSION of the library: the wrapper's check */
+/* ANTON_API_VERSION of the library: a caller needs at least its own */
 int anton_api_version(void);
+/* API 19: ANTON_ABI_VERSION of the library: a caller needs exactly its own
+ * (absent before API 19: ABI 1) */
+int anton_abi_version(void);
 /* "0.1.0" and the build's description */
 const char *anton_version(void);
 

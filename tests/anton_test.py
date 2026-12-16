@@ -3333,6 +3333,7 @@ def main():
     an = z.anton(str(lib))
     print("version %s" % an.version())
     check(an.libanton.anton_api_version() == z.ANTON_API_VERSION, "api version %d" % z.ANTON_API_VERSION)
+    check(an.libanton.anton_abi_version() == z.ANTON_ABI_VERSION, "abi version %d" % z.ANTON_ABI_VERSION)
     t = time.time()
     # the Lua watchdog's budget is wall-clock time: under a sanitizer a script
     # runs 5-15 times slower, and Euclidean's onReady (about 40 ms plain) ran

@@ -1722,6 +1722,11 @@ ANTON_EXPORT int anton_api_version(void)
     return ANTON_API_VERSION;
 }
 
+ANTON_EXPORT int anton_abi_version(void)
+{
+    return ANTON_ABI_VERSION;
+}
+
 ANTON_EXPORT const char *anton_version(void)
 {
     return "0.3.0 (" ANTON_BUILD_DESCRIPTION ")";
