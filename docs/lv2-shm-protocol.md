@@ -108,7 +108,8 @@ SIGBUS, and in zynthian that reader is the whole UI process.
   different nonce means a new instance: drop everything taken from the old one (values, section
   generations, the VALUES cursor) and claim a reader block in the new `.cmd`.
 - The `.cmd` file's nonce must equal the state file's; otherwise the reader retries the pair later
-  (it caught a re-creation in between).
+  (it caught a re-creation in between). A display-only reader (it can't open the 0600 `.cmd`) skips
+  this check and relies on the state file's nonce and inode alone.
 - Python: unmap in the order `memoryview.release()`, then `mmap.close()` (else `BufferError`).
 
 ## 2. The state file
@@ -137,15 +138,16 @@ access. Sizes and offsets are in the header and the table, so a reader doesn't h
 | 52 | `u32` | section table offset |
 | 56 | `u32` | `status` (g): bit 0 `RUNTIME_ALIVE` (`anton_alive`; cleared when the runtime or its firmware watchdog stopped), bit 1 `LOADING` (a preset or state load in progress), bit 2 `NO_PRESET` |
 | 60 | `u32` | `readers_present` (g): bit i set while reader block i is present (§5.3) |
-| 64 | `u32` | `error_gen` (g): incremented after the four error fields below changed |
+| 64 | `u32` | `error_gen` (g): a seqlock: odd while the four error fields below are written, even after |
 | 68 | `i32` | `last_error`: the `ANTON_E*` code of the last failed command (0 none) |
 | 72 | `u32` | `last_error_cmd`: that command's ring index (§6) |
 | 76 | `u32` | `last_error_pid`: its producer's pid |
 | 80 | `char[64]` | `last_error_text`: `anton_last_error`'s text, NUL-terminated |
 | 144 | ... | reserved (0) |
 
-The error fields are read like a double buffer's content: load `error_gen`, copy the fields, load
-`error_gen` again; if it moved, take them at the next poll.
+The error fields are one buffer, so they use a seqlock (normative): the writer makes `error_gen`
+odd, writes the fields, then makes it even. A reader loads `error_gen`, skips if it is odd, copies
+the fields, loads it again; if it moved, it takes them at the next poll.
 
 `features` bits (a reader tests the bit it needs rather than the minor version):
 - bit 0 `VIEW_PER_READER`: one `VIEW`/`DETAIL_VIEW` pair per reader block (§3.2); **not set by the
@@ -251,12 +253,14 @@ in-process call. The length counts the prefix.
 **Which page** (normative):
 - **v1 (built first): one `VIEW` follows the first present reader**: the page of the
   lowest-numbered present reader block (§5.3), 0 there meaning the source's current page; with no
-  reader present, the source's current page. Other readers see that page; one whose own `page`
-  differs can tell from the prefix that it isn't served and say so.
+  reader present, the source's current page. Other readers see that page. **A reader is served iff the
+  prefix's `block` equals its block index** (comparing pages is ambiguous, since page 0 means the
+  current page); one that isn't served can say so.
 - **With `VIEW_PER_READER`** (a later writer; readers must handle both): one `VIEW` (and
   `DETAIL_VIEW`) per reader block, `index` = the block; published only while that block is present.
   Two blocks on the same page may share one `anton_page_view` call. A reader takes the entries whose
-  `index` is its block; a display-only reader takes index 0.
+  `index` is its block. Index 0 is always published: the lowest present block's page, else (no block
+  present) the source's current page; display-only readers and readers without a block take index 0.
 
 The JSON carries the controls with their current values and texts, the groups, the knobs, the
 selection and `"overlay"`. Published on every view event of the shown page (CHANGED, PAGE_SWITCHED,
@@ -368,8 +372,12 @@ The reader keeps its own index `r` (u32). While `r != gen`:
    `r + 512`, `gen` is already `r + 512`.)
 4. apply the record, `r = r + 1`.
 
-**Lapped:** set `r = gen`; values of the shown page come back with the next snapshot (refreshed
-within a second while values change, §3.2), others with their next event.
+**Lapped:** resume at `r = (gen - 384) mod 2^32`: inside the ring, with room for the writer, so
+the newest records (newer than any snapshot that made the reader rewind) are still applied; the
+per-record checks above keep it safe and re-applying an old record is harmless. Values older than
+those come back with the next snapshot (refreshed within a second while values change, §3.2) or
+their next event. (Jumping to `r = gen` would drop records newer than a snapshot ≥ 512 behind,
+reverting values to the snapshot's for up to a second.)
 
 **Snapshots and the stream (F2):** a `VIEW` or `DETAIL_VIEW` snapshot can be older than records the
 reader already applied. After taking one: set the values from its JSON, then, if `values_at` is
@@ -416,7 +424,7 @@ All fields u32, written by the block's owner only (claiming and freeing under th
 | 0 | `u32` | `owner_pid` (0 = free) |
 | 4 | `u32` | `beat`: incremented at least every 250 ms while the UI shows the slot |
 | 8 | `u32` | `page` (0 = the source's current page) |
-| 12 | `u32` | `widgets_gen`: incremented after changing `widgets_mode`, `widgets_n` or the list |
+| 12 | `u32` | `widgets_gen`: a seqlock: the owner makes it odd before changing `widgets_mode`, `widgets_n` or the list and even after |
 | 16 | `u32` | `widgets_mode`: 0 none, **1 all Lua widgets of `page` and its open detail page (the default)**, 2 the list |
 | 20 | `u32` | `widgets_n`: entries of the list used (mode 2, <= 64) |
 | 24 | `u32` | `reader_major` (1) |
@@ -453,8 +461,8 @@ All fields u32, written by the block's owner only (claiming and freeing under th
   (it remembers when it last saw the word change; a torn store still counts as a change). A hidden
   UI stops beating and keeps its block.
 - The plugin reads the blocks without the lock: single words, one owner per block. It reads
-  `widgets_gen`, then mode, n and the list, then `widgets_gen` again; if it moved, it takes the set
-  at its next pass.
+  `widgets_gen` (skipping the block's set this pass if it is odd), then mode, n and the list, then
+  `widgets_gen` again; if it moved, it takes the set at its next pass.
 - **Serving:** `WIDGETS` holds the union of the present blocks' widget sets (watched with
   `anton_widget_watch`, unwatched when no present block wants them; entries stay with their last
   frame). `VIEW` follows §3.2. With no block present, `PAGES`, `VIEW` (the source's current page)
@@ -624,7 +632,7 @@ def read_values(self):
             break
         self.apply(rec)                           # all pages: one dict lookup per record
         self.r = (self.r + 1) & M
-    self.r = self.w[VALUES_GEN]                   # lapped: the next snapshot brings the page back
+    self.r = (self.w[VALUES_GEN] - 384) & M       # lapped: resume inside the ring (§4.3)
 ```
 
 ## 8. Decisions on the draft's open points
