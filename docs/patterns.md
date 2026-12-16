@@ -178,11 +178,32 @@ here, three periods) taken out.
 | 1/8 with ratchets and ±1/4 step micro timing at 174 BPM | 0.22 ms |
 | 1/16 at 120 BPM while other presets load into another slot (Euclidean, CARTESIAN, two fixtures; 60-70 loads in 6 s) | 0.25-0.29 ms |
 
+In the Arch test VM (README "Testing in a VM", `anton-dev`: jackd2's dummy driver at 48 kHz, 4
+vCPUs; 20 runs each at 1024 and 256 frames, 5 at 128, every one passed with the window below), the largest offsets are
+0.08-0.20 ms at every period, and the latency, the transport's position to the note on at the
+master, is two periods (pipewire on the desktop: three):
+
+| period | clock-to-note latency |
+| --- | --- |
+| 1024 frames (21.3 ms) | 42.77 ms |
+| 256 frames (5.3 ms) | 10.77-10.79 ms |
+| 128 frames (2.7 ms) | 5.44 ms |
+
+An All Notes Off from the master reaches it back as the note off 4.3-5.0 periods after the
+master's act (103-106 ms at 1024 frames, 23-26 ms at 256); the test allows six periods and 50 ms.
+
 Before the lookahead was 30 ms and the steps were made past the last pulse taken in, the same
 loads moved notes by up to 14 ms (the interrupt stalled up to 30 ms, the main loop longer). The
 first pulses of a roll come a JACK period early under pipewire (the server's position at the
 start of a roll repeats a cycle for the library's client), so the measure leaves the first beat
-out: a follower matter, for S2.
+out: a follower matter, for S2. One desktop run had a 1/16 note 56 ms off its step while
+zynthian ran on the same JACK server (zynseq as another transport client: it may be the timebase
+master, start, stop and relocate); in the VM, without it, none in 55 runs at three periods. The
+same kind of outlier comes when the server misses cycles: in the VM with four busy loops on its
+four vCPUs (jackd without realtime) one run in five had jackd miss five 1024-frame periods
+mid-roll, and the two notes due in the gap came at the start of the next cycle, 20 and 41 ms off
+their steps (every other note within 0.13 ms). The engine played them as soon as the server ran
+again; the test now says when the master missed cycles, with their frames.
 
 ## Tests
 

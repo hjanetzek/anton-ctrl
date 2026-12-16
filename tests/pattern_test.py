@@ -32,6 +32,11 @@ by MIDI clock are tests/patterns.sim's):
 
     tests/pattern_test.py [--lib build/libanton.so] [--jack]
     tests/pattern_test.py --lib build-asan/libanton.so [--jack]
+
+The grid checks say so when the master missed cycles (an xrun: jacktest
+--trace, the transport each cycle): a note due in the gap comes at the next
+cycle's start, as many ms off its step. PATTERN_DUMP=FILE: every master's
+raw output (events, acts, the transport each cycle) appended to FILE.
 """
 import argparse
 import json
@@ -56,6 +61,8 @@ LOAD_PRESETS = [DATA / "Euclidean 1.2.eproj", DATA / "CARTESIAN 1.0.eproj",
 CMD = 1  # the fixture's command control
 failures = []
 SLOW = 1
+PERIOD = 256  # the JACK server's, frames (jack_events)
+XRUNS = []  # the master's skipped cycles in the last recording: [(frame, periods)]
 
 
 def check(condition, message):
@@ -152,18 +159,30 @@ def jacktest(target, *args, seconds=3.0):
 
 
 def jack_events(process):
-    """(rate, [(frame, transport frame, bytes, rolling)], {action: frame})"""
+    """(rate, [(frame, transport frame, bytes, rolling)], {action: frame});
+    the server's period in PERIOD, the cycles the master missed (a master
+    with --trace) in XRUNS"""
+    global PERIOD, XRUNS
     out, _ = process.communicate(timeout=120 * SLOW)
+    if os.environ.get("PATTERN_DUMP"):
+        with open(os.environ["PATTERN_DUMP"], "a") as f:
+            f.write("=== %s\n%s" % (" ".join(process.args[1:]), out))
     rate, events, acts = 48000, [], {}
+    cycles = []
     for line in out.splitlines():
         parts = line.split()
         if parts[:1] == ["rate"]:
             rate = int(parts[1])
+            if parts[2:3] == ["period"]:
+                PERIOD = int(parts[3])
         elif parts[:1] == ["ev"]:
             events.append((int(parts[1]), int(parts[2]), bytes(int(b, 16) for b in parts[4:]),
                            parts[3] == "1"))
         elif parts[:1] == ["act"]:
             acts[parts[2]] = int(parts[1])
+        elif parts[:1] == ["tp"]:
+            cycles.append(int(parts[1]))
+    XRUNS = [(a, (b - a) // PERIOD - 1) for a, b in zip(cycles, cycles[1:]) if b - a > PERIOD]
     return rate, events, acts
 
 
@@ -222,6 +241,16 @@ def least_latency(score):
     return next(x for x, s in scores if s <= least + 1e-6)
 
 
+def xrun_note():
+    """the master's missed cycles of the last recording, said: the server
+    ran late (an xrun: a starved machine, a non-realtime jackd), and a note
+    due in the gap comes at the start of the next cycle"""
+    if not XRUNS:
+        return ""
+    return "; the server missed %s (xruns: the notes due in them came at the next cycle's start)" % (
+        ", ".join("%d periods at frame %d" % (n, f) for f, n in XRUNS))
+
+
 def straight(step):
     return lambda beats: round(beats / step) * step
 
@@ -239,7 +268,7 @@ def swung(step, swing):
 
 
 def master(target, bpm, seconds, *script):
-    return jacktest(target, "--master", bpm, "--bbt-offset", "0.2:locate=0", "0.5:start",
+    return jacktest(target, "--master", bpm, "--trace", "--bbt-offset", "0.2:locate=0", "0.5:start",
                     *script, seconds=seconds)
 
 
@@ -282,7 +311,7 @@ def test_grid(an, log, slot, name):
     check(len(ons) >= 20 and spread < 1.0 and steps_ok,
           "120 BPM, 1/16: %d note ons each within %.3f ms of the transport's sixteenths "
           "(latency %.2f ms), each step's note on its step from the bar: %s"
-          % (len(ons), spread, latency, steps_ok))
+          % (len(ons), spread, latency, steps_ok) + xrun_note())
     results["idle 1/16 120"] = spread
     stats = an.stats()["modulation"]
     check(stats["timedNotes"] > lates0["timedNotes"],
@@ -303,10 +332,10 @@ def test_grid(an, log, slot, name):
     late_ones = [((tf / rate * 93 / 60 - lb) / 0.25) % 2 for tf, _, _ in sw]
     halves = sum(1 for x in late_ones if 1.3 < x < 1.7)
     check(len(trip) >= 8 and s1 < 1.0, "93 BPM, 1/8T: %d within %.3f ms of the triplet grid"
-          % (len(trip), s1))
+          % (len(trip), s1) + xrun_note())
     check(len(sw) >= 10 and s2 < 1.0 and halves >= len(sw) // 2 - 2,
           "93 BPM, 1/16 swing 0.5: %d within %.3f ms of the swung grid, %d of them half a step "
-          "late" % (len(sw), s2, halves))
+          "late" % (len(sw), s2, halves) + xrun_note())
     results["idle 1/8T 93"] = s1
     results["idle 1/16 swing 93"] = s2
     command(an, slot, 4)
@@ -349,10 +378,10 @@ def test_grid(an, log, slot, name):
                    for tf, n, _ in feat if n == 66)
     window = set(k for k in expected if k <= max(played66 or {0}))
     check(len(dot) >= 3 and s3 < 1.0, "174 BPM, 1/4.: %d within %.3f ms of the dotted grid"
-          % (len(dot), s3))
+          % (len(dot), s3) + xrun_note())
     check(len(feat) >= 10 and s4 < 1.0 and ratchets >= 9,
           "174 BPM, 1/8 with ratchets (3 a step: %d notes) and micro timing (+-1/4 step): "
-          "within %.3f ms of their places" % (ratchets, s4))
+          "within %.3f ms of their places" % (ratchets, s4) + xrun_note())
     check(played66 and played66 == window,
           "probability 0.5 (seed 7): the steps note 66 played on %s are the ones p:render gives "
           "%s" % (sorted(played66), sorted(window)))
@@ -383,7 +412,8 @@ def test_load(an, log, slot, name):
     check(len(ons) >= 30 and spread < 1.0 * SLOW and loads.count >= 3,
           "120 BPM, 1/16 during %d loads (%s): %d note ons within %.3f ms of the grid "
           "(latency %.2f ms); %d made late (after their time) by the engine"
-          % (loads.count, ", ".join(p.stem for p in presets), len(ons), spread, latency, late))
+          % (loads.count, ", ".join(p.stem for p in presets), len(ons), spread, latency, late)
+          + xrun_note())
     an.source_unload(1, timeout_ms=30000 * SLOW)
     command(an, slot, 4)
     log.wait("PAT removed")
@@ -422,10 +452,18 @@ def test_note_offs(an, log, slot, name, work):
         rate, events, acts = jack_events(rec)
         ons, offs = balance(events, 80)
         at = acts.get(script[0].split(":")[1]) if script else None
-        prompt = at is None or any(at <= f <= at + rate * 0.1 for f in offs)
+        # the off's way back is counted in periods: the master's message
+        # goes out at the end of the cycle after its act, the library takes
+        # it in a cycle later and its off goes out a period after it is
+        # sent, and the master reads it in the cycle after that (five
+        # periods, 107 ms at 1024 frames); 50 ms for the engine on top
+        window = 6 * PERIOD + rate * 0.05
+        prompt = at is None or any(at <= f <= at + window for f in offs)
         check(len(ons) >= 1 and len(ons) == len(offs) and offs[-1] >= ons[-1] and prompt,
               "%s: note 80 on %d times, off %d times, none left sounding%s"
-              % (label, len(ons), len(offs), "; an off within 100 ms of it" if at else ""))
+              % (label, len(ons), len(offs), "; an off within %.0f ms of it (six %d-frame "
+                 "periods and 50 ms)" % (window / rate * 1000, PERIOD) if at else "")
+              + xrun_note())
         if action == "unload":
             an.source_load(slot, FIXTURE, jackname=name, timeout_ms=60000 * SLOW)
             log.wait("pattern fixture ready")
@@ -455,7 +493,7 @@ def test_two_sources(an, log, a, b, names):
              if n == 36]
     check(spread < 1.0 and set(kicks) == {0, 3, 6},
           "slot %d's drums on the grid (within %.3f ms), the kick E(3, 8) on steps %s"
-          % (b, spread, sorted(set(kicks))))
+          % (b, spread, sorted(set(kicks))) + xrun_note())
     command(an, a, 4)
     command(an, b, 4)
 
