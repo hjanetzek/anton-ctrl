@@ -1,0 +1,407 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# ******************************************************************************
+# ZYNTHIAN PROJECT: a fake anton.lv2 writer of the shared memory protocol
+#
+# docs/lv2-shm-protocol.md (protocol 1), the plugin's side in pure Python,
+# following the spec's C writer sketch (§1.3 creation, §2.3 double buffers,
+# §3.4 the WIDGETS directory, §4.2 the value ring, §5.3 the reader blocks,
+# §6.2 the command consumer, §7 the publisher's pass). A test fixture: the
+# reader (anton_shm.py) is tested against it, in CI without JACK; and the real
+# writer (P1) should pass the same reader tests (tests/shm_reader_test.py).
+#
+#   w = ShmWriter(pid=os.getpid(), slot=0)      # sizes as the v1 writer's (§2.2)
+#   w.create()                                   # .cmd, then the state file: .tmp, nonce, magic, rename
+#   w.publish_pages({...})                       # PAGES
+#   w.push_values([(control, "value", 64.0, 64, "64"), ...])
+#   w.publish_view(page_view_json, page=1, block=0, layout=True)
+#   w.set_widgets([(control, w, h), ...]); w.publish_frame(control, ed_bytes)
+#   w.beat(); w.set_status(...); w.set_error(...)
+#   blocks = w.readers()                         # the reader blocks, with presence
+#   cmds = w.consume()                           # the command ring
+#   w.cleanup()                                  # ALIVE off, magic 0, unlink
+#
+# The 20 ms rule (§2.3): publish_* return False (nothing written) when the
+# section's last publish was less than min_gap ago; tests that stress the
+# reader pass min_gap=0. A Python writer has no release stores: fine on x86
+# (TSO) and in practice on aarch64 (the reader's gen re-check is the guard).
+# ******************************************************************************
+
+import fcntl
+import json
+import mmap
+import os
+import struct
+import time
+from collections import namedtuple
+
+try:        # as zynlibs.anton.anton_shm_writer, or with zynlibs/anton on sys.path
+	from . import anton_shm as S
+except ImportError:
+	import anton_shm as S
+
+PAGE = 4096
+KB = 1024
+POOL = 2 * (64 * 65536 + 1024 * 600 * 4)        # 13,303,808 (§3.4)
+CMD_CAP, CMD_RS, CMD_BLOCKS = 256, 64, 4
+CMD_BLOCKS_OFF, CMD_LISTS_OFF, CMD_RECORDS_OFF = 64, 320, 2048
+CMD_LEN = 20480
+
+Command = namedtuple("Command", "index cmd flags control arg producer value y value_id")
+ReaderBlock = namedtuple("ReaderBlock", "index owner_pid beat page widgets_mode widgets caps widget_rate "
+										"reader_major reader_minor present")
+
+
+def _round(n):
+	return (n + PAGE - 1) // PAGE * PAGE
+
+
+class _Sec:
+	def __init__(self, sid, index, entry, cap, off0, off1):
+		self.sid, self.index, self.entry, self.cap, self.off = sid, index, entry, cap, (off0, off1)
+		self.active = 0
+		self.last = -1e9
+
+
+class ShmWriter:
+	"""One instance's two files, written as the plugin writes them. sizes: {"pages", "view",
+	"detail", "values" (records), "dir", "pool"} overrides (defaults: the v1 writer's);
+	view_per_reader: the VIEW_PER_READER table (a VIEW and DETAIL_VIEW per block)."""
+
+	def __init__(self, pid=None, slot=0, shm_dir=S.SHM_DIR, min_gap=0.020, clock=time.monotonic,
+				 view_per_reader=False, sizes=None, nonce=None):
+		self.pid = os.getpid() if pid is None else pid
+		self.slot, self.shm_dir, self.min_gap, self.clock = slot, shm_dir, min_gap, clock
+		self.view_per_reader = view_per_reader
+		sz = {"pages": 64 * KB, "view": 256 * KB, "detail": 256 * KB, "values": 512, "dir": 4 * KB, "pool": POOL}
+		sz.update(sizes or {})
+		self.sizes = sz
+		self.nonce = int.from_bytes(os.urandom(8), "little") if nonce is None else nonce
+		self.path = os.path.join(shm_dir, f"anton_{self.pid}_{slot}")
+		self.cmd_path = self.path + ".cmd"
+		self.layout_gen = {}
+		self.entries = []               # [(control, cap, off0, off1)] by entry index
+		self._seen_beats = {}
+
+	# ---- creation (§1.3) ------------------------------------------------------------------------
+
+	def _new(self, path, length, mode):
+		tmp = path + ".tmp"
+		for attempt in (0, 1):
+			try:
+				fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, mode)
+				break
+			except FileExistsError:
+				if attempt:
+					raise
+				os.unlink(tmp)
+		os.fchmod(fd, mode)
+		os.ftruncate(fd, length)
+		return fd, tmp
+
+	def create(self):
+		""".cmd first, then the state file (each: .tmp, sized, filled, magic last, renamed)"""
+		cfd, ctmp = self._new(self.cmd_path, CMD_LEN, 0o600)
+		cmm = mmap.mmap(cfd, CMD_LEN)
+		struct.pack_into("<HHII", cmm, 4, 1, 0, CMD_CAP, CMD_RS)
+		struct.pack_into("<Q", cmm, 24, self.nonce)
+		struct.pack_into("<IIIII", cmm, 32, CMD_LEN, CMD_BLOCKS, CMD_BLOCKS_OFF, CMD_LISTS_OFF, CMD_RECORDS_OFF)
+		cmm[0:4] = S.CMD_MAGIC
+		os.rename(ctmp, self.cmd_path)
+		self.cfd, self.cmm, self.cw = cfd, cmm, memoryview(cmm).cast("I")
+
+		sz = self.sizes
+		layout = [(S.SEC_PAGES, 0, sz["pages"], 2)]
+		for i in (range(CMD_BLOCKS) if self.view_per_reader else (0,)):
+			layout += [(S.SEC_VIEW, i, sz["view"], 2), (S.SEC_DETAIL_VIEW, i, sz["detail"], 2)]
+		layout += [(S.SEC_VALUES, 0, sz["values"] * S.VALUE_RECORD, 1), (S.SEC_WIDGETS, 0, sz["dir"], 2)]
+		tab = 256
+		off = PAGE
+		secs = []
+		for sid, index, cap, nbuf in layout:
+			offs = [off + k * cap for k in range(nbuf)] + [0]
+			off += nbuf * cap
+			secs.append((sid, index, cap, offs[0], offs[1]))
+		self.states_off = off
+		off += 64 * S.ENTRY_STATE
+		self.pool_off = _round(off)
+		length = _round(self.pool_off + sz["pool"])
+		fd, tmp = self._new(self.path, length, 0o644)
+		mm = mmap.mmap(fd, length)
+		w = memoryview(mm).cast("I")
+		struct.pack_into("<HHII", mm, 4, 1, 0, 256, length)
+		w[5], w[6], w[7] = self.slot, self.pid, S.FLAG_ALIVE
+		struct.pack_into("<Q", mm, 32, self.nonce)
+		w[11] = S.FEATURE_VIEW_PER_READER if self.view_per_reader else 0
+		w[12], w[13] = len(secs), tab
+		w[S.W_STATUS] = S.STATUS_RUNTIME_ALIVE
+		self.secs = {}
+		for i, (sid, index, cap, o0, o1) in enumerate(secs):
+			e = tab + i * 32
+			struct.pack_into("<HHIIIIIII", mm, e, sid, index, 0, 0, cap, o0, o1, 0, 0)
+			self.secs[(sid, index)] = _Sec(sid, index, e, cap, o0, o1)
+		self.fd, self.mm, self.w = fd, mm, w
+		self.length = length
+		self._publish(self.secs[(S.SEC_WIDGETS, 0)], self._dir_content([]), True)     # (empty)
+		mm[0:4] = S.STATE_MAGIC
+		os.rename(tmp, self.path)
+		return self
+
+	def close(self):
+		for mv in ("w", "cw"):
+			if getattr(self, mv, None) is not None:
+				getattr(self, mv).release()
+				setattr(self, mv, None)
+		for x in ("mm", "cmm"):
+			if getattr(self, x, None) is not None:
+				getattr(self, x).close()
+				setattr(self, x, None)
+		for fd in ("fd", "cfd"):
+			if getattr(self, fd, None) is not None:
+				os.close(getattr(self, fd))
+				setattr(self, fd, None)
+
+	def cleanup(self, unlink=True):
+		"""§1.4: ALIVE off, magic 0, the own two files unlinked"""
+		self.w[S.W_FLAGS] = self.w[S.W_FLAGS] & ~S.FLAG_ALIVE
+		self.mm[0:4] = b"\0\0\0\0"
+		if unlink:
+			for p in (self.path, self.cmd_path):
+				try:
+					os.unlink(p)
+				except FileNotFoundError:
+					pass
+		self.close()
+
+	@staticmethod
+	def sweep(shm_dir=S.SHM_DIR):
+		"""§1.4: unlink anton_* files (.cmd and .tmp too) of pids that are gone, owned by us"""
+		gone = []
+		uid = os.getuid()
+		for n in os.listdir(shm_dir):
+			if not n.startswith("anton_"):
+				continue
+			parts = n[6:].split("_", 1)
+			if not parts[0].isdigit():
+				continue
+			p = os.path.join(shm_dir, n)
+			try:
+				if os.stat(p).st_uid != uid or S.pid_alive(int(parts[0])):
+					continue
+				os.unlink(p)
+				gone.append(n)
+			except OSError:
+				pass
+		return gone
+
+	# ---- double buffers (§2.3) ------------------------------------------------------------------
+
+	def _set_len(self, s, b, n):
+		self.w[(s.entry + 24) // 4 + b] = n
+
+	def _publish(self, s, content, force=False):
+		now = self.clock()
+		if not force and now - s.last < self.min_gap:
+			return False
+		if len(content) > s.cap:
+			return False
+		b = s.active ^ 1                                  # never the active buffer
+		self.mm[s.off[b]:s.off[b] + len(content)] = content
+		self._set_len(s, b, len(content))
+		ew = s.entry // 4
+		self.w[ew + 2] = b                                # active (release)
+		self.w[ew + 1] = (self.w[ew + 1] + 1) & S.M          # gen (release)
+		self._gen_any()
+		s.active, s.last = b, now
+		return True
+
+	def _gen_any(self):
+		self.w[S.W_GEN_ANY] = (self.w[S.W_GEN_ANY] + 1) & S.M
+
+	def section_gen(self, sid, index=0):
+		return self.w[self.secs[(sid, index)].entry // 4 + 1]
+
+	def publish_pages(self, pages, force=False):
+		data = pages if isinstance(pages, (bytes, bytearray)) else json.dumps(pages).encode()
+		return self._publish(self.secs[(S.SEC_PAGES, 0)], data, force)
+
+	def publish_view(self, view, page=1, block=S.NONE_BLOCK, layout=False, index=0, detail=False,
+					 values_at=None, force=False):
+		"""VIEW (or DETAIL_VIEW): the prefix (values_at: VALUES' gen now, unless given; layout_gen,
+		incremented with layout=True or a new page; page; block), then the JSON. view None with
+		detail=True: no detail (length 0)."""
+		sid = S.SEC_DETAIL_VIEW if detail else S.SEC_VIEW
+		s = self.secs[(sid, index)]
+		if view is None:
+			return self._publish(s, b"", force)
+		key = (sid, index)
+		lg, last_page = self.layout_gen.get(key, (0, None))
+		if layout or page != last_page:
+			lg = (lg + 1) & S.M
+		data = view if isinstance(view, (bytes, bytearray)) else json.dumps(view).encode()
+		va = self.values_gen() if values_at is None else values_at
+		ok = self._publish(s, struct.pack("<IIII", va, lg, page, block) + data, force)
+		if ok:
+			self.layout_gen[key] = (lg, page)
+		return ok
+
+	# ---- VALUES (§4.2) --------------------------------------------------------------------------
+
+	def values_gen(self):
+		return self.section_gen(S.SEC_VALUES)
+
+	def push_values(self, records):
+		"""records: (control, value id, display, midi, text[, origin]); gen_any once after"""
+		s = self.secs[(S.SEC_VALUES, 0)]
+		ring = s.cap // S.VALUE_RECORD
+		gw = s.entry // 4 + 1
+		for r in records:
+			control, vid, disp, midi, text = r[:5]
+			origin = r[5] if len(r) > 5 else 0
+			i = self.w[gw]
+			off = s.off[0] + (i % ring) * S.VALUE_RECORD
+			self.w[off // 4] = 0                          # seq 0 before the fields
+			rec = S.VALUE_FMT.pack(0, control, midi, origin, float(disp), vid.encode()[:32], text.encode()[:47])
+			self.mm[off + 4:off + S.VALUE_FMT.size] = rec[4:]
+			self.w[off // 4] = (i + 1) & S.M                # seq (release)
+			self.w[gw] = (i + 1) & S.M                      # gen (release)
+		if records:
+			self._gen_any()
+
+	# ---- WIDGETS (§3.4) -------------------------------------------------------------------------
+
+	def _dir_content(self, entries):
+		out = struct.pack("<IIII", len(entries), self.states_off, 0, 0)
+		for e in entries:
+			out += S.DIR_ENTRY.pack(*e)
+		return out
+
+	def _state_w(self, k):
+		return (self.states_off + k * S.ENTRY_STATE) // 4
+
+	def set_widgets(self, widgets, force=True):
+		"""The watched set changed: lay the entries out in the pool (capacity 65536 + 4 w h),
+		reset the changed entries' states, publish the new directory (before any frame)"""
+		old = self.entries
+		new = []
+		off = self.pool_off
+		end = self.pool_off + self.sizes["pool"]
+		for control, cw, ch in widgets[:64]:
+			cap = 65536 + 4 * int(cw) * int(ch)
+			if off + 2 * cap > end:
+				new.append((control, 0, 0, 0))
+				continue
+			new.append((control, cap, off, off + cap))
+			off += 2 * cap
+		for k, e in enumerate(new):
+			if k >= len(old) or old[k] != e:
+				sw = self._state_w(k)
+				self.w[sw] = e[0] & S.M
+				self.w[sw + 3] = self.w[sw + 4] = 0
+				self.w[sw + 2] = 0
+				self.w[sw + 1] = (self.w[sw + 1] + 1) & S.M
+		self.entries = new
+		self._active_frame = {}
+		return self._publish(self.secs[(S.SEC_WIDGETS, 0)], self._dir_content(new), force)
+
+	def publish_frame(self, control, data, frame_gen=0):
+		"""A frame for a directory entry: the §2.3 steps on its entry state"""
+		k = next((k for k, e in enumerate(self.entries) if e[0] == control), None)
+		if k is None or self.entries[k][1] < len(data):
+			return False
+		_c, cap, o0, o1 = self.entries[k]
+		sw = self._state_w(k)
+		b = self.w[sw + 2] ^ 1
+		off = o1 if b else o0
+		self.mm[off:off + len(data)] = data
+		self.w[sw + 3 + b] = len(data)
+		self.w[sw + 5] = frame_gen & S.M
+		self.w[sw + 2] = b
+		self.w[sw + 1] = (self.w[sw + 1] + 1) & S.M
+		self._gen_any()
+		return True
+
+	# ---- header words -----------------------------------------------------------------------------
+
+	def beat(self):
+		"""writer_beat (does not move gen_any)"""
+		self.w[S.W_WRITER_BEAT] = (self.w[S.W_WRITER_BEAT] + 1) & S.M
+
+	def set_status(self, status):
+		self.w[S.W_STATUS] = status
+		self._gen_any()
+
+	def set_flags(self, flags):
+		self.w[S.W_FLAGS] = flags
+		self._gen_any()
+
+	def set_error(self, code, cmd=0, pid=0, text="", torn_hook=None):
+		"""The error fields under their seqlock (odd while written); torn_hook: called while odd"""
+		g = self.w[S.W_ERROR_GEN]
+		self.w[S.W_ERROR_GEN] = (g + 1) & S.M if not g & 1 else g
+		struct.pack_into("<iII64s", self.mm, S.H_ERROR, code, cmd, pid, text.encode()[:63])
+		if torn_hook is not None:
+			torn_hook()
+		self.w[S.W_ERROR_GEN] = (self.w[S.W_ERROR_GEN] + 1) & S.M
+		self._gen_any()
+
+	# ---- reader blocks (§5.3) -------------------------------------------------------------------
+
+	def readers(self, now=None):
+		"""The blocks: [ReaderBlock] (present: its beat changed within 1 s; widgets: the list, or
+		None while the block's widgets_gen seqlock is odd or moved: take it at the next pass).
+		Also mirrors presence in readers_present."""
+		now = self.clock() if now is None else now
+		out = []
+		mask = 0
+		cw = self.cw
+		for i in range(CMD_BLOCKS):
+			b = (CMD_BLOCKS_OFF + i * S.BLOCK_SIZE) // 4
+			owner, beat, page, g1, mode, n = (cw[b + k] for k in range(6))
+			seen = self._seen_beats.get(i)
+			if seen is None or seen[0] != (owner, beat):
+				self._seen_beats[i] = ((owner, beat), now if seen is not None else -1e9)
+			present = owner != 0 and now - self._seen_beats[i][1] < 1.0
+			if present:
+				mask |= 1 << i
+			lst = None
+			if not g1 & 1:
+				lw = (CMD_LISTS_OFF + i * 256) // 4
+				lst = [cw[lw + k] - (1 << 32) if cw[lw + k] & 0x80000000 else cw[lw + k]
+					   for k in range(min(n, 64))]
+				if cw[b + 3] != g1:
+					lst = None
+			out.append(ReaderBlock(i, owner, beat, page, mode, lst, cw[b + 8], cw[b + 9], cw[b + 6], cw[b + 7],
+								   present))
+		if mask != self.w[S.W_READERS_PRESENT]:
+			self.w[S.W_READERS_PRESENT] = mask
+			self._gen_any()
+		return out
+
+	def view_block(self, blocks):
+		"""§3.2 v1: the lowest present block (its page, 0 = current), else (None, 0)"""
+		for b in blocks:
+			if b.present:
+				return b.index, b.page
+		return None, 0
+
+	# ---- the command ring (§6.2) ----------------------------------------------------------------
+
+	def consume(self):
+		"""One pass: LOCK_NB (busy: [] and the next pass), copy the records out, advance
+		read_index, unlock, return them"""
+		try:
+			fcntl.flock(self.cfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except BlockingIOError:
+			return None
+		try:
+			w, r = self.cw[4], self.cw[5]
+			out = []
+			while r != w:
+				f = S.RECORD.unpack_from(self.cmm, CMD_RECORDS_OFF + (r % CMD_CAP) * CMD_RS)
+				out.append(Command(r, *f[:7], f[7].split(b"\0", 1)[0].decode("utf-8", "replace")))
+				r = (r + 1) & S.M
+			self.cw[5] = r
+		finally:
+			fcntl.flock(self.cfd, fcntl.LOCK_UN)
+		return out
