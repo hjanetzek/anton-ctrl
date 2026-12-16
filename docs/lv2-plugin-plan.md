@@ -77,7 +77,7 @@ natively (the Grid layout, AntonWidget / AntonReplay for Lua widgets, zynthian's
 - the value events since the reader's last look (a small ring), for immediate controller feedback;
 - the Lua widgets' display lists (the watched ones; the reader says which it shows), double
   buffered with their generations;
-- optionally the 1x framebuffer (the Electra-style screen as a view, converted only when shown).
+- optionally the 1x framebuffer (the unit-style screen as a view, converted only when shown).
 
 Input from the widget needs more than ports (a value by control id, touches with coordinates, knob
 turns on widgets, page switches):
