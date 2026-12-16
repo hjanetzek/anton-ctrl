@@ -174,9 +174,9 @@ class LibModel:
 			elif c.cmd == S.CMD_STEP_ACTIVE_VALUE:
 				an.step_active_value(0, c.control, c.arg, timeout_ms=0)
 			elif c.cmd == S.CMD_TOUCH_CONTROL:
-				an.touch_control(0, c.control, c.arg, c.value, c.y, touch_id=c.flags, timeout_ms=0)
+				an.touch_control(0, c.control, c.arg, c.value, c.y, touch_id=c.arg2, timeout_ms=0)
 			elif c.cmd == S.CMD_POT_CONTROL:
-				an.pot_control(0, c.control, c.flags & 0xFF, c.flags >> 8, c.arg, timeout_ms=0)
+				an.pot_control(0, c.control, c.arg2, c.arg3, c.arg, timeout_ms=0)
 			elif c.cmd == S.CMD_SWITCH_CONTROL:
 				an.switch_control(0, c.control, c.flags, c.arg, timeout_ms=0)
 			elif c.cmd == S.CMD_DETAIL_CLOSE:

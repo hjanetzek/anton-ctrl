@@ -391,7 +391,9 @@ class FixtureModel:
 		if cmd in names:
 			ev = (names[cmd], c.control, c.arg, c.flags)
 			if cmd == S.CMD_TOUCH_CONTROL:
-				ev += (round(c.value, 1), round(c.y, 1))
+				ev = (names[cmd], c.control, c.arg, c.arg2, round(c.value, 1), round(c.y, 1))     # (arg2: touch id)
+			elif cmd == S.CMD_POT_CONTROL:
+				ev = (names[cmd], c.control, c.arg, c.arg2, c.arg3)                             # (delta, pot, event)
 			self.events.append(ev)
 			return None
 		return (-2, f"command {cmd}")

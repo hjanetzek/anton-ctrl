@@ -518,11 +518,15 @@ class Commands(Base):
         r = self.reader()
         r.poll()
         self.assertTrue(r.set_value(5, 0.123456789012, "value"))
-        r.touch_control(9, 1, 12.5, 30.0)
+        r.touch_control(9, 1, 12.5, 30.0, touch_id=2)
+        r.pot_control(8, 3, 4, delta=-5)
         r.switch_control(4, True, pot=3)
         cmds = w.consume()
         self.assertEqual([(c.cmd, c.control, c.arg, c.flags) for c in cmds],
-                         [(A.CMD_SET_VALUE, 5, 0, 0), (A.CMD_TOUCH_CONTROL, 9, 1, 0), (A.CMD_SWITCH_CONTROL, 4, 1, 3)])
+                         [(A.CMD_SET_VALUE, 5, 0, 0), (A.CMD_TOUCH_CONTROL, 9, 1, 0), (A.CMD_POT_CONTROL, 8, -5, 0),
+                          (A.CMD_SWITCH_CONTROL, 4, 1, 3)])
+        self.assertEqual((cmds[1].arg2, cmds[1].arg3, cmds[1].value_id), (2, 0, ""), "touch id: arg2")
+        self.assertEqual((cmds[2].arg2, cmds[2].arg3), (3, 4), "pot, event: arg2, arg3")
         self.assertEqual(cmds[0].value, 0.123456789012, "f64: a display value round-trips")
         self.assertEqual((cmds[1].value, cmds[1].y), (12.5, 30.0))
         self.assertEqual(cmds[0].producer, os.getpid())
@@ -542,17 +546,18 @@ class Commands(Base):
             r.turn_pot(3, 2)
         r.touch_pot(3, False)
         r.turn_pot(3, 1)
-        r.pot_control(7, -1, 4)
-        r.pot_control(7, -1, 4)
-        r.pot_control(7, -1, 0)
+        r.pot_control(7, 2, 4, -1)
+        r.pot_control(7, 2, 4, -1)
+        r.pot_control(7, 2, 2, -1)
         self.assertLess(time.monotonic() - t0, 0.2, "never blocks (2 ms a try)")
         self.assertEqual(r.queued, 5)
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
         self.tick(r)
-        cmds = [(c.cmd, c.control, c.arg, c.flags) for c in w.consume()]
-        self.assertEqual(cmds, [(A.CMD_TURN_POT, 3, 20, 0), (A.CMD_TOUCH_POT, 3, 0, 0), (A.CMD_TURN_POT, 3, 1, 0),
-                                (A.CMD_POT_CONTROL, 7, -2, 4), (A.CMD_POT_CONTROL, 7, -1, 0)])
+        cmds = [(c.cmd, c.control, c.arg, c.flags, c.arg2, c.arg3) for c in w.consume()]
+        self.assertEqual(cmds, [(A.CMD_TURN_POT, 3, 20, 0, 0, 0), (A.CMD_TOUCH_POT, 3, 0, 0, 0, 0),
+                                (A.CMD_TURN_POT, 3, 1, 0, 0, 0), (A.CMD_POT_CONTROL, 7, -2, 0, 2, 4),
+                                (A.CMD_POT_CONTROL, 7, -1, 0, 2, 2)])
 
     def test_full_ring(self):
         w = self.writer()

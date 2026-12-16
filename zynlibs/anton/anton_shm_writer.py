@@ -47,7 +47,8 @@ CMD_CAP, CMD_RS, CMD_BLOCKS = 256, 64, 4
 CMD_BLOCKS_OFF, CMD_LISTS_OFF, CMD_RECORDS_OFF = 64, 320, 2048
 CMD_LEN = 20480
 
-Command = namedtuple("Command", "index cmd flags control arg producer value y value_id")
+Command = namedtuple("Command", "index cmd flags control arg producer value y value_id arg2 arg3")
+NO_VALUE_ID = (S.CMD_TOUCH_CONTROL, S.CMD_POT_CONTROL)     # (bytes 32-39: i32 arg2, arg3, §6.1)
 ReaderBlock = namedtuple("ReaderBlock", "index owner_pid beat page widgets_mode widgets caps widget_rate "
 										"reader_major reader_minor present")
 
@@ -399,7 +400,10 @@ class ShmWriter:
 			out = []
 			while r != w:
 				f = S.RECORD.unpack_from(self.cmm, CMD_RECORDS_OFF + (r % CMD_CAP) * CMD_RS)
-				out.append(Command(r, *f[:7], f[7].split(b"\0", 1)[0].decode("utf-8", "replace")))
+				if f[0] in NO_VALUE_ID:
+					out.append(Command(r, *f[:7], "", *S.cmd_args(f[7])))
+				else:
+					out.append(Command(r, *f[:7], f[7].split(b"\0", 1)[0].decode("utf-8", "replace"), 0, 0))
 				r = (r + 1) & S.M
 			self.cw[5] = r
 		finally:

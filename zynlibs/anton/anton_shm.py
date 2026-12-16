@@ -123,6 +123,16 @@ class Changes:
 		return f"Changes({sorted(self.kinds)}, values={len(self.values)}, frames={sorted(self.frames)})"
 
 
+def _args(arg2=0, arg3=0):
+	"""arg2 and arg3 of a command without a value id (9, 10): i32 at 32 and 36 of the record (§6.1)"""
+	return struct.pack("<ii", int(arg2), int(arg3))
+
+
+def cmd_args(value_id_bytes):
+	"""(arg2, arg3) of a record's value id field (commands 9, 10)"""
+	return struct.unpack_from("<ii", bytes(value_id_bytes).ljust(8, b"\0"), 0)
+
+
 def _cstr(b):
 	return bytes(b).split(b"\0", 1)[0].decode("utf-8", "replace")
 
@@ -852,7 +862,7 @@ class AntonShm:
 				if (q[0] in _POT_CMDS) == pot and q[2] == rec[2]:
 					# (the latest command for the same pot or control: merge only into a turn
 					# with the same flags, never across a touch or switch in between)
-					if q[0] == cmd and q[1] == rec[1]:
+					if q[0] == cmd and q[1] == rec[1] and q[6] == rec[6]:
 						q[3] += rec[3]
 						return
 					break
@@ -910,19 +920,15 @@ class AntonShm:
 		return self._send(CMD_STEP_ACTIVE_VALUE, control, arg=direction)
 
 	def touch_control(self, control, event, x, y, touch_id=0):
-		"""anton_touch_control: event ANTON_TOUCH_*, x, y in the control's logical coordinates;
-		touch_id (the finger) in flags (open point: the record has no field of its own)"""
-		return self._send(CMD_TOUCH_CONTROL, control, arg=event, value=x, y=y, flags=touch_id & 0xFFFF)
+		"""anton_touch_control: event ANTON_TOUCH_*, x, y in the control's logical coordinates,
+		touch_id (the finger) as arg2 (§6.1)"""
+		return self._send(CMD_TOUCH_CONTROL, control, arg=event, value=x, y=y, value_id=_args(touch_id))
 
-	def pot_control(self, control, delta, flags=0):
-		return self._send(CMD_POT_CONTROL, control, arg=delta, flags=flags)
-
-	def widget_pot(self, control, pot, event, delta=0):
-		"""anton_pot_control(control, pot, event, delta): the pot (1-12) and the event
-		(ANTON_POT_TOUCH_DOWN, _CHANGE, _TOUCH_UP, _TURN, _TURN_FINE) as flags = pot | event << 8
-		(open point: the record has no fields of their own); turns of the same pot and event merge
+	def pot_control(self, control, pot, event, delta=0):
+		"""anton_pot_control: delta as arg, the pot (1-12) as arg2, the event (ANTON_POT_TOUCH_DOWN,
+		_CHANGE, _TOUCH_UP, _TURN, _TURN_FINE) as arg3 (§6.1); turns of the same pot and event merge
 		in the local queue"""
-		return self.pot_control(control, delta, flags=(pot & 0xFF) | (event & 0xFF) << 8)
+		return self._send(CMD_POT_CONTROL, control, arg=delta, value_id=_args(pot, event))
 
 	def switch_control(self, control, down, pot=0):
 		return self._send(CMD_SWITCH_CONTROL, control, arg=1 if down else 0, flags=pot)

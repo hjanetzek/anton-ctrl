@@ -247,6 +247,10 @@ class Widgets(Base):
 		ev = [e for e in self.model.events if e[0] == "touch_control"]
 		self.assertEqual(ev, [("touch_control", 91, 1, 0, 100.0, 50.0), ("touch_control", 91, 3, 0, 100.0, 50.0),
 							  ("touch_control", 91, 5, 0, 100.0, 50.0)])
+		on_touch("down", 10.0, 5.0, 1)                  # a second finger: touch id 1 (arg2)
+		self.run_for(0.1)
+		self.assertEqual([e for e in self.model.events if e[0] == "touch_control"][-1],
+						 ("touch_control", 91, 1, 1, 10.0, 5.0))
 
 	def test_hidden_then_shown_again(self):
 		self.run_for(0.5)
