@@ -733,11 +733,15 @@ unversioned `malloc` references too): checked with Alpine 3.22 in a container.
 Anton's presets as an LV2 plugin (docs/lv2-plugin-plan.md, P1 built, P2's writer built): libanton in the host's
 process, an instance a source slot, its MIDI through the library's host-I/O backend
 (`include/anton_hostio.h`) instead of a JACK client. Built with the rest when the LV2 headers
-are there (`lv2`; `-DLV2=OFF` leaves it out) into `build/anton.lv2/`: `anton.so` (linked to
-`libanton.so.1`), `manifest.ttl`, `anton.ttl`, `presets.ttl` and the shipped presets
-(`tools/make_lv2_presets.py` makes the manifest and the banks from `presets/`).
-`cmake --install build --prefix /usr` installs the bundle to `ANTON_LV2_DIR` (default
-`lib/lv2/anton.lv2`) next to the library it needs. To try it without installing:
+are there (`lv2`; `-DLV2=OFF` leaves it out) into `build/anton.lv2/`: `anton.so`, its own
+copy of `libanton.so.1` (found by the RPATH `$ORIGIN`), `manifest.ttl`, `anton.ttl`,
+`presets.ttl` and the shipped presets (`tools/make_lv2_presets.py` makes the manifest and the
+banks from `presets/`; the banks with their labels in `manifest.ttl` too, where zynthian reads
+them), and zynthian's widget (`plugins/lv2/widget/zynthian_widget_anton.py` with
+`zynlibs/anton/anton_shm.py` and `anton_grid.py` beside it, which it loads first; its
+`zyngui:widget` statements merged into `manifest.ttl`). `cmake --install build --prefix /usr`
+installs the bundle to `ANTON_LV2_DIR` (default `lib/lv2/anton.lv2`); the Arch and Alpine
+packages carry it (`packaging/`). To try it without installing:
 `LV2_PATH=$PWD/build/lv2path:/usr/lib/lv2` (`tests/lv2plugin_test.py` makes `build/lv2path`,
 a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and at its prompt
 `preset urn:anton:preset:sequencer:step_seq`.
@@ -756,6 +760,16 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
   `anton_state_set`: the preset, its script, values and data), `<urn:anton:lv2#preset>` the
   shipped preset it came from, `<urn:anton:lv2#jack_out>` the port the output carries
   (`ANTON_PORT_*`, default Port 1: what a JACK client's `midi_out` carries).
+- **Its own libanton:** `anton.so` loads the bundle's `libanton.so.1` (DT_RPATH `$ORIGIN`,
+  before `LD_LIBRARY_PATH` and the system's), so a system with another anton-ctrl's
+  `/usr/lib/libanton.so.1` (another API) does not change the plugin: the bundle's library is
+  the one the plugin was built with. Every Anton instance in a host process loads the same
+  bundle, so the same library and one runtime. zynthian's in-process engine (Python, ctypes on
+  the system's `libanton.so.1`, in zynthian-ui) and the plugin (in jalv, the bundle's copy) are
+  two libraries in two processes, so two runtimes, and that is fine: they share nothing but the
+  shm files' protocol. (A process that had the system's `libanton.so.1` loaded before the
+  plugin would get that one for the plugin too: the loader matches the soname first. jalv
+  does not load it.)
 - **One runtime per process:** created at the first `activate()` or state restore (a host's
   scan, which only instantiates, boots nothing), never destroyed by an instance (it ends with
   the process). Its directory is the process's own (`$XDG_RUNTIME_DIR/anton-PID`, else
@@ -796,6 +810,11 @@ tests/shm_reader_test.py --writer real  # the reader's tests on the plugin's wri
                                     # (build/libanton_shm_writer.so)
 ANTON_WIDGET_REAL=harness tests/anton_widget_test.py RealPlugin  # the widget on the plugin
                                     # (uniwidgets 0.8 on PYTHONPATH; or a jalv's pid)
+tests/lv2bundle_test.py             # cmake --install into a temporary prefix: the files, the
+                                    # widget, RPATH $ORIGIN (the bundle's libanton mapped), the
+                                    # bank labels by lilv from the manifests alone, the harness
+ctest --test-dir build              # these (no JACK) and anton_test, grid_fixtures_test,
+                                    # shm_reader_test, tools/rename_gate.py; 77 is a skip
 ```
 
 `ANTON_LV2_STATS=PATH` makes each instance write `anton_stats` to `PATH.SLOT` at its cleanup

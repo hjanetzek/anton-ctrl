@@ -5,12 +5,13 @@
 pkgname=anton-ctrl
 pkgver=0.1.0_git20261206
 pkgrel=0
-pkgdesc="Anton: a Linux host for Electra One presets and firmware (unofficial): libanton and the AntonWidget QML module"
+pkgdesc="Anton: a Linux host for Electra One presets and firmware (unofficial): libanton, the AntonWidget QML module and the anton.lv2 plugin"
 url="https://github.com/hjanetzek/anton-ctrl"
 arch="aarch64 x86_64 armv7"
 license="GPL-3.0-only"
 depends=""
-makedepends="cmake samurai make g++ zlib-dev alsa-lib-dev pipewire-jack-dev qt6-qtbase-dev qt6-qtdeclarative-dev"
+# lv2-dev (headers) and python3 (tools/make_lv2_presets.py): the LV2 plugin, usr/lib/lv2/anton.lv2
+makedepends="cmake samurai make g++ zlib-dev alsa-lib-dev pipewire-jack-dev qt6-qtbase-dev qt6-qtdeclarative-dev lv2-dev python3"
 subpackages="$pkgname-dev"
 options="!check"  # the tests need presets and a JACK server; anton-ctrl's CI runs them
 
@@ -21,8 +22,11 @@ build() {
 		-DCMAKE_INSTALL_LIBDIR=lib \
 		-DHIRES=OFF \
 		-DWIDGET=ON \
-		-DLIBRARY=ON
-	cmake --build build --target libanton antonwidget
+		-DLIBRARY=ON \
+		-DLV2=ON
+	# anton_lv2: the LV2 bundle (anton.so, its own libanton.so.1, the TTL, presets,
+	# zynthian's widget), installed to /usr/lib/lv2/anton.lv2
+	cmake --build build --target libanton antonwidget anton_lv2
 }
 
 package() {
