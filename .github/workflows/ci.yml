@@ -95,6 +95,8 @@ jobs:
         run: tests/lv2_test.py
       - name: tests/grid_fixtures_test.py
         run: tests/grid_fixtures_test.py
+      - name: tests/shm_reader_test.py
+        run: tests/shm_reader_test.py
       - name: tests/pattern_test.py
         run: tests/pattern_test.py
       - name: tools/rename_gate.py
@@ -172,6 +174,8 @@ jobs:
         run: tests/anton_test.py
       - name: tests/grid_fixtures_test.py
         run: tests/grid_fixtures_test.py
+      - name: tests/shm_reader_test.py
+        run: tests/shm_reader_test.py
       - name: tests/pattern_test.py
         run: tests/pattern_test.py
       - name: tests/presetfiles_test.sh

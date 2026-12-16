@@ -372,7 +372,9 @@ The reader keeps its own index `r` (u32). While `r != gen`:
    `r + 512`, `gen` is already `r + 512`.)
 4. apply the record, `r = r + 1`.
 
-**Lapped:** resume at `r = (gen - 384) mod 2^32`: inside the ring, with room for the writer, so
+**Lapped:** resume at `r = (gen - 384) mod 2^32`, with `gen` re-read after the copy (not the
+value loaded before it); if that resume fails at once (fewer than 384 records ever written, or
+lapped again right away), set `r = gen` instead, so the cursor always moves on: inside the ring, with room for the writer, so
 the newest records (newer than any snapshot that made the reader rewind) are still applied; the
 per-record checks above keep it safe and re-applying an old record is harmless. Values older than
 those come back with the next snapshot (refreshed within a second while values change, §3.2) or
@@ -632,7 +634,13 @@ def read_values(self):
             break
         self.apply(rec)                           # all pages: one dict lookup per record
         self.r = (self.r + 1) & M
-    self.r = (self.w[VALUES_GEN] - 384) & M       # lapped: resume inside the ring (§4.3)
+        self.resumed = False
+    g = self.w[VALUES_GEN]                        # the gen re-read after the copy, not the one before
+    if self.resumed and self.r == self.resume_at: # the last resume failed at once (gen < 384, or
+        self.r = g                                # lapped again): give up and start at gen
+    else:
+        self.r = self.resume_at = (g - 384) & M   # lapped: resume inside the ring (§4.3)
+    self.resumed = True                           # cleared after a record is applied
 ```
 
 ## 8. Decisions on the draft's open points
