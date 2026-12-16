@@ -733,8 +733,17 @@ DrivenByMoss. The emulator side:
         `tests/lv2plugin_test.py [--jack]` (jalv, Carla). Every note on after the roll's first
         beat on its frame at 128, 256, 1000 and 1024 frames (jalv, Carla) and varying blocks.
   - [x] The API numbered 18 (anton-zynthian reviewed `include/anton_hostio.h`, 2026-12-16).
-  - [ ] Packaging: `lv2` in the Arch PKGBUILD's and the APKBUILD's makedepends and the bundle
-        in a package (`lib/lv2/anton.lv2`); zynthian's LV2 list (Z).
+  - [x] The bundle complete (2026-12-17, branch `wip/lv2-pkg`, found by plugin-widgets in
+        zynthian): the banks with their labels in `manifest.ttl` (zynthian showed
+        `urn:anton:bank:sequencer`); zynthian's widget and its `anton_shm.py`, `anton_grid.py`
+        in the bundle, its statements in the manifest; the bundle's own `libanton.so.1`, RPATH
+        `$ORIGIN` (an older anton-ctrl package's API 17 libanton was loaded);
+        `tests/lv2bundle_test.py`; the host tests in CTest (`ctest --test-dir build`).
+  - [x] Packaging (2026-12-17, branch `wip/lv2-pkg`): `lv2` and python in the Arch PKGBUILD's
+        and the APKBUILD's makedepends, `-DLV2=ON`, target `anton_lv2`: the packages carry
+        `usr/lib/lv2/anton.lv2`.
+  - [ ] The packages built by the builders (device-testing: arch-builds, nura-builds) and the
+        bundle tried from the package on a device; zynthian's LV2 list (Z).
   - [ ] The roll's first steps a period late in LV2 hosts (no "starting" state in
         `time:Position`). A start on a bar could be on the grid if the engine made the first
         steps ahead while the transport stands there (an "armed" start, as JACK's starting

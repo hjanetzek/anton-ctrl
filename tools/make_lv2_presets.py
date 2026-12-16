@@ -4,13 +4,20 @@
 bank per folder, Automation and Sequencer, a preset per .eproj or .epr).
 
     tools/make_lv2_presets.py BUNDLE [--presets presets] [--binary anton.so]
+        [--widget plugins/lv2/widget/manifest.ttl]
 
-writes BUNDLE/manifest.ttl (the plugin, its data files, each preset) and
-BUNDLE/presets.ttl (a pset:Bank per folder, a pset:Preset per file: its
+writes BUNDLE/manifest.ttl (the plugin, its data files, each bank with its
+label, each preset; with --widget the zynthian widget's statements merged in)
+and BUNDLE/presets.ttl (a pset:Bank per folder, a pset:Preset per file: its
 label the file's name with "_" as a space, its state only the key
 <urn:anton:lv2#preset>, the file's path under the bundle's presets/, which
 the plugin loads) and copies the preset files into BUNDLE/presets/. Standard
 library only; the output is deterministic (sorted).
+
+The banks are declared in manifest.ttl with their labels (and again in
+presets.ttl): zynthian reads a bank's label from the world lilv loads at
+start, the manifests, without loading presets.ttl, and showed the bank URIs
+(as zynthian-fm1player's gen_ttl.py does).
 """
 import argparse
 import re
@@ -49,11 +56,27 @@ def banks(presets):
     return out
 
 
+def merge_widget(manifest, widget):
+    """the widget's statements after the manifest's, its @prefix lines with the manifest's
+    (those not there yet), its comments left out"""
+    prefixes, body = [], []
+    for line in widget.splitlines():
+        if line.startswith("@prefix"):
+            if line.split()[1] not in manifest[0]:
+                prefixes.append(line)
+        elif not line.startswith("#"):
+            body.append(line)
+    head = manifest[0] + "".join(l + "\n" for l in prefixes)
+    return [head] + manifest[1:] + ["\n# the zynthian widget (plugins/lv2/widget/manifest.ttl)\n"
+                                    + "\n".join(body).strip("\n") + "\n"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("bundle")
     parser.add_argument("--presets", default=str(REPO / "presets"))
     parser.add_argument("--binary", default="anton.so")
+    parser.add_argument("--widget", help="the zynthian widget's manifest.ttl, merged in")
     args = parser.parse_args()
     bundle = Path(args.bundle)
     presets = Path(args.presets)
@@ -65,6 +88,8 @@ def main():
     body = [PREFIXES]
     for bank, items in found:
         bank_uri = "urn:anton:bank:%s" % ident(bank)
+        manifest.append("\n<%s>\n    a pset:Bank ;\n    lv2:appliesTo <%s> ;\n    rdfs:label %s ;\n"
+                        "    rdfs:seeAlso <presets.ttl> .\n" % (bank_uri, PLUGIN, quoted(bank)))
         body.append("\n<%s>\n    a pset:Bank ;\n    lv2:appliesTo <%s> ;\n    rdfs:label %s .\n"
                     % (bank_uri, PLUGIN, quoted(bank)))
         for label, rel in items:
@@ -78,6 +103,8 @@ def main():
             target = bundle / "presets" / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(presets / rel, target)
+    if args.widget:
+        manifest = merge_widget(manifest, Path(args.widget).read_text())
     (bundle / "manifest.ttl").write_text("".join(manifest))
     (bundle / "presets.ttl").write_text("".join(body))
     print("%s: %d banks, %d presets" % (bundle, len(found), sum(len(i) for _, i in found)))
