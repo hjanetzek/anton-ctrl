@@ -936,6 +936,36 @@ nura-builds `0.1.0_git20261214172957-r0`); `git fetch` when the package is newer
 `--pkg-tests REF|tree` for others. The tree's tests may need newer API than the package has
 (`anton_read_lane_samples` before API 13), and a test the commit doesn't have yet is a SKIP.
 
+**A kept VM for JACK work (`anton-dev`).** JACK and audio tests don't run on the development
+machine (its PipeWire is the owner's working setup, and other JACK clients there, zynthian's
+zynseq as the timebase master or starting, stopping and relocating the transport, move the
+notes the tests time): they go into a VM kept for that, `anton-dev` (Arch, made once by
+`tools/vm-test.sh --keep --name anton-dev pattern`, which also built this tree in it at
+`~/anton-ctrl/build`). Its SSH port: `vm_new.sh port anton-dev` (2602 at its creation;
+`$ZYNTHIAN_UI_DIR/tools/vm_new.sh`): `vm_new.sh ssh anton-dev` logs in, `vm_new.sh start|stop
+anton-dev` after a reboot, `vm_new.sh rm anton-dev` removes it. Sync the tree and rebuild
+incrementally (vm-test.sh's excludes):
+
+```sh
+ssh="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $($ZYNTHIAN_UI_DIR/tools/vm_new.sh port anton-dev)"
+rsync -a -e "$ssh" --exclude=/.git --exclude='/build/' --exclude='/build-*/' \
+    --exclude=/tests/build/ --exclude=__pycache__ --exclude=/data ./ user@127.0.0.1:anton-ctrl/
+$ssh user@127.0.0.1 'cmake --build anton-ctrl/build'
+```
+
+A JACK test on the VM's private jackd2 at a given period (`-p1024` here), in one SSH session
+(the VM's logind ends a session's processes with it):
+
+```sh
+$ssh user@127.0.0.1 'sudo prlimit --pid $$ --memlock=unlimited:unlimited; . /opt/jack/env.sh
+    /usr/local/bin/jackd --no-realtime -n dev -d dummy -r48000 -p1024 > /tmp/jackd.log 2>&1 &
+    sleep 2; cd anton-ctrl && JACK_DEFAULT_SERVER=dev QT_QPA_PLATFORM=offscreen \
+    tests/pattern_test.py --jack; kill %1'
+```
+
+(`PATTERN_DUMP=FILE` has `pattern_test.py` append each master's raw output, the events and the
+transport every cycle, to FILE.)
+
 Two settings of the VM are not the devices': the suites run with an unlimited memlock limit
 (Arch's VM has that already; `--memlock-default` keeps Nura's 8 MB: jackd2's libjack then prints
 "Cannot lock down ... memory area" on stderr, which `anton_test.py`'s quiet-library check counts;
