@@ -1109,7 +1109,8 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "midiIn":{"tagged","dropped","sysex","sysexDropped","sysexIgnored"},
  * "jack":{"running","clients","xruns",
  * "following","client","bpm","rolling","quarter","pulses","starts","stops",
- * "continues","relocations","joins","interpolatedCycles","stalls"},
+ * "continues","relocations","joins","interpolatedCycles","stalls",
+ * "placed","placedLate","placeDropped"},
  * "widgets":{"watched","frames","bitmaps","largestOps","impure":{"mode",
  * "total","byApi":{API:N},"byControl":[{"slot","control","api","count",
  * "where"}]}} ("Paint purity" below),
@@ -1121,7 +1122,10 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * map in force ("given": the host's, else the default), "to" "chain",
  * "port" or null, "dropped" the messages a null route dropped,
  * "jackPort" the output's JACK port (null without a client). "jack" is the runtime's: its
- * clients and the transport follower ("client" the one that runs it);
+ * clients and the transport follower ("client" the one that runs it;
+ * API next: "placed" the pattern notes placed by their beat on the
+ * transport, "placedLate" those that came after their cycle (at frame 0),
+ * "placeDropped" the note ons made for a position the transport left);
  * each source's "jack" its own client's (absent without one).
  * The firmware thread's stalls (API 6): a stall is the time between two
  * chances for its MIDI interrupt (which takes the clock and every source's

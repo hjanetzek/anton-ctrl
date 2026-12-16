@@ -31,13 +31,18 @@
  * Timing: what comes in is handed to the firmware one JACK period after the
  * cycle it arrived in, at its frame's offset (a thread per client waits for
  * each event's time), so the spacing of events survives; what the firmware
- * sends goes out one period after it was sent, at the matching frame.
+ * sends goes out one period after it was sent, at the matching frame. The
+ * modulation engine's pattern notes on the JACK transport (S2) are made
+ * ahead of their cycle and go out where the cycle's transport reaches
+ * their beat (hosttransport.h): on the transport's grid, no period later.
  *
  * The transport: one follower for the process (jackTransport* below), run
  * in the process callback of one of the clients that follow the transport
  * (handed to another when that one stops); its Start, Stop, Continue, Song
  * Position and clock reach every context (tag 0), a join's only the one
- * that joins.
+ * that joins. The position each cycle is the process's one
+ * (host/bsp/hosttransport.h: computed once a cycle by the first client in
+ * it, every client placing its pattern notes by it).
  */
 #pragma once
 
@@ -96,12 +101,19 @@ public:
     /* the same as the library's port map says: to the port's own output
      * (own), to midi_out (chain), both or neither */
     void sendRouted(int port, const uint8_t *message, size_t length, bool own, bool chain,
-                    uint64_t monotonicUs = 0);
+                    uint64_t monotonicUs = 0, double beats = -1, uint32_t gen = 0);
     /* send() stamped with the time it is to go out at (CLOCK_MONOTONIC, us,
      * up to a few tens of ms ahead; in time order, after whatever was
-     * stamped before): placed at that frame, a period later as the rest */
-    void sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs);
+     * stamped before): placed at that frame, a period later as the rest;
+     * with a beat and the host transport's generation (gen not 0: a
+     * pattern's note on the transport, hosttransport.h) where this cycle's
+     * transport reaches that beat, a note on made for a position since
+     * left (a stop, a relocation) dropped */
+    void sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
+                double beats = -1, uint32_t gen = 0);
     bool running(void) const;
+    /* the server's period (us) as the last cycle had it, 0 before one */
+    uint32_t periodUs(void) const;
     /* "" before the start */
     std::string name(void) const;
     const JackMidiOptions &options(void) const;
@@ -147,11 +159,13 @@ JackTransportStats jackTransportStats(void);
 
 bool jackMidiStart(const JackMidiOptions &options);
 void jackMidiSend(int port, const uint8_t *message, size_t length);
-void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs);
+void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
+                    double beats = -1, uint32_t gen = 0);
 std::string jackMidiClientName(void);
 std::string jackMidiDescribe(void);
 void jackMidiStop(void);
 JackMidiStats jackMidiStats(void);
+uint32_t jackMidiPeriodUs(void);
 
 /* --- the JACK frame time (libanton's timestamped lanes) --- */
 

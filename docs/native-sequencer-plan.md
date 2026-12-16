@@ -1,6 +1,7 @@
 # Plan: native sequencing (patterns in the engine, sample-accurate output, clips for zynseq)
 
-Status: S1 built (2026-12-14: docs/patterns.md, presets/Sequencer); S2 and S3 planned. Asked by the owner after the question "do sequencers
+Status: S1 built (2026-12-14: docs/patterns.md, presets/Sequencer); S2's core built for the JACK
+transport (2026-12-16, branch `wip/s2-timing`: §3 "Status"); the rest of S2 and S3 planned. Asked by the owner after the question "do sequencers
 have to go through Lua?" Three parts: patterns played by the native engine (S1), MIDI out with
 frame offsets from the JACK callback (S2), and a pattern dumped into a zynthian sequencer clip
 (S3, as a first step towards zynseq playing Anton's patterns).
@@ -82,6 +83,33 @@ p:stop(); p:start(); p:position()                    -- position for the scope
   grid (target: within the period's frame, ≤ 1 sample of the scheduled time), idle and during
   another preset's load.
 
+**Status (2026-12-16, the core: steps timed in transport frames).** The lag the owner measured
+(the notes a constant two JACK periods behind the transport on jackd2, three on pipewire: 64 ms
+at 1024 frames) was not how notes left (the timed output already wrote them at frame offsets)
+but when they were made: the follower turned the transport into MIDI clock pulses, the pulses
+reached the engine through the firmware's input and main loop, and a step was made from its
+pulse's arrival. Built (docs/patterns.md "Timing"):
+- one abstract transport input, a position at a frame (`host/bsp/hosttransport.h`), fed by the
+  JACK clients each cycle (the first in a cycle computes it, every client takes the same one;
+  the follower makes its MIDI clock from it) and by a simulated backend for the tests; the LV2
+  backend (docs/lv2-plugin-plan.md P1) feeds `time:Position` into the same input;
+- the engine's patterns make their steps ahead from it (the anchor: the position at a time, the
+  tempo, a generation renewed by every start, stop and relocation), each note stamped with its
+  beat and generation;
+- the JACK callback places a note where its own cycle's transport reaches the beat (a tempo
+  change reschedules it), drops a note on made for a position left (a stop, a relocation),
+  plays what was due before the change; jackd2's starting cycle makes even a roll's first
+  steps land on the grid.
+
+Measured (the Arch VM, jackd2, `pattern_test.py --jack`): the latency 0.000-0.005 ms (was 42.77,
+10.78, 5.44 ms at 1024, 256, 128 frames), every note within 0.013 ms (a frame is 0.021 ms) of the
+grid, also after a tempo change, a relocation and a continue, and during loads. On MIDI clock
+(an external master, `ANTON_TRANSPORT_MIDI`) the transport locks onto the pulses' arrivals (their
+JACK frames) and the steps are made ahead from the predicted pulses, two periods earlier than they
+arrive: 43.02 ms behind the clock at 1024 frames to 0.00 ms, the downbeat after a Start still two
+periods late. Open: the modulation engine's lanes and `midi.at` on the transport frames,
+14-bit/NRPN, pipewire's figures.
+
 ## 4. S3: a pattern dumped into a zynseq clip
 
 A first step towards zynseq playing Anton's patterns: one action exports what a source plays
@@ -110,7 +138,7 @@ into a zynseq pattern (a "clip" in the chain's sequencer cell), as the eka roll 
 | Step | What | Where | Done when |
 | --- | --- | --- | --- |
 | S1 | `modulation.pattern`, generators (euclid, random, arp), probability/ratchet/micro timing, note-offs, teardown; two Sequencer presets | here (firmware, presets) | a 16-step pattern plays in time without Lua per step (onsets on the transport grid within 1 ms on the firmware's output timer, also during a load); tests and screenshots |
-| S2 | timestamped output, the JACK callback rendering with frame offsets, lookahead ring, 14-bit/NRPN for modulations | here (library) | note onsets within one sample of their scheduled frame on JACK; bench before/after |
+| S2 | timestamped output, the JACK callback rendering with frame offsets, lookahead ring, 14-bit/NRPN for modulations | here (library) | note onsets within one sample of their scheduled frame on JACK; bench before/after (the patterns on the JACK transport: done, §3 "Status") |
 | S3a | `anton_pattern_export`, `anton_capture` (API +1) | here (library) | Euclidean captured for 2 bars gives its pattern; an S1 pattern exports exactly |
 | S3b | "Export to sequencer" in zynthian, writing a zynseq pattern | zynthian-ui (electra-engine) | the exported pattern plays from zynseq in time with the transport |
 

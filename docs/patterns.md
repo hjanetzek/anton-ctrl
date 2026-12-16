@@ -93,10 +93,69 @@ clock's timer interrupt (every 250 µs). For each pattern of a running context w
 transport rolls: the steps whose onset comes within the horizon are made into events, in step
 order: the step's beat (`k × division`, `k` the steps since the transport's beat 0, so step 1 is
 on the bar for patterns of whole bars), swing (odd `k`), micro timing, clamped not to precede the
-step before or the roll's start; mapped to a time through the last clock pulse the follower took
-in and its length (`TransportPosition`). A note made more than half a step after its time is not
-played (counted, `skipped`). The events due are sent in time order (offs before ons at the same
-time, a tie's legato off after the next note's on).
+step before or the roll's start; mapped to a time on the transport: the host's transport
+position when the preset follows it (below, "Timing"), else the last clock pulse the follower
+took in and its length (`TransportPosition`). A note made more than half a step after its time
+is not played (counted, `skipped`). The events due are sent in time order (offs before ons at
+the same time, a tie's legato off after the next note's on).
+
+**Timing (S2): steps in transport frames.** With the host's transport (the library's
+`ANTON_TRANSPORT_JACK`, the standalone's `--transport jack`) the engine does not wait for the
+clock pulses: those reach it through the follower, the firmware's input and its main loop, two
+JACK periods after the transport passed them (three under pipewire), and every note came that
+much behind the transport. Instead:
+
+- **One transport input, a position at a frame** (`host/bsp/hosttransport.h`): a backend gives,
+  once a cycle of its audio thread, where the transport is at the cycle's frame 0 (rolling or
+  starting, the frame, BBT and tempo, the BBT's frame offset). The JACK clients feed it from
+  `jack_transport_query` (the first client in a cycle that follows the transport computes it,
+  the others take the same one); an LV2 plugin's `run()` will feed it from `time:Position`
+  (docs/lv2-plugin-plan.md). Out of it come the cycle's position in quarter notes (the BBT,
+  dejittered: JACK's tick is a whole number, so the position is the last one continued at the
+  tempo where that falls inside the tick the BBT names, which narrows it to a few frames; with
+  a frame offset it is exact), what changed (a start from the top, a start elsewhere, a stop, a
+  relocation: the follower makes its MIDI clock from these, as before), and a **generation**
+  that every start, stop and relocation renews.
+- **The engine's anchor** (`luaTransport.h transport_hostAnchor`, for a preset whose clock
+  source takes the input the transport's clock arrives on): the latest position at a time, the
+  tempo, the generation, where its change put the transport. A pattern's steps are made from it
+  up to the lookahead ahead of now (at most 250 ms past the latest position), each at the time
+  the transport reaches its beat: exact for a steady tempo. Its beats count from the bar the
+  last Start came at, as the MIDI clock's do (`p:position()`, `onStep` take the same).
+- **Placed by the beat.** Each note goes to the timed output with its beat and generation; the
+  JACK callback of the cycle that renders it puts it where *that cycle's* transport reaches the
+  beat (`hostTransportPlace`): on the transport's grid, in the same cycle and at the same
+  offset as the transport passes it (as zynseq does), whatever the tempo did since it was made
+  (a tempo change mid-roll moves the notes made ahead to the new tempo's places). One that
+  comes after its cycle goes at frame 0 (counted, anton_stats `jack.placedLate`).
+- **Start, stop, relocation.** A change renews the generation. In the callback a note made in
+  an older one plays at frame 0 if its beat was due before the change (its "pulse" came first:
+  the stop-ordering rule below), a note on for after it is dropped (`placeDropped`), any other
+  message (a note off) goes at frame 0. The engine, seeing the new generation, drops the note
+  ons it had made and not sent, ends a tied note, and starts over from where the change put
+  the transport (the step there plays; after a stop, the notes off). jackd2 passes through a
+  *starting* cycle at the new place before it rolls (at a start and at a relocation): the
+  position is known a cycle ahead then, so even the first steps are made ahead and land on
+  the grid. A server without that cycle (or a start the engine sees late) gets the first steps
+  as soon as it can: at frame 0 of the next cycle, at most a period or two late.
+- **Edits** (`p:set`, `mute`, a Step Seq edit) act on the steps not made yet: a note already
+  made ahead (up to the lookahead, 30 ms) still plays; a note off for it (mute, stop, a step
+  edited away) follows it at once.
+- **MIDI clock** (an external master: the library's `ANTON_TRANSPORT_MIDI`, or a preset's clock
+  source other than the host transport's input). The pulses carry their arrival (through a
+  source's JACK input: the frame they came at, `hostMidiInTaggedAt`), and the transport locks
+  onto them (`TransportPosition::lockedUs`: the tempo from the last 25 pulses' spacing, the
+  next pulse expected a pulse's length after the last and moved a quarter of the way to where
+  it comes; a jump of more than half a pulse, a Start, Continue or Song Position starts it
+  again). The steps are made ahead from the predicted pulses (up to the lookahead, at most six
+  pulses or the lead and 20 ms past the last one) and stamped two periods of the source's JACK
+  client earlier than the pulse would arrive: the input reaches the firmware a period after its
+  frame, and the timed output puts a stamp a period later, so a note lands at its pulse's frame
+  (`patternOutputPeriodUs`). What remains: the step on the downbeat is made when the Start
+  arrives, a period after its frame, and goes out at the next cycle, two periods late (at 1024
+  frames 42.7 ms); a stop or a jump cannot be predicted, so the notes made ahead before it (up to
+  the lookahead and two periods past it) still play, their offs as soon as it arrives. Without
+  the timed output (ALSA) nothing of this applies: the notes go when due, from the interrupt.
 
 **On time.** With the host's timed output (`patternTimedOutput`: the library's JACK client of
 that source, or the standalone's `--midi jack`; not ALSA), a note goes out up to `LOOKAHEAD`
@@ -165,9 +224,38 @@ same.
 
 ## Measured
 
-`tests/pattern_test.py --jack` (x86 desktop, pipewire's JACK at 48 kHz, 1024 frames; the master
-build/jacktest, BBT exact): note ons against the transport's grid, the latency (a constant 64 ms
-here, three periods) taken out.
+**With S2** (steps in transport frames): `tests/pattern_test.py --jack` in the Arch test VM
+(`anton-dev`, jackd2's dummy driver at 48 kHz, 4 vCPUs; the master build/jacktest, BBT in whole
+ticks, no frame offset; three to five runs a period, every one passed): the note ons against the transport's grid where
+the master reads them, nothing taken out.
+
+| period | latency (median offset) | the largest offset from the grid | the roll's first beat, after a tempo change, a relocation, a continue |
+| --- | --- | --- | --- |
+| 1024 frames (21.3 ms) | 0.000-0.005 ms | 0.000-0.013 ms | on the grid (0.00 ms) |
+| 256 frames (5.3 ms) | 0.000-0.005 ms | 0.000-0.010 ms | on the grid |
+| 128 frames (2.7 ms) | 0.000-0.005 ms | 0.000-0.010 ms | on the grid |
+
+On MIDI clock (a child runtime with `ANTON_TRANSPORT_MIDI`, build/jacktest `--clock 120` into
+the source's Port 1 in, its Clock at the nearest frame to each 1/24 beat): every note on against
+its pulse's frame.
+
+| period | before (S1) | latency | the largest offset | the downbeat after Start |
+| --- | --- | --- | --- | --- |
+| 1024 frames | 43.02 ms (two periods) | 0.000 ms | 0.000-0.021 ms (a frame) | 42.67 ms (two periods) |
+| 256 frames | (two periods: 10.7 ms) | 0.000 ms | 0.000-0.021 ms (a frame) | 10.67 ms (two periods) |
+| 128 frames | (two periods: 5.3 ms) | 0.000 ms | 0.000-0.021 ms (a frame) | 5.33 ms (two periods) |
+
+Before it (S1, the steps made from the clock pulses), the latency was two periods on jackd2
+(42.77, 10.78, 5.44 ms) and three on pipewire (64 ms at 1024 frames), the largest offset once
+that was taken out 0.08-0.20 ms (whole ticks: the follower took the BBT's tick for the
+position). The same during the loads into another slot (60-105 loads in 6 s): 0.000 ms. The
+desktop's pipewire is not measured with S2 yet (README: no JACK runs on the development
+machine); its repeated first cycle of a roll is not a relocation, the notes in it go out
+once.
+
+S1's figures, for the record: `tests/pattern_test.py --jack` (x86 desktop, pipewire's JACK at
+48 kHz, 1024 frames; the master build/jacktest): note ons against the transport's grid, the
+latency (a constant 64 ms here, three periods) taken out.
 
 | | the largest offset from the grid |
 | --- | --- |
@@ -195,8 +283,8 @@ master's act (103-106 ms at 1024 frames, 23-26 ms at 256); the test allows six p
 Before the lookahead was 30 ms and the steps were made past the last pulse taken in, the same
 loads moved notes by up to 14 ms (the interrupt stalled up to 30 ms, the main loop longer). The
 first pulses of a roll come a JACK period early under pipewire (the server's position at the
-start of a roll repeats a cycle for the library's client), so the measure leaves the first beat
-out: a follower matter, for S2. One desktop run had a 1/16 note 56 ms off its step while
+start of a roll repeats a cycle for the library's client), so the measure left the first beat
+out (S2's test checks it on its own: at most two periods late, on jackd2 on the grid). One desktop run had a 1/16 note 56 ms off its step while
 zynthian ran on the same JACK server (zynseq as another transport client: it may be the timebase
 master, start, stop and relocate); in the VM, without it, none in 55 runs at three periods. The
 same kind of outlier comes when the server misses cycles: in the VM with four busy loops on its
@@ -216,13 +304,23 @@ again; the test now says when the master missed cycles, with their frames.
   double note on; two contexts; a reload and a suspension; pages.onChange in the background.
 - `tests/pattern_test.py` (the library; `--jack`): teardown by state restore, unload and reload;
   paint purity warned and refused; the background's page callbacks; with JACK the grid at
-  several tempi and divisions, probability against `render`, the grid during loads, the note
-  offs each way counted on midi_out, two sources on their own clients.
+  several tempi and divisions (the latency, the notes' median offset from the transport's
+  grid, at most 0.1 ms; every note within 1 ms), the roll's first beat, probability against
+  `render`, a tempo change, a relocation, a stop and a continue, the grid during loads, the
+  note offs each way counted on midi_out, two sources on their own clients.
+- `tests/hosttransport.sim` (tests/run.sh): the transport input without a server (the control
+  port's simulated backend, host/linux/simtransport.h): the position a cycle (start, starting,
+  relocation, stop, continue, a start at a bar), where a note goes by its beat and generation
+  (its frame, later, late, dropped, the offs), and the engine's steps on it at real time (each
+  with its beat and the tempo's step apart, a tempo change, a relocation, no note while
+  stopped, a continue).
 
 ## Later (not S1)
 
-- **S2**: every outgoing message timestamped (CCs, `midi.at`), the follower's roll start (its
-  first pulses a period early under pipewire), 14-bit/NRPN modulation output.
+- **S2** (the rest): every outgoing message timestamped (CCs, `midi.at`), the modulation
+  engine's timed lanes on the transport, 14-bit/NRPN modulation output; pipewire measured; on
+  MIDI clock, the input's frames handed over at once (the downbeat after a Start a period
+  sooner) and a stop's note ons dropped in the callback as on the JACK transport.
 - **S3**: `anton_pattern_export` (a pattern in zynseq's terms) and capture.
 - Parameter locks (per-step CCs, the owner's next), a pattern driving a lane (velocity or
   gate), per-step probability of ratchets, live arpeggiator (the held notes followed in the

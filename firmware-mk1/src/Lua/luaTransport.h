@@ -118,6 +118,33 @@ double transport_beatsAt(const PresetContext &context,
  * Clock (the modulation engine's patterns: luaPattern.cpp
  * pattern_beforeEpoch). nullptr: none. */
 extern void (*transportBeforeEpoch)(PresetContext &context, uint64_t atUs);
+/* The host's transport as a position at a time (ANTON_HOST, S2: the JACK
+ * transport the library's sources or the standalone's --transport jack
+ * follow, an LV2 host's time:Position later; host/bsp/hosttransport.h):
+ * where it is at atUs (micros64; a message stamped with that time goes out
+ * at that position), in beats (quarter notes from the engine's beat 0: the
+ * bar the last Start came at, as the follower's MIDI clock counts), its
+ * tempo, whether it rolls; gen changes at every start, stop and
+ * relocation, genBeats is where that put it and genUs when. The clock it
+ * feeds arrives on interface/port: the contexts following that input
+ * follow it. The modulation engine's patterns take their step times from
+ * it instead of the clock pulses, ahead of the pulses. */
+struct HostTransportAnchor {
+    bool rolling = false;
+    uint64_t atUs = 0;
+    double beats = 0;
+    double beatsPerUs = 0;
+    uint32_t gen = 0;
+    double genBeats = 0;
+    uint64_t genUs = 0;
+    uint8_t interface = 0;
+    uint8_t port = 0;
+};
+/* the host's (nullptr: none, the unit): false while there is none */
+extern bool (*transportHostAnchor)(HostTransportAnchor &out);
+/* the anchor, when @p context follows the host's transport (its clock
+ * source takes the input the host's clock arrives on); any thread */
+bool transport_hostAnchor(const PresetContext &context, HostTransportAnchor &out);
 /* A copy of the context's transport position (TransportPosition,
  * luaTransportState.h), taken whole: interrupts masked unless
  * @p inInterrupt. */

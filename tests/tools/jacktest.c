@@ -18,13 +18,27 @@
  *     into Port 1 in: sysex=F0002145027FF7), longsysex=LENGTH,PIECE (an
  *     F0 7D ... F7 message of LENGTH bytes, byte k = k % 128 for k = 2 ..
  *     LENGTH - 2, sent in events of PIECE bytes, one a cycle),
- *     cc=NUMBER,VALUE (a control change on channel 1 into Port 1 in).
+ *     cc=NUMBER,VALUE (a control change on channel 1 into Port 1 in),
+ *     clockstart and clockstop (with --clock BPM: a MIDI clock master into
+ *     Port 1 in: Start and the first Clock at frame 0 of the next cycle,
+ *     then a Clock every 1/24 beat at its frame, rounded to the nearest;
+ *     Stop. The first Clock's frame is printed: "clk0 ABSFRAME
+ *     FRAMESPERPULSE").
  *
  *   jacktest TARGET [--master BPM [--stall] [--bbt-offset] [--tempo-change FRAME:BPM]]
- *            [--seconds S] [--wait S] [--trace] [--from PORT] [T:ACTION ...]
+ *            [--seconds S] [--wait S] [--trace] [--from PORT] [--no-input] [--no-read]
+ *            [--clock BPM] [T:ACTION ...]
  *
  * --from PORT: read TARGET:PORT instead of TARGET:midi_out (the port map's
  * tests: "usbhost1", "Port 2 out").
+ *
+ * --no-read: do not read TARGET:midi_out (a clock master into a target
+ * another client reads).
+ *
+ * --no-input: do not connect into TARGET:Port 1 in (no actions into it):
+ * the graph then has no loop, and the server runs TARGET before this
+ * client in every cycle, so what TARGET writes in a cycle is read in the
+ * same one (pipewire may order a loop either way).
  *
  * --wait S: the target's ports may come up to S seconds later (a client
  * being made); connected as soon as they are there.
@@ -87,6 +101,14 @@ static unsigned char sysexBytes[256];
 static atomic_int sysexToSend = 0; /* its length, when it is to go */
 /* --stall: the tick stays at the beat's start */
 static int stallTick = 0;
+/* --clock BPM: the MIDI clock master's tempo, 0 none; asked to start (1)
+ * or stop (2); the first Clock's frame once started */
+static double clockBpm = 0;
+static atomic_int clockAsk = 0;
+static int clockRunning = 0;
+static jack_nframes_t clockFrame0 = 0;
+static long clockPulse = 0;
+static atomic_uint clockFirst = 0; /* clockFrame0 + 1 for main, once */
 
 /* --trace: the transport each cycle (main prints it) */
 static int traceTransport = 0;
@@ -213,6 +235,31 @@ static int process(jack_nframes_t nframes, void *arg)
     if (sysex > 0) {
         jack_midi_event_write(ob, 0, sysexBytes, (size_t)sysex);
     }
+    if (clockBpm > 0) {
+        const double perPulse = 60.0 * jack_get_sample_rate(client) / (24.0 * clockBpm);
+        int ask = atomic_exchange(&clockAsk, 0);
+        if (ask == 1 && !clockRunning) {
+            unsigned char start = 0xFA;
+            jack_midi_event_write(ob, 0, &start, 1);
+            clockRunning = 1;
+            clockFrame0 = base;
+            clockPulse = 0;
+            atomic_store(&clockFirst, base + 1);
+        } else if (ask == 2 && clockRunning) {
+            unsigned char stop = 0xFC;
+            jack_midi_event_write(ob, 0, &stop, 1);
+            clockRunning = 0;
+        }
+        while (clockRunning) {
+            const jack_nframes_t at = clockFrame0 + (jack_nframes_t)floor(clockPulse * perPulse + 0.5);
+            if ((int32_t)(at - (base + nframes)) >= 0) {
+                break;
+            }
+            unsigned char tick = 0xF8;
+            jack_midi_event_write(ob, (int32_t)(at - base) < 0 ? 0 : at - base, &tick, 1);
+            clockPulse++;
+        }
+    }
     return 0;
 }
 
@@ -229,6 +276,10 @@ static void drain(void)
             printf("sx %u %u %u\n", ev->frame, ev->size, ev->sum);
         }
         atomic_fetch_add(&evTail, 1);
+    }
+    unsigned first = atomic_exchange(&clockFirst, 0);
+    if (first) {
+        printf("clk0 %u %.6f\n", first - 1, 60.0 * jack_get_sample_rate(client) / (24.0 * clockBpm));
     }
     while (atomic_load(&tpTail) != atomic_load(&tpHead)) {
         struct Cycle *c = &cyclesSeen[atomic_load(&tpTail) % MAXTP];
@@ -258,6 +309,8 @@ int main(int argc, char **argv)
     double waitFor = 0;
     int master = 0;
     const char *fromPort = "midi_out";
+    int noInput = 0;
+    int noRead = 0;
     struct {
         double at;
         char action[64];
@@ -275,6 +328,12 @@ int main(int argc, char **argv)
             changeBpm = atof(strchr(argv[i], ':') + 1);
         } else if (strcmp(argv[i], "--stall") == 0) {
             stallTick = 1;
+        } else if (strcmp(argv[i], "--no-input") == 0) {
+            noInput = 1;
+        } else if (strcmp(argv[i], "--no-read") == 0) {
+            noRead = 1;
+        } else if (strcmp(argv[i], "--clock") == 0 && i + 1 < argc) {
+            clockBpm = atof(argv[++i]);
         } else if (strcmp(argv[i], "--trace") == 0) {
             traceTransport = 1;
         } else if (strcmp(argv[i], "--wait") == 0 && i + 1 < argc) {
@@ -332,14 +391,14 @@ int main(int argc, char **argv)
     snprintf(from, sizeof from, "%s:%s", target, fromPort);
     snprintf(to, sizeof to, "%s:Port 1 in", target);
     double waitStart = now();
-    while (jack_connect(client, from, jack_port_name(in)) != 0) {
+    while (!noRead && jack_connect(client, from, jack_port_name(in)) != 0) {
         if (now() - waitStart >= waitFor) {
             fprintf(stderr, "jacktest: cannot connect to %s's ports\n", target);
             return 2;
         }
         usleep(1000);
     }
-    if (jack_connect(client, jack_port_name(out), to) != 0) {
+    if (!noInput && jack_connect(client, jack_port_name(out), to) != 0) {
         fprintf(stderr, "jacktest: cannot connect to %s's ports\n", target);
         return 2;
     }
@@ -396,6 +455,10 @@ int main(int argc, char **argv)
                 }
                 longLength = length;
                 atomic_store(&longAt, 0);
+            } else if (strcmp(a, "clockstart") == 0) {
+                atomic_store(&clockAsk, 1);
+            } else if (strcmp(a, "clockstop") == 0) {
+                atomic_store(&clockAsk, 2);
             } else if (strncmp(a, "cc=", 3) == 0 && strchr(a, ',')) {
                 atomic_store(&ccToSend, (atoi(a + 3) << 8) | atoi(strchr(a, ',') + 1));
             }

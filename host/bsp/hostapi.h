@@ -421,12 +421,21 @@ int hostMidiOutputOwner(void);
  * for now. A sink that cannot place a message in time never gets one
  * (hostMidiTimedCheck says which can) */
 uint64_t hostMidiOutputTime(void);
+/* and, a pattern's note on the host's transport (hosttransport.h), the
+ * transport's generation it was made in (0: none) and its beat (into
+ * *beats): the host places it by them */
+uint32_t hostMidiOutputBeat(double *beats);
 /* whether the MIDI out of the context with tag (1-72) places messages at a
  * time ahead (the library's JACK client of that source, the standalone's
  * JACK client; not ALSA): set by the host's MIDI layer (midi.cpp), nullptr
  * none. The modulation engine's patterns ask it (luaPattern.h
  * patternTimedOutput) */
 extern bool (*hostMidiTimedCheck)(int tag);
+/* and that output's period (us: the JACK client's; 0 none), set with it:
+ * the modulation engine's patterns on MIDI clock make their notes that
+ * much ahead of the clock's arrival twice (luaPattern.h
+ * patternOutputPeriodUs) */
+extern uint32_t (*hostMidiTimedPeriodUs)(int tag);
 /* a channel or system message (1-3 bytes, not SysEx) into a port (0-4) of
  * the board, meant for one preset context: tag the slot (1-72) whose context
  * alone hears it, 0 every one, hostMidiTagTransport the shared transport's

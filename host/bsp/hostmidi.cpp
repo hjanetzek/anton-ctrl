@@ -137,16 +137,28 @@ struct Assembler {
 
 /* the tag of the message being handed to the sink (hostMidiOutputOwner) */
 static int sinkOwner = 0;
-/* and its time, if stamped (hostMidiOutputTime) */
+/* and its time, if stamped (hostMidiOutputTime), and its beat on the host's
+ * transport (hostMidiOutputBeat) */
 static uint64_t sinkTime = 0;
+static double sinkBeats = -1;
+static uint32_t sinkGen = 0;
 /* the sink the output is polled to (the timed messages go straight to it) */
 static HostMidiSink outputSink = nullptr;
 
 bool (*hostMidiTimedCheck)(int tag) = nullptr;
+uint32_t (*hostMidiTimedPeriodUs)(int tag) = nullptr;
 
 uint64_t hostMidiOutputTime(void)
 {
     return sinkTime;
+}
+
+uint32_t hostMidiOutputBeat(double *beats)
+{
+    if (beats) {
+        *beats = sinkBeats;
+    }
+    return sinkGen;
 }
 
 extern "C" uint8_t hostMidiOwnerTag(void)
@@ -458,7 +470,7 @@ bool timedOutput(uint8_t tag)
  * UART buffers, which would lose its time): as the firmware's interface and
  * port would have it go out (the sink's port numbers, its owner's tag) */
 bool sendAt(uint8_t tag, MidiInterface::Type interface, uint8_t port, const uint8_t *bytes,
-            uint8_t length, uint64_t micros64)
+            uint8_t length, uint64_t micros64, double beats, uint32_t gen)
 {
     if (!outputSink || port > 2) {
         return false;
@@ -485,10 +497,20 @@ bool sendAt(uint8_t tag, MidiInterface::Type interface, uint8_t port, const uint
     }
     sinkOwner = tag;
     sinkTime = hostMonotonicFromMicros(micros64);
+    sinkBeats = gen ? beats : -1;
+    sinkGen = gen;
     outputSink(sinkPort, 0, bytes, length);
     sinkTime = 0;
+    sinkBeats = -1;
+    sinkGen = 0;
     sinkOwner = 0;
     return true;
+}
+
+uint32_t timedPeriod(uint8_t tag)
+{
+    uint32_t (*period)(int) = hostMidiTimedPeriodUs;
+    return period ? period(tag) : 0;
 }
 
 struct TimedHooks {
@@ -496,6 +518,7 @@ struct TimedHooks {
     {
         patternTimedOutput = timedOutput;
         patternSendAt = sendAt;
+        patternOutputPeriodUs = timedPeriod;
     }
 } timedHooks;
 

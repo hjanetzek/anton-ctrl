@@ -86,12 +86,26 @@ size_t pattern_describe(char *buffer, size_t size);
  * library's JACK client places them at their frame), and the send. With it
  * the engine sends notes up to its lookahead early, stamped, so a stall of
  * the firmware thread (another preset's load) does not move them; without
- * it they are sent when due, from the interrupt.
+ * it they are sent when due, from the interrupt. On the host's transport
+ * (luaTransport.h transport_hostAnchor) a pattern's note also carries its
+ * beat and the transport's generation it was made in (gen 0, beats -1:
+ * none): the host places it where the transport reaches that beat
+ * (host/bsp/hosttransport.h hostTransportPlace).
  */
 extern bool (*patternTimedOutput)(uint8_t tag);
+/* The timed output's period (us; 0 none): a message stamped T goes out at
+ * its frame when sent before T + one period, and a MIDI message that
+ * arrived in a JACK cycle reached the firmware stamped two periods after
+ * the frame a message stamped then goes out at (the input is handed over a
+ * period late, the output goes a period after its stamp). The engine's
+ * patterns on MIDI clock make their steps that much earlier than the
+ * pulses' arrivals predict, so they land on the clock's frames. */
+extern uint32_t (*patternOutputPeriodUs)(uint8_t tag);
 extern bool (*patternSendAt)(uint8_t tag,
                              MidiInterface::Type interface,
                              uint8_t port,
                              const uint8_t *bytes,
                              uint8_t length,
-                             uint64_t micros64);
+                             uint64_t micros64,
+                             double beats,
+                             uint32_t gen);
