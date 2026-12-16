@@ -151,3 +151,9 @@ electra-engine decides with the owner after phase 2 (the UI over shm working in 
    backend at their frame, behind one abstract "position at frame" transport input. zynthian-host
    builds it now against the JACK backend (the in-process engine and standalone benefit at once);
    P1 then feeds time:Position into the same interface and drains the output ring at frames.
+   **Built (2026-12-16, master; docs/patterns.md "Timing (S2)"):** latency 0 at 1024/256/128 frames
+   (JACK transport and MIDI clock). P1's interface is `host/bsp/hosttransport.{h,cpp}` (no JACK
+   headers): in `run()`, build a `HostTransportInput` from `time:Position` and call
+   `hostTransportCycle`; place output records carrying a generation with `hostTransportPlace`
+   (jackmidi.cpp's render loop is the model), `usAt0` the stamp that renders at frame 0. A host
+   without a "starting" state gives a roll's first steps up to about a period late.
