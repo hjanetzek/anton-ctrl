@@ -1,0 +1,13 @@
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix zyngui: <http://zynthian.org/ns/lv2/zyngui#> .
+
+# Anton's zynthian widget (a uniwidgets 0.8 declaration): into the anton.lv2 bundle with
+# zynlibs/anton/anton_shm.py and anton_grid.py beside it (the widget loads them from its own
+# directory first), and this file's statements in the bundle's manifest.ttl.
+
+<urn:anton:lv2> ui:ui <urn:anton:lv2#zynthian-widget> .
+
+<urn:anton:lv2#zynthian-widget>
+	a zyngui:widget ;
+	ui:binary <zynthian_widget_anton.py> ;
+	zyngui:apiVersion 1 .
