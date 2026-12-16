@@ -112,6 +112,8 @@ public:
     void sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
                 double beats = -1, uint32_t gen = 0);
     bool running(void) const;
+    /* the server's period (us) as the last cycle had it, 0 before one */
+    uint32_t periodUs(void) const;
     /* "" before the start */
     std::string name(void) const;
     const JackMidiOptions &options(void) const;
@@ -163,6 +165,7 @@ std::string jackMidiClientName(void);
 std::string jackMidiDescribe(void);
 void jackMidiStop(void);
 JackMidiStats jackMidiStats(void);
+uint32_t jackMidiPeriodUs(void);
 
 /* --- the JACK frame time (libanton's timestamped lanes) --- */
 

@@ -36,7 +36,14 @@ by MIDI clock are tests/patterns.sim's):
     p:stop(), mute, remove, the transport stopping, All Notes Off into the
     source's Port 1 in, a state restore and an unload: as many offs as ons
     of it on midi_out, the off soon after;
-  - two sources, each with its own patterns on its own client only.
+  - two sources, each with its own patterns on its own client only;
+  - MIDI clock as the transport (a child runtime with
+    ANTON_TRANSPORT_MIDI, build/jacktest --clock as an external master into
+    the source's Port 1 in, another reading its midi_out): every note on at
+    the frame of its clock pulse (the latency within LATENCY_MS, the notes
+    within 1 ms: the steps are made ahead from the pulses' arrivals, locked
+    onto, two periods earlier than they arrive), the first ones after the
+    Start as soon as the engine has it (at most three periods late).
 
     tests/pattern_test.py [--lib build/libanton.so] [--jack]
     tests/pattern_test.py --lib build-asan/libanton.so [--jack]
@@ -651,6 +658,75 @@ def test_purity(an, log):
     return painted, made, counted
 
 
+def child_clock(lib):
+    """a runtime on MIDI clock (ANTON_TRANSPORT_MIDI): a 16-step pattern of
+    sixteenths against build/jacktest's clock at 120 BPM into Port 1 in;
+    the note ons' frames against their pulses' (JSON)"""
+    an = z.anton(lib)
+    work = Path(tempfile.mkdtemp(prefix="anton-pattest-"))
+    an.create(str(work), transport=z.ANTON_TRANSPORT_MIDI, lua_watchdog_ms=250 * SLOW)
+    log = Log(an)
+    name = "anton-pt-clk"
+    an.source_load(3, FIXTURE, jackname=name, timeout_ms=60000 * SLOW)
+    log.wait("pattern fixture ready")
+    command(an, 3, 1)
+    log.wait("PAT made main")
+    reader = jacktest(name, "--no-input", seconds=5.5)
+    time.sleep(0.3)
+    sender = subprocess.Popen([str(JACKTEST), name, "--clock", "120", "--no-read", "--seconds",
+                               str(5.0 * SLOW), "--wait", "20", "0.5:clockstart",
+                               "4.5:clockstop"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+    out, _ = sender.communicate(timeout=120 * SLOW)
+    rate, events, _ = jack_events(reader)
+    clk0 = per_pulse = None
+    for line in out.splitlines():
+        if line.startswith("clk0 "):
+            clk0, per_pulse = int(line.split()[1]), float(line.split()[2])
+    result = {"period": PERIOD, "rate": rate, "clk0": clk0, "offsets": [], "first": [],
+              "wrong": []}
+    if clk0 is not None:
+        step = 6 * per_pulse
+        for frame, _, d, _ in events:
+            if len(d) == 3 and d[0] & 0xF0 == 0x90 and d[2] > 0:
+                k = int(round(((frame - clk0) & 0xFFFFFFFF) / step))
+                off = (((frame - clk0) & 0xFFFFFFFF) - k * step) / rate * 1000
+                if d[1] != 60 + k % 16:
+                    result["wrong"].append((k, d[1]))
+                (result["first"] if k < 4 else result["offsets"]).append(round(off, 4))
+    command(an, 3, 4)
+    an.source_unload(3, timeout_ms=30000 * SLOW)
+    an.destroy()
+    print(json.dumps(result))
+
+
+def test_midi_clock(lib):
+    print("-- MIDI clock as the transport: an external master into Port 1 in")
+    child = subprocess.run([sys.executable, __file__, "--lib", lib, "--child", "clock"],
+                           capture_output=True, text=True, timeout=300 * SLOW)
+    result = None
+    for line in child.stdout.splitlines():
+        if line.startswith("{"):
+            result = json.loads(line)
+    if not check(result is not None and result["clk0"] is not None,
+                 "the child ran (%s)" % (child.stderr.strip().splitlines()[-1:] or "")):
+        return None
+    offsets, first = result["offsets"], result["first"]
+    latency = sorted(offsets)[len(offsets) // 2] if offsets else 99.0
+    spread = max(abs(o) for o in offsets) if offsets else 99.0
+    period_ms = result["period"] / result["rate"] * 1000
+    check(len(offsets) >= 24 and abs(latency) <= LATENCY_MS and spread < 1.0
+          and not result["wrong"],
+          "120 BPM, 1/16 on MIDI clock: %d note ons within %.3f ms of their pulses' frames "
+          "(latency %.3f ms), each step's note on its step: %s"
+          % (len(offsets), spread, latency, result["wrong"][:4] or "yes"))
+    check(first and all(-1.0 < o <= 3 * period_ms + 1.0 for o in first),
+          "the first beat after the Start: %s ms late (the Start reaches the engine a period "
+          "after its frame; at most three %d-frame periods)"
+          % (", ".join("%.2f" % o for o in first), result["period"]))
+    return spread, latency
+
+
 def child_refuse(lib):
     an = z.anton(lib)
     work = Path(tempfile.mkdtemp(prefix="anton-pattest-"))
@@ -704,6 +780,9 @@ def main():
     if args.child == "refuse":
         child_refuse(args.lib)
         return 0
+    if args.child == "clock":
+        child_clock(args.lib)
+        return 0
 
     an = z.anton(args.lib)
     work = Path(tempfile.mkdtemp(prefix="anton-pattest-"))
@@ -748,6 +827,10 @@ def main():
             summary["during loads 1/16 120"] = spread
             test_note_offs(an, log, 3, names[3], work)
             test_two_sources(an, log, 3, 7, names)
+            clock = test_midi_clock(args.lib)
+            if clock:
+                summary["MIDI clock 1/16 120"] = clock[0]
+                summary["latency MIDI clock"] = clock[1]
             print("-- the grid, the largest offset from it (ms): " + ", ".join(
                 "%s %.3f" % (k, v) for k, v in summary.items()))
     errors = [text for level, _, text in log.take() if level == z.ANTON_LOG_ERROR]

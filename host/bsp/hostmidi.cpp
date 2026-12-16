@@ -146,6 +146,7 @@ static uint32_t sinkGen = 0;
 static HostMidiSink outputSink = nullptr;
 
 bool (*hostMidiTimedCheck)(int tag) = nullptr;
+uint32_t (*hostMidiTimedPeriodUs)(int tag) = nullptr;
 
 uint64_t hostMidiOutputTime(void)
 {
@@ -506,11 +507,18 @@ bool sendAt(uint8_t tag, MidiInterface::Type interface, uint8_t port, const uint
     return true;
 }
 
+uint32_t timedPeriod(uint8_t tag)
+{
+    uint32_t (*period)(int) = hostMidiTimedPeriodUs;
+    return period ? period(tag) : 0;
+}
+
 struct TimedHooks {
     TimedHooks()
     {
         patternTimedOutput = timedOutput;
         patternSendAt = sendAt;
+        patternOutputPeriodUs = timedPeriod;
     }
 } timedHooks;
 

@@ -236,6 +236,7 @@ struct JackMidiClient::Impl {
     std::atomic<uint64_t> droppedOut{ 0 };
     std::atomic<uint64_t> cycles{ 0 };
     std::atomic<uint64_t> xruns{ 0 };
+    std::atomic<uint32_t> periodUs{ 0 };
 
     /* the process thread's own */
     CycleEvent cycleEvents[maxCycleEvents];
@@ -478,6 +479,7 @@ int process(jack_nframes_t nframes, void *arg)
         currentFrames = jack_last_frame_time(self->client);
     }
     const uint64_t latency = (uint64_t)nframes * 1000000 / rate;
+    self->periodUs.store((uint32_t)latency, std::memory_order_relaxed);
 
     /* the transport's position for this cycle: the process's one (the
      * first client in the cycle that follows the transport computes it) */
@@ -559,8 +561,13 @@ int process(jack_nframes_t nframes, void *arg)
                     frame = at == HostPlaceLater ? INT64_MAX : at;
                     return true;
                 }
-                frame = ((int64_t)(head.timeUs + latency) - (int64_t)cycleStart) * (int64_t)rate
-                        / 1000000;
+                /* the nearest frame (the times are whole microseconds, cut
+                 * down: a clock's frame and back must not come a frame
+                 * early) */
+                frame = (int64_t)floor(
+                    ((double)((int64_t)(head.timeUs + latency) - (int64_t)cycleStart) * rate)
+                        / 1e6
+                    + 0.5);
                 return true;
             }
             return false;
@@ -658,7 +665,7 @@ void deliverThread(JackMidiClient::Impl *self)
                 }
             } else if (self->options.tagged) {
                 if (!midiFromOutsideTagged(port, bytes.data(), bytes.size(), self->options.tag,
-                                           "jack")) {
+                                           "jack", header.timeUs)) {
                     self->droppedIn++;
                 }
             } else {
@@ -954,6 +961,11 @@ bool JackMidiClient::running(void) const
     return impl->client != nullptr;
 }
 
+uint32_t JackMidiClient::periodUs(void) const
+{
+    return impl->client ? impl->periodUs.load(std::memory_order_relaxed) : 0;
+}
+
 std::string JackMidiClient::name(void) const
 {
     return impl->clientName;
@@ -1112,6 +1124,11 @@ void jackMidiStop(void)
 JackMidiStats jackMidiStats(void)
 {
     return standalone().stats();
+}
+
+uint32_t jackMidiPeriodUs(void)
+{
+    return standalone().periodUs();
 }
 
 bool jackMidiFramesAt(const uint64_t *monotonicUs, uint32_t *frames, size_t count)

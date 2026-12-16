@@ -701,12 +701,17 @@ DrivenByMoss. The emulator side:
         stop and continue, the roll's first beat), `tests/hosttransport.sim` (the control
         port's simulated backend). anton_stats `jack.placed`, `placedLate`, `placeDropped`
         (API next).
-  - [ ] MIDI clock as the transport (`ANTON_TRANSPORT_MIDI`, an external master): the
-        pulses' times predicted (tempo from their intervals, phase from the latest), the
-        steps made ahead at the predicted frames; the first ones after a Start as soon as
-        possible. Today the steps are made from the latest pulse, which the JACK input hands
-        over a period after its frame, and go out a period after they are sent: two periods
-        behind the clock.
+  - [x] MIDI clock as the transport (2026-12-16, `ANTON_TRANSPORT_MIDI`, an external
+        master): the clock's arrivals through a source's JACK input carry their frame
+        (`hostMidiInTaggedAt`), the transport locks onto them (`lockedUs`), the steps are made
+        ahead from the predicted pulses and stamped two periods earlier (the input's period and
+        the output's, `patternOutputPeriodUs`). 43.02 ms behind the clock at 1024 frames to
+        0.00; the downbeat after a Start still two periods late (made when the Start arrives).
+        `pattern_test.py` `test_midi_clock` (jacktest `--clock`).
+  - [ ] MIDI clock: the input's transport messages handed to the firmware at once (with their
+        frame) instead of a period later, so the downbeat after a Start comes a period sooner;
+        a stop's or a jump's note ons made ahead dropped in the callback (as the JACK
+        transport's generation does), not played up to the lookahead and two periods past it.
   - [ ] Pipewire: the latency and spread on the desktop's pipewire-jack (zynthian's devices);
         its repeated first cycle of a roll; whether it has a starting cycle (without one a
         roll's first steps come up to a period late).

@@ -26,6 +26,7 @@
 #include "MidiOutput.h"
 #include "MidiOwner.h"
 
+#include <math.h>
 #include <string.h>
 #include <vector>
 #include "luaPaint.h"
@@ -259,6 +260,22 @@ bool transport_hostAnchor(const PresetContext &context, HostTransportAnchor &out
 
 namespace
 {
+    /* when the message being handled arrived (micros64): the MIDI
+     * interrupt's reading, or the host's JACK frame for it, not when the
+     * main loop got to it; at most a second back (a stale stamp is
+     * ignored) */
+    uint64_t arrivalMicros64(void)
+    {
+        uint64_t now = transport_micros64();
+        if (midiInArrivalKnown) {
+            const uint32_t late = (uint32_t)now - midiInArrivalMicros;
+            if (late < 1000000) {
+                now -= late;
+            }
+        }
+        return (now);
+    }
+
     /* the tempo of the clock the context follows, 0 for none known */
     float followedBpm(const PresetContext &context)
     {
@@ -314,13 +331,7 @@ namespace
          * the host's JACK frame for it), not when the main loop got to it,
          * which a long paint or a preset's load can hold back by
          * milliseconds; at most a second back (a stale stamp is ignored) */
-        uint64_t now = transport_micros64();
-        if (midiInArrivalKnown) {
-            const uint32_t late = (uint32_t)now - midiInArrivalMicros;
-            if (late < 1000000) {
-                now -= late;
-            }
-        }
+        const uint64_t now = arrivalMicros64();
         const float bpm = followedBpm(context);
         __disable_irq();
         if (type != MidiMessage::Type::Clock) {
@@ -332,6 +343,7 @@ namespace
             }
             p.epochUs = now;
             p.epochPulseUs = p.pulseUs;
+            p.epochLockedUs = ((p.locked >= 2) && !p.awaitingClock) ? p.lockedUs : p.pulseUs;
         }
         if (bpm > 0) {
             p.pulseLengthUs = 60000000.0f / (24.0f * bpm);
@@ -343,8 +355,21 @@ namespace
                      * downbeat (the Song Position): it counts from there */
                     if (p.awaitingClock) {
                         p.awaitingClock = false;
+                        p.locked = 0;
                     } else {
                         p.pulses++;
+                    }
+                    /* the lock: the pulse a pulse's length after the last
+                     * one, moved a quarter of the way to where it came (a
+                     * jump of more than half a pulse starts it again) */
+                    const double expected = (double)p.lockedUs + p.pulseLengthUs;
+                    const double error = (double)now - expected;
+                    if ((p.locked == 0) || (fabs(error) > 0.5 * p.pulseLengthUs)) {
+                        p.lockedUs = now;
+                        p.locked = 1;
+                    } else {
+                        p.lockedUs = (uint64_t)llround(expected + 0.25 * error);
+                        p.locked++;
                     }
                     p.pulseUs = now;
                 }
@@ -354,6 +379,7 @@ namespace
                 p.pulses = 0;
                 p.pulseUs = now;
                 p.awaitingClock = true;
+                p.locked = 0;
                 p.epoch++;
                 p.epochBeats = 0;
                 break;
@@ -361,6 +387,7 @@ namespace
                 p.rolling = true;
                 p.pulseUs = now;
                 p.awaitingClock = true;
+                p.locked = 0;
                 p.epoch++;
                 p.epochBeats = (double)p.pulses / 24.0;
                 break;
@@ -377,6 +404,7 @@ namespace
             case MidiMessage::Type::SongPosition:
                 p.pulses = (int64_t)value * 6;
                 p.pulseUs = now;
+                p.locked = 0;
                 if (!p.rolling) {
                     p.stoppedBeats = (double)p.pulses / 24.0;
                     p.stoppedUs = now;
@@ -814,7 +842,8 @@ void transport_noteClock(PresetContext &context, MidiInput midiInput)
     if (!fromSource(t, midiInput)) {
         return;
     }
-    t.pulseTimes[t.pulseNext] = micros();
+    /* when it arrived: the tempo from the clock's own spacing */
+    t.pulseTimes[t.pulseNext] = (uint32_t)arrivalMicros64();
     t.pulseNext = (t.pulseNext + 1) % measuredPulses;
     if (t.pulseCount < measuredPulses) {
         t.pulseCount++;

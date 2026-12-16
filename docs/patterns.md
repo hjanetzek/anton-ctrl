@@ -141,6 +141,21 @@ much behind the transport. Instead:
 - **Edits** (`p:set`, `mute`, a Step Seq edit) act on the steps not made yet: a note already
   made ahead (up to the lookahead, 30 ms) still plays; a note off for it (mute, stop, a step
   edited away) follows it at once.
+- **MIDI clock** (an external master: the library's `ANTON_TRANSPORT_MIDI`, or a preset's clock
+  source other than the host transport's input). The pulses carry their arrival (through a
+  source's JACK input: the frame they came at, `hostMidiInTaggedAt`), and the transport locks
+  onto them (`TransportPosition::lockedUs`: the tempo from the last 25 pulses' spacing, the
+  next pulse expected a pulse's length after the last and moved a quarter of the way to where
+  it comes; a jump of more than half a pulse, a Start, Continue or Song Position starts it
+  again). The steps are made ahead from the predicted pulses (up to the lookahead, at most six
+  pulses or the lead and 20 ms past the last one) and stamped two periods of the source's JACK
+  client earlier than the pulse would arrive: the input reaches the firmware a period after its
+  frame, and the timed output puts a stamp a period later, so a note lands at its pulse's frame
+  (`patternOutputPeriodUs`). What remains: the step on the downbeat is made when the Start
+  arrives, a period after its frame, and goes out at the next cycle, two periods late (at 1024
+  frames 42.7 ms); a stop or a jump cannot be predicted, so the notes made ahead before it (up to
+  the lookahead and two periods past it) still play, their offs as soon as it arrives. Without
+  the timed output (ALSA) nothing of this applies: the notes go when due, from the interrupt.
 
 **On time.** With the host's timed output (`patternTimedOutput`: the library's JACK client of
 that source, or the standalone's `--midi jack`; not ALSA), a note goes out up to `LOOKAHEAD`
@@ -211,7 +226,7 @@ same.
 
 **With S2** (steps in transport frames): `tests/pattern_test.py --jack` in the Arch test VM
 (`anton-dev`, jackd2's dummy driver at 48 kHz, 4 vCPUs; the master build/jacktest, BBT in whole
-ticks, no frame offset; three runs a period): the note ons against the transport's grid where
+ticks, no frame offset; three to five runs a period, every one passed): the note ons against the transport's grid where
 the master reads them, nothing taken out.
 
 | period | latency (median offset) | the largest offset from the grid | the roll's first beat, after a tempo change, a relocation, a continue |
@@ -219,6 +234,16 @@ the master reads them, nothing taken out.
 | 1024 frames (21.3 ms) | 0.000-0.005 ms | 0.000-0.013 ms | on the grid (0.00 ms) |
 | 256 frames (5.3 ms) | 0.000-0.005 ms | 0.000-0.010 ms | on the grid |
 | 128 frames (2.7 ms) | 0.000-0.005 ms | 0.000-0.010 ms | on the grid |
+
+On MIDI clock (a child runtime with `ANTON_TRANSPORT_MIDI`, build/jacktest `--clock 120` into
+the source's Port 1 in, its Clock at the nearest frame to each 1/24 beat): every note on against
+its pulse's frame.
+
+| period | before (S1) | latency | the largest offset | the downbeat after Start |
+| --- | --- | --- | --- | --- |
+| 1024 frames | 43.02 ms (two periods) | 0.000 ms | 0.000-0.021 ms (a frame) | 42.67 ms (two periods) |
+| 256 frames | (two periods: 10.7 ms) | 0.000 ms | 0.000-0.021 ms (a frame) | 10.67 ms (two periods) |
+| 128 frames | (two periods: 5.3 ms) | 0.000 ms | 0.000-0.021 ms (a frame) | 5.33 ms (two periods) |
 
 Before it (S1, the steps made from the clock pulses), the latency was two periods on jackd2
 (42.77, 10.78, 5.44 ms) and three on pipewire (64 ms at 1024 frames), the largest offset once
@@ -292,10 +317,10 @@ again; the test now says when the master missed cycles, with their frames.
 
 ## Later (not S1)
 
-- **S2** (the rest): MIDI clock as the transport (an external master: the pulses' times
-  predicted, the steps made ahead from them), every outgoing message timestamped (CCs,
-  `midi.at`), the modulation engine's timed lanes on the transport, 14-bit/NRPN modulation
-  output; pipewire measured.
+- **S2** (the rest): every outgoing message timestamped (CCs, `midi.at`), the modulation
+  engine's timed lanes on the transport, 14-bit/NRPN modulation output; pipewire measured; on
+  MIDI clock, the input's frames handed over at once (the downbeat after a Start a period
+  sooner) and a stop's note ons dropped in the callback as on the JACK transport.
 - **S3**: `anton_pattern_export` (a pattern in zynseq's terms) and capture.
 - Parameter locks (per-step CCs, the owner's next), a pattern driving a lane (velocity or
   gate), per-step probability of ratchets, live arpeggiator (the held notes followed in the

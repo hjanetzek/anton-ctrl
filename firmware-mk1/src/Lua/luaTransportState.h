@@ -71,11 +71,20 @@ struct TransportPosition {
      * pulse came first), one after it does not */
     uint64_t epochUs = 0;
     uint64_t epochPulseUs = 0;
+    /* and that clock's time as the lock had it (below) */
+    uint64_t epochLockedUs = 0;
     /* after Start or Continue, until the next Clock: the first Clock is
      * the position itself (the downbeat after Start, the Song Position
      * after Continue), not a pulse on from it; meanwhile the position
      * holds there */
     bool awaitingClock = false;
+    /* the clock locked onto (a phase lock on the pulses' arrivals, at
+     * their tempo): the last counted clock's time as the lock has it
+     * (micros64), and how many pulses it has followed since a Start,
+     * Continue, Song Position or a jump (0: none). The modulation
+     * engine's patterns predict the next pulses from it */
+    uint64_t lockedUs = 0;
+    uint32_t locked = 0;
 };
 
 struct TransportState {

@@ -38,7 +38,11 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
  * queue is full (dropped). One thread per tag (the client's delivery
  * thread). */
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
-                           const char *source);
+                           const char *source, uint64_t monotonicUs = 0);
+/* (monotonicUs, not 0: when it arrived, CLOCK_MONOTONIC us, the JACK
+ * event's frame as the delivery thread hands it over: the clock, Start,
+ * Stop, Continue and Song Position carry it into the firmware, whose
+ * transport takes it as theirs, hostMidiInTaggedAt) */
 /* the host transport's own clock, Start, Stop, Continue, Song Position into
  * a port (any thread): not dropped by midiDropClockIn */
 void midiFromTransport(int port, const uint8_t *bytes, size_t length);
@@ -60,4 +64,4 @@ void midiAddOutputTap(HostMidiSink tap);
 /* the library: whether the source with tag (1-72) takes stamped messages
  * (its JACK client; hostMidiTimedCheck), its output tap reading
  * hostMidiOutputTime() */
-void midiSetTimedTap(bool (*available)(int tag));
+void midiSetTimedTap(bool (*available)(int tag), uint32_t (*periodUs)(int tag) = nullptr);

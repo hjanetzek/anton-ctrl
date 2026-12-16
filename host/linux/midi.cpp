@@ -222,10 +222,16 @@ size_t messageLength(uint8_t status)
     }
 }
 
-bool deliverTagged(int port, const uint8_t *bytes, size_t length, int tag)
+bool deliverTagged(int port, const uint8_t *bytes, size_t length, int tag,
+                   uint64_t monotonicUs = 0)
 {
-    if (midiDropClockIn && isTransportMessage(bytes, length)) {
+    const bool transport = isTransportMessage(bytes, length);
+    if (midiDropClockIn && transport) {
         return true;
+    }
+    if (transport && monotonicUs != 0) {
+        /* the clock's arrival, not when the firmware read it */
+        return hostMidiInTaggedAt(port, bytes, length, tag, monotonicUs);
     }
     return hostMidiInTagged(port, bytes, length, tag);
 }
@@ -250,7 +256,7 @@ bool deliverSysex(SysexAssembly &a, int port, int tag)
 } // namespace
 
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
-                           const char *source)
+                           const char *source, uint64_t monotonicUs)
 {
     if (length == 0 || tag < 0 || tag > 72 || port < 0 || port >= hostMidiPorts) {
         return true;
@@ -267,7 +273,7 @@ bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int ta
         if (a.active) {
             if (b >= 0xF8) {
                 /* real time, inside a SysEx: on its own, at once */
-                ok = deliverTagged(port, &b, 1, tag) && ok;
+                ok = deliverTagged(port, &b, 1, tag, monotonicUs) && ok;
                 i++;
                 continue;
             }
@@ -324,7 +330,7 @@ bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int ta
             message[have++] = bytes[at++];
         }
         if (have == need) {
-            ok = deliverTagged(port, message, need, tag) && ok;
+            ok = deliverTagged(port, message, need, tag, monotonicUs) && ok;
         }
         runningStatus = status < 0xF0 ? status : (status < 0xF8 ? 0 : runningStatus);
         i = at > i ? at : i + 1;
@@ -409,6 +415,7 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
 /* the timed output (hostMidiTimedCheck): the standalone's JACK client, or
  * the library's (midiSetTimedTap); never with ALSA, which sends at once */
 static std::atomic<bool (*)(int)> timedTap{ nullptr };
+static std::atomic<uint32_t (*)(int)> periodTap{ nullptr };
 
 static bool timedCheck(int tag)
 {
@@ -422,16 +429,32 @@ static bool timedCheck(int tag)
     return tap && tap(tag);
 }
 
+static uint32_t timedPeriod(int tag)
+{
+    if (midiAlsa) {
+        return 0;
+    }
+#ifdef HOST_WITH_JACK
+    if (midiJack) {
+        return jackMidiPeriodUs();
+    }
+#endif
+    uint32_t (*tap)(int) = periodTap.load();
+    return tap ? tap(tag) : 0;
+}
+
 static struct TimedCheck {
     TimedCheck()
     {
         hostMidiTimedCheck = timedCheck;
+        hostMidiTimedPeriodUs = timedPeriod;
     }
 } timedCheckSet;
 
-void midiSetTimedTap(bool (*available)(int tag))
+void midiSetTimedTap(bool (*available)(int tag), uint32_t (*periodUs)(int tag))
 {
     timedTap = available;
+    periodTap = periodUs;
 }
 
 void midiPoll(void)

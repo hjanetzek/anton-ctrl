@@ -431,6 +431,11 @@ uint32_t hostMidiOutputBeat(double *beats);
  * none. The modulation engine's patterns ask it (luaPattern.h
  * patternTimedOutput) */
 extern bool (*hostMidiTimedCheck)(int tag);
+/* and that output's period (us: the JACK client's; 0 none), set with it:
+ * the modulation engine's patterns on MIDI clock make their notes that
+ * much ahead of the clock's arrival twice (luaPattern.h
+ * patternOutputPeriodUs) */
+extern uint32_t (*hostMidiTimedPeriodUs)(int tag);
 /* a channel or system message (1-3 bytes, not SysEx) into a port (0-4) of
  * the board, meant for one preset context: tag the slot (1-72) whose context
  * alone hears it, 0 every one, hostMidiTagTransport the shared transport's

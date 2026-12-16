@@ -75,6 +75,7 @@
 #include <algorithm>
 
 bool (*patternTimedOutput)(uint8_t tag) = nullptr;
+uint32_t (*patternOutputPeriodUs)(uint8_t tag) = nullptr;
 bool (*patternSendAt)(uint8_t tag,
                       MidiInterface::Type interface,
                       uint8_t port,
@@ -284,6 +285,13 @@ namespace
                 && patternTimedOutput(contextTag(*p.owner)));
     }
 
+    /* the timed output's period (0: none, or not timed): how long after
+     * its stamp a message may still be sent and land on its frame */
+    uint32_t periodFor(const Pattern &p, bool timed)
+    {
+        return ((timed && patternOutputPeriodUs && p.owner) ? patternOutputPeriodUs(contextTag(*p.owner)) : 0);
+    }
+
     /* one message out of every interface of the pattern's output: at once,
      * or stamped (the timed output) */
     void sendRaw(const Pattern &p,
@@ -462,11 +470,12 @@ namespace
         if (timed) {
             timedNotes = timedNotes + 1;
         }
-        /* how late it went: sent after its time (on the timed output it
-         * still lands on its frame when it is late by less than the JACK
-         * period it goes out a period after) */
-        if (now > e.us) {
-            const uint32_t late = (uint32_t)std::min<uint64_t>(now - e.us, 0xFFFFFFFFu);
+        /* how late it went: sent after its time (on the timed output after
+         * its time and the period: it still lands on its frame when it is
+         * late by less than the JACK period it goes out a period after) */
+        const uint64_t due = e.us + periodFor(p, timed);
+        if (now > due) {
+            const uint32_t late = (uint32_t)std::min<uint64_t>(now - due, 0xFFFFFFFFu);
             if (late > lateMaxUs) {
                 lateMaxUs = late;
             }
@@ -524,16 +533,29 @@ namespace
         double beats;
         double usPerBeat;
         uint32_t gen;
+        /* a step is late this long after its time (the timed output's
+         * period: still on its frame) */
+        uint32_t slackUs;
     };
 
-    Timeline lineOf(const TransportPosition &t)
+    /* the clock's: from the last clock pulse (as the lock has it, once
+     * it has followed two), @p leadUs earlier (the timed output's: two
+     * periods, the clock's arrival to the output's frame) */
+    Timeline lineOf(const TransportPosition &t, uint32_t leadUs = 0)
     {
-        return { t.pulseUs, (double)t.pulses / 24.0, 24.0 * (double)t.pulseLengthUs, 0 };
+        const uint64_t at = (!t.awaitingClock && (t.locked >= 2)) ? t.lockedUs : t.pulseUs;
+        return { at - std::min<uint64_t>(at, leadUs), (double)t.pulses / 24.0, 24.0 * (double)t.pulseLengthUs, 0, leadUs / 2 };
     }
 
-    Timeline lineOf(const HostTransportAnchor &a)
+    Timeline lineOf(const HostTransportAnchor &a, uint32_t slackUs = 0)
     {
-        return { a.atUs, a.beats, 1.0 / a.beatsPerUs, a.gen };
+        return { a.atUs, a.beats, 1.0 / a.beatsPerUs, a.gen, slackUs };
+    }
+
+    /* an input time (a clock's arrival) on the output's line */
+    uint64_t onOutput(uint64_t us, uint32_t leadUs)
+    {
+        return (us - std::min<uint64_t>(us, leadUs));
     }
 
     double beatsAt(const Timeline &l, uint64_t us)
@@ -587,7 +609,7 @@ namespace
             plays = hash01(p.seed, k, 1) < (double)s.probability;
         }
         /* too late to play (a stall longer than half a step): skipped */
-        if (plays && (now > on) && ((double)(now - on) > SkipLateSteps * stepUs)) {
+        if (plays && (now > on + t.slackUs) && ((double)(now - on - t.slackUs) > SkipLateSteps * stepUs)) {
             plays = false;
             skippedSteps = skippedSteps + 1;
         }
@@ -736,7 +758,7 @@ namespace
         if (!a.rolling || !p.playing) {
             return;
         }
-        const Timeline line = lineOf(a);
+        const Timeline line = lineOf(a, periodFor(p, timed));
         if (!p.synced) {
             const double sb = p.stepBeats;
             if (p.fromEpoch) {
@@ -788,6 +810,9 @@ namespace
         }
         TransportPosition t;
         transport_position(context, t, true);
+        /* the clock's arrivals two periods after the frames the timed
+         * output puts a note at */
+        const uint32_t lead = 2 * periodFor(p, timed);
         if (p.anchored) {
             /* from the host's transport to the pulses: from the next step */
             p.anchored = false;
@@ -803,7 +828,10 @@ namespace
             p.fromEpoch = true;
             /* a new place: what was made for the old one does not play,
              * what was due before it does */
-            sendBeforeEpoch(index, t.epochUs, t.epochPulseUs, now, timed);
+            /* the last clock before it: its arrival, or its time as the
+             * lock had it (the steps on it were made at that) */
+            const uint64_t lastPulse = std::max(t.epochPulseUs, t.epochLockedUs);
+            sendBeforeEpoch(index, onOutput(t.epochUs, lead), lastPulse ? onOutput(lastPulse, lead) : 0, now, timed);
             if (p.carried >= 0) {
                 addEvent(index, KindOff, now, (uint8_t)p.carried, 0, p.carriedFrom);
                 p.carried = -1;
@@ -819,7 +847,7 @@ namespace
         if (!p.synced) {
             resync(p, t, now);
         }
-        const Timeline line = lineOf(t);
+        const Timeline line = lineOf(t, lead);
         if (catchUpAt != 0) {
             /* up to the last clock (while waiting for the first after Start
              * or Continue: the position itself), and the onsets before the
@@ -829,7 +857,7 @@ namespace
             const double last = (double)t.pulses / 24.0;
             const double at = t.awaitingClock
                                   ? last
-                                  : std::min(beatsAt(line, std::max(catchUpAt, t.pulseUs)), (double)(t.pulses + 1) / 24.0);
+                                  : std::min(beatsAt(line, onOutput(std::max(catchUpAt, t.pulseUs), lead)), (double)(t.pulses + 1) / 24.0);
             auto due = [&](double onB) { return ((onB <= last + 1e-9) || (onB < at - 1e-9)); };
             /* a step made ahead from the clock before (its time a pulse's
              * length after it) whose pulse came earlier than that: its note
@@ -849,16 +877,18 @@ namespace
                 if (!due(onsetBeats(p, p.nextStep))) {
                     break;
                 }
-                makeStep(index, p.nextStep, line, t.pulseUs);
+                makeStep(index, p.nextStep, line, onOutput(t.pulseUs, lead));
                 p.nextStep++;
             }
             return;
         }
-        /* how far: the lookahead, but not past a pulse after the last one
-         * (a clock that stops holds there) */
+        /* how far: the lookahead, but not far past the last pulse (a clock
+         * that stops holds there): HoldPulses on, or the lead and 20 ms
+         * when that is longer (a fast clock) */
         const uint64_t ahead = timed ? LookaheadUs : AheadUs;
-        const uint64_t heldAt = t.pulseUs + (uint64_t)(HoldPulses * t.pulseLengthUs);
-        const uint64_t until = std::min(now, std::max(heldAt, t.pulseUs)) + ahead;
+        const uint64_t hold = std::max((uint64_t)(HoldPulses * t.pulseLengthUs), (uint64_t)lead + 20000);
+        const uint64_t heldAt = onOutput(t.pulseUs + hold, lead);
+        const uint64_t until = std::min(now, heldAt) + ahead;
         /* waiting for the first Clock after Start or Continue: the
          * position itself (its step plays now, the next ones wait for the
          * clock) */

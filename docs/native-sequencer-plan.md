@@ -103,10 +103,12 @@ pulse's arrival. Built (docs/patterns.md "Timing"):
 
 Measured (the Arch VM, jackd2, `pattern_test.py --jack`): the latency 0.000-0.005 ms (was 42.77,
 10.78, 5.44 ms at 1024, 256, 128 frames), every note within 0.013 ms (a frame is 0.021 ms) of the
-grid, also after a tempo change, a relocation and a continue, and during loads. Open: MIDI clock
-as the transport (an external master: the steps made ahead from the predicted pulses), the
-modulation engine's lanes and `midi.at` on the transport frames, 14-bit/NRPN, pipewire's
-figures.
+grid, also after a tempo change, a relocation and a continue, and during loads. On MIDI clock
+(an external master, `ANTON_TRANSPORT_MIDI`) the transport locks onto the pulses' arrivals (their
+JACK frames) and the steps are made ahead from the predicted pulses, two periods earlier than they
+arrive: 43.02 ms behind the clock at 1024 frames to 0.00 ms, the downbeat after a Start still two
+periods late. Open: the modulation engine's lanes and `midi.at` on the transport frames,
+14-bit/NRPN, pipewire's figures.
 
 ## 4. S3: a pattern dumped into a zynseq clip
 

@@ -106,6 +106,10 @@ public:
                     uint32_t = 0)
     {
     }
+    uint32_t periodUs(void) const
+    {
+        return 0;
+    }
 };
 #endif
 
@@ -928,6 +932,16 @@ bool timedTap(int tag)
 {
     anton_runtime *rt = current;
     return rt && tag >= 1 && tag <= 72 && rt->slots[tag - 1].jack != nullptr;
+}
+
+/* firmware thread: that client's period (the engine's patterns on MIDI
+ * clock: midiSetTimedTap) */
+uint32_t timedPeriodTap(int tag)
+{
+    anton_runtime *rt = current;
+    return (rt && tag >= 1 && tag <= 72 && rt->slots[tag - 1].jack)
+               ? rt->slots[tag - 1].jack->periodUs()
+               : 0;
 }
 
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
@@ -1855,7 +1869,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     midiTaggedSysexThrough = through && strcmp(through, "1") == 0;
     hostMidiStart();
     midiAddOutputTap(outputTap);
-    midiSetTimedTap(timedTap);
+    midiSetTimedTap(timedTap, timedPeriodTap);
     runtimeAddPipeTap(pipeTap);
     hostLogf("host: anton %s: card %s, eeprom %s", anton_version(), rt->card.c_str(),
              rt->eeprom.c_str());
