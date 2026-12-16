@@ -438,7 +438,9 @@ if(LV2 AND TARGET libanton AND PkgConfig_FOUND)
 	find_program(PYTHON3 python3)
 	if(LV2HEADERS_FOUND AND PYTHON3)
 		set(LV2_BUNDLE "${CMAKE_BINARY_DIR}/anton.lv2")
-		add_library(anton_lv2 MODULE "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton_lv2.cpp")
+		add_library(anton_lv2 MODULE "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton_lv2.cpp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/shm_publisher.cpp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/shm_writer.cpp")
 		target_include_directories(anton_lv2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
 			${LV2HEADERS_INCLUDE_DIRS})
 		target_compile_options(anton_lv2 PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
@@ -465,6 +467,14 @@ if(LV2 AND TARGET libanton AND PkgConfig_FOUND)
 		add_custom_target(anton_lv2_data ALL DEPENDS "${LV2_BUNDLE}/manifest.ttl"
 			"${LV2_BUNDLE}/presets.ttl" "${LV2_BUNDLE}/anton.ttl")
 		add_dependencies(anton_lv2 anton_lv2_data)
+		# the shm writer's files alone with a C interface (ctypes:
+		# tests/shm_reader_test.py --writer real, tests/shm_real_writer.py)
+		add_library(anton_shm_writer SHARED "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/shm_writer.cpp")
+		target_compile_definitions(anton_shm_writer PRIVATE ANTON_SHM_TEST_API=1)
+		target_compile_options(anton_shm_writer PRIVATE -Wall ${SANITIZE_FLAGS})
+		target_link_options(anton_shm_writer PRIVATE ${SANITIZE_FLAGS})
+		set_target_properties(anton_shm_writer PROPERTIES C_VISIBILITY_PRESET hidden
+			CXX_VISIBILITY_PRESET hidden LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 		# the host test harness (plugins/lv2/test_harness.c): loads the bundle
 		# as a host does, no JACK (tests/lv2plugin_test.sh)
 		add_executable(lv2_harness "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/test_harness.c")

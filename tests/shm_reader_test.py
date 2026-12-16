@@ -22,7 +22,10 @@ zynlibs/anton/anton_grid.py on the recorded page views. No JACK, no libanton.
 - concurrency: a writer process publishing as fast as it can (min_gap 0) and pushing values,
   the reader never taking a torn view or record (--stress SECONDS, default 1).
 
-    tests/shm_reader_test.py [--stress SECONDS] [-v]
+With --writer real the same tests run against the plugin's writer (plugins/lv2/shm_writer.cpp,
+build/libanton_shm_writer.so, through tests/shm_real_writer.py) instead of the fake.
+
+    tests/shm_reader_test.py [--stress SECONDS] [--writer fake|real] [--writer-lib PATH] [-v]
 """
 import argparse
 import json
@@ -776,9 +779,19 @@ def main():
     global STRESS
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--stress", type=float, default=STRESS, help="seconds of the concurrency test")
+    ap.add_argument("--writer", choices=("fake", "real"), default="fake",
+                    help="the writer: the fake (anton_shm_writer.py) or the plugin's (shm_writer.cpp)")
+    ap.add_argument("--writer-lib", default=str(REPO / "build" / "libanton_shm_writer.so"),
+                    help="--writer real: the library (default build/libanton_shm_writer.so)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args, rest = ap.parse_known_args()
     STRESS = args.stress
+    if args.writer == "real":
+        sys.path.insert(0, str(HERE))
+        import shm_real_writer
+        shm_real_writer.load(args.writer_lib)
+        W.ShmWriter = shm_real_writer.RealShmWriter
+        print(f"the plugin's writer: {args.writer_lib}", file=sys.stderr)
     logging.basicConfig(level=logging.ERROR)
     unittest.main(argv=[sys.argv[0]] + rest, verbosity=2 if args.verbose else 1)
 

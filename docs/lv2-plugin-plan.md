@@ -1,7 +1,8 @@
 # Plan: Anton as an LV2 plugin (libanton in a host's process, the UI as shared state)
 
-Status: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2-P4
-and Z open. Asked by the owner after the question "could we make an
+Status: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2's
+writer built (2026-12-16, branch `wip/lv2-p2`; §10), its widget plugin-widgets'; P3, P4 and Z
+open. Asked by the owner after the question "could we make an
 LV2 plugin based on libanton, with the UI state and draw commands sent to the host, as
 zynthian-fm1player does?". zynthian stays the main target; desktop LV2 hosts come for free where
 the standard mechanisms reach.
@@ -238,4 +239,74 @@ thread: not from `run()`); the runtime's rings (`anton_read_values`, `anton_read
 the process's, one reader for every slot, so with several instances in a process one thread
 for the process should read them and hand each slot's events to its instance's shm file (a
 per-instance reader would steal the others' events).
+
+## 10. P2's writer as built (2026-12-16)
+
+The plugin's side of `docs/lv2-shm-protocol.md` (protocol 1), as the spec says it; the reader
+(`zynlibs/anton/anton_shm.py`) and the widget were there.
+
+**Threads and lifetime:**
+- **One publisher thread per process** (`plugins/lv2/shm_publisher.cpp`): started by the first
+  instance attached (at its `activate()` or state restore, where the runtime is made: a scan
+  starts nothing), stopped and joined by the last one's cleanup; the runtime lives on. It is
+  the process's only caller of `anton_read_values` and `anton_read_view`, and hands each
+  slot's events to its instance's files. Never `run()`.
+- **A pass every 5 ms** under the list's mutex, §7's steps in order: the command rings
+  (flock NB; the records copied out under the lock, executed after it, every call with
+  timeout 0; command 13 with control 0 is `anton_request_paint` for each watched widget, the
+  library refusing 0); the value ring drained to the slots' `VALUES`; the view events
+  (CHANGED of the shown or the detail page, PAGE_SWITCHED, CONTROLS_CHANGED, OVERLAY,
+  ROW_CHANGED, SELECTION mark the sections; FRAME_READY marks a frame; an overflow marks
+  everything); the reader blocks; the sections; the frames; status and the heartbeat. The
+  only waiting calls are `anton_pages` and `anton_page_view` (150 ms; one that runs out ends
+  the pass's waiting calls, retried 50 ms later), so `writer_beat` (at the start and the end
+  of each instance's pass) keeps its 250 ms while a load holds the firmware thread.
+- **Per instance** (`plugins/lv2/shm_writer.cpp`): the two files made at attach (`.cmd` first;
+  `.tmp` with `O_EXCL`, `fchmod` 0600 / 0644, sized once, the `getrandom` nonce, magic last,
+  renamed), the shm_slot port set then (an atomic `run()` copies to the port; -1 before and
+  after); at cleanup the instance leaves the list first, then its widgets are unwatched and
+  its files get ALIVE cleared, magic zeroed and are unlinked; at exit (atexit, before
+  libanton's own hook) every instance left the same, the mappings kept. Each instantiate
+  sweeps `anton_*` files of the uid whose pid is gone. `ANTON_SHM_DIR` moves them (tests).
+- **Status:** RUNTIME_ALIVE from `anton_alive`, LOADING while the instance's preset or state
+  load runs (the sections wait; everything is published afresh after it), NO_PRESET without a
+  source; DEVICE_MINI from the page list's device.
+
+**Publishing:**
+- Sizes as the spec's v1 (PAGES 2 x 64 KiB, VIEW and DETAIL_VIEW 2 x 256 KiB, VALUES 512 x 128,
+  the directory 2 x 4 KiB, the pool 13,303,808 bytes; 14.6 MB of address space, tmpfs pages
+  only where written). Every section alternates its buffers, at most once per 20 ms (a change
+  sooner waits for the next pass); a content too big is not published and is logged.
+- VIEW: the page of the lowest present block (0: the source's current page), else the
+  source's current page, `block` the block or none; `values_at` the VALUES gen after the
+  drain; `layout_gen` moves with PAGE_SWITCHED, CONTROLS_CHANGED, OVERLAY, ROW_CHANGED or a
+  new page or block. DETAIL_VIEW with the view's overlay, length 0 when it closes. While the
+  slot's values change the snapshot is published again once a second.
+- WIDGETS: the union of the present blocks' sets (mode 1: the Lua widgets, custom with a
+  paint and visible, of the block's page and the detail open over it; mode 2: the list),
+  watched with `anton_widget_watch`; an entry `65536 + 4 w h` of the control's bounds from
+  the pool, unchanged entries kept in place (their frames stay), changed ones reset before the
+  directory that names them. Without a present block nothing is watched and the directory
+  stays (its last frames). Frames at most at the highest rate a present block asks for
+  (0: 30), capped at 30 (the runtime's `widget_rate`), never sooner than 20 ms.
+- A block is present while its beat changed within 1 s; one seen for the first time, or with
+  a new owner, counts from its first beat. A widget set is taken only from an even, unmoved
+  `widgets_gen`.
+- A failed command (`ANTON_E*` of the queued call, `ANTON_ENOTIMPL` for an unknown one) sets
+  the error fields under their seqlock, the text `anton_last_error`'s.
+
+**Tests** (no JACK on the host; jalv and Carla in `anton-dev`):
+
+| Test | What | Result |
+| --- | --- | --- |
+| `tests/lv2shm_test.py` | `build/lv2_harness --serve` (stdin commands, cycles of 256 frames at real time on its own thread), the reader in the test's process: the sweep, attach, PAGES, VIEW, a `set_value` back through VALUES, an unknown command's error, a reader page, the detail by a long press (DOWN, LONG, UP on the steps widget) with its widget watched and `detail_close`, frames while present and rolling (at most 30/s), none while hidden and again when back, a second instance (Euclid Drums, slot 1, its own files and `shm_slot`), cleanup and exit unlinking | passes (and under TSan: no report, also `build-tsan/lv2_harness --quick`) |
+| `tests/lv2shm_test.py --jack` | jalv (Step Seq) and Carla (two instances), the reader in a second process | passes in `anton-dev` |
+| `tests/shm_reader_test.py --writer real` | the reader's 42 tests on the C++ writer (`build/libanton_shm_writer.so` through `tests/shm_real_writer.py`), the stress test included | passes |
+| `tests/anton_widget_test.py` RealPlugin | the uniwidgets declaration (headless core) on the plugin: tabs, the grid's nodes, the display list's frames, a value round trip, a tab, the detail by a held pad and BACK | passes with the harness on the host and with jalv in `anton-dev` |
+
+**Found on the way:** Carla's state strings (its custom data) come without a terminating NUL,
+which the plugin refused: neither instance of a Carla project took its preset, so P1's Carla
+runs (§9) measured Step Seq twice. Taken now with or without the NUL. jalv 1.10's console
+shows no output port values (`monitors` keeps the default, `-p` prints nothing for them), so
+`shm_slot` is checked in the harness.
 

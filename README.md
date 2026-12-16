@@ -730,7 +730,7 @@ unversioned `malloc` references too): checked with Alpine 3.22 in a container.
 
 ## The LV2 plugin (anton.lv2)
 
-Anton's presets as an LV2 plugin (docs/lv2-plugin-plan.md, P1 built): libanton in the host's
+Anton's presets as an LV2 plugin (docs/lv2-plugin-plan.md, P1 built, P2's writer built): libanton in the host's
 process, an instance a source slot, its MIDI through the library's host-I/O backend
 (`include/anton_hostio.h`) instead of a JACK client. Built with the rest when the LV2 headers
 are there (`lv2`; `-DLV2=OFF` leaves it out) into `build/anton.lv2/`: `anton.so` (linked to
@@ -744,8 +744,10 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
 
 - **Plugin** `urn:anton:lv2` ("Anton", a MIDI plugin): port 0 `midi_in` (atom MIDI, and
   `time:Position`, which jalv writes into it at each transport change), port 1 `midi_out`
-  (atom MIDI), port 2 `latency` (reports 0: the steps are made ahead, in the engine). No audio,
-  no control ports (a preset's controls are not ports; the UI is P2's).
+  (atom MIDI), port 2 `latency` (reports 0: the steps are made ahead, in the engine), port 3
+  `shm_slot` (an output: the slot of the instance's UI state files, -1 until they are ready).
+  No audio, no control ports for a preset's controls (they are not ports: the UI goes through
+  shared memory).
 - **Presets and banks:** `urn:anton:bank:automation` and `urn:anton:bank:sequencer`, a preset
   per shipped preset (`urn:anton:preset:sequencer:step_seq`, ...), as fm1player's. A preset's
   state is only `<urn:anton:lv2#preset>`, its path in the bundle's `presets/`. A new instance
@@ -771,11 +773,29 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
   varying block lengths in `build/lv2_harness`); the roll's first steps a period late (LV2 has
   no "starting" state: the plugin hears of the roll in its first cycle).
 
+- **The UI's state in shared memory** (`docs/lv2-shm-protocol.md`, protocol 1; P2): each
+  instance publishes its slot's page list, page views, value events and Lua widget frames in
+  `/dev/shm/anton_<pid>_<slot>` and takes commands from UIs through
+  `/dev/shm/anton_<pid>_<slot>.cmd` (made at `activate()` or a state restore, removed at
+  cleanup and exit; the files of processes gone are swept at instantiate).
+  `zynlibs/anton/anton_shm.py` reads them, `plugins/lv2/widget/zynthian_widget_anton.py` is
+  the uniwidgets widget. One publisher thread per process (`plugins/lv2/shm_publisher.cpp`,
+  not real-time, never `run()`) reads the runtime's value and view rings, publishes at most
+  every 20 ms per section, and executes the commands (every call queued, timeout 0).
+  `ANTON_SHM_DIR` moves the files (tests).
+
 ```sh
 tests/hostio_test.py                # the host-I/O backend from Python, no JACK: the grid at
                                     # 64-1024 and varying blocks, state, two slots, MIDI in
 tests/lv2plugin_test.py             # the bundle: build/lv2_harness (a minimal host, no JACK), lv2lint
 tests/lv2plugin_test.py --jack      # jalv and Carla on a JACK server (a VM: "A kept VM" below)
+tests/lv2shm_test.py                # the UI state from another process: build/lv2_harness --serve
+                                    # (attach, values, commands, the detail, frames, two instances)
+tests/lv2shm_test.py --jack         # the same from jalv and Carla (a JACK server)
+tests/shm_reader_test.py --writer real  # the reader's tests on the plugin's writer
+                                    # (build/libanton_shm_writer.so)
+ANTON_WIDGET_REAL=harness tests/anton_widget_test.py RealPlugin  # the widget on the plugin
+                                    # (uniwidgets 0.8 on PYTHONPATH; or a jalv's pid)
 ```
 
 `ANTON_LV2_STATS=PATH` makes each instance write `anton_stats` to `PATH.SLOT` at its cleanup
@@ -825,12 +845,13 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   (the window's scripts on Qt's offscreen platform), `pipes.sh`, `engine_test.py`,
   `jack_test.py` and `anton_test.py --jack` against `jackd -d dummy`, `widget_test.py`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `grid_fixtures_test.py`,
-  `hostio_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint),
-  `tools/rename_gate.py`.
+  `hostio_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`
+  and `shm_reader_test.py --writer real` (the plugin's UI state), `tools/rename_gate.py`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.
 - **alpine** (musl, `-DHIRES=OFF`): the headless build, the library and the LV2 plugin;
   `anton_test.py`, `grid_fixtures_test.py`, `hostio_test.py`, `lv2plugin_test.py` (no lv2lint),
+  `lv2shm_test.py`, `shm_reader_test.py --writer real`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
 
