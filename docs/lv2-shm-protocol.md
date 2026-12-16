@@ -671,3 +671,43 @@ Measured by the reader review on the Duet (MT8183, aarch64, Pi 4 class; Python 3
 - A command through the flock ring (the review's `ring.py`, three Python producers): about 1.5 µs
   median for lock and write; the consumer found the lock busy on 5 of 133 passes with two producers
   spinning flat out, and lost or duplicated no record.
+
+## 10. Clarifications (protocol 1, the writer as built)
+
+What the text above left open, as the plugin's writer (`plugins/lv2/shm_publisher.cpp`,
+`shm_writer.cpp`) and the fake writer (`zynlibs/anton/anton_shm_writer.py`,
+`anton_shm_fake.py`) do it. No format change; readers that followed §1-§6 need nothing new.
+
+1. **When the files and the thread come (§1.3, §7):** at an instance's first `activate()` or
+   state restore, where the runtime is made, not at instantiate: a host's scan (instantiate,
+   cleanup) makes no files and starts no thread. The thread stops with the last instance's
+   cleanup; the sweep of stale files still runs at every instantiate.
+2. **Presence (§5.3):** a block is present while its `beat` was seen changing within the last
+   second. A block seen for the first time, or one whose `owner_pid` changed (a claim), counts
+   from its first beat after that: an owner change is not a beat. A reader is served up to one
+   beat interval after it claims.
+3. **The `WIDGETS` directory (§3.4, §5.3):** while blocks are present it holds the union of
+   their sets (unchanged entries keep their place and frames; changed ones are reset). With no
+   block present nothing is watched and the directory stays as it was, the entries with their
+   last frames, until a present block's set changes it.
+4. **Unknown commands (§6.3):** a `cmd` above 13 sets the error fields with `ANTON_ENOTIMPL`
+   (-8) and the text `unknown command N`; cmd 0 is ignored.
+5. **Command 13 with control 0:** `anton_request_paint` for each widget the writer watches
+   (the library itself refuses control 0).
+6. **What the error fields can say (§2.1, §6.2):** every command is the C call with
+   `timeout_ms` 0, queued; only what the call checks before queueing fails (`ANTON_EINVAL`,
+   `ANTON_ENOSOURCE`, `ANTON_EDEAD`, ...). A refusal by the firmware (`ANTON_EREFUSED`: no
+   such control, no callback) is not reported: the library gives queued calls no result.
+7. **An empty value id (§4.1):** a value event without one is published with `"value"`.
+8. **`VIEW` and page switches (§3.2):** `VIEW` is published again on every `PAGE_SWITCHED`,
+   also when it shows a page by its number (that page's `"knobs"` and `"overlay"` depend on
+   which page is current); `layout_gen` moves for it only when `VIEW` follows the current page
+   (the block's page 0, or no block present).
+9. **`LOADING` (§2.1):** while a preset or state load runs, `PAGES`, `VIEW`, `DETAIL_VIEW` and
+   the widget sets wait; when it ends everything is published afresh with a new `layout_gen`.
+10. **A page that does not exist:** a block asking for one is never served; the writer retries
+    `anton_page_view` every 50 ms and `VIEW` keeps its last content (its prefix's `block` is
+    not the asking block's).
+
+And: the `page` of `VIEW`'s and `DETAIL_VIEW`'s prefix is always the real page id (the view's
+`page.id`), never 0, also when the block asked for page 0.

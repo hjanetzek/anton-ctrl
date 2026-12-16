@@ -359,9 +359,13 @@ class ShmWriter:
 		for i in range(CMD_BLOCKS):
 			b = (CMD_BLOCKS_OFF + i * S.BLOCK_SIZE) // 4
 			owner, beat, page, g1, mode, n = (cw[b + k] for k in range(6))
+			# (presence: the beat seen moving within 1 s; a block seen first, or with a new
+			# owner, counts from its first beat, as the plugin's writer)
 			seen = self._seen_beats.get(i)
-			if seen is None or seen[0] != (owner, beat):
-				self._seen_beats[i] = ((owner, beat), now if seen is not None else -1e9)
+			if seen is None or seen[0][0] != owner:
+				self._seen_beats[i] = ((owner, beat), -1e9)
+			elif seen[0][1] != beat:
+				self._seen_beats[i] = ((owner, beat), now)
 			present = owner != 0 and now - self._seen_beats[i][1] < 1.0
 			if present:
 				mask |= 1 << i

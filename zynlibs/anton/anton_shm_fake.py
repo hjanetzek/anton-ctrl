@@ -36,6 +36,7 @@ except ImportError:
 	import anton_shm as S
 	import anton_shm_writer as W
 
+ANTON_ENOTIMPL = -8              # (include/anton.h) an unknown command, as the plugin answers it
 HOLD_S = 0.5                    # Step Seq's hold time: a step pad held this long opens the detail
 
 
@@ -396,7 +397,7 @@ class FixtureModel:
 				ev = (names[cmd], c.control, c.arg, c.arg2, c.arg3)                             # (delta, pot, event)
 			self.events.append(ev)
 			return None
-		return (-2, f"command {cmd}")
+		return (ANTON_ENOTIMPL, f"unknown command {cmd}")
 
 
 def load_views(path):

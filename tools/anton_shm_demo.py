@@ -185,7 +185,7 @@ class LibModel:
 				for k in ([c.control] if c.control else self.watched):
 					an.request_paint(0, k, timeout_ms=0)
 			else:
-				return (-2, f"command {c.cmd}")
+				return (F.ANTON_ENOTIMPL, f"unknown command {c.cmd}")
 		except z.AntonError as e:
 			return (getattr(e, "code", -1), str(e)[:63])
 		return None

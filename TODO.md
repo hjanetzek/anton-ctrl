@@ -750,6 +750,9 @@ DrivenByMoss. The emulator side:
         (`ANTON_WIDGET_REAL`).
   - [x] Carla's state strings come without a terminating NUL: the plugin took none of its
         project's presets (both instances played Step Seq, P1's Carla runs too); fixed with P2.
+  - [ ] A refused-commands counter in the shm state (plugin-widgets' wish; deferred): needs
+        asynchronous command results from the library (queued calls, timeout 0, report no
+        `ANTON_EREFUSED`; docs/lv2-shm-protocol.md §10.6).
   - [ ] P2's widget (plugin-widgets) in zynthian on a device: the Sequencer presets played and
         edited from it in a chain (the plan's "done when").
   - [ ] jalv 1.10's console never shows the plugin's output ports (`monitors` keeps the
