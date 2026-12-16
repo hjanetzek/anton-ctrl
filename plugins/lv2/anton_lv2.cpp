@@ -621,9 +621,10 @@ LV2_State_Status save(LV2_Handle handle, LV2_State_Store_Function store, LV2_Sta
 }
 
 /* a string value (atom:String, or an atom:Literal as a preset's plain
- * literal may come) and its length */
-const char *text(Anton *self, LV2_State_Retrieve_Function retrieve,
-                 LV2_State_Handle state, LV2_URID key, size_t *length)
+ * literal may come) into *out; false: none. Its size counts a terminating
+ * NUL or not (Carla's custom data comes without one) */
+bool text(Anton *self, LV2_State_Retrieve_Function retrieve, LV2_State_Handle state, LV2_URID key,
+          std::string *out)
 {
     size_t size = 0;
     uint32_t type = 0, flags = 0;
@@ -634,13 +635,14 @@ const char *text(Anton *self, LV2_State_Retrieve_Function retrieve,
     } else if (value && type != self->uris.atomString) {
         lv2_log_warning(&self->logger, "anton: slot %d: a state value of an unknown type\n",
                         self->slot);
-        return nullptr;
+        return false;
     }
-    if (!value || size == 0 || value[size - 1] != 0) {
-        return nullptr;
+    if (!value) {
+        return false;
     }
-    *length = size - 1;
-    return value;
+    const char *end = (const char *)memchr(value, 0, size);
+    out->assign(value, end ? (size_t)(end - value) : size);
+    return !out->empty();
 }
 
 LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve,
@@ -663,9 +665,11 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
             }
         }
     }
-    size_t presetLength = 0, jsonLength = 0;
-    const char *preset = text(self, retrieve, state, u.preset, &presetLength);
-    const char *json = text(self, retrieve, state, u.state, &jsonLength);
+    std::string presetText, jsonText;
+    const char *preset =
+        text(self, retrieve, state, u.preset, &presetText) ? presetText.c_str() : nullptr;
+    const char *json = text(self, retrieve, state, u.state, &jsonText) ? jsonText.c_str() : nullptr;
+    const size_t jsonLength = jsonText.size();
     bool restored = false;
     if (json) {
         const std::string path = stateFile(self);
