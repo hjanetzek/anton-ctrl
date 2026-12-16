@@ -11,9 +11,10 @@ Why now: two efforts would otherwise grow their own zynthian-only paths:
 - modulation into zynthian goes through engine-specific lanes (zynthian_engine_anton, the
   modulation manager, timestamped lanes, a planned jalv automation ring).
 
-As an LV2 plugin, Anton gets zynseq's timing by construction (it runs in the same JACK period, its
-MIDI written with frame offsets by `run()`), and its modulation leaves through LV2's own outputs,
-which zynthian's chains and any host already route.
+As an LV2 plugin, Anton runs in zynseq's JACK period, takes zynseq's transport (`time:Position`)
+and writes its MIDI with frame offsets from `run()`; with S2's core (§8.5: steps made ahead in
+transport frames, backend-independent) that puts it on zynseq's grid. Its modulation leaves through
+LV2's own outputs, which zynthian's chains and any host already route.
 
 Background:
 - zynthian-fm1player (`~/bastel/github/zynthian-fm1player`: README.md, ZYNTHIAN-DEVELOPERS.md
@@ -41,7 +42,7 @@ Background:
 host process (jalv per chain in zynthian; Ardour/Carla: all plugins in one)
  ├─ anton.lv2 instance(s) ──── one process-wide libanton runtime, a source slot per instance
  │    run(): atom MIDI in (frames) -> the slot's input ring
- │           the slot's timed output -> atom MIDI out at its frames  (S2 for free)
+ │           the slot's timed output -> atom MIDI out at its frames (made ahead by S2, §8.5)
  │           time:Position -> the shared transport follower
  │           lane samples -> CV / control outputs (§4)
  │    firmware thread (libanton's): the presets, Lua, the engine, the display
@@ -53,8 +54,8 @@ host process (jalv per chain in zynthian; Ardour/Carla: all plugins in one)
   whose MIDI is exchanged with the caller instead: an input ring the caller fills with timestamped
   messages (frame -> the firmware's clock) and an output ring of timestamped messages the caller
   drains per period. `run()` touches only these rings (no locks, no allocation), as the JACK
-  process callbacks do today. The S1 pattern engine already makes notes with times; S2's
-  frame-accurate rendering lands here first.
+  process callbacks do today. The output ring is rendered at its frames; being on zynseq's grid
+  also needs the notes made *ahead* of their cycle, which is S2's core (§8.5), not this backend.
 - **Transport:** from the host's `time:Position` (zynthian's jalv writes it into every atom input;
   zynseq is the timebase master), replacing the JACK transport follower in this backend: the same
   BBT/tempo position, so Anton's patterns and zynseq's run on one grid.
@@ -125,7 +126,7 @@ electra-engine decides with the owner after phase 2 (the UI over shm working in 
 
 | Step | What | Where | Done when |
 | --- | --- | --- | --- |
-| P1 | libanton's host-I/O backend (rings in and out with times, no JACK client), slots per instance, transport from a position; anton.lv2: atom MIDI in/out with frame offsets, time:Position, LV2 state, presets and banks from presets/ | here | Step Seq and Euclid Drums play in jalv and Carla on the host's grid (onsets within one frame of their scheduled frame), state round trips, two instances in Carla run in one process |
+| P1 | libanton's host-I/O backend (rings in and out with times, no JACK client), slots per instance, transport from a position; anton.lv2: atom MIDI in/out with frame offsets, time:Position, LV2 state, presets and banks from presets/ | here | Step Seq and Euclid Drums play in jalv and Carla on the host's grid (onsets within one frame of their scheduled frame, given S2's core), state round trips, two instances in Carla run in one process |
 | P2 | the shm UI state (§3) and the command ring; a uniwidgets declaration drawing it (Grid layout, AntonWidget), its tests | here (plugin, widget) | the Sequencer presets play and edit from zynthian's widget in a chain, as with the in-process engine |
 | P3 | CV and control outputs for lanes (§4), the `{output=N}` target, MIDI 14-bit at frames | here | an LFO preset's CV output modulates a plugin's CV input in a zynthian chain, sample-accurate |
 | P4 | cell ports (§5) if decided; desktop-host polish (`patch:Set` input) | here | automation of cells in Ardour |
@@ -138,5 +139,15 @@ electra-engine decides with the owner after phase 2 (the UI over shm working in 
 2. Complement or replace zynthian_engine_anton (§6).
 3. The command ring's permissions (same user on zynthian; a socket otherwise?).
 4. CV lanes per instance: a fixed number (e.g. 4) and how presets assign them.
-5. Where native sequencing's S2 goes: the host-I/O backend gives frame offsets by construction;
-   does the JACK backend still need its own S2 then, for standalone use?
+5. **S2 is backend-independent, and both backends need it** (zynthian-host, 2026-12-16). Today's lag
+   (notes a constant three JACK periods behind the transport, measured with jacktest as JACK
+   transport master) isn't how notes leave: the JACK backend already writes them at frame offsets.
+   It's when they're made: the follower turns the transport into pulses, the firmware thread takes
+   a pulse and only then makes the step. In the plugin the same chain stays (time:Position in
+   `run()` of cycle N, the step made after it, rendered in N+1 or N+2), since `run()` can't run the
+   engine (Lua isn't RT-safe). S2's core: steps timed in transport frames (BBT/tempo/frame, which
+   the follower already computes), made ahead within the engine's lookahead from the predicted
+   position (relocations and tempo changes reschedule what was made ahead), rendered by whichever
+   backend at their frame, behind one abstract "position at frame" transport input. zynthian-host
+   builds it now against the JACK backend (the in-process engine and standalone benefit at once);
+   P1 then feeds time:Position into the same interface and drains the output ring at frames.
