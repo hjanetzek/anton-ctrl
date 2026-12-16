@@ -1002,8 +1002,9 @@ def _combine(shm):
 
 
 def acquire(pid, slot=None, **kw):
-	"""A Viewer on the process-wide attachment for (pid, slot) (refcounted; release() it)"""
-	key = (pid, slot)
+	"""A Viewer on the process-wide attachment for (pid, slot) (refcounted; release() it); one per
+	shm_dir too (tests and demos use their own directories)"""
+	key = (pid, slot, kw.get("shm_dir", SHM_DIR))
 	with _shared_lock:
 		shm = _shared.get(key)
 		if shm is None:
