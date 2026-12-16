@@ -183,6 +183,17 @@ class Values(Base):
 		self.assertEqual(cv.value, 9)
 		self.assertEqual(cv.get_value2label(), "9")
 
+	def test_virtuals_again_keep_their_gen(self):
+		"""_virtuals on an unchanged page passes the same text functions: no Virtual's gen moves, so the
+		runtime doesn't rebuild the tree on every pass (each rebuild costs a Pi real CPU in Tk)"""
+		self.run_for(0.5)
+		gens = {k: v.gen for k, v in self.w.cv.items()}
+		self.assertTrue(gens)
+		v = self.w.viewer
+		self.w._virtuals(v.view, v.detail)
+		self.w._virtuals(v.view, v.detail)
+		self.assertEqual({k: v.gen for k, v in self.w.cv.items() if k in gens}, gens)
+
 	def test_note_text_follows_a_knob_turn(self):
 		"""A note's formatted text (VALUES text "D#2", not the number): zynthian's controller
 		column (get_value2label, get_engine_text: Qt valueText / tk_plot, Tk's controllers) shows

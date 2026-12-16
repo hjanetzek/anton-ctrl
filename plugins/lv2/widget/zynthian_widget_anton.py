@@ -218,6 +218,7 @@ class Anton(zw.Widget):
 		self.cv = {}                # key -> Cv (kept across pages: the same objects again)
 		self.by_value = {}          # (control, value id) -> Cv
 		self.texts = {}             # (control, value id) -> (display, text) the library gave
+		self.texters = {}           # (control, value id) -> its text function (one per key: Cv.update sees no change)
 		self.colors = {}            # control id -> "RRGGBB" (the view's, moves without a rebuild)
 		self.fgen = {}              # control id -> frame counter (zw.DisplayList's gen)
 		self.rates = {}             # control id -> wanted widget rate
@@ -491,6 +492,11 @@ class Anton(zw.Widget):
 				cv.update(label=name or "-")
 
 	def _texter(self, key):
+		"""The text function of a value: the same object for a key every time, so _virtuals' update(text=...) is no
+		change (a new closure would bump the Virtual's gen and rebuild the tree on each pass)"""
+		fn = self.texters.get(key)
+		if fn is not None:
+			return fn
 		def text(value, key=key):
 			cv = self.by_value.get(key)
 			if cv is None or cv.kind == "list":
@@ -499,6 +505,7 @@ class Anton(zw.Widget):
 			if t is not None and abs(t[0] - cv.to_anton(value)) < 1e-6 and t[1]:
 				return t[1]
 			return None
+		self.texters[key] = text
 		return text
 
 	def _value(self, key):
