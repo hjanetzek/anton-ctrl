@@ -5,12 +5,14 @@
 pkgname=anton-ctrl
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Anton: a Linux host for Electra One presets and firmware (unofficial): libanton and the AntonWidget QML module"
+pkgdesc="Anton: a Linux host for Electra One presets and firmware (unofficial): libanton, the AntonWidget QML module and the anton.lv2 plugin"
 arch=(x86_64 aarch64)
 url="https://github.com/hjanetzek/anton-ctrl"
 license=(GPL-3.0-only)
 depends=(gcc-libs glibc jack qt6-base qt6-declarative)
-makedepends=(cmake ninja make zlib)  # zlib: CMake finds it for the emulator; libanton needs none
+# zlib: CMake finds it for the emulator; libanton needs none. lv2 (headers) and python
+# (tools/make_lv2_presets.py): the LV2 plugin, lib/lv2/anton.lv2
+makedepends=(cmake ninja make zlib lv2 python)
 source=("anton-ctrl::git+https://github.com/hjanetzek/anton-ctrl.git")
 sha256sums=(SKIP)
 
@@ -21,8 +23,11 @@ build() {
 		-DCMAKE_INSTALL_LIBDIR=lib \
 		-DHIRES=OFF \
 		-DWIDGET=ON \
-		-DLIBRARY=ON
-	cmake --build build --target libanton antonwidget
+		-DLIBRARY=ON \
+		-DLV2=ON
+	# anton_lv2: the LV2 bundle (anton.so, its own libanton.so.1, the TTL, presets,
+	# zynthian's widget), installed to /usr/lib/lv2/anton.lv2
+	cmake --build build --target libanton antonwidget anton_lv2
 }
 
 package() {

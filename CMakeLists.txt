@@ -427,8 +427,10 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/presets/"
 	FILES_MATCHING PATTERN "*.eproj" PATTERN "*.epr" PATTERN "*.lua")
 
 # --- anton.lv2: Anton as an LV2 plugin (plugins/lv2, docs/lv2-plugin-plan.md
-# P1): build/anton.lv2/ (anton.so linked to libanton.so.1, manifest.ttl,
-# anton.ttl, presets.ttl and the shipped presets, tools/make_lv2_presets.py),
+# P1): build/anton.lv2/ (anton.so with its own copy of libanton.so.1 beside
+# it, found by the RPATH $ORIGIN; manifest.ttl, anton.ttl, presets.ttl and the
+# shipped presets, tools/make_lv2_presets.py; zynthian's widget,
+# plugins/lv2/widget, with zynlibs/anton/anton_shm.py and anton_grid.py),
 # installed to ANTON_LV2_DIR; on by default when the LV2 headers are found
 option(LV2 "anton.lv2, the LV2 plugin, when the LV2 headers are found" ON)
 set(ANTON_LV2_DIR "${CMAKE_INSTALL_LIBDIR}/lv2/anton.lv2" CACHE STRING
@@ -445,27 +447,46 @@ if(LV2 AND TARGET libanton AND PkgConfig_FOUND)
 			${LV2HEADERS_INCLUDE_DIRS})
 		target_compile_options(anton_lv2 PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
 		# libanton.so.1 dynamically: every instance and plugin of a process
-		# shares its one runtime; never unloaded (the runtime's threads)
+		# shares its one runtime; never unloaded (the runtime's threads). The
+		# bundle's own copy, by the RPATH $ORIGIN, not the system's (a system
+		# with an older anton-ctrl package loaded its libanton of another API)
 		target_link_libraries(anton_lv2 PRIVATE libanton Threads::Threads)
+		# (DT_RPATH, not RUNPATH: before LD_LIBRARY_PATH too)
 		target_link_options(anton_lv2 PRIVATE "LINKER:-z,nodelete" "LINKER:--no-undefined"
+			"LINKER:--disable-new-dtags"
 			${SANITIZE_FLAGS})
 		set_target_properties(anton_lv2 PROPERTIES OUTPUT_NAME anton PREFIX ""
 			C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden
 			VISIBILITY_INLINES_HIDDEN ON LIBRARY_OUTPUT_DIRECTORY "${LV2_BUNDLE}"
-			INSTALL_RPATH "${CMAKE_INSTALL_FULL_LIBDIR}")
+			BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN" SKIP_BUILD_RPATH OFF)
+		set(LV2_WIDGET_FILES "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/widget/zynthian_widget_anton.py"
+			"${CMAKE_CURRENT_SOURCE_DIR}/zynlibs/anton/anton_shm.py"
+			"${CMAKE_CURRENT_SOURCE_DIR}/zynlibs/anton/anton_grid.py")
 		file(GLOB LV2_PRESET_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/presets/*/*.eproj"
 			"${CMAKE_CURRENT_SOURCE_DIR}/presets/*/*.epr")
 		add_custom_command(OUTPUT "${LV2_BUNDLE}/manifest.ttl" "${LV2_BUNDLE}/presets.ttl"
-			"${LV2_BUNDLE}/anton.ttl"
+			"${LV2_BUNDLE}/anton.ttl" "${LV2_BUNDLE}/zynthian_widget_anton.py"
+			"${LV2_BUNDLE}/anton_shm.py" "${LV2_BUNDLE}/anton_grid.py"
 			COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_lv2_presets.py"
 				"${LV2_BUNDLE}" --presets "${CMAKE_CURRENT_SOURCE_DIR}/presets"
+				--widget "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/widget/manifest.ttl"
 			COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton.ttl"
 				"${LV2_BUNDLE}/anton.ttl"
+			COMMAND "${CMAKE_COMMAND}" -E copy ${LV2_WIDGET_FILES} "${LV2_BUNDLE}/"
 			DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_lv2_presets.py"
-				"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton.ttl" ${LV2_PRESET_FILES}
-			COMMENT "anton.lv2: manifest, presets")
+				"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/anton.ttl"
+				"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/widget/manifest.ttl"
+				${LV2_WIDGET_FILES} ${LV2_PRESET_FILES}
+			COMMENT "anton.lv2: manifest, presets, widget")
+		# the bundle's libanton.so.1: a copy of build/libanton.so.1.0.0
+		add_custom_command(OUTPUT "${LV2_BUNDLE}/libanton.so.1"
+			COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:libanton>"
+				"${LV2_BUNDLE}/libanton.so.1"
+			DEPENDS libanton "$<TARGET_FILE:libanton>"
+			COMMENT "anton.lv2: libanton.so.1")
 		add_custom_target(anton_lv2_data ALL DEPENDS "${LV2_BUNDLE}/manifest.ttl"
-			"${LV2_BUNDLE}/presets.ttl" "${LV2_BUNDLE}/anton.ttl")
+			"${LV2_BUNDLE}/presets.ttl" "${LV2_BUNDLE}/anton.ttl"
+			"${LV2_BUNDLE}/zynthian_widget_anton.py" "${LV2_BUNDLE}/libanton.so.1")
 		add_dependencies(anton_lv2 anton_lv2_data)
 		# the shm writer's files alone with a C interface (ctypes:
 		# tests/shm_reader_test.py --writer real, tests/shm_real_writer.py)
@@ -484,12 +505,40 @@ if(LV2 AND TARGET libanton AND PkgConfig_FOUND)
 		target_link_options(lv2_harness PRIVATE ${SANITIZE_FLAGS})
 		set_target_properties(lv2_harness PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 		install(TARGETS anton_lv2 LIBRARY DESTINATION "${ANTON_LV2_DIR}" COMPONENT lv2)
+		install(FILES "$<TARGET_FILE:libanton>" DESTINATION "${ANTON_LV2_DIR}"
+			RENAME libanton.so.1 COMPONENT lv2)
 		install(FILES "${LV2_BUNDLE}/manifest.ttl" "${LV2_BUNDLE}/anton.ttl"
-			"${LV2_BUNDLE}/presets.ttl" DESTINATION "${ANTON_LV2_DIR}" COMPONENT lv2)
+			"${LV2_BUNDLE}/presets.ttl" ${LV2_WIDGET_FILES}
+			DESTINATION "${ANTON_LV2_DIR}" COMPONENT lv2)
 		install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/presets/"
 			DESTINATION "${ANTON_LV2_DIR}/presets" COMPONENT lv2
 			FILES_MATCHING PATTERN "*.eproj" PATTERN "*.epr")
 	elseif(NOT LV2HEADERS_FOUND)
 		message(STATUS "LV2 headers not found: no anton.lv2")
 	endif()
+endif()
+
+# --- tests: ctest --test-dir build (no JACK, no VM: the --jack variants and the
+# .sim scripts of tests/run.sh are run by hand). Exit 77 is a skip.
+find_program(PYTHON3 python3)
+enable_testing()
+if(PYTHON3)
+	set(T "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+	add_test(NAME rename_gate COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/rename_gate.py")
+	add_test(NAME shm_reader_test COMMAND "${PYTHON3}" "${T}/shm_reader_test.py")
+	if(TARGET libanton)
+		foreach(t anton_test grid_fixtures_test hostio_test)
+			add_test(NAME ${t} COMMAND "${PYTHON3}" "${T}/${t}.py" --lib "$<TARGET_FILE_DIR:libanton>/libanton.so")
+		endforeach()
+	endif()
+	if(TARGET anton_lv2)
+		add_test(NAME shm_reader_test_real COMMAND "${PYTHON3}" "${T}/shm_reader_test.py"
+			--writer real --writer-lib "$<TARGET_FILE:anton_shm_writer>")
+		foreach(t lv2plugin_test lv2shm_test lv2bundle_test)
+			add_test(NAME ${t} COMMAND "${PYTHON3}" "${T}/${t}.py" --build "${CMAKE_BINARY_DIR}")
+		endforeach()
+	endif()
+	get_property(ANTON_TESTS DIRECTORY PROPERTY TESTS)
+	set_tests_properties(${ANTON_TESTS} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200
+		WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
