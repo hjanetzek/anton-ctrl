@@ -484,7 +484,7 @@ All fields u32, written by the block's owner only (claiming and freeing under th
 | 12 | `u32` | `producer`: the producer's pid (for the plugin's log and `last_error_pid`) |
 | 16 | `f64` | value or x |
 | 24 | `f64` | y |
-| 32 | `char[32]` | value id: UTF-8, NUL-padded ("" = the control's first/active); a longer id is refused by the producer, never truncated |
+| 32 | `char[32]` | value id: UTF-8, NUL-padded ("" = the control's first/active); a longer id is refused by the producer, never truncated. **Commands without a value id** (9, 10) use these bytes as `i32 arg2` at 32 and `i32 arg3` at 36 (the rest zero) |
 
 ### 6.2 Locking (normative)
 
@@ -529,8 +529,8 @@ Each the C API call of the same name, `timeout_ms` 0:
 | 6 | `anton_switch_pot` | pot, arg = down |
 | 7 | `anton_set_active_value` | control, value id |
 | 8 | `anton_step_active_value` | control, arg = direction |
-| 9 | `anton_touch_control` | control, arg = event (ANTON_TOUCH_*), x, y (the control's logical coordinates) |
-| 10 | `anton_pot_control` | control, arg = delta, flags |
+| 9 | `anton_touch_control` | control, arg = event (ANTON_TOUCH_*), x, y (the control's logical coordinates), arg2 = touch id |
+| 10 | `anton_pot_control` | control, arg = delta, arg2 = pot, arg3 = event (ANTON_POT_*) |
 | 11 | `anton_switch_control` | control, arg = down, flags = pot |
 | 12 | `anton_detail_close` | |
 | 13 | `anton_request_paint` | control (0: all watched) |
