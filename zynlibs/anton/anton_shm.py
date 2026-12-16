@@ -909,11 +909,20 @@ class AntonShm:
 	def step_active_value(self, control, direction):
 		return self._send(CMD_STEP_ACTIVE_VALUE, control, arg=direction)
 
-	def touch_control(self, control, event, x, y):
-		return self._send(CMD_TOUCH_CONTROL, control, arg=event, value=x, y=y)
+	def touch_control(self, control, event, x, y, touch_id=0):
+		"""anton_touch_control: event ANTON_TOUCH_*, x, y in the control's logical coordinates;
+		touch_id (the finger) in flags (open point: the record has no field of its own)"""
+		return self._send(CMD_TOUCH_CONTROL, control, arg=event, value=x, y=y, flags=touch_id & 0xFFFF)
 
 	def pot_control(self, control, delta, flags=0):
 		return self._send(CMD_POT_CONTROL, control, arg=delta, flags=flags)
+
+	def widget_pot(self, control, pot, event, delta=0):
+		"""anton_pot_control(control, pot, event, delta): the pot (1-12) and the event
+		(ANTON_POT_TOUCH_DOWN, _CHANGE, _TOUCH_UP, _TURN, _TURN_FINE) as flags = pot | event << 8
+		(open point: the record has no fields of their own); turns of the same pot and event merge
+		in the local queue"""
+		return self.pot_control(control, delta, flags=(pot & 0xFF) | (event & 0xFF) << 8)
 
 	def switch_control(self, control, down, pot=0):
 		return self._send(CMD_SWITCH_CONTROL, control, arg=1 if down else 0, flags=pot)
