@@ -183,6 +183,37 @@ class Values(Base):
 		self.assertEqual(cv.value, 9)
 		self.assertEqual(cv.get_value2label(), "9")
 
+	def test_note_text_follows_a_knob_turn(self):
+		"""A note's formatted text (VALUES text "D#2", not the number): zynthian's controller
+		column (get_value2label, get_engine_text: Qt valueText / tk_plot, Tk's controllers) shows
+		the cell's text after a knob turn. (The fake formats numbers; the preset's note
+		formatter stands in here.)"""
+		names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+		set_ = self.model._set
+
+		def set_note(key, display, origin=1):
+			err = set_(key, display, origin)
+			if err is None and key == (1, "value"):
+				cur = self.model.values[key]
+				cur[2] = f"{names[cur[0] % 12]}{cur[0] // 12 - 1}"
+				rec = self.model.pending[-1]
+				self.model.pending[-1] = rec[:4] + (cur[2],) + rec[5:]
+			return err
+		self.model._set = set_note
+		self.run_for(0.5)
+		self.w.tab = 1                                  # Notes
+		self.run_for(0.5)
+		cv = self.w.virtual("c1")                       # note 1
+		self.assertEqual(cv.get_value2label(), "C2")
+		cv.nudge(3)                                     # zynthian's knob 0, 3 detents
+		self.run_for(0.3)
+		self.assertEqual(cv.value, 39)
+		node = next(n for n in self.rt.nodes if n.kind == "knob" and n.props.get("sym") == "c1")
+		cell = self.rt._state(node)["text"]
+		self.assertEqual(cell, "D#2")
+		self.assertEqual(cv.get_value2label(), cell)
+		self.assertEqual(cv.get_engine_text(), cell)
+
 	def test_pad_round_trip(self):
 		self.run_for(0.5)
 		pad = self.w.virtual("c171")
