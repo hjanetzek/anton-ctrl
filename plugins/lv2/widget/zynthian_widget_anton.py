@@ -80,6 +80,12 @@ def _load(name):
 	raise ImportError(f"anton widget: no {name}.py")
 
 
+try:        # (a uniwidgets whose Momentary takes colour sources: pads recolour without a rebuild)
+	zw.Momentary("_", color=lambda: "active")
+	DYNAMIC_COLOURS = True
+except (TypeError, ValueError):
+	DYNAMIC_COLOURS = False
+
 A = _load("anton_shm")
 G = _load("anton_grid")
 
@@ -404,10 +410,15 @@ class Anton(zw.Widget):
 		return self.page.buttons if self.page is not None else None
 
 	def _take_colors(self, *views):
+		moved = False
 		for view in views:
 			for c in (view or {}).get("controls") or ():
 				if isinstance(c.get("id"), int):
-					self.colors[c["id"]] = _hex(c.get("color"))
+					h = _hex(c.get("color"))
+					moved |= self.colors.get(c["id"], h) != h
+					self.colors[c["id"]] = h
+		if moved and not DYNAMIC_COLOURS:
+			self.rev += 1           # (fixed colours in the tree: rebuilt)
 
 	# ---- virtual controllers -------------------------------------------------------------------------
 
@@ -746,9 +757,12 @@ class Anton(zw.Widget):
 		return [zw.Place(node, x, y, w, h)]
 
 	def _col(self, cid):
+		"""A momentary's colour: a source (read every tick) where uniwidgets takes one"""
+		if not DYNAMIC_COLOURS:
+			return self.color_of(cid)
+
 		def col(cid=cid):
-			c = self.color_of(cid)
-			return str(c)
+			return str(self.color_of(cid))
 		return col
 
 	def draw_backdrop(self, g, node):

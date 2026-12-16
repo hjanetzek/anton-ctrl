@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""anton_widget_test.py - Anton's LV2 widget (plugins/lv2/widget/zynthian_widget_anton.py, a
+uniwidgets 0.8 declaration) against the fake plugin (zynlibs/anton/anton_shm_fake.py: the shm
+protocol's writer and a model of recorded page views, tests/fixtures/presets-pages, and Lua widget
+frames, tests/fixtures/shm-widget). No JACK, no libanton.
+
+- the core runtime headless (a fake clock shared with the plugin): attach, the page tabs and
+  grid, a page switch (the reader block's page, VIEW following it), value updates, commands
+  (a pad's set_value, a knob's turn_pot on the current page's knobs and step_value elsewhere, a
+  switch callback's push, a Lua widget's touches), display list frames and the widget rate, the
+  detail panel (opened by a held pad, closed by BACK), re-attaching after the plugin restarted,
+  showing again after a hidden spell, display-only (the .cmd file not writable);
+- the Tk backend on uniwidgets' tkinter stand-in and the Qt backend offscreen: the tree drawn,
+  the display list's items.
+
+uniwidgets 0.8 must be importable (PYTHONPATH=~/bastel/github/zynwidgets); without it the tests
+are skipped. Qt tests need PySide6.
+
+    tests/anton_widget_test.py [-v]
+"""
+import importlib.util
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO / "zynlibs" / "anton"))
+import anton_shm as A  # noqa: E402
+import anton_shm_fake as F  # noqa: E402
+
+try:
+	import uniwidgets as zw
+	from uniwidgets import testing as T
+	HAVE_ZW = tuple(zw.API) >= (0, 8)
+except ImportError:
+	HAVE_ZW = False
+try:
+	import PySide6  # noqa: F401
+	HAVE_QT = True
+except ImportError:
+	HAVE_QT = False
+
+PAGES = HERE / "fixtures" / "presets-pages"
+FRAMES = HERE / "fixtures" / "shm-widget"
+DECL = REPO / "plugins" / "lv2" / "widget" / "zynthian_widget_anton.py"
+
+
+def load_decl():
+	spec = importlib.util.spec_from_file_location("zynthian_widget_anton", DECL)
+	mod = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(mod)
+	return mod
+
+
+def frames(name):
+	out = {}
+	for f in sorted(FRAMES.glob(f"{name}-*.ed")):
+		out.setdefault(int(f.stem[len(name) + 1:].split("-")[0]), []).append(f.read_bytes())
+	return out
+
+
+def shm_base():
+	return "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
+
+
+@unittest.skipUnless(HAVE_ZW, "uniwidgets 0.8 not importable")
+class Base(unittest.TestCase):
+	name = "step-seq-mk2"
+
+	def setUp(self):
+		self.dir = tempfile.mkdtemp(prefix="anton-widget-test-", dir=shm_base())
+		self.env = os.environ.get("ANTON_SHM_DIR")
+		os.environ["ANTON_SHM_DIR"] = self.dir
+		self.mod = load_decl()
+		self.p = T.processor_from_ports("Anton", [], uri="urn:anton:lv2")
+		self.p.engine.proc.pid = os.getpid()
+		self.rt, self.host = T.instance(self.mod.Anton, self.p, size=(800, 440))
+		self.clock = self.host.clock
+		self.pub = None
+		self.start()
+
+	def start(self):
+		views = F.load_views(PAGES / f"{self.name}-pages-native.json")
+		dpath = PAGES / f"{self.name}-detail-native.json"
+		detail = F.load_views(dpath) if dpath.exists() else None
+		self.model = F.FixtureModel(views, detail=detail, frames=frames(self.name), clock=self.now)
+		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.now,
+							   sizes={"pool": 4 << 20}).start()
+
+	def now(self):
+		return self.clock.t
+
+	def tearDown(self):
+		w = self.rt.w
+		w._release()
+		if self.pub is not None:
+			self.pub.close()
+		shutil.rmtree(self.dir, ignore_errors=True)
+		if self.env is None:
+			os.environ.pop("ANTON_SHM_DIR", None)
+		else:
+			os.environ["ANTON_SHM_DIR"] = self.env
+
+	def run_for(self, seconds, dt=0.05, plugin=True):
+		n = max(1, int(round(seconds / dt)))
+		for _ in range(n):
+			self.clock.advance(dt)
+			if plugin and self.pub is not None:
+				self.pub.step()
+			self.rt.tick()
+
+	@property
+	def w(self):
+		return self.rt.w
+
+	def cmds(self, cmd=None):
+		return [c for c in self.pub.commands if cmd is None or c.cmd == cmd]
+
+
+class Attach(Base):
+	def test_pages_grid_and_nodes(self):
+		self.run_for(1.0)
+		w = self.w
+		self.assertTrue(w.viewer.attached and w.viewer.full)
+		self.assertEqual(w.tabs, [(1, "Steps"), (2, "Notes"), (3, "Velocity"), (4, "Chance")])
+		self.assertEqual(w.page.name, "Steps")
+		self.assertEqual(w.status, ("", None))
+		kinds = [n.kind for n in self.rt.nodes]
+		self.assertEqual(kinds.count("momentary"), 16)
+		self.assertEqual(kinds.count("knob"), 2)
+		self.assertEqual(kinds.count("displaylist"), 1)
+		self.assertEqual(self.rt.groups, [["c188", "c189"]])   # (columns 4-5 of row 3: one window)
+		self.assertEqual(w.virtual("c189").labels[:2], ["1/4", "1/8"])
+		self.assertEqual(w.virtual("c189").get_value2label(), "1/16")
+
+	def test_no_plugin(self):
+		self.pub.close()
+		self.pub = None
+		self.run_for(0.3)
+		self.assertIn("waiting for the plugin", self.w.status[0])
+		self.assertIsNone(self.w.page)
+
+
+class Pages(Base):
+	def test_tab_switch_follows_the_block(self):
+		self.run_for(0.5)
+		self.w.tab = 2
+		self.run_for(0.5)
+		self.assertEqual(self.w.want, 3)
+		blocks = [b for b in self.pub.w.readers() if b.present]
+		self.assertEqual(blocks[0].page, 3)
+		self.assertEqual(self.w.page.name, "Velocity")
+		self.assertIn("c17", self.w.virtuals)           # Vel 1
+		self.assertEqual(self.w.tab, 2)
+
+	def test_source_page_switch_is_followed(self):
+		self.run_for(0.5)
+		self.w.tab = 1
+		self.run_for(0.4)
+		self.model.list = dict(self.model.list, current=4)
+		self.pub._dirty.add("pages")
+		self.run_for(0.5)
+		self.assertEqual(self.w.want, 0)
+		self.assertEqual(self.w.page.name, "Chance")
+		self.assertEqual(self.w.tab, 3)
+
+
+class Values(Base):
+	def test_value_events_update_the_virtuals(self):
+		self.run_for(0.5)
+		cv = self.w.virtual("c188")                     # Length
+		self.assertEqual(cv.value, 16)
+		self.model._set((188, "value"), 9)
+		self.run_for(0.2)
+		self.assertEqual(cv.value, 9)
+		self.assertEqual(cv.get_value2label(), "9")
+
+	def test_pad_round_trip(self):
+		self.run_for(0.5)
+		pad = self.w.virtual("c171")
+		pad.set_value(pad.value_max)                    # (a Momentary's press, as the runtime writes it)
+		self.run_for(0.1)
+		pad.set_value(pad.value_min)
+		self.run_for(0.2)
+		sets = [(c.control, c.value) for c in self.cmds(A.CMD_SET_VALUE)]
+		self.assertEqual(sets, [(171, 1.0), (171, 0.0)])
+		self.assertEqual(self.model.values[(171, "value")][0], 0)
+
+	def test_list_set_sends_the_items_value(self):
+		self.run_for(0.5)
+		cv = self.w.virtual("c189")                     # Division
+		cv.set_value(0)                                 # its first entry
+		self.run_for(0.2)
+		c = self.cmds(A.CMD_SET_VALUE)[-1]
+		self.assertEqual(c.control, 189)
+		item0 = self.model.values[(189, "value")][3]["items"][0]["value"]
+		self.assertEqual(c.value, item0)
+		self.assertEqual(cv.value, 0)
+
+	def test_knob_on_a_current_knob_turns_its_pot(self):
+		self.run_for(0.5)
+		self.w.tab = 2                                  # Velocity: not the current page: values step
+		self.run_for(0.5)
+		self.w.virtual("c17").nudge(2)
+		self.run_for(0.1)
+		c = self.cmds(A.CMD_STEP_VALUE)[-1]
+		self.assertEqual((c.control, c.arg), (17, 2))
+		# the current page's knobs (Steps: pots 1-12 on the pads): turn_pot with knob steps
+		w = self.w
+		self.w.tab = 0
+		self.run_for(0.5)
+		w.knobs[(188, "value")] = 5     # (Length isn't on a knob in the recording: on pot 5 for the test)
+		w.virtual("c188").nudge(-1)
+		self.run_for(0.1)
+		turns = self.cmds(A.CMD_TURN_POT)
+		self.assertEqual([(c.control, c.arg, c.flags) for c in turns], [(5, -3, 4)])
+		self.assertEqual(self.cmds(A.CMD_TOUCH_POT)[-1].arg, 1)
+		self.run_for(1.0)                               # the touch ends POT_TOUCH_S after the turn
+		self.assertEqual(self.cmds(A.CMD_TOUCH_POT)[-1].arg, 0)
+
+
+class Widgets(Base):
+	def test_frames_reach_the_display_list(self):
+		self.run_for(1.0)
+		dl = next(n for n in self.rt.nodes if n.kind == "displaylist")
+		self.assertIn(dl.id, self.rt.lists)
+		gen, lst = self.rt.lists[dl.id]
+		self.assertGreater(gen, 0)
+		self.assertEqual((lst.width, lst.height), (981, 236))
+		self.assertEqual(self.w.rate, 20)               # (85 ops: the second rate)
+		self.assertEqual([b.widget_rate for b in self.pub.w.readers() if b.present], [20])
+		self.assertEqual(self.pub._watched, (91,))
+
+	def test_touch_goes_to_touch_control(self):
+		self.run_for(0.5)
+		dl = next(n for n in self.rt.nodes if n.kind == "displaylist")
+		on_touch = dl.props["on_touch"]
+		on_touch("down", 100.0, 50.0, 0)
+		on_touch("up", 100.0, 50.0, 0)
+		on_touch("click", 100.0, 50.0, 0)
+		self.run_for(0.1)
+		ev = [e for e in self.model.events if e[0] == "touch_control"]
+		self.assertEqual(ev, [("touch_control", 91, 1, 0, 100.0, 50.0), ("touch_control", 91, 3, 0, 100.0, 50.0),
+							  ("touch_control", 91, 5, 0, 100.0, 50.0)])
+
+	def test_hidden_then_shown_again(self):
+		self.run_for(0.5)
+		self.clock.advance(3.0)                         # no ticks: hidden
+		for _ in range(5):
+			self.pub.step()
+		self.assertFalse(any(b.present for b in self.pub.w.readers()))
+		self.run_for(0.5)
+		self.assertTrue(any(b.present for b in self.pub.w.readers()))
+		self.assertIn(("request_paint", 0), self.model.events)
+
+
+class Detail(Base):
+	def test_held_pad_opens_the_detail_back_closes_it(self):
+		self.run_for(0.5)
+		pad = self.w.virtual("c173")
+		pad.set_value(1)
+		self.run_for(0.7)
+		pad.set_value(0)
+		self.run_for(0.5)
+		w = self.w
+		self.assertIsNotNone(w.detail)
+		self.assertEqual(w.detail.name, "Step")
+		self.assertEqual(w.panel, (3, 0, 6, 3))
+		self.assertIn("c190", w.virtuals)               # Note
+		self.assertNotIn(91, [c.control for c, _ in w.cells])   # (the page's widget is under the panel)
+		self.assertIn(99, [c.control for c, d in w.cells if d])
+		# a tap on Tie (a switch callback): its push
+		tie = next(n for n in self.rt.nodes if n.props.get("sym") == "c196")
+		tie.on_tap()
+		self.run_for(0.1)
+		self.assertEqual([e[:4] for e in self.model.events if e[0] == "switch_control"],
+						 [("switch_control", 196, 1, 7), ("switch_control", 196, 0, 7)])
+		self.assertTrue(self.rt.cuia("back"))
+		self.run_for(0.3)
+		self.assertIsNone(w.detail)
+		self.assertIn(("detail_close",), self.model.events)
+
+
+class Restart(Base):
+	def test_reattach_after_the_plugin_restarted(self):
+		self.run_for(0.5)
+		self.assertEqual(self.w.page.name, "Steps")
+		self.pub.close()
+		self.pub = None
+		self.run_for(1.5, plugin=False)
+		self.assertFalse(self.w.viewer.attached)
+		self.assertIsNone(self.w.page)
+		self.start()                                    # (a new nonce and inode)
+		self.run_for(1.5)
+		self.assertTrue(self.w.viewer.attached)
+		self.assertEqual(self.w.page.name, "Steps")
+		pad = self.w.virtual("c172")
+		pad.set_value(1)
+		self.run_for(0.2)
+		self.assertEqual(self.cmds(A.CMD_SET_VALUE)[-1].control, 172)
+
+
+class DisplayOnly(Base):
+	def start(self):
+		super().start()
+		os.chmod(self.pub.w.path + ".cmd", 0o400)
+
+	@unittest.skipIf(os.geteuid() == 0, "root opens any file")
+	def test_display_only(self):
+		self.run_for(1.0)
+		w = self.w
+		self.assertTrue(w.viewer.attached)
+		self.assertFalse(w.viewer.full)
+		self.assertEqual(w.status, ("display only", "warning"))
+		self.assertEqual(w.page.name, "Steps")
+		w.virtual("c171").set_value(1)
+		self.run_for(0.2)
+		self.assertEqual(self.pub.commands, [])
+
+
+class Mini(Base):
+	name = "euclid-drums-mini"
+
+	def test_mini_page_and_buttons(self):
+		self.run_for(1.0)
+		w = self.w
+		self.assertEqual(w.page.grid["device"], "mini")
+		btns = [b for b in w._buttons() if b is not None]
+		self.assertEqual([b.name for b in btns], ["Mute", "Prev", "Next"])
+		nxt = w.virtual("c%d" % btns[2].control)        # Next: a momentary pad
+		nxt.set_value(1)
+		nxt.set_value(0)
+		self.run_for(0.1)
+		self.assertEqual([(c.control, c.value) for c in self.cmds(A.CMD_SET_VALUE)],
+						 [(btns[2].control, 1.0), (btns[2].control, 0.0)])
+		self.assertEqual(len([n for n in self.rt.nodes if n.kind == "displaylist"]), 1)
+
+
+@unittest.skipUnless(HAVE_ZW, "uniwidgets 0.8 not importable")
+class Backends(unittest.TestCase):
+	"""The Tk backend on the stand-in and Qt offscreen, in real time against a publisher thread"""
+
+	def setUp(self):
+		self.dir = tempfile.mkdtemp(prefix="anton-widget-test-", dir=shm_base())
+		os.environ["ANTON_SHM_DIR"] = self.dir
+		views = F.load_views(PAGES / "basic-lfo-mk2-pages-native.json")
+		self.model = F.FixtureModel(views, frames=frames("basic-lfo-mk2"))
+		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir).start().run(0.005)
+
+	def tearDown(self):
+		self.pub.close()
+		shutil.rmtree(self.dir, ignore_errors=True)
+		os.environ.pop("ANTON_SHM_DIR", None)
+
+	def test_tk(self):
+		import time
+		with T.tk_standin():
+			p = T.processor_from_ports("Anton", [])
+			p.engine.proc.pid = os.getpid()
+			h, backend = T.make_host(p, (800, 440))
+			self.assertTrue(h.show_widget(p, str(DECL)), h.error)
+			w = h.current
+			t = time.monotonic() + 1.0
+			while time.monotonic() < t:
+				w.refresh_gui()
+				h.update()
+				time.sleep(0.02)
+			rt, view = w.rt, w.view
+			self.assertEqual(rt.w.page.name, "LFO")
+			dl = next(n for n in rt.nodes if n.kind == "displaylist")
+			self.assertTrue(view.diffs[dl.id].ids)
+			texts = [view.cv.itemcget(i, "text") for i in view.diffs[dl.id].ids if view.cv.type(i) == "text"]
+			self.assertEqual("".join(texts[:3]), "LFO")     # (family 1: per glyph)
+			self.assertIs(backend.knobs[0], rt.w.virtual("c1"))      # Shape: the first group's first knob
+			rt.zynpot(0, 1)
+			t = time.monotonic() + 0.3
+			while time.monotonic() < t:
+				w.refresh_gui()
+				time.sleep(0.02)
+			self.assertTrue(any(c.cmd in (A.CMD_STEP_VALUE, A.CMD_TURN_POT) for c in self.pub.commands))
+			rt.hide()
+			rt.w._release()
+
+	@unittest.skipUnless(HAVE_QT, "no PySide6")
+	def test_qt(self):
+		import time
+		os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+		from uniwidgets.qt import render
+		from uniwidgets.qt.model import DeclModel
+		from uniwidgets.shim import adapter
+		render.app()
+		p = T.processor_from_ports("Anton", [])
+		p.engine.proc.pid = os.getpid()
+		m = DeclModel(load_decl().Anton, adapter.ControlAdapter(T.Backend(p)))
+		v = render.view(m, size=(800, 440))
+		m.set_processor(p)
+		try:
+			t = time.monotonic() + 1.0
+			while time.monotonic() < t:
+				m.refresh()
+				render.settle(1)
+				time.sleep(0.02)
+			rt = m.rt
+			self.assertEqual(rt.w.page.name, "LFO")
+			dl = next(n for n in rt.nodes if n.kind == "displaylist")
+			self.assertIn(dl.id, rt.lists)
+			knob = next(n for n in rt.nodes if n.kind == "knob")
+			geom = m.nodes.rows[knob.id]["props"].get("geom")     # (uniwidgets with the wide knob)
+			self.assertTrue(geom is None or geom["wide"])
+			g = render.grab(v, None)
+			self.assertEqual(g.width(), 800)
+		finally:
+			m.hide()
+			m.rt.w._release()
+
+
+if __name__ == "__main__":
+	unittest.main(verbosity=2 if "-v" in sys.argv else 1, argv=[a for a in sys.argv if a != "-v"])
