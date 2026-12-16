@@ -3368,7 +3368,7 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                  (unsigned long long)placed.late, (unsigned long long)placed.dropped);
         out += text + jsonText(transport.client) + "}";
         {
-            /* API next: the host-I/O ports (anton_hostio.h) and their shared
+            /* API 18: the host-I/O ports (anton_hostio.h) and their shared
              * cycle */
             const HostIoSharedStats shared = hostIoSharedStats();
             snprintf(text, sizeof text,
@@ -3481,7 +3481,7 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
     return withOutput(rt, c, json, 5000);
 }
 
-/* --- the host-I/O backend (include/anton_hostio.h; API next) --- */
+/* --- the host-I/O backend (include/anton_hostio.h; API 18) --- */
 
 ANTON_EXPORT void anton_hostio_options_init(anton_hostio_options *options)
 {

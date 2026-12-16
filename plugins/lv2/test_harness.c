@@ -17,6 +17,8 @@
  *     eighth of a beat at 120 BPM), at blocks of 256, 1000 and varying
  *     lengths; the position given once at the start (as jalv does);
  *   - a stop: every note on its note off;
+ *   - the same two run on parallel threads within each cycle (Ardour,
+ *     Carla's patchbay): both on the grid;
  *   - the state: saved (<urn:anton:lv2#state>, the electra-state JSON, and
  *     the preset's name), restored into a new instance, saved again: the
  *     same values; the restored instance plays on the grid;
@@ -36,6 +38,7 @@
 #include <lv2/time/time.h>
 #include <lv2/urid/urid.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -279,23 +282,80 @@ static double elapsed; /* frames of real time */
 
 /* cycles of blocks[k] frames (count of them) for every instance at real
  * time; the position at the first cycle when given */
+/* one instance's cycle k */
+static void cycle_one(Inst *x, const int *blocks, int k, int position)
+{
+    in_clear(x);
+    if (position && k == 0)
+        in_position(x);
+    x->out.seq.atom.size = OUTSIZE - sizeof(LV2_Atom);
+    desc->run(x->h, (uint32_t)blocks[k]);
+    collect(x, (uint32_t)blocks[k]);
+}
+
+/* the instances on parallel threads within each cycle (Ardour, Carla's
+ * patchbay): a thread each, the cycles in step through two barriers */
+static int parallel;
+typedef struct {
+    Inst *x;
+    const int *blocks;
+    int count, position;
+    pthread_barrier_t *start, *done;
+} Worker;
+
+static void *worker(void *arg)
+{
+    Worker *w = arg;
+    for (int k = 0; k < w->count; k++) {
+        pthread_barrier_wait(w->start);
+        cycle_one(w->x, w->blocks, k, w->position);
+        pthread_barrier_wait(w->done);
+    }
+    return NULL;
+}
+
+static void pace(void)
+{
+    const double due = t0 + elapsed / RATE;
+    const double wait = due - now_s();
+    if (wait > 0) {
+        struct timespec ts = { (time_t)wait, (long)((wait - (time_t)wait) * 1e9) };
+        nanosleep(&ts, NULL);
+    }
+}
+
+/* cycles of blocks[k] frames (count of them) for every instance at real
+ * time; the position at the first cycle when given */
 static void cycles(Inst **xs, int n, const int *blocks, int count, int position)
 {
-    for (int k = 0; k < count; k++) {
-        const double due = t0 + elapsed / RATE;
-        const double wait = due - now_s();
-        if (wait > 0) {
-            struct timespec ts = { (time_t)wait, (long)((wait - (time_t)wait) * 1e9) };
-            nanosleep(&ts, NULL);
-        }
+    if (parallel && n > 1) {
+        pthread_barrier_t start, done;
+        pthread_barrier_init(&start, NULL, (unsigned)n + 1);
+        pthread_barrier_init(&done, NULL, (unsigned)n + 1);
+        pthread_t threads[8];
+        Worker workers[8];
         for (int i = 0; i < n; i++) {
-            in_clear(xs[i]);
-            if (position && k == 0)
-                in_position(xs[i]);
-            xs[i]->out.seq.atom.size = OUTSIZE - sizeof(LV2_Atom);
-            desc->run(xs[i]->h, (uint32_t)blocks[k]);
-            collect(xs[i], (uint32_t)blocks[k]);
+            workers[i] = (Worker){ xs[i], blocks, count, position, &start, &done };
+            pthread_create(&threads[i], NULL, worker, &workers[i]);
         }
+        for (int k = 0; k < count; k++) {
+            pace();
+            pthread_barrier_wait(&start);
+            pthread_barrier_wait(&done);
+            elapsed += blocks[k];
+            if (rolling)
+                host_frame += blocks[k];
+        }
+        for (int i = 0; i < n; i++)
+            pthread_join(threads[i], NULL);
+        pthread_barrier_destroy(&start);
+        pthread_barrier_destroy(&done);
+        return;
+    }
+    for (int k = 0; k < count; k++) {
+        pace();
+        for (int i = 0; i < n; i++)
+            cycle_one(xs[i], blocks, k, position);
         elapsed += blocks[k];
         if (rolling)
             host_frame += blocks[k];
@@ -489,6 +549,12 @@ int main(int argc, char **argv)
     blocks = varying(seconds, &count);
     roll(both, 2, "varying 32-1024", blocks, count, names);
     free(blocks);
+    /* the two on parallel threads in each cycle */
+    parallel = 1;
+    blocks = fixed(256, seconds, &count);
+    roll(both, 2, "256, parallel threads", blocks, count, names);
+    free(blocks);
+    parallel = 0;
     CHECK(a->latency == 0, "latency reported: 0");
 
     /* the state round trip */

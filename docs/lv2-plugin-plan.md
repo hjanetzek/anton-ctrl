@@ -161,7 +161,7 @@ electra-engine decides with the owner after phase 2 (the UI over shm working in 
 
 ## 9. P1 as built (2026-12-16)
 
-**The host-I/O backend** (`include/anton_hostio.h`, API next; `host/lib/hostio.cpp`):
+**The host-I/O backend** (`include/anton_hostio.h`, API 18; `host/lib/hostio.cpp`):
 - `anton_hostio_open(rt, slot, &options{rate, max_block}, timeout)` gives a slot a port (with
   or without a source in it; loads and state restores into the slot keep it) and
   `anton_hostio_close(io, timeout)` takes it away; both wait for the firmware thread's next
@@ -220,6 +220,17 @@ first beat's notes are a period late: LV2 has no "starting" state):
 | `build/lv2_harness` (the plugin, two instances in one process) | 256, 1000, varying, 128 | 0.00 | 0.00 |
 | jalv in anton-dev, jacktest the JACK timebase master (whole ticks), 120 BPM | 128, 256, 1000, 1024 | 0.00 | 0.00 |
 | Carla (`carla --no-gui`, two instances in one process, a JACK client each) in anton-dev | 128, 256, 1000, 1024 | 0.00 | 0.00 |
+
+**After anton-zynthian's review (2026-12-16):** API 18 (`ANTON_PORT_USBHOST1/2` for the
+output's ports 5 and 6); ports of one process may be cycled on parallel threads within a cycle
+(the shared cycle's beginning is a compare-and-swap claim, the others join; tested on two
+threads in `hostio_test.py` and `build/lv2_harness`, and under TSan); `lv2:isLive`, no
+freewheel; `time:speed` other than 0/1 is rolling at the nominal rate; a rate change needs a new
+port. Not done: the downbeat of a roll that starts on a bar in its first cycle instead of a
+period late. The note is made by the engine on the firmware thread once it has seen the roll
+in a published position, so `run()` cannot have it in the same cycle; it would need the engine
+to make the first steps ahead while the transport stands (an "armed" start: JACK's starting
+cycle does this for one cycle), which is an engine change, not a backend one.
 
 **For P2:** the plugin has no thread of its own yet. The shm writer needs one (the page views
 and the value and view rings are read with the ordinary calls, which wait for the firmware

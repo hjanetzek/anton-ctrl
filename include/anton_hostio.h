@@ -1,6 +1,5 @@
 /*
- * anton_hostio.h - libanton's host-I/O backend (API next: numbered at the
- * merge; ANTON_API_VERSION stays 17 until then): a source's MIDI exchanged
+ * anton_hostio.h - libanton's host-I/O backend (API 18): a source's MIDI exchanged
  * with the caller once per cycle of the caller's audio thread, instead of a
  * JACK client. For a plugin (anton.lv2's run(), docs/lv2-plugin-plan.md P1)
  * or any host that runs its own audio cycle.
@@ -44,6 +43,15 @@
  * frames say (a host that stopped calling, freewheeled, deactivated) start
  * the loop afresh.
  *
+ * No freewheel: the firmware (its Lua, the modulation engine, the steps
+ * made ahead) runs on wall-clock time, so cycles faster than real time (an
+ * offline export, a freewheeling host) do not play right; a plugin on this
+ * backend is live only (anton.lv2 declares lv2:isLive). The transport's
+ * speed is taken as rolling or not: time:speed other than 0 or 1
+ * (varispeed, reverse) is rolling at the nominal rate. A port's rate is
+ * fixed at anton_hostio_open: a sample-rate change needs anton_hostio_close
+ * and a new port (LV2 makes a new instance anyway).
+ *
  * Several host-I/O ports in one process (a host that runs several plugin
  * instances: Carla, Ardour) share the cycle: the first port called in a
  * cycle starts it (its frame counter, its time; a cycle begins when a port
@@ -55,10 +63,16 @@
  *
  * Threads: anton_hostio_open and anton_hostio_close as the other calls (any
  * thread; they wait for the firmware thread). anton_hostio_cycle is
- * real-time safe: no lock, no allocation, nothing that waits (a semaphore
- * post wakes the thread that hands the input over), on one thread at a
- * time per port; it touches only the port's lock-free single-producer
- * single-consumer rings and the process's transport position. None of the
+ * real-time safe: no lock, no allocation (a semaphore post wakes the thread
+ * that hands the input over). One port is cycled on one thread at a time,
+ * but different ports may be cycled concurrently on different threads
+ * within one cycle (Ardour, Carla's patchbay: plugins on parallel threads):
+ * exactly one of them begins the shared cycle and computes its transport
+ * position (compare-and-swap claims), the others take what it publishes
+ * (sequence locks), waiting for it at most a moment (a bounded spin, at
+ * most 0.3 ms, then the last position carried on). Otherwise a call
+ * touches only its port's lock-free single-producer single-consumer rings.
+ * None of the
  * other anton_* calls may be made from an audio thread: they queue to the
  * firmware thread and wait.
  */
@@ -73,7 +87,7 @@
 extern "C" {
 #endif
 
-/* API next: the runtime's transport from the host-I/O ports' positions (or
+/* API 18: the runtime's transport from the host-I/O ports' positions (or
  * JACK's): the same value as ANTON_TRANSPORT_JACK */
 #define ANTON_TRANSPORT_HOST ANTON_TRANSPORT_JACK
 
@@ -92,8 +106,8 @@ void anton_hostio_options_init(anton_hostio_options *options);
 typedef struct {
     uint32_t frame;      /* 0 .. nframes - 1; in: in order */
     int32_t port;        /* in: the port it comes in on (ANTON_PORT_*); out:
-                            the port the preset sent it on (0-4, 5 and 6 the
-                            USB HOST ports) */
+                            the port the preset sent it on (ANTON_PORT_*:
+                            PORT1 .. DIN2, USBHOST1, USBHOST2) */
     uint32_t size;       /* bytes */
     const uint8_t *data; /* in: the caller's (whole messages; SysEx whole or
                             in pieces, in order); out: in out_bytes */

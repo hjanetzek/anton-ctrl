@@ -33,7 +33,10 @@
     lv2:microVersion 0 ;
     rdfs:comment "Anton's presets (modulation sources, note sequencers) as an LV2 plugin: MIDI in and out on the host's transport; the preset is chosen with the banks and presets (LV2 state)." ;
     lv2:requiredFeature urid:map ;
-    lv2:optionalFeature lv2:hardRTCapable , log:log , opts:options ;
+    # live (lv2:isLive, as a hint: hosts give no such feature, so it is not
+    # required): the firmware runs on wall-clock time; no freewheel, no
+    # offline export faster than real time
+    lv2:optionalFeature lv2:isLive , lv2:hardRTCapable , log:log , opts:options ;
     opts:supportedOption bufsz:maxBlockLength ;
     lv2:extensionData state:interface ;
     lv2:port [
@@ -53,6 +56,9 @@
         lv2:symbol "midi_out" ;
         lv2:name "MIDI out" ;
     ] , [
+        # latency 0: the pattern notes are made ahead in the engine and go
+        # out on their frame; MIDI in is taken one cycle later (as a JACK
+        # client's input), which is not reported
         a lv2:OutputPort , lv2:ControlPort ;
         lv2:index 2 ;
         lv2:symbol "latency" ;

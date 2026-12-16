@@ -23,6 +23,9 @@ time:Position would give it.
 - two slots in one process: two ports cycled in the same cycles (one
   shared cycle: anton_stats hostio "joined"), each port only its own
   slot's notes, both on the grid;
+- two ports cycled concurrently on two threads in the same cycles (Ardour,
+  Carla's patchbay run plugins in parallel): one shared cycle begun per
+  cycle, both on the grid;
 - refusals: a second port on a slot, a JACK client into a slot with a port
   (no JACK server needed: refused before one is asked for).
 
@@ -34,8 +37,10 @@ import argparse
 import json
 import os
 import random
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -279,11 +284,96 @@ def test_two(an, ports, names):
           "anton_stats: each source's \"hostio\" counts")
 
 
+def test_parallel(an, ports, names):
+    print("-- two ports cycled concurrently on two threads, in the same cycles")
+    stats0 = an.stats()["hostio"]
+    rate, n, count = RATE, 256, 500
+    start = threading.Barrier(3)
+    done = threading.Barrier(3)
+    out = [[], []]
+    frame = [0]
+    rolling = [False]
+    plan = {"position": None}
+
+    def worker(i):
+        for k in range(count):
+            start.wait()
+            for f, p, data in ports[i].cycle(n, plan["position"]):
+                out[i].append((frame[0] + f, data, k, rolling[0]))
+            done.wait()
+
+    threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in (0, 1)]
+    for t in threads:
+        t.start()
+    t0 = time.monotonic()
+    for k in range(count):
+        delay = t0 + k * n / rate - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        if k == 0:
+            plan["position"] = hostio.position(0, False, BPM, RATE)
+        elif k == 20:
+            rolling[0] = True
+            frame[0] = 0
+            plan["position"] = hostio.position(0, True, BPM, RATE)
+        else:
+            plan["position"] = None
+        start.wait()
+        done.wait()
+        if rolling[0]:
+            frame[0] += n
+    for t in threads:
+        t.join()
+    stats = an.stats()["hostio"]
+    for i, name in enumerate(names):
+        offsets = grid_offsets(out[i])
+        worst = max((abs(o) for o in offsets), default=99)
+        check(len(offsets) >= 8 and worst <= 1.0,
+              "%s (thread %d): %d note ons on the grid (within %.2f frames)"
+              % (name, i, len(offsets), worst))
+    cycles = stats["cycles"] - stats0["cycles"]
+    joined = stats["joined"] - stats0["joined"]
+    check(cycles <= count + 5 and joined + (stats["waits"] - stats0["waits"]) >= count - 5,
+          "one cycle begun per host cycle (%d for %d), the other thread joined it (%d joins, %d "
+          "waits for the one beginning it)" % (cycles, count, joined, stats["waits"] - stats0["waits"]))
+    host = Host(ports)
+    host.run([256] * 40, stop_at=0)
+
+
+def needed_sanitizer(lib):
+    try:
+        out = subprocess.run(["readelf", "-d", str(lib)], capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    for line in out.splitlines():
+        if "NEEDED" in line and ("libasan" in line or "libtsan" in line):
+            return line.split("[")[1].split("]")[0]
+    return None
+
+
+def preload_sanitizer(lib):
+    """a sanitizer build of the library: this script again with its runtime
+    preloaded (as pattern_test.py)"""
+    name = needed_sanitizer(lib)
+    if not name or name in os.environ.get("LD_PRELOAD", ""):
+        return
+    path = subprocess.run(["gcc", "-print-file-name=" + name], capture_output=True,
+                          text=True).stdout.strip()
+    env = dict(os.environ)
+    env["LD_PRELOAD"] = path
+    env.setdefault("ASAN_OPTIONS", "detect_leaks=0:abort_on_error=1")
+    env.setdefault("TSAN_OPTIONS", "halt_on_error=1:second_deadlock_stack=1:suppressions=%s"
+                   % (HERE / "anton-tsan.supp"))
+    print("(running again with LD_PRELOAD=%s)" % path, flush=True)
+    os.execve(sys.executable, [sys.executable] + sys.argv, env)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--lib", default=str(REPO / "build" / "libanton.so"))
     parser.add_argument("--quick", action="store_true")
     args = parser.parse_args()
+    preload_sanitizer(args.lib)
     an = z.anton(args.lib)
     work = tempfile.mkdtemp(prefix="hostio_test.")
     an.create(work, transport=z.ANTON_TRANSPORT_JACK)
@@ -315,6 +405,7 @@ def main():
         test_relocate(an, p0, "Step Seq")
         test_input(an, p0)
         test_two(an, [p0, p1], ["Step Seq", "Euclid Drums"])
+        test_parallel(an, [p0, p1], ["Step Seq", "Euclid Drums"])
         test_state(an, 0, p0, work)
         print("-- the onsets' worst offset from the grid (frames) per block size")
         for key, (count, worst) in sorted(results.items()):

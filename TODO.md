@@ -700,7 +700,7 @@ DrivenByMoss. The emulator side:
         note within 0.013 ms. `pattern_test.py` (latency asserted, tempo change, relocation,
         stop and continue, the roll's first beat), `tests/hosttransport.sim` (the control
         port's simulated backend). anton_stats `jack.placed`, `placedLate`, `placeDropped`
-        (API next).
+        (API 18).
   - [x] MIDI clock as the transport (2026-12-16, `ANTON_TRANSPORT_MIDI`, an external
         master): the clock's arrivals through a source's JACK input carry their frame
         (`hostMidiInTaggedAt`), the transport locks onto them (`lockedUs`), the steps are made
@@ -724,7 +724,7 @@ DrivenByMoss. The emulator side:
 
 - [ ] **Anton as an LV2 plugin** (`docs/lv2-plugin-plan.md`):
   - [x] P1 (2026-12-16, branch `wip/lv2-p1`): libanton's host-I/O backend
-        (`include/anton_hostio.h`, API next: MIDI in and out at frames, the transport from a
+        (`include/anton_hostio.h`, API 18: MIDI in and out at frames, the transport from a
         position, one shared cycle and delay-locked loop for the process's ports, real-time
         safe); `plugins/lv2` (anton.lv2: atom MIDI in with `time:Position`, MIDI out, latency 0;
         LV2 state `#state`, `#preset`, `#jack_out`; banks and presets from presets/ by
@@ -732,12 +732,13 @@ DrivenByMoss. The emulator side:
         restore, a slot per instance); `build/lv2_harness`, `tests/hostio_test.py`,
         `tests/lv2plugin_test.py [--jack]` (jalv, Carla). Every note on after the roll's first
         beat on its frame at 128, 256, 1000 and 1024 frames (jalv, Carla) and varying blocks.
-  - [ ] The API's number at the merge (anton-zynthian reviews `include/anton_hostio.h`).
+  - [x] The API numbered 18 (anton-zynthian reviewed `include/anton_hostio.h`, 2026-12-16).
   - [ ] Packaging: `lv2` in the Arch PKGBUILD's and the APKBUILD's makedepends and the bundle
         in a package (`lib/lv2/anton.lv2`); zynthian's LV2 list (Z).
   - [ ] The roll's first steps a period late in LV2 hosts (no "starting" state in
-        `time:Position`): a host that sends the position a cycle ahead, or zynseq's own start
-        being known, would put them on the grid.
+        `time:Position`). A start on a bar could be on the grid if the engine made the first
+        steps ahead while the transport stands there (an "armed" start, as JACK's starting
+        cycle does for one cycle): an engine change (the plan's §9).
   - [ ] jalv given a preset URI on its command line restores nothing (1.10: only the plugin's
         default state); zynthian's "preset URI" command works.
   - [ ] P2: the shm UI state and the command ring (plugin-widgets: the widget).

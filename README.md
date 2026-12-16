@@ -455,7 +455,7 @@ leftovers of §17: API 6): `build/libanton.so` beside `build/anton`, its C API i
 `include/anton.h` (the reference, in the header's comments), a ctypes wrapper in
 `zynlibs/anton/anton.py` (for zynthian-ui to carry unchanged, in the style of
 zynseq.py). One runtime per process; up to 16 sources (presets in slots of the runtime's card)
-in it at once, each with its own JACK client, or (API next) a host-I/O port instead:
+in it at once, each with its own JACK client, or (API 18) a host-I/O port instead:
 `include/anton_hostio.h`, the slot's MIDI exchanged with the caller's audio cycle (in at
 frames, out at frames, the transport from the caller's position), real-time safe; the LV2
 plugin's backend ("The LV2 plugin" below; `tests/hostio.py` drives it from Python).
@@ -762,6 +762,10 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
   Ardour run several in one process, jalv (zynthian) one per process.
 - **Real time:** `run()` calls only `anton_hostio_cycle` (lock-free rings, no allocation);
   loads and state go through `activate()`, the state interface and `cleanup()`.
+- **Live only, no freewheel:** the firmware runs on wall-clock time, so an offline export or a
+  freewheeling host (cycles faster than real time) does not play right (`lv2:isLive`).
+  `time:speed` other than 0 or 1 is rolling at the nominal rate; instances of one host may run
+  on parallel threads (Ardour, Carla's patchbay).
 - **Timing:** the pattern notes on the host's grid (within a frame, measured: none off at
   128, 256, 1000 and 1024 frames in jalv and Carla against a JACK timebase master, and at
   varying block lengths in `build/lv2_harness`); the roll's first steps a period late (LV2 has
