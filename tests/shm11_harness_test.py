@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""shm11_harness_test.py - the 1.1 reader (zynlibs/anton/anton_shm.py) and the widget
-(plugins/lv2/widget/zynthian_widget_anton.py) against anton.lv2's own protocol 1.1 writer in
+"""shm11_harness_test.py - the reader (zynlibs/anton/anton_shm.py) and the widget
+(plugins/lv2/widget/zynthian_widget_anton.py) against anton.lv2's own protocol 1 writer in
 build/lv2_harness --serve (no JACK): Step Seq in its Mini layout (ANTON_LV2_LAYOUT=mini, nine
 pages; pad 471 toggles step 1 and recolours pages 1, 3 and 5; 303/302 Next/Prev; 471 held 0.8 s
 opens the detail page 9).
 
-- attach: the features, the current page's entry, the load's burst complete (settled);
+- attach: the current page's entry, the load's burst complete (settled);
 - watch_all: the fill, every page fresh and settled (its time printed);
 - a hidden recolour: pages 3 and 5 taken, no layout change, fresh again;
 - Next: followed moves by VIEW's prefix page, the new page's entry already fresh;
@@ -70,7 +70,7 @@ class Reader(Base):
         Reader.r = r
         self.assertTrue(poll_until([r], lambda: r.attached and r.page_view(1) is not None and r.followed == 1,
                                    timeout=10))
-        self.assertTrue(r.has_page_gens and r.has_page_views)
+        self.assertIsNone(r.protocol_error)
         self.assertEqual(r.pages["device"], "mini")
         self.assertEqual(len(r.pages["pages"]), 9)
         self.assertTrue(poll_until([r], lambda: r.burst_done == r.page_gens.all_gen and r.settled, timeout=3))

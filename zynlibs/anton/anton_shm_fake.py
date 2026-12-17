@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # -*- coding: utf-8 -*-
 # ******************************************************************************
-# ZYNTHIAN PROJECT: a fake anton.lv2 for the widget (shm protocol 1.1)
+# ZYNTHIAN PROJECT: a fake anton.lv2 for the widget (shm protocol 1)
 #
 # The plugin's publisher pass (docs/lv2-shm-protocol.md §7) in Python, over a
 # model of a source: the fake writer (anton_shm_writer.ShmWriter) publishes what
@@ -16,8 +16,7 @@
 #   pub.step()                      # one pass: commands, readers, pages, views, values, frames
 #   pub.close()                     # cleanup (unlink)
 #
-# Protocol 1.1 (Publisher(..., v11=True), or page_gens= / page_views= alone):
-# the publisher bumps PAGE_GENS before PAGES and hands the page work to the
+# The publisher bumps PAGE_GENS before PAGES and hands the page work to the
 # view worker (§14): every page view (VIEW, DETAIL_VIEW, the PAGE_VIEWS
 # entries) is the worker's, one model.page_view per page for all of them, by
 # §14.3's priorities and 20 ms rules, with burst_done (§13.5). worker="inline"
@@ -28,7 +27,7 @@
 # poll() -> (value records [(control, value id, display, midi, text)], view
 # changes: a set of "view", "layout", "pages"); watch(controls) (the watched
 # Lua widgets); frame(control) -> (data, generation); command(Command) ->
-# None or (error code, text); status() -> the header's status bits. 1.1,
+# None or (error code, text); status() -> the header's status bits;
 # optional: drain_page_events() -> [(kind, pages)]: "changed" (CHANGED,
 # SELECTION), "layout" (OVERLAY, ROW_CHANGED: layout events), "all"
 # (CONTROLS_CHANGED, a load's end: pages None); page switches the publisher
@@ -56,18 +55,13 @@ WORKER_WAKE = 0.02              # the worker thread's wake-up while pages wait (
 
 
 class Publisher:
-	"""The plugin's publisher thread's pass over a model (§7); 1.1: v11 (or page_gens, page_views)
-	and the view worker (§14)"""
+	"""The plugin's publisher thread's pass over a model (§7) and its view worker (§14)"""
 
 	def __init__(self, model, pid=None, slot=0, shm_dir=S.SHM_DIR, clock=time.monotonic, min_gap=0.0, sizes=None,
-				 rate=30, v11=False, page_gens=None, page_views=None, worker="inline"):
+				 rate=30, worker="inline"):
 		self.model = model
 		self.clock = clock
-		page_gens = v11 if page_gens is None else page_gens
-		page_views = v11 if page_views is None else page_views
-		self.w = W.ShmWriter(pid=pid, slot=slot, shm_dir=shm_dir, min_gap=min_gap, clock=clock, sizes=sizes,
-							 page_gens=page_gens, page_views=page_views)
-		self.page_gens, self.page_views = page_gens, page_views
+		self.w = W.ShmWriter(pid=pid, slot=slot, shm_dir=shm_dir, min_gap=min_gap, clock=clock, sizes=sizes)
 		self.worker = worker
 		self.rate = rate                    # the writer's widget rate (a block's widget_rate lowers it)
 		# the publisher's hand-over to the worker (under _mu, §14.1)
@@ -98,9 +92,7 @@ class Publisher:
 		self._wthread = None
 		self.commands = []                  # every command consumed (tests)
 		self._pages = None
-		self._view_key = None
 		self._dirty = {"view", "pages", "layout"}
-		self._detail_on = False
 		self._watched = ()
 		self._frame_seen = {}
 		self._frame_t = {}
@@ -138,42 +130,10 @@ class Publisher:
 		st = S.STATUS_RUNTIME_ALIVE | m.status()
 		if st != w.w[S.W_STATUS]:
 			w.set_status(st)
-		if self.page_gens or self.page_views:
-			return self._step11(now, recs, kinds, events, st)
-		pages = m.pages()
-		if pages != self._pages or "pages" in self._dirty:
-			if w.publish_pages(pages):
-				self._pages = copy.deepcopy(pages)
-				self._dirty.discard("pages")
-		blocks = w.readers(now)
-		block, page = w.view_block(blocks)
-		self._view10(block, page)
-		self._widgets(blocks, page, now)
+		self._pass(now, recs, events, st)
 
-	def _view10(self, block, page):
-		"""VIEW and DETAIL_VIEW by the publisher (protocol 1.0, and a writer with PAGE_GENS alone)"""
-		w, m = self.w, self.model
-		key = (block, page)
-		if key != self._view_key or self._dirty & {"view", "layout"}:
-			view = m.page_view(page)
-			shown = view.get("page", {}).get("id", page) if view else page
-			layout = "layout" in self._dirty or key != self._view_key
-			ok = w.publish_view(view, page=shown, block=S.NONE_BLOCK if block is None else block, layout=layout)
-			if ok:
-				self._view_key = key
-				self._dirty -= {"view", "layout"}
-				ov = (view or {}).get("overlay")
-				if ov:
-					w.publish_view(m.page_view(ov["page"]), page=ov["page"], block=S.NONE_BLOCK if block is None
-								   else block, layout=layout or not self._detail_on, detail=True, force=True)
-					self._detail_on = True
-				elif self._detail_on:
-					w.publish_view(None, detail=True, force=True)
-					self._detail_on = False
-
-	# ---- 1.1: the publisher's pass (§7 step 5, §11.2) -----------------------------------------------
-
-	def _step11(self, now, recs, kinds, events, st):
+	def _pass(self, now, recs, events, st):
+		"""The rest of the pass (§7 step 5, §11.2): PAGE_GENS, PAGES, the served set, the worker's hand-over"""
 		w, m = self.w, self.model
 		with self._model_mu:
 			pages = m.pages()
@@ -203,16 +163,13 @@ class Publisher:
 				bump |= pg
 				if "layout" in self._dirty:
 					layout |= pg
-			if self.page_views:
-				self._dirty -= {"view", "layout"}
-			elif bump or bulk:
-				self._dirty |= {"view", "layout"} if layout or bulk else {"view"}
+			self._dirty -= {"view", "layout"}
 			if bulk:
 				with self._mu:
 					self._layout_pending |= set(range(1, S.PV_PAGES))
 					self._view_layout = True
 				self._burst_t = now
-			if self.page_gens and (bump or bulk or plist):
+			if bump or bulk or plist:
 				w.bump_pages(bump, all_pages=bulk, pages_list=plist)    # (before PAGES, §11.2)
 			self._current = cur
 		self._loading = loading
@@ -222,10 +179,6 @@ class Publisher:
 				self._dirty.discard("pages")
 		blocks = w.readers(now)
 		block, page = w.view_block(blocks)
-		if not self.page_views:
-			self._view10(block, page)
-			self._widgets(blocks, page, now)
-			return
 		served = {cur} if cur else set()
 		if self._open_detail:
 			served.add(self._open_detail)
@@ -254,7 +207,7 @@ class Publisher:
 		else:
 			self._wake.set()
 
-	# ---- 1.1: the view worker (§14) -------------------------------------------------------------------
+	# ---- the view worker (§14) ------------------------------------------------------------------------
 
 	def _gap_ok(self, p, now, vt, dt):
 		"""Every target of p's publish past the 20 ms rule: its entry, VIEW, DETAIL_VIEW (§14.1)"""
@@ -271,14 +224,14 @@ class Publisher:
 	def _pick(self, now, served, vt, dt, refresh):
 		"""The dirty page with the highest priority (§14.3), or None"""
 		w = self.w
-		ag = w.all_gen() if self.page_gens else 0
+		ag = w.all_gen()
 		cur = self._current
 		best = None
 		for p in served:
 			if now < self._retry_at.get(p, -1e9) or not self._gap_ok(p, now, vt, dt):
 				continue
 			stamp, seen = self._stamp.get(p), self._seen_all.get(p)
-			pg = w.page_gen(p) if self.page_gens else 0
+			pg = w.page_gen(p)
 			new = stamp is None or p not in w.pv_entry          # newly served, released or reset
 			bulk = not new and seen != ag                       # only through an all-pages bump
 			own = not new and not bulk and stamp != pg          # its own events
@@ -322,8 +275,8 @@ class Publisher:
 		if p is None:
 			self._maybe_burst_done(served)
 			return False
-		pg = w.page_gen(p) if self.page_gens else 0                 # the stamp, before the call
-		ag = w.all_gen() if self.page_gens else 0
+		pg = w.page_gen(p)                                          # the stamp, before the call
+		ag = w.all_gen()
 		va = w.values_gen()
 		with self._model_mu:
 			view = m.page_view(p)
@@ -373,8 +326,6 @@ class Publisher:
 
 	def _maybe_burst_done(self, served):
 		"""§13.5: every served page published (or failed) from a stamp after the last all-pages bump"""
-		if not self.page_gens:
-			return
 		w = self.w
 		ag = w.all_gen()
 		if w.burst_done() == ag:
@@ -422,7 +373,7 @@ class Publisher:
 
 	def run(self, period=0.01):
 		self._stop.clear()
-		if self.page_views and self.worker != "manual":
+		if self.worker != "manual":
 			self.worker = "thread"
 
 			def work():
@@ -514,7 +465,7 @@ class FixtureModel:
 		self.events = []            # (cmd name, args) of the commands without a value effect
 		self.pending = []
 		self.kinds = set()
-		self.page_events = []       # 1.1: (kind, pages) since the last drain (drain_page_events)
+		self.page_events = []       # (kind, pages) since the last drain (drain_page_events)
 		self.watched = ()
 		self.paint = {}
 		self.held = {}              # control -> press time
