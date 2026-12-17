@@ -28,10 +28,17 @@
 # callback anton_switch_control. The encoder groups are the Grid's: four
 # columns of a row, then the rest. No MIDI learn (Anton has its own mapping).
 #
-# Colours: the named colours (the display list palette) mapped to the theme (WHITE text, RED alert,
-# ORANGE warning, BLUE select, GREEN active, PURPLE group_5; others as they
-# are), or the preset's own colours (ANTON_WIDGET_PALETTE=raw, or a subclass
-# with palette = False). Lua widgets the same (zw.DisplayList's palette).
+# Colours: as zynthian's Qt Grid colours Anton pages (zynthian-ui ThemeBase.qml
+# Theme.paletteColor, GridWidgetCell.qml): a control's, group's or pad's colour
+# that is one of the editor's six (FFFFFF, F45C51, F49500, 529DEC, 03A598,
+# C44795) is the theme's palette role (palette_white .. palette_purple), an
+# empty one palette_white, any other as it is (Step Seq's 5A5A5A); the cells on
+# palette_background (the theme's panel). Lua widgets: palette indices 0..5 the
+# palette roles, 16 (BACKGROUND) the cell's background, ARGB as it is
+# (zw.DisplayList's default palette). The roles are uniwidgets API 0.9; an older
+# uniwidgets (0.3.0, API 0.8) gets the preset's own colours instead (the hexes,
+# the cells on panel). ANTON_WIDGET_PALETTE=raw (or a subclass with palette =
+# False): always the preset's own colours.
 #
 # Shown only while zynthian ticks it: its reader block's heartbeat stops when
 # the widget is hidden (the plugin then stops publishing frames), and when the
@@ -98,9 +105,15 @@ POT_TOUCH_S = 0.6               # a pot turned by an encoder is touched until th
 RESHOW_GAP = 0.5                # ticks missing this long: the widget was hidden (show the page again)
 ERROR_SHOWN_S = 6.0
 
-# the named colours (docs/display-list.md "Colours and the palette") -> theme roles
-PALETTE = {"FFFFFF": "text", "F45C51": "alert", "F49500": "warning", "529DEC": "select", "03A598": "active",
-           "C44795": "group_5"}
+# the named colours (docs/display-list.md "Colours and the palette"; the editor's six, in palette
+# order 0..5) -> the theme's palette roles (uniwidgets API 0.9), as zynthian-ui's Theme.paletteColors
+PALETTE = {"FFFFFF": "palette_white", "F45C51": "palette_red", "F49500": "palette_orange", "529DEC": "palette_blue",
+           "03A598": "palette_green", "C44795": "palette_purple"}
+# the uniwidgets has the palette roles (API 0.9): else the preset's own colours (the hexes)
+PALETTE_ROLES = all(r in getattr(zw, "ROLES", ()) for r in PALETTE.values()) and \
+	"palette_background" in getattr(zw, "ROLES", ())
+# a Lua widget's palette without the roles: the named colours as they are (16: the cell's bg)
+RAW_LIST_PALETTE = {i: zw.Color("#" + h.lower()) for i, h in enumerate(PALETTE)}
 
 # widget rates by the frame's size (the ED header's op count, its BITMAP flag): what a Pi 4 class
 # CPU decodes and draws in Python per frame (uniwidgets api.md "Display lists": 0.3-1.5 ms for
@@ -665,10 +678,25 @@ class Anton(zw.Widget):
 
 	# ---- the tree ------------------------------------------------------------------------------------
 
+	def _mapped(self):
+		"""The editor's colours as the theme's palette roles (else the preset's own)"""
+		return self.palette is not False and PALETTE_ROLES
+
+	def cell_bg(self):
+		"""A cell's background (the Grid's paletteBackground: the theme's panel)"""
+		return "palette_background" if PALETTE_ROLES else "panel"
+
+	def list_palette(self):
+		"""zw.DisplayList's palette: None (the default, the palette roles), else the named colours
+		as they are; False (raw): the list's own"""
+		if self.palette is False:
+			return False
+		return None if PALETTE_ROLES else dict(RAW_LIST_PALETTE)
+
 	def color_of(self, cid):
 		"""A control's colour as a role (the palette mapped) or a zw.Color"""
-		h = self.colors.get(cid, "FFFFFF")
-		if self.palette is not False and h in PALETTE:
+		h = _hex(self.colors.get(cid, "FFFFFF"))
+		if self._mapped() and h in PALETTE:
 			return PALETTE[h]
 		return zw.Color("#" + h.lower())
 
@@ -725,8 +753,8 @@ class Anton(zw.Widget):
 		x, y, w, h = self._cell_rect(cell, cw, rh)
 		if cell.kind == G.KIND_WIDGET:
 			on_touch = self.touch_source(cell)
-			return [zw.Place(zw.DisplayList(self.frame_source(cell.control), fps=30, palette=self.palette,
-											on_touch=on_touch, bg="panel"), x, y, w, h)]
+			return [zw.Place(zw.DisplayList(self.frame_source(cell.control), fps=30, palette=self.list_palette(),
+											on_touch=on_touch, bg=self.cell_bg()), x, y, w, h)]
 		if cell.kind == G.KIND_ENVELOPE:
 			out = []
 			sw = w / max(1, len(cell.values))
@@ -782,7 +810,7 @@ class Anton(zw.Widget):
 		dim = self.panel is not None
 		for cell, in_detail in self.cells:
 			x, y, w, h = self._cell_rect(cell, cw, rh)
-			g.rect(x * sx, y * sy, w * sx, h * sy, role="panel", radius=int(4 * sx))
+			g.rect(x * sx, y * sy, w * sx, h * sy, role=self.cell_bg(), radius=int(4 * sx))
 		for row, c0, c1, name in self.page.labels:
 			if dim and self.panel[0] <= row < self.panel[0] + self.panel[3]:
 				continue
@@ -806,7 +834,7 @@ class Anton(zw.Widget):
 	def _colour_kw(self, hexc):
 		"""draw keyword arguments for a preset colour: its theme role, or the colour itself"""
 		h = _hex(hexc)
-		if self.palette is not False and h in PALETTE:
+		if self._mapped() and h in PALETTE:
 			return {"role": PALETTE[h]}
 		return {"color": zw.Color("#" + h.lower())}
 
