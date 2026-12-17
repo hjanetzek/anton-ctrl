@@ -107,6 +107,10 @@ struct Sizes {
      * takes one; tests make them smaller) */
     uint32_t pvSmall = PV_SMALL;
     uint32_t pvSmallFit = PV_SMALL_FIT;
+    /* the number of large and small slots (at most PV_NLARGE, PV_NSMALL;
+     * tests make fewer) */
+    uint32_t pvNLarge = PV_NLARGE;
+    uint32_t pvNSmall = PV_NSMALL;
 };
 
 /* a value event as a VALUES record carries it (§4.1) */
@@ -278,6 +282,7 @@ class Files
     void setBurstDone(uint32_t allGen);
 
   private:
+    friend struct TestApi; /* the tests' C interface (ANTON_SHM_TEST_API) */
     struct Section {
         uint32_t sid = 0, index = 0;
         uint32_t entry = 0; /* the table entry's offset */
@@ -314,6 +319,7 @@ class Files
     uint32_t statesOff = 0, poolOff = 0, poolLen = 0;
     bool minor11 = false;
     uint32_t pvSmallFit = PV_SMALL_FIT;
+    uint32_t pvNLarge = PV_NLARGE, pvNSmall = PV_NSMALL;
     /* PAGE_VIEWS (the worker's): the states' offset, the pool, its slots
      * (large ones first) and each page id's entry */
     uint32_t pvStatesOff = 0, pvPoolOff = 0, pvPoolLen = 0;

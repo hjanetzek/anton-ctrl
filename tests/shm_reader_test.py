@@ -43,8 +43,10 @@ view worker):
   full speed, the reader never taking a torn entry or another page's.
 
 With --writer real the same tests run against the plugin's writer (plugins/lv2/shm_writer.cpp,
-build/libanton_shm_writer.so, through tests/shm_real_writer.py) instead of the fake (a 1.0
-writer: the 1.1 tests are skipped).
+build/libanton_shm_writer.so, through tests/shm_real_writer.py) instead of the fake: 1.0 and 1.1
+(PAGE_GENS, the watch set, PAGE_VIEWS' placement and publishes are the C++ writer's;
+anton_shm_fake.Publisher's scheduling runs over it). Skipped there: PAGE_GENS alone (the plugin
+writes both 1.1 sections or neither).
 
     tests/shm_reader_test.py [--stress SECONDS] [--writer fake|real] [--writer-lib PATH] [-v]
 """
@@ -794,7 +796,7 @@ def page_views(n=4, big=()):
 class Base11(Base):
     def setUp(self):
         if not _has11():
-            self.skipTest("a writer without the 1.1 options (--writer real: the 1.0 writer)")
+            self.skipTest("a writer without the 1.1 options")
         super().setUp()
 
     def writer11(self, **kw):
