@@ -594,7 +594,7 @@ class Backends(unittest.TestCase):
 
 
 class Hidden(Base):
-	"""Live hidden pages (§12-§14): the widget watches its tabs"""
+	"""Live hidden pages (§3.6, §5.4, §7): the widget watches its tabs"""
 
 	def test_tabs_watched(self):
 		self.run_for(1.0)

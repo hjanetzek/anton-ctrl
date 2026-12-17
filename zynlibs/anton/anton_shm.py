@@ -24,9 +24,9 @@
 #                                       when asked for, the shown page at once, others
 #                                       at most PARSE_PER_POLL a poll)
 #   shm.page_fresh(p), shm.page_gen(p)  its stamp against PAGE_GENS
-#   shm.followed                        the source's current page as a reader shows it (§12.3)
+#   shm.followed                        the source's current page as a reader shows it (§5.4.3)
 #   shm.view_of(p)                      p's view: its entry, else VIEW / DETAIL_VIEW showing p
-#   shm.settled                         no burst (§13.5) or fill in progress
+#   shm.settled                         no burst (§3.6.5) or fill in progress
 #
 # Threads: poll(), show(), hide() and close() from one thread (the UI's); the
 # command calls from any thread (a mutex serialises the producer path).
@@ -116,10 +116,10 @@ CHECK_EVERY = 1.0           # inode / magic checks, attach retries, block claims
 STALE_BLOCK = 5.0           # a live owner's beat unchanged that long may be taken over
 LOCK_RETRY = 0.002          # the producer's retry window, in 0.2 ms sleeps
 LOCK_SLEEP = 0.0002
-FOLLOW_MAX = 1.0            # §12.3: a page switch shown with a stale entry at the latest after this
-SETTLE_MAX = 1.0            # §13.5: a burst or fill counts as complete at the latest after this
+FOLLOW_MAX = 1.0            # §5.4.3: a page switch shown with a stale entry at the latest after this
+SETTLE_MAX = 1.0            # §3.6.5: a burst or fill counts as complete at the latest after this
 PRESENT_GAP = 1.0           # polls missing this long: the writer saw the block absent (a fill follows)
-PARSE_PER_POLL = 2          # hidden pages' entries parsed a poll (§13.6)
+PARSE_PER_POLL = 2          # hidden pages' entries parsed a poll (§3.6.6)
 
 ViewMeta = namedtuple("ViewMeta", "values_at layout_gen page block")
 PageMeta = namedtuple("PageMeta", "values_at layout_gen page stamp")        # a PAGE_VIEWS entry's prefix
@@ -269,7 +269,7 @@ class AntonShm:
 		self.view_meta = None
 		self.detail_meta = None
 		self.page_gens = None           # PageGens
-		self.followed = None            # the source's current page as shown (§12.3)
+		self.followed = None            # the source's current page as shown (§5.4.3)
 		self.burst_done = None          # PAGE_VIEWS state 0
 		self.values = {}                # (control, value id) -> Value
 		self.frames = {}                # control -> Frame
@@ -287,7 +287,7 @@ class AntonShm:
 		self._pg = None                 # the PAGE_GENS section
 		self._pv = None                 # the PAGE_VIEWS directory section
 		self._pv_dir = {}               # page -> (capacity, offset 0, offset 1), of the directory content taken
-		self._pv_dir_gen = None         # the gen of that content (§13.3's d.seen)
+		self._pv_dir_gen = None         # the gen of that content (§3.6.3's d.seen)
 		self._pv_states = None
 		self._pv_seen = {}              # page -> its state's gen taken
 		self._pv_raw = {}               # page -> content copied, not parsed yet
@@ -297,7 +297,7 @@ class AntonShm:
 		self._pv_scanned = frozenset()  # the pages whose entries the last scan read
 		self._follow_wait = None        # (page, since): PAGES' current page waiting for a fresh entry
 		self._burst = None              # (all_gen, since): a bulk change's burst in progress
-		self._fill = None               # since: a fill without a bulk change in progress (§13.5)
+		self._fill = None               # since: a fill without a bulk change in progress (§3.6.5)
 		self._t_poll = None
 		self._rewound = False
 		self._recheck = True            # the wanted pages or the block's page may have changed: look again
@@ -337,12 +337,12 @@ class AntonShm:
 		"""The UI no longer shows the slot: the heartbeat stops (the block is kept)"""
 		self.shown = False
 
-	# ---- the watch set (§12) --------------------------------------------------------------------
+	# ---- the watch set (§5.4) --------------------------------------------------------------------
 
 	def watch(self, pages):
 		"""The pages this reader mirrors besides the one it shows (page ids 1-31; the source's
 		current page and its open detail page are served anyway); a set that grew starts a fill
-		(settled waits for it, §13.5)"""
+		(settled waits for it, §3.6.5)"""
 		new = frozenset(int(p) for p in pages if 0 < int(p) < PV_PAGES)
 		old = self._watched()
 		self._watch_set, self._watch_all = new, False
@@ -378,7 +378,7 @@ class AntonShm:
 			m |= 1 << p
 		return m
 
-	# ---- page views (§13) -------------------------------------------------------------------------
+	# ---- page views (§3.6) -------------------------------------------------------------------------
 
 	def page_gen(self, p):
 		"""page_gen[p] of PAGE_GENS (entry 0 for ids beyond the table), None without it"""
@@ -427,7 +427,7 @@ class AntonShm:
 
 	@property
 	def settled(self):
-		"""No bulk change's burst and no fill in progress (§13.5): a reader that builds from several
+		"""No bulk change's burst and no fill in progress (§3.6.5): a reader that builds from several
 		pages rebuilds once this turns True ("settled" in Changes)"""
 		return self._burst is None and self._fill is None
 
@@ -702,7 +702,7 @@ class AntonShm:
 			if data is not None:
 				self._parse(s, data, self._take_pages)
 		# (after PAGES: the writer publishes PAGE_GENS first, so a "current" seen here already has its
-		# bump in the table read now, §11.2, §12.3)
+		# bump in the table read now, §3.5.2, §5.4.3)
 		self._read_page_gens()
 		for sid, kind in ((SEC_VIEW, "view"), (SEC_DETAIL_VIEW, "detail")):
 			s = self._sections.get((sid, 0))
@@ -787,10 +787,10 @@ class AntonShm:
 			self._values_from_view(view)
 		self._rewind(meta.values_at)
 
-	# ---- PAGE_GENS (§11) ----------------------------------------------------------------------------
+	# ---- PAGE_GENS (§3.5) ----------------------------------------------------------------------------
 
 	def _read_page_gens(self):
-		"""§11.3: copy the table when the section's gen moved; remember the gen loaded before the copy"""
+		"""§3.5.3: copy the table when the section's gen moved; remember the gen loaded before the copy"""
 		s, w = self._pg, self._w
 		g = w[s.gen_w]
 		if g == s.seen and self.page_gens is not None:
@@ -823,7 +823,7 @@ class AntonShm:
 			ch.kinds.add("all_pages")
 			self._burst = (all_gen, self.clock())
 
-	# ---- PAGE_VIEWS (§13) ---------------------------------------------------------------------------
+	# ---- PAGE_VIEWS (§3.6) ---------------------------------------------------------------------------
 
 	def _wanted(self):
 		"""The pages whose entries this reader takes: the watched ones, its block's page, the
@@ -887,7 +887,7 @@ class AntonShm:
 		self._pv_dir = d
 
 	def _read_entries(self, pages):
-		"""§13.3 for each page of pages that has buffers: copy new content, keep it raw"""
+		"""§3.6.3 for each page of pages that has buffers: copy new content, keep it raw"""
 		if self._pv_dir_gen is None or self._pv_states is None:
 			return
 		w, mm, s = self._w, self._mm, self._pv
@@ -932,7 +932,7 @@ class AntonShm:
 				ch.kinds.add("page_layout")
 
 	def _parse_page(self, p):
-		"""An entry's content: the view, its values, then the VALUES rewind to its values_at (§13.3 5)"""
+		"""An entry's content: the view, its values, then the VALUES rewind to its values_at (§3.6.3 5)"""
 		data, g = self._pv_raw.pop(p)
 		meta = self._pv_meta[p]
 		try:
@@ -948,8 +948,8 @@ class AntonShm:
 		self._rewind(meta.values_at)
 
 	def _after_scan(self, now):
-		"""Each poll that looked: the page followed (§12.3), the shown pages parsed at once and
-		up to PARSE_PER_POLL hidden ones (§13.6), bursts and fills (§13.5)"""
+		"""Each poll that looked: the page followed (§5.4.3), the shown pages parsed at once and
+		up to PARSE_PER_POLL hidden ones (§3.6.6), bursts and fills (§3.6.5)"""
 		focus = [p for p in (self.page or self.followed, (self.pages or {}).get("current")) if p]
 		for p in focus:
 			if p in self._pv_raw:
@@ -975,7 +975,7 @@ class AntonShm:
 		self._settle(now)
 
 	def _follow(self, now):
-		"""§12.3: follow the source's current page by VIEW's prefix page while VIEW follows it for
+		"""§5.4.3: follow the source's current page by VIEW's prefix page while VIEW follows it for
 		this reader; else by PAGES' current, showing the page shown until the new page's entry is
 		fresh by its stamp, or FOLLOW_MAX"""
 		vm = self.view_meta
@@ -1284,7 +1284,7 @@ class AntonShm:
 		cw[b + B_PAGE] = self.page & M
 		cw[b + B_RATE] = self.widget_rate & M
 		cw[b + B_CAPS] = self.caps
-		cw[b + B_WATCH] = mask          # (§12.1: one aligned store)
+		cw[b + B_WATCH] = mask          # (§5.4.1: one aligned store)
 		if self._block_sent is None or want[1:3] != self._block_sent[1:3]:
 			# widgets_gen is a seqlock: odd while the set changes (§5.2)
 			g = cw[b + B_WGEN]

@@ -25,7 +25,7 @@
 # live in the shared memory (PAGE_VIEWS): a tab
 # switch shows the cached page at once (its entry, fresh by its stamp; a stale
 # one is shown until the plugin republishes it), the source's current page is
-# followed as anton_shm.followed says (§12.3), and the grid is rebuilt only when
+# followed as anton_shm.followed says (§5.4.3), and the grid is rebuilt only when
 # the shown page's layout_gen moves or another page shows (a recolour or a name
 # only relabels).
 #
@@ -405,7 +405,7 @@ class Anton(zw.Widget):
 			self.want = page_id
 			self._show()
 			if self.viewer is not None and self.viewer.view_of(page_id) is not None:
-				self._take_view(True)       # (the cached page at once: no round trip, §12)
+				self._take_view(True)       # (the cached page at once: no round trip, §5.4)
 
 	def _views(self):
 		"""(page view, detail view or None, (page id, detail page id)) to show"""

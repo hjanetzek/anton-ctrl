@@ -17,9 +17,9 @@
 #   pub.close()                     # cleanup (unlink)
 #
 # The publisher bumps PAGE_GENS before PAGES and hands the page work to the
-# view worker (§14): every page view (VIEW, DETAIL_VIEW, the PAGE_VIEWS
+# view worker (§7): every page view (VIEW, DETAIL_VIEW, the PAGE_VIEWS
 # entries) is the worker's, one model.page_view per page for all of them, by
-# §14.3's priorities and 20 ms rules, with burst_done (§13.5). worker="inline"
+# §7.4's priorities and 20 ms rules, with burst_done (§3.6.5). worker="inline"
 # runs its rounds at the end of each step(), "manual" leaves them to the
 # caller (worker_round()), run() starts it as a thread of its own.
 #
@@ -49,13 +49,13 @@ except ImportError:
 
 ANTON_ENOTIMPL = -8              # (include/anton.h) an unknown command, as the plugin answers it
 HOLD_S = 0.5                    # Step Seq's hold time: a step pad held this long opens the detail
-REFRESH_S = 1.0                 # §14.3 5: a served page's value refresh at most this often
-RETRY_S = 0.05                  # §12.2, §14.1: a failed or timed-out page view retried after this
-WORKER_WAKE = 0.02              # the worker thread's wake-up while pages wait (§14.1)
+REFRESH_S = 1.0                 # §7.4 5: a served page's value refresh at most this often
+RETRY_S = 0.05                  # §5.4.2, §7.2: a failed or timed-out page view retried after this
+WORKER_WAKE = 0.02              # the worker thread's wake-up while pages wait (§7.2)
 
 
 class Publisher:
-	"""The plugin's publisher thread's pass over a model (§7) and its view worker (§14)"""
+	"""The plugin's publisher thread's pass over a model (§7) and its view worker (§7)"""
 
 	def __init__(self, model, pid=None, slot=0, shm_dir=S.SHM_DIR, clock=time.monotonic, min_gap=0.0, sizes=None,
 				 rate=30, worker="inline"):
@@ -64,7 +64,7 @@ class Publisher:
 		self.w = W.ShmWriter(pid=pid, slot=slot, shm_dir=shm_dir, min_gap=min_gap, clock=clock, sizes=sizes)
 		self.worker = worker
 		self.rate = rate                    # the writer's widget rate (a block's widget_rate lowers it)
-		# the publisher's hand-over to the worker (under _mu, §14.1)
+		# the publisher's hand-over to the worker (under _mu, §7.2)
 		self._mu = threading.Lock()
 		self._model_mu = threading.RLock()  # (the fixture model isn't thread-safe; libanton is)
 		self._current = None                # the source's current page as the publisher last saw it
@@ -74,7 +74,7 @@ class Publisher:
 		self._view_layout = False           # a layout event of VIEW's page since VIEW's last publish
 		self._loading = False
 		self._refresh = set()               # pages whose controls had value events since their snapshot
-		# the worker's own (§14.1)
+		# the worker's own (§7.2)
 		self._open_detail = None            # the detail page over the current page (its last view)
 		self._stamp = {}                    # page -> the page_gen of its last publish (or failure)
 		self._seen_all = {}                 # page -> the all_gen of that
@@ -84,7 +84,7 @@ class Publisher:
 		self._view_key = None
 		self._detail_shown = None           # the page DETAIL_VIEW shows (None: length 0)
 		self._ctl_pages = {}                # control id -> pages (from the views published)
-		self.page_views_made = 0            # (§17: model.page_view calls by the worker)
+		self.page_views_made = 0            # (§9.3: model.page_view calls by the worker)
 		self.refreshes = 0
 		self.burst_log = []                 # (all_gen, bump time, burst_done time)
 		self._burst_t = None
@@ -133,7 +133,7 @@ class Publisher:
 		self._pass(now, recs, events, st)
 
 	def _pass(self, now, recs, events, st):
-		"""The rest of the pass (§7 step 5, §11.2): PAGE_GENS, PAGES, the served set, the worker's hand-over"""
+		"""The rest of the pass (§7 step 5, §3.5.2): PAGE_GENS, PAGES, the served set, the worker's hand-over"""
 		w, m = self.w, self.model
 		with self._model_mu:
 			pages = m.pages()
@@ -142,7 +142,7 @@ class Publisher:
 		bump, layout, bulk, plist = set(), set(), False, False
 		if not loading:
 			if self._loading:
-				bulk = plist = True             # (a load's end: one all-pages bump, §11.2)
+				bulk = plist = True             # (a load's end: one all-pages bump, §3.5.2)
 			if cur != self._current and self._current is not None:
 				bump |= {self._current, cur}    # PAGE_SWITCHED: the previous and the new current page
 				layout |= {self._current, cur}
@@ -170,7 +170,7 @@ class Publisher:
 					self._view_layout = True
 				self._burst_t = now
 			if bump or bulk or plist:
-				w.bump_pages(bump, all_pages=bulk, pages_list=plist)    # (before PAGES, §11.2)
+				w.bump_pages(bump, all_pages=bulk, pages_list=plist)    # (before PAGES, §3.5.2)
 			self._current = cur
 		self._loading = loading
 		if not loading and (pages != self._pages or "pages" in self._dirty or plist):
@@ -207,10 +207,10 @@ class Publisher:
 		else:
 			self._wake.set()
 
-	# ---- the view worker (§14) ------------------------------------------------------------------------
+	# ---- the view worker (§7) ------------------------------------------------------------------------
 
 	def _gap_ok(self, p, now, vt, dt):
-		"""Every target of p's publish past the 20 ms rule: its entry, VIEW, DETAIL_VIEW (§14.1)"""
+		"""Every target of p's publish past the 20 ms rule: its entry, VIEW, DETAIL_VIEW (§7.2)"""
 		w = self.w
 		g = w.min_gap
 		if now - w.pv_last.get(p, -1e9) < g:
@@ -222,7 +222,7 @@ class Publisher:
 		return True
 
 	def _pick(self, now, served, vt, dt, refresh):
-		"""The dirty page with the highest priority (§14.3), or None"""
+		"""The dirty page with the highest priority (§7.4), or None"""
 		w = self.w
 		ag = w.all_gen()
 		cur = self._current
@@ -257,7 +257,7 @@ class Publisher:
 		return None if best is None else best[1]
 
 	def worker_round(self, now=None):
-		"""One round (§14.5): one page view for the slot; False when nothing was due"""
+		"""One round (§7.7): one page view for the slot; False when nothing was due"""
 		now = self.clock() if now is None else now
 		w, m = self.w, self.model
 		with self._mu:
@@ -308,7 +308,7 @@ class Publisher:
 			if d != self._open_detail:
 				with self._mu:
 					if d is not None:
-						self._served.add(d)     # (served at once, not from the next pass: §12.2)
+						self._served.add(d)     # (served at once, not from the next pass: §5.4.2)
 				self._open_detail = d
 		if p == vt[0]:
 			with self._mu:
@@ -325,7 +325,7 @@ class Publisher:
 		return True
 
 	def _maybe_burst_done(self, served):
-		"""§13.5: every served page published (or failed) from a stamp after the last all-pages bump"""
+		"""§3.6.5: every served page published (or failed) from a stamp after the last all-pages bump"""
 		w = self.w
 		ag = w.all_gen()
 		if w.burst_done() == ag:
@@ -404,7 +404,7 @@ class Publisher:
 	def stop(self):
 		self._stop.set()
 		self._wake.set()
-		if self._wthread is not None:             # (the worker before the publisher, §14.1)
+		if self._wthread is not None:             # (the worker before the publisher, §7.2)
 			self._wthread.join(2)
 			self._wthread = None
 		if self._thread is not None:

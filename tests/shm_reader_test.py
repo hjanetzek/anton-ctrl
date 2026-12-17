@@ -22,7 +22,7 @@ zynlibs/anton/anton_grid.py on the recorded page views. No JACK, no libanton.
 - concurrency: a writer process publishing as fast as it can (min_gap 0) and pushing values,
   the reader never taking a torn view or record (--stress SECONDS, default 1).
 
-The other pages (§11-§16; anton_shm_fake.Publisher's view worker):
+The other pages (§3.5, §3.6, §5.4, §7, §11; anton_shm_fake.Publisher's view worker):
 - the entries at attach, the idle poll;
 - PAGE_GENS: the table, an increment during the copy, n from the section;
 - PAGE_VIEWS: entries and the lazy parse, unwatched pages ignored, an entry republished or moved
@@ -31,7 +31,7 @@ The other pages (§11-§16; anton_shm_fake.Publisher's view worker):
   stamp's staleness, parse failures final, values_at per page, a lapped cursor with a late snapshot;
 - following the current page: by VIEW's prefix, R7's fallback (another block's VIEW) by the
   stamp and by the 1 s cap;
-- bursts and fills (§13.5): burst_done with the current page first, a second bulk change in a
+- bursts and fills (§3.6.5): burst_done with the current page first, a second bulk change in a
   burst, the 1 s cap, a watch-all fill without a bulk change, a fill after a hidden spell;
 - the writer: PAGE_GENS before PAGES, the 20 ms rule per target, one page view for the entry
   and VIEW, the size classes and a move without a rebuild (R3), DETAIL_VIEW length 0, LOADING,
@@ -809,7 +809,7 @@ def _stress_writer(d, stop, ready):
     os._exit(0)
 
 
-# ---- the other pages (§11-§16) ------------------------------------------------------------------------
+# ---- the other pages (§3.5, §3.6, §5.4, §7) ------------------------------------------------------------------------
 
 def pages_list(ids, current=1, detail=()):
     return {"current": current, "device": "mk2",
@@ -906,7 +906,7 @@ class PageGens(Base11):
         self.assertEqual(r.page_gens.gens[0], 2)
 
     def test_increment_during_copy(self):
-        """§11.3: g remembered from before the copy: an increment during it is seen at the next poll"""
+        """§3.5.3: g remembered from before the copy: an increment during it is seen at the next poll"""
         w = self.writer()
         r = self.reader()
         r.poll()
@@ -1065,7 +1065,7 @@ class PageViews(Base11):
         self.assertEqual(r.page_view(2)["page"]["id"], 2, "length 0: keep showing the last")
 
     def test_release_and_back(self):
-        """§12.2: kept 10 s after leaving the served set, released at the next re-layout; the
+        """§5.4.2: kept 10 s after leaving the served set, released at the next re-layout; the
         reader keeps its last content; served again: new buffers, the same layout_gen"""
         w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]), layout=True)
@@ -1154,7 +1154,7 @@ class PageViews(Base11):
         self.assertEqual(r.values[(99, "value")].display, 10.0, "the newer record re-applied on top")
 
     def test_lapped_late_snapshot(self):
-        """§13.3: lapped VALUES and a hidden page's snapshot >= 512 records behind: the rewind resumes
+        """§3.6.3: lapped VALUES and a hidden page's snapshot >= 512 records behind: the rewind resumes
         inside the ring (no loop); the page's next refresh repairs it"""
         w = self.writer()
         r = self.reader()
@@ -1175,7 +1175,7 @@ class PageViews(Base11):
 
 
 class Follow(Base11):
-    """§12.3: following the source's current page"""
+    """§5.4.3: following the source's current page"""
 
     def test_by_view_prefix(self):
         pub = self.publisher(n=3)
@@ -1241,7 +1241,7 @@ class Follow(Base11):
 
 
 class Bursts(Base11):
-    """§13.5"""
+    """§3.6.5"""
 
     def test_burst_done(self):
         pub = self.publisher(n=6)
@@ -1349,7 +1349,7 @@ class Bursts(Base11):
 
 
 class Worker11(Base11):
-    """The 1.1 writer's behaviour that readers rely on (§11.2, §13.4, §14)"""
+    """The 1.1 writer's behaviour that readers rely on (§3.5.2, §3.6.4, §7)"""
 
     def test_page_gens_before_pages(self):
         """A reader that sees the new current page sees its bump in the same poll"""

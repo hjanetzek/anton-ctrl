@@ -104,7 +104,7 @@ class LibModel:
 		return v
 
 	def drain_page_events(self):
-		"""The view events as the publisher's page bumps (§11.2)"""
+		"""The view events as the publisher's page bumps (§3.5.2)"""
 		ev, self._page_events = self._page_events, []
 		return ev
 
