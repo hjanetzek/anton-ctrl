@@ -446,13 +446,15 @@ class ShmWriter:
 		self._gen_any()
 
 	def serve(self, pages, now=None):
-		"""The served set now: pages leaving it keep their entries RELEASE_S (§12.2)"""
+		"""The served set now: pages leaving it keep their entries RELEASE_S (§12.2), then are released"""
 		now = self.clock() if now is None else now
 		for p in self.pv_entry:
 			if p in pages:
 				self.pv_unserved.pop(p, None)
 			else:
 				self.pv_unserved.setdefault(p, now)
+		if any(now - t >= RELEASE_S for t in self.pv_unserved.values()):
+			self.relayout(None, now)        # (released at once; a writer may also wait for a re-layout)
 
 	def _usable(self, sl, now):
 		"""A free slot whose region may be written now: never assigned, or 20 ms after the directory

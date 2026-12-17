@@ -125,7 +125,8 @@ class Publisher:
 		cmds = w.consume()
 		for c in cmds or ():
 			self.commands.append(c)
-			err = m.command(c)
+			with self._model_mu:
+				err = m.command(c)
 			if err:
 				w.set_error(err[0], c.index, c.producer, err[1])
 		with self._model_mu:
@@ -350,7 +351,12 @@ class Publisher:
 				self._ctl_pages.setdefault(c["id"], set()).add(p)
 		if p == self._current:
 			ov = view.get("overlay")
-			self._open_detail = ov.get("page") if isinstance(ov, dict) else None
+			d = ov.get("page") if isinstance(ov, dict) else None
+			if d != self._open_detail:
+				with self._mu:
+					if d is not None:
+						self._served.add(d)     # (served at once, not from the next pass: §12.2)
+				self._open_detail = d
 		if p == vt[0]:
 			with self._mu:
 				vlayout = self._view_layout or self._view_key is None or self._view_key[0] != p
