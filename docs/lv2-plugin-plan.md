@@ -393,7 +393,9 @@ whose first content is above 32 KiB, or one outgrowing 64 KiB, moves to a large 
 compaction; an entry out of the served set for 10 s is released. A region another entry had is
 written 20 ms after the directory publish that took it at the earliest (free slots ready for
 writing are taken first). Every `gen_any` increment is a `fetch_add` (R1, the 1.0 paths too).
-The tests' C interface (`anton_shmw_*`) still makes 1.0 files.
+The tests' C interface (`anton_shmw_*`) makes 1.0 and 1.1 files: `tests/shm_reader_test.py
+--writer real` runs the 1.1 tests on the C++ writer's `PAGE_GENS`, watch set and `PAGE_VIEWS`
+(`tests/shm_real_writer.py`; a test may make the pool's slot counts smaller, as with the fake).
 
 **Environment:** `ANTON_SHM_STATS=1` logs the worker's page views a second, queue depth and
 each burst (§17's numbers). For tests: `ANTON_SHM_RELEASE_MS`, `ANTON_SHM_PV_SMALL` /

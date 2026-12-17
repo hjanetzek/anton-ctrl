@@ -759,7 +759,8 @@ What the text above left open, as the plugin's writer (`plugins/lv2/shm_publishe
 8. **`VIEW` and page switches (§3.2):** `VIEW` is published again on every `PAGE_SWITCHED`,
    also when it shows a page by its number (that page's `"knobs"` and `"overlay"` depend on
    which page is current); `layout_gen` moves for it only when `VIEW` follows the current page
-   (the block's page 0, or no block present).
+   (the block's page 0, or no block present). (The 1.1 writer, as built, no longer does the
+   former: §14.6 item 5.)
 9. **`LOADING` (§2.1):** while a preset or state load runs, `PAGES`, `VIEW`, `DETAIL_VIEW` and
    the widget sets wait (1.1: and `PAGE_GENS` and `PAGE_VIEWS`, §11.2, §14.3); when it ends
    everything is published afresh with a new `layout_gen`.
@@ -825,6 +826,8 @@ for the events of the pass:
   - CONTROLS_CHANGED, the end of a load (`LOADING` clearing, §10.9) and a state restore: every
     page (an **all-pages bump**).
   Value changes alone don't count: they come through `VALUES`, for all pages.
+- **An overflow of `anton_read_view`'s ring** (events lost, so their pages unknown) counts as an
+  all-pages bump with `pages_gen`, as CONTROLS_CHANGED.
 - **An all-pages bump** increments every `page_gen[0..n-1]` and then `all_gen`. A reader that
   sees `all_gen` move knows every page changed at once (a load, a restore, CONTROLS_CHANGED) and
   need not compare entries (§11.3, §13.5).
@@ -911,6 +914,13 @@ retries it no more often than every 50 ms while it is served, as §10.10).
   q from `"current"` and keeps showing the page it showed until entry q's stamp equals
   `page_gen[q]` (or for 1 s at most); `PAGE_GENS` is published before `PAGES` (§11.2), so the
   bump of q is already visible.
+- **Read order** (normative): in a poll a reader copies **`PAGES` before `PAGE_GENS`**, the
+  reverse of the writer's order (`PAGE_GENS` before `PAGES`, §11.2). The writer's order then
+  guarantees that the table a reader holds is at least as new as the `"current"` it holds. A
+  reader that copied `PAGE_GENS` first could take the old table, then a `PAGES` with the new
+  `"current"` q published in between: the fallback above would compare entry q's kept, stale
+  stamp with the old `page_gen[q]`, find them equal and call the entry fresh. The same holds for
+  §13.5's fill completion (the pages `PAGES` lists against the table).
 
 ## 13. `PAGE_VIEWS`: page view entries
 
@@ -1023,7 +1033,8 @@ lapped again, it resumes inside the ring).
   (8.5 MiB) per slot. A slot's two buffers are at fixed offsets in the pool.
 - **Assignment:** a page that enters the served set gets a free slot: a small one when its
   content is at most 32 KiB (half a small buffer, room to grow), else a large one. With no small
-  slot free it takes a free large slot. A page that can't get one (more than 12 pages above
+  slot free it takes a free large slot. (A writer that assigns before it has the content
+  chooses by the last known size: §14.6 item 3.) A page that can't get one (more than 12 pages above
   32 KiB, which no preset has) gets capacity 0 and the plugin logs it.
 - **No compaction.** An entry moves only when **it** changes class (its content outgrows its
   small buffer: it moves to a large slot) or is released; never because another entry moved, and
@@ -1076,9 +1087,15 @@ coming back after its entries were released (§12.2), fills many pages with no `
 `burst_done` says nothing. Such a fill is complete when **every watched page that `PAGES` lists
 has content (length > 0) whose stamp equals `page_gen[p]`**, or after 1 s. No writer change.
 
+"Complete" (a reader's `settled`) means **every watched page has fresh content by its stamp**,
+not "every watched page was published again". A kept entry (§12.2) whose stamp equals
+`page_gen[p]` is valid content, as is what the reader kept of a released entry with such a stamp
+(§13.3); so a fill after a hidden spell can be complete at once, and only the pages that changed
+meanwhile wait for their publish. (`PAGES` and `PAGE_GENS` in the order of §12.3.)
+
 ### 13.6 Reader guidance (informative)
 At idle the worker publishes about one page a millisecond, so a watch-all fill lands within one
-Tk tick. Parsing it costs on the Duet ~3.8 ms for the 9 step-seq Mini pages and ~8 ms for 12 Mk2
+Tk tick (given the writer assigns the new entries in one re-layout: §14.6 item 4). Parsing it costs on the Duet ~3.8 ms for the 9 step-seq Mini pages and ~8 ms for 12 Mk2
 pages plus a ~60 KB Lua detail page (~2.5 ms alone), on top of the shown page's rebuild in the
 same tick: it fits a 32 ms tick but is a visible hitch. So:
 - copy every changed entry at once (microseconds) and keep the raw bytes with their `values_at`;
@@ -1222,8 +1239,8 @@ static void worker_round(struct worker *w, uint64_t now) {
         if (sv.loading || now < s->retry_at) continue;
         int p = pick_dirty(s, &sv, now);                    /* §14.3 priorities; every target past 20 ms */
         if (p < 0) { maybe_burst_done(s, &sv); continue; }  /* §13.5 */
+        uint32_t ag = load_acq(&s->page_gens->all_gen);    /* all_gen first (§14.6 item 1) */
         uint32_t pg = load_acq(&s->page_gens->page_gen[p]); /* the stamp, before the call */
-        uint32_t ag = load_acq(&s->page_gens->all_gen);
         uint32_t va = load_acq(&s->values_ent->gen);        /* values_at */
         char *json = NULL;
         int r = anton_page_view(w->rt, s->slot, p, &json, 150);
@@ -1241,6 +1258,40 @@ static void worker_round(struct worker *w, uint64_t now) {
     w->next = (w->next + 1) % w->nslots;
 }
 ```
+
+### 14.6 Clarifications (the 1.1 writer as built)
+
+What §11-§14 left open or got wrong, as the plugin's 1.1 writer (`plugins/lv2/shm_publisher.cpp`,
+`shm_writer.cpp`; `docs/lv2-plugin-plan.md` §11) does it. No format change; a reader that
+followed §11-§13 needs nothing new.
+
+1. **The worker reads `all_gen` before `page_gen[p]`** (§14.5's sketch had them the other way
+   round). An all-pages bump stores every `page_gen` and then `all_gen` (§11.2), so a worker
+   that loads `all_gen` first (acquire) and sees the new value also sees the new `page_gen[p]`.
+   Loaded the other way, a bump between the two loads pairs the old `page_gen[p]` with the new
+   `all_gen`: the publish counts as made after the bump (it isn't dirty again, and §13.5's
+   `burst_done` may come too early) while its stamp is from before it.
+2. **An overflow of `anton_read_view`'s ring** is an all-pages bump with `pages_gen` (§11.2):
+   the lost events' pages are unknown.
+3. **The size class (§13.4)** is chosen when the entry is assigned, which (item 4) is before the
+   worker has its content: by the page's last known size (unknown: small). A fresh small entry
+   (never published) whose first content is above 32 KiB moves to a large slot: one more reset
+   and directory publish, no `layout_gen` change (§13.2).
+4. **Assignments are batched:** the pages newly in the served set get their entries in one
+   re-layout. Without that, the directory's 20 ms rule (§2.3) allows one new entry per 20 ms and
+   a watch-all fill of 8 new entries took ~170 ms on x86_64 instead of 7.4 ms; §13.6's "within one Tk tick" depends on it.
+5. **`VIEW` and page switches (§10.8 vs §11.2):** a `VIEW` that shows a page by its number is no
+   longer published again on every PAGE_SWITCHED, only when its page is bumped (§11.2's
+   attribution: a switch bumps the previous and the new current page). ROW_CHANGED moves
+   `VIEW`'s `layout_gen` only when `VIEW` shows the current page.
+6. **After a load** (or a restore, or an overflow, item 2) the current page is unknown until
+   `anton_pages` answers (a load gives no PAGE_SWITCHED); the worker stores `burst_done` (§13.5)
+   only once it is known.
+7. **A page that doesn't exist** (its `anton_page_view` fails) counts as done (§13.5) and is
+   tried again only after its next bump (`VIEW`'s and `DETAIL_VIEW`'s page: every 50 ms,
+   §10.10). Watch bits for page ids that `PAGES` doesn't list are ignored (not served).
+8. **`PAGE_GENS` is created with section `gen` 1** (the table all zeros), so a reader takes it at
+   its first poll as any published section.
 
 ## 15. Compatibility (1.0 and 1.1)
 
@@ -1276,8 +1327,27 @@ no warning), and 1.1 against 1.1, with the `_after_copy` hook for the interleavi
 a dropped directory take (§13.3), an entry republished during the copy, a burst with a second
 bulk change in it (§13.5), a watch-all fill without a bulk change (§13.5), a page switch with a
 stale kept entry (§12.3), a lapped `VALUES` cursor with a late hidden-page snapshot (§13.3).
+`tests/shm_reader_test.py --writer real` runs the same tests against the plugin's writer
+(`plugins/lv2/shm_writer.cpp` through its test C interface, `tests/shm_real_writer.py`), 1.1
+included; only `PAGE_GENS` alone is skipped (the plugin sets bits 2 and 3 together).
 
 ## 17. To measure on the Duet during implementation
+
+**Measured on x86_64** (a stand-in for the Duet; **the Duet runs are still to do**):
+- **Page view sizes** (plugin-widgets, every preset): the largest shipped page view 25,132 bytes
+  (Step Seq mk2 page 4: small, §13.4), 46,766 bytes overall (CARTESIAN 1.0 mk2: large); detail
+  pages at most 7.2 KB; at most 9 pages per preset.
+- **`anton_page_view`** (plugin-widgets): median 0.22-0.24 ms, max 1.4 ms on an idle firmware
+  thread.
+- **Reader** (plugin-widgets, `zynlibs/anton/anton_shm.py`): an idle poll 1.5 µs; parsing the
+  16.8 KB Step Seq Mini page 7 0.21 ms, all 9 Mini pages 1.06 ms; a watch-all fill from writing
+  `watch_pages` to `settled` 9.2 ms.
+- **Writer** (`ANTON_SHM_STATS`, `docs/lv2-plugin-plan.md` §11): `burst_done` ~2.5 ms after the
+  all-pages bump of a load of the 9-page Mini Step Seq (9 page views, queue depth 9); with the
+  shipped presets the value refresh load while a sequencer runs is zero (their playheads are
+  widget frames and their modulation makes no value events).
+
+Still to measure on the Duet:
 
 1. **The per-page value refresh load (§14.3, priority 5):** the writer maps controls to pages
    from the views it published; whether the fallback (any value event of the slot refreshes
@@ -1287,7 +1357,8 @@ stale kept entry (§12.3), a lapped `VALUES` cursor with a late hidden-page snap
    `burst_done`, and how far the slot's other work waits behind it.
 3. (From the drafts) the 10 s release delay and the size classes are estimates from the shipped
    presets (~17 KB pages, ~60 KB Lua detail pages); to be confirmed against the largest Lua detail
-   page once the writer logs capacities.
+   page once the writer logs capacities. (On x86_64, above: detail pages at most 7.2 KB, the
+   largest page 46,766 bytes.)
 
 ## Appendix A. The 1.1 drafts: what was dropped, how the reviews were taken
 
