@@ -33,6 +33,7 @@ for JACK work") the same from real hosts, the reader in this process:
 import argparse
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -179,8 +180,11 @@ class Plugin(unittest.TestCase):
                          A.STATUS_RUNTIME_ALIVE)
         self.assertTrue(r.flags & A.FLAG_ALIVE)
         self.assertFalse(r.flags & A.FLAG_DEVICE_MINI)
-        self.assertEqual(r.features & 3, 0, "no VIEW_PER_READER, no BITMAP_ONLY")
-        self.assertEqual(r.features & 12, 12, "1.1: PAGE_GENS and PAGE_VIEWS, together")
+        self.assertEqual(struct.unpack_from("<HH", r._mm, 4), (1, 0), "protocol 1, minor 0")
+        self.assertEqual(r._w[A.W_FEATURES], 0, "features: reserved, 0")
+        ids = [struct.unpack_from("<HH", r._mm, r._w[A.W_SECTAB] + 32 * i) for i in range(r._w[A.W_NSEC])]
+        self.assertEqual(ids, [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0)],
+                         "the sections, PAGE_GENS (6) and PAGE_VIEWS (7) always")
         self.assertIn((188, "value"), r.values)
 
     def test_02_present_and_heartbeat(self):

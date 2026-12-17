@@ -110,8 +110,8 @@ jobs:
         run: tests/lv2plugin_test.py
       - name: tests/lv2shm_test.py (anton.lv2's UI state in shared memory, the harness as the host)
         run: tests/lv2shm_test.py
-      - name: tests/lv2shm11_test.py (protocol 1.1 - PAGE_GENS, the watch set, PAGE_VIEWS, the view worker)
-        run: tests/lv2shm11_test.py
+      - name: tests/lv2shm_pages_test.py (the page views - PAGE_GENS, the watch set, PAGE_VIEWS, the view worker)
+        run: tests/lv2shm_pages_test.py
       - name: tests/shm_reader_test.py --writer real (the reader on the plugin's writer)
         run: tests/shm_reader_test.py --writer real
       - name: tools/rename_gate.py
@@ -199,8 +199,8 @@ jobs:
         run: tests/lv2plugin_test.py
       - name: tests/lv2shm_test.py (anton.lv2's UI state in shared memory, the harness as the host)
         run: tests/lv2shm_test.py
-      - name: tests/lv2shm11_test.py (protocol 1.1 - PAGE_GENS, the watch set, PAGE_VIEWS, the view worker)
-        run: tests/lv2shm11_test.py
+      - name: tests/lv2shm_pages_test.py (the page views - PAGE_GENS, the watch set, PAGE_VIEWS, the view worker)
+        run: tests/lv2shm_pages_test.py
       - name: tests/shm_reader_test.py --writer real (the reader on the plugin's writer)
         run: tests/shm_reader_test.py --writer real
       - name: tests/presetfiles_test.sh

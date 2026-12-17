@@ -87,7 +87,7 @@ inline uint32_t loadAcquire(const uint32_t *p)
 }
 
 /* the length of the calling thread's last publish refused for size: the
- * publisher and the view worker publish into one Files (§14.1) */
+ * publisher and the view worker publish into one Files (§7.2) */
 thread_local uint32_t tooBig = 0;
 
 } // namespace
@@ -129,15 +129,12 @@ int Files::makeFile(const std::string &path, uint32_t len, unsigned mode, int *f
 }
 
 int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
-                  uint64_t minGapNs, uint64_t nonce, bool viewPerReader, uint32_t status,
-                  bool v11)
+                  uint64_t minGapNs, uint64_t nonce, uint32_t status)
 {
     if (state || cmd) {
         cleanup(true);
     }
     minGap = minGapNs;
-    minor11 = v11;
-    const uint16_t minor = v11 ? (uint16_t)MINOR_11 : (uint16_t)MINOR;
     statePath = dir + "/anton_" + std::to_string(pid) + "_" + std::to_string(slot);
     commandPath = statePath + ".cmd";
     instanceNonce = nonce;
@@ -166,7 +163,7 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     }
     cmd = (uint8_t *)m;
     {
-        const uint16_t version[2] = { MAJOR, minor };
+        const uint16_t version[2] = { MAJOR, MINOR };
         memcpy(cmd + 4, version, sizeof version);
         *cmdWord(8) = CMD_CAP;
         *cmdWord(12) = CMD_RECORD;
@@ -193,16 +190,12 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     };
     std::vector<Layout> layout;
     layout.push_back({ SEC_PAGES, 0, sizes.pages, 2 });
-    for (uint32_t i = 0; i < (viewPerReader ? (uint32_t)CMD_BLOCKS : 1u); i++) {
-        layout.push_back({ SEC_VIEW, i, sizes.view, 2 });
-        layout.push_back({ SEC_DETAIL_VIEW, i, sizes.detail, 2 });
-    }
+    layout.push_back({ SEC_VIEW, 0, sizes.view, 2 });
+    layout.push_back({ SEC_DETAIL_VIEW, 0, sizes.detail, 2 });
     layout.push_back({ SEC_VALUES, 0, sizes.values * VALUE_RECORD, 1 });
     layout.push_back({ SEC_WIDGETS, 0, sizes.dir, 2 });
-    if (v11) {
-        layout.push_back({ SEC_PAGE_GENS, 0, PAGE, 1 });
-        layout.push_back({ SEC_PAGE_VIEWS, 0, PAGE, 2 });
-    }
+    layout.push_back({ SEC_PAGE_GENS, 0, PAGE, 1 });
+    layout.push_back({ SEC_PAGE_VIEWS, 0, PAGE, 2 });
     const uint32_t table = HEADER_LEN;
     uint64_t off = PAGE;
     sections.clear();
@@ -219,12 +212,10 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     }
     statesOff = (uint32_t)off;
     off += MAX_WIDGETS * ENTRY_STATE;
-    if (v11) {
-        /* the PAGE_VIEWS entry states: state 0 the area's header, state p
-         * page id p (§13.1) */
-        pvStatesOff = (uint32_t)off;
-        off += (PV_PAGES + 1) * ENTRY_STATE;
-    }
+    /* the PAGE_VIEWS entry states: state 0 the area's header, state p
+     * page id p (§3.6.1) */
+    pvStatesOff = (uint32_t)off;
+    off += (PV_PAGES + 1) * ENTRY_STATE;
     poolOff = roundUp(off);
     poolLen = sizes.pool;
     uint64_t total = (uint64_t)poolOff + poolLen;
@@ -234,24 +225,22 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     for (PvEntry &e : pv) {
         e = PvEntry();
     }
-    if (v11) {
-        /* the PAGE_VIEWS pool (§13.4): 12 large slots, then 20 small (tests: fewer), two
-         * buffers each, never written but by publishes */
-        pvSmallFit = sizes.pvSmallFit;
-        pvNLarge = std::min<uint32_t>(sizes.pvNLarge, PV_NLARGE);
-        pvNSmall = std::min<uint32_t>(sizes.pvNSmall, PV_NSMALL);
-        pvPoolOff = roundUp(total);
-        uint64_t o = pvPoolOff;
-        for (uint32_t k = 0; k < pvNLarge + pvNSmall; k++) {
-            const uint32_t cap = k < pvNLarge ? PV_LARGE : std::min<uint32_t>(sizes.pvSmall, PV_LARGE);
-            pvSlots[k].cap = cap;
-            pvSlots[k].off[0] = (uint32_t)o;
-            pvSlots[k].off[1] = (uint32_t)(o + cap);
-            o += 2ull * cap;
-        }
-        pvPoolLen = (uint32_t)(o - pvPoolOff);
-        total = o;
+    /* the PAGE_VIEWS pool (§3.6.4): 12 large slots, then 20 small (tests: fewer), two
+     * buffers each, never written but by publishes */
+    pvSmallFit = sizes.pvSmallFit;
+    pvNLarge = std::min<uint32_t>(sizes.pvNLarge, PV_NLARGE);
+    pvNSmall = std::min<uint32_t>(sizes.pvNSmall, PV_NSMALL);
+    pvPoolOff = roundUp(total);
+    uint64_t o = pvPoolOff;
+    for (uint32_t k = 0; k < pvNLarge + pvNSmall; k++) {
+        const uint32_t cap = k < pvNLarge ? PV_LARGE : std::min<uint32_t>(sizes.pvSmall, PV_LARGE);
+        pvSlots[k].cap = cap;
+        pvSlots[k].off[0] = (uint32_t)o;
+        pvSlots[k].off[1] = (uint32_t)(o + cap);
+        o += 2ull * cap;
     }
+    pvPoolLen = (uint32_t)(o - pvPoolOff);
+    total = o;
     if (total > 0xFFFFF000u || table + sections.size() * SECTION_ENTRY > PAGE) {
         why = "sizes too large";
         unlink(commandPath.c_str());
@@ -276,7 +265,7 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     }
     state = (uint8_t *)m;
     {
-        const uint16_t version[2] = { MAJOR, minor };
+        const uint16_t version[2] = { MAJOR, MINOR };
         memcpy(state + H_VERSION, version, sizeof version);
         *word(H_HDRLEN) = HEADER_LEN;
         *word(H_FILELEN) = length;
@@ -284,8 +273,7 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
         *word(H_PID) = (uint32_t)pid;
         *word(H_FLAGS) = FLAG_ALIVE;
         memcpy(state + H_NONCE, &instanceNonce, 8);
-        *word(H_FEATURES) = (viewPerReader ? FEATURE_VIEW_PER_READER : 0)
-                            | (v11 ? FEATURE_PAGE_GENS | FEATURE_PAGE_VIEWS : 0);
+        *word(H_FEATURES) = 0; /* (reserved) */
         *word(H_NSEC) = (uint32_t)sections.size();
         *word(H_SECTAB) = table;
         *word(H_STATUS) = status;
@@ -304,15 +292,13 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     tooBig = 0;
     /* an empty WIDGETS directory, so its entry states' offset is known */
     setWidgets({}, 0);
-    if (v11) {
-        /* PAGE_GENS: n entries, all 0 (§11.1); gen 1 so a reader takes it */
-        Section *g = section(SEC_PAGE_GENS, 0);
-        *word(g->off[0]) = PAGE_GENS_N;
-        *word(g->entry + 24) = 16 + 4 * PAGE_GENS_N;
-        *word(g->entry + 4) = 1;
-        /* an empty PAGE_VIEWS directory (the static offsets) */
-        pvLayout(0, {}, 0);
-    }
+    /* PAGE_GENS: n entries, all 0 (§3.5.1); gen 1 so a reader takes it */
+    Section *g = section(SEC_PAGE_GENS, 0);
+    *word(g->off[0]) = PAGE_GENS_N;
+    *word(g->entry + 24) = 16 + 4 * PAGE_GENS_N;
+    *word(g->entry + 4) = 1;
+    /* an empty PAGE_VIEWS directory (the static offsets) */
+    pvLayout(0, {}, 0);
     storeRelease(word(H_MAGIC), STATE_MAGIC);
     if (rename(tmp.c_str(), statePath.c_str()) != 0) {
         result = -errno;
@@ -456,7 +442,7 @@ bool Files::due(uint32_t sid, uint32_t index, uint64_t now) const
 
 void Files::genAny()
 {
-    /* two threads increment it (§2.3, §14.1): never a load and a store */
+    /* two threads increment it (§2.3, §7.2): never a load and a store */
     __atomic_fetch_add(word(H_GEN_ANY), 1, __ATOMIC_RELEASE);
 }
 
@@ -501,11 +487,10 @@ bool Files::publishPages(const void *json, uint32_t n, uint64_t now, bool force)
     return s && publish(*s, nullptr, 0, json, n, now, force);
 }
 
-bool Files::publishView(uint32_t sid, uint32_t index, uint32_t valuesAt, uint32_t layoutGen,
-                        uint32_t page, uint32_t block, const void *json, uint32_t n, uint64_t now,
-                        bool force)
+bool Files::publishView(uint32_t sid, uint32_t valuesAt, uint32_t layoutGen, uint32_t page,
+                        uint32_t block, const void *json, uint32_t n, uint64_t now, bool force)
 {
-    Section *s = section(sid, index);
+    Section *s = section(sid, 0);
     if (!s || (sid != SEC_VIEW && sid != SEC_DETAIL_VIEW)) {
         return false;
     }
@@ -516,7 +501,7 @@ bool Files::publishView(uint32_t sid, uint32_t index, uint32_t valuesAt, uint32_
     return publish(*s, prefix, sizeof prefix, json, n, now, force);
 }
 
-/* --- PAGE_GENS (1.1, §11) --- */
+/* --- PAGE_GENS (§3.5) --- */
 
 void Files::bumpPageGens(uint32_t mask, bool all, bool pages)
 {
@@ -566,7 +551,7 @@ uint32_t Files::pagesGen() const
     return state && s ? loadAcquire(word(s->off[0] + 4)) : 0;
 }
 
-/* --- PAGE_VIEWS (1.1, §13) --- */
+/* --- PAGE_VIEWS (§3.6) --- */
 
 void Files::pvReset(uint32_t page, uint32_t id)
 {
@@ -578,7 +563,7 @@ void Files::pvReset(uint32_t page, uint32_t id)
     storeRelease(word(sw + 4), loadRelaxed(word(sw + 4)) + 1);
 }
 
-/* the re-layout of §13.4: the entries of release freed, each of moves'
+/* the re-layout of §3.6.4: the entries of release freed, each of moves'
  * pages given its slot (moved off its old one), the changed states reset,
  * then the directory published (forced: the caller checked it is due). A
  * slot freed now may be written by its next owner 20 ms after this
@@ -648,7 +633,7 @@ int Files::pvPlace(uint32_t page, uint32_t bytes, uint32_t release, uint64_t now
 int Files::pvPlaceAll(const std::pair<uint32_t, uint32_t> *want, int n, uint32_t release,
                       uint64_t now)
 {
-    if (!state || !minor11) {
+    if (!state) {
         return 0;
     }
     bool taken[PV_NLARGE + PV_NSMALL] = {};
@@ -669,7 +654,7 @@ int Files::pvPlaceAll(const std::pair<uint32_t, uint32_t> *want, int n, uint32_t
         }
         const int cur = pv[page].slot;
         const bool curSmall = cur >= (int)pvNLarge;
-        /* it fits where it is: no move (§13.4); a fresh small entry (never
+        /* it fits where it is: no move (§3.6.4); a fresh small entry (never
          * published) whose first content is above 32 KiB: a large one */
         if (cur >= 0 && bytes <= pvSlots[cur].cap
             && (!curSmall || pv[page].published || bytes <= pvSmallFit)) {
@@ -714,7 +699,7 @@ int Files::pvPlaceAll(const std::pair<uint32_t, uint32_t> *want, int n, uint32_t
 
 bool Files::pvRelease(uint32_t release, uint64_t now)
 {
-    if (!state || !minor11 || !(release & pvEntries())) {
+    if (!state || !(release & pvEntries())) {
         return true;
     }
     if (!due(SEC_PAGE_VIEWS, 0, now)) {
@@ -782,7 +767,7 @@ uint32_t Files::pvEntries() const
 
 void Files::setBurstDone(uint32_t allGen)
 {
-    if (!state || !minor11) {
+    if (!state) {
         return;
     }
     storeRelease(word(pvStatesOff), allGen);
@@ -1015,7 +1000,6 @@ void Files::readBlocks(uint64_t now, Block out[CMD_BLOCKS])
         b.beat = loadRelaxed(cmdWord(base + 4));
         b.page = loadRelaxed(cmdWord(base + 8));
         b.major = loadRelaxed(cmdWord(base + 24));
-        b.minor = loadRelaxed(cmdWord(base + 28));
         b.caps = loadRelaxed(cmdWord(base + 32));
         b.rate = loadRelaxed(cmdWord(base + 36));
         b.watch = loadRelaxed(cmdWord(base + 40)) & ~1u; /* (bit 0 never set, ignored) */
@@ -1146,7 +1130,7 @@ struct TestApi {
     }
     static uint32_t burstDone(const Files &f)
     {
-        return f.state && f.minor11 ? loadAcquire(f.word(f.pvStatesOff)) : 0;
+        return f.state ? loadAcquire(f.word(f.pvStatesOff)) : 0;
     }
 };
 
@@ -1158,8 +1142,7 @@ extern "C" {
 
 struct anton_shmw_sizes {
     uint32_t pages, view, detail, values, dir, pool;
-    /* 1.1 (v11): PAGE_VIEWS' small class and the slot counts; 0: the
-     * default */
+    /* PAGE_VIEWS' small class and the slot counts; 0: the default */
     uint32_t pv_small, pv_small_fit, pv_nlarge, pv_nsmall;
 };
 
@@ -1168,7 +1151,6 @@ __attribute__((visibility("default"))) void *anton_shmw_create(const char *dir, 
                                                                const anton_shmw_sizes *sz,
                                                                uint64_t min_gap_ns,
                                                                uint64_t nonce,
-                                                               int view_per_reader, int v11,
                                                                char *why, int why_len)
 {
     Sizes sizes;
@@ -1194,9 +1176,7 @@ __attribute__((visibility("default"))) void *anton_shmw_create(const char *dir, 
         }
     }
     Files *f = new Files;
-    if (f->create(dir, pid, slot, sizes, min_gap_ns, nonce, view_per_reader != 0,
-                  STATUS_RUNTIME_ALIVE, v11 != 0)
-        != 0) {
+    if (f->create(dir, pid, slot, sizes, min_gap_ns, nonce) != 0) {
         if (why && why_len > 0) {
             snprintf(why, (size_t)why_len, "%s", f->error().c_str());
         }
@@ -1245,11 +1225,11 @@ __attribute__((visibility("default"))) int anton_shmw_publish_pages(void *f, con
 }
 
 __attribute__((visibility("default"))) int
-anton_shmw_publish_view(void *f, uint32_t sid, uint32_t index, uint32_t values_at,
-                        uint32_t layout_gen, uint32_t page, uint32_t block, const void *data,
-                        uint32_t n, uint64_t now, int force)
+anton_shmw_publish_view(void *f, uint32_t sid, uint32_t values_at, uint32_t layout_gen,
+                        uint32_t page, uint32_t block, const void *data, uint32_t n, uint64_t now,
+                        int force)
 {
-    return ((Files *)f)->publishView(sid, index, values_at, layout_gen, page, block, data, n, now,
+    return ((Files *)f)->publishView(sid, values_at, layout_gen, page, block, data, n, now,
                                      force != 0);
 }
 
@@ -1311,8 +1291,9 @@ __attribute__((visibility("default"))) void anton_shmw_error_end(void *f)
     ((Files *)f)->errorEnd();
 }
 
-/* a block as 11 u32 (owner, beat, page, mode, caps, rate, major, minor,
- * present | listValid << 1, n, watch) followed by its list (64 i32) */
+/* a block as 11 u32 (owner, beat, page, mode, caps, rate, major, 0 (the
+ * reserved word at offset 28), present | listValid << 1, n, watch)
+ * followed by its list (64 i32) */
 __attribute__((visibility("default"))) void anton_shmw_read_blocks(void *f, uint64_t now,
                                                                    uint32_t *out)
 {
@@ -1328,7 +1309,7 @@ __attribute__((visibility("default"))) void anton_shmw_read_blocks(void *f, uint
         o[4] = b.caps;
         o[5] = b.rate;
         o[6] = b.major;
-        o[7] = b.minor;
+        o[7] = 0;
         o[8] = (b.present ? 1 : 0) | (b.listValid ? 2 : 0);
         o[9] = (uint32_t)b.list.size();
         o[10] = b.watch;
@@ -1352,7 +1333,7 @@ __attribute__((visibility("default"))) int anton_shmw_consume(void *f, Command *
     return n;
 }
 
-/* --- 1.1: PAGE_GENS (the publisher's), PAGE_VIEWS (the view worker's) --- */
+/* --- PAGE_GENS (the publisher's), PAGE_VIEWS (the view worker's) --- */
 
 __attribute__((visibility("default"))) void anton_shmw_bump_page_gens(void *f, uint32_t mask,
                                                                       int all, int pages)
