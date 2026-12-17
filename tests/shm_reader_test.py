@@ -402,6 +402,31 @@ class Widgets(Base):
         self.tick(r)
         self.assertEqual(r.frames[9].data, b"nine")
 
+    def test_failed_directory_parse(self):
+        """A directory that fails to parse moves the section's gen but not the offsets held: a frame
+        copied through them must not pass against that gen (the gen of the directory used)"""
+        w = self.writer()
+        if not hasattr(w, "_publish"):
+            self.skipTest("writes a broken directory through the fake writer's internals")
+        w.set_widgets([(7, 10, 10)])
+        w.publish_frame(7, b"old", 1)
+        r = self.reader()
+        r.poll()
+        held = r.directory[7]
+        w.set_widgets([(9, 10, 10)])                    # entry 0 reassigned to 9: same region
+        w.publish_frame(9, b"nine", 1)
+        s = w.secs[(A.SEC_WIDGETS, 0)]
+        w._publish(s, b"\x01\0", True)                  # then a directory that fails to parse
+        sw = w._state_w(0)
+        w.w[sw] = 7                                     # (the state as if 7 still: only the gen re-check is left)
+        w.w[sw + 1] += 1
+        w._gen_any()
+        with self.assertLogs("anton_shm", "WARNING"):
+            ch = self.tick(r)
+        self.assertEqual(r.directory[7], held, "the older offsets kept")
+        self.assertNotIn(7, ch.frames, "not copied through offsets of another directory")
+        self.assertEqual(r.frames[7].data, b"old")
+
     def test_empty_keeps_last(self):
         w = self.writer()
         r = self.reader()

@@ -300,7 +300,7 @@ class AntonShm:
 		self._rewound = False
 		self._recheck = True            # the wanted pages or the block's page may have changed: look again
 		self._lazy = False              # wanted entries wait to be parsed
-		self._dir_seen = None
+		self._dir_seen = None           # the gen of the WIDGETS directory content taken (§3.4's d.seen)
 		self._entry_seen = {}
 		self._r = 0
 		self._gen_any = None
@@ -1104,8 +1104,8 @@ class AntonShm:
 		data = self._take(s)
 		if data is not None:
 			self._parse(s, data, self._take_directory)
-		dir_gen = s.seen
-		if dir_gen is None or not self.directory:
+		dir_gen = self._dir_seen       # (the gen of the directory whose offsets are held, not s.seen:
+		if dir_gen is None or not self.directory:  # a failed parse moves s.seen but keeps the older offsets)
 			return
 		ch = self._pending
 		for control, (k, cap, off0, off1) in self.directory.items():
@@ -1152,6 +1152,7 @@ class AntonShm:
 				continue
 			d[control] = (k, cap, off0, off1)
 		self._states_off = states
+		self._dir_seen = self._widgets.seen
 		if d != self.directory:
 			# (an entry reassigned or moved: its frames are new; unchanged ones keep their gen)
 			self._entry_seen = {key: g for key, g in self._entry_seen.items()
