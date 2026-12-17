@@ -1039,11 +1039,12 @@ nura-builds `0.1.0_git20261214172957-r0`); `git fetch` when the package is newer
 **A kept VM for JACK work (`anton-dev`).** JACK and audio tests don't run on the development
 machine (its PipeWire is the owner's working setup, and other JACK clients there, zynthian's
 zynseq as the timebase master or starting, stopping and relocating the transport, move the
-notes the tests time): they go into a VM kept for that, `anton-dev` (Arch, made once by
-`tools/vm-test.sh --keep --name anton-dev pattern`, which also built this tree in it at
-`~/anton-ctrl/build`). Its SSH port: `vm_new.sh port anton-dev` (2602 at its creation;
-`$ZYNTHIAN_UI_DIR/tools/vm_new.sh`): `vm_new.sh ssh anton-dev` logs in, `vm_new.sh start|stop
-anton-dev` after a reboot, `vm_new.sh rm anton-dev` removes it. Sync the tree and rebuild
+notes the tests time): they go into a VM kept for that, `anton-dev` (Arch, made by
+`tools/vm-test.sh --keep --name anton-dev pattern`, which also builds this tree in it at
+`~/anton-ctrl/build`). It is stopped while not in use and made again from the current base when
+the base image is refreshed (`vm_new.sh rm anton-dev`, then the command above). Its SSH port:
+`vm_new.sh port anton-dev` (`$ZYNTHIAN_UI_DIR/tools/vm_new.sh`): `vm_new.sh ssh anton-dev` logs
+in, `vm_new.sh start|stop anton-dev` starts and stops it, `vm_new.sh rm anton-dev` removes it. Sync the tree and rebuild
 incrementally (vm-test.sh's excludes):
 
 ```sh
