@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """shm_reader_test.py - the reader side of the Anton plugin's shared memory protocol
-(docs/lv2-shm-protocol.md, protocol 1): zynlibs/anton/anton_shm.py against the fake writer
+(docs/lv2-shm-protocol.md, protocol 1.1): zynlibs/anton/anton_shm.py against the fake writer
 zynlibs/anton/anton_shm_writer.py, which follows the spec's C writer sketch; and
 zynlibs/anton/anton_grid.py on the recorded page views. No JACK, no libanton.
 
@@ -22,8 +22,29 @@ zynlibs/anton/anton_grid.py on the recorded page views. No JACK, no libanton.
 - concurrency: a writer process publishing as fast as it can (min_gap 0) and pushing values,
   the reader never taking a torn view or record (--stress SECONDS, default 1).
 
+Protocol 1.1 (§16; the fake writer's page_gens / page_views options, anton_shm_fake.Publisher's
+view worker):
+- the matrix: a 1.1 reader against a 1.0 writer (no watch_pages written), a 1.0 reader (minor=0,
+  and master's reader as built) against a 1.1 writer (sections 6 and 7 skipped, no warning from
+  this reader), 1.1 against 1.1, PAGE_GENS alone;
+- PAGE_GENS: the table, an increment during the copy, n from the section;
+- PAGE_VIEWS: entries and the lazy parse, unwatched pages ignored, an entry republished or moved
+  during its copy, R2 (a copy through an older directory's offsets after a dropped take), a reset
+  (length 0) keeps the last, release and back (the same layout_gen), bad directory entries, the
+  stamp's staleness, parse failures final, values_at per page, a lapped cursor with a late snapshot;
+- following the current page: by VIEW's prefix, R7's fallback (another block's VIEW) by the
+  stamp and by the 1 s cap;
+- bursts and fills (§13.5): burst_done with the current page first, a second bulk change in a
+  burst, the 1 s cap, a watch-all fill without a bulk change, a fill after a hidden spell;
+- the 1.1 writer: PAGE_GENS before PAGES, the 20 ms rule per target, one page view for the entry
+  and VIEW, the size classes and a move without a rebuild (R3), DETAIL_VIEW length 0, LOADING,
+  the value refresh once a second, gen_any by fetch_add;
+- concurrency (Stress11): a 1.1 writer process republishing, moving and reassigning entries at
+  full speed, the reader never taking a torn entry or another page's.
+
 With --writer real the same tests run against the plugin's writer (plugins/lv2/shm_writer.cpp,
-build/libanton_shm_writer.so, through tests/shm_real_writer.py) instead of the fake.
+build/libanton_shm_writer.so, through tests/shm_real_writer.py) instead of the fake (a 1.0
+writer: the 1.1 tests are skipped).
 
     tests/shm_reader_test.py [--stress SECONDS] [--writer fake|real] [--writer-lib PATH] [-v]
 """
@@ -49,6 +70,7 @@ sys.path.insert(0, str(REPO / "zynlibs" / "anton"))
 import anton_shm as A  # noqa: E402
 import anton_shm_writer as W  # noqa: E402
 import anton_grid as G  # noqa: E402
+import anton_shm_fake as F  # noqa: E402
 
 STRESS = 1.0
 PAGES = HERE / "fixtures" / "presets-pages"
@@ -717,6 +739,828 @@ def _stress_writer(d, stop, ready):
         w.publish_view({"crc": zlib.crc32(json.dumps(controls).encode()), "controls": controls}, page=1)
         w.push_values([(c, "s", float(i * 64 + c), (i * 64 + c) & 0x7FFFFFFF, str(i * 64 + c)) for c in range(16)])
         w.beat()
+    w.cleanup()
+    os._exit(0)
+
+
+# ---- protocol 1.1 (§11-§16) ---------------------------------------------------------------------------
+
+def _has11():
+    import inspect
+    return "page_views" in inspect.signature(W.ShmWriter.__init__).parameters
+
+
+def pages_list(ids, current=1, detail=()):
+    return {"current": current, "device": "mk2",
+            "pages": [dict({"id": i, "name": f"P{i}"}, **({"detail": True} if i in detail else {})) for i in ids]}
+
+
+def page_views(n=4, big=()):
+    """n synthetic page views (page i: controls 10i+1, 10i+2); pages in big get a long name (> 32 KiB)"""
+    out = []
+    for i in range(1, n + 1):
+        v = view_json(i, [control(10 * i + 1, i), control(10 * i + 2, 2 * i)], name=f"P{i}")
+        if i in big:
+            v["pad"] = "x" * 40000
+        out.append(v)
+    return out
+
+
+class Base11(Base):
+    def setUp(self):
+        if not _has11():
+            self.skipTest("a writer without the 1.1 options (--writer real: the 1.0 writer)")
+        super().setUp()
+
+    def writer11(self, **kw):
+        kw.setdefault("page_gens", True)
+        kw.setdefault("page_views", True)
+        return self.writer(**kw)
+
+    def publisher(self, n=4, worker="manual", min_gap=0.0, big=(), **kw):
+        self.model = F.FixtureModel(page_views(n, big), clock=self.clock)
+        kw.setdefault("sizes", {"pool": 1 << 16})
+        self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.clock,
+                               min_gap=min_gap, v11=kw.pop("v11", True), worker=worker, **kw).start()
+        self.writers.append(self.pub.w)
+        return self.pub
+
+    def go(self, r, n=1, dt=0.05, rounds=None):
+        """n publisher passes (and rounds worker rounds after each: None all due), a reader poll each"""
+        ch = A.Changes()
+        for _ in range(n):
+            self.clock.t += dt
+            self.pub.step()
+            k = 0
+            while (rounds is None or k < rounds) and self.pub.worker_round():
+                k += 1
+            ch.merge(r.poll())
+        return ch
+
+
+class Matrix(Base11):
+    """§16: 1.0 / 1.1 readers against 1.0 / 1.1 writers"""
+
+    def test_reader11_writer10(self):
+        w = self.writer()
+        w.publish_pages(pages_list([1, 2]))
+        w.publish_view(view_json(1, [control(1, 5)]), page=1)
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        self.assertFalse(r.has_page_views or r.has_page_gens)
+        self.assertEqual(w.cw[(W.CMD_BLOCKS_OFF + r.block * A.BLOCK_SIZE) // 4 + A.B_WATCH], 0,
+                         "no watch_pages for a 1.0 writer")
+        self.assertEqual(w.readers()[0].reader_minor, 1)
+        self.assertEqual(r.values[(1, "value")].display, 5.0)
+        self.assertEqual(r.view_of(1)["page"]["id"], 1, "view_of: VIEW when it shows the page")
+        self.assertIsNone(r.view_of(2))
+        self.assertTrue(r.settled)
+
+    def test_reader10_writer11(self):
+        w = self.writer11()
+        w.publish_pages(pages_list([1, 2]))
+        w.publish_view(view_json(1, [control(1, 5)]), page=1)
+        w.publish_page(2, view_json(2, [control(2, 7)]))
+        with self.assertNoLogs("anton_shm", "WARNING"):
+            r = self.reader(minor=0)
+            r.watch([2])
+            r.poll()
+        self.assertTrue(r.attached)
+        self.assertFalse(r.has_page_views or r.has_page_gens, "sections 6 and 7 skipped")
+        self.assertNotIn((A.SEC_PAGE_GENS, 0), r._sections)
+        b = w.readers()[0]
+        self.assertEqual((b.watch, b.reader_minor), (0, 0))
+        self.assertEqual(r.values[(1, "value")].display, 5.0)
+        self.assertNotIn((2, "value"), r.values)
+
+    def test_master_reader_writer11(self):
+        """The 1.0 reader as built (master's anton_shm.py) attaches to a 1.1 writer; it logs the
+        spurious section 6 warning (§15's reader note) that this branch's reader fixes"""
+        try:
+            src = subprocess.run(["git", "-C", str(REPO), "show", "master:zynlibs/anton/anton_shm.py"],
+                                 capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("no git / no master")
+        import types
+        old = types.ModuleType("anton_shm_master")
+        exec(compile(src, "anton_shm_master.py", "exec"), old.__dict__)
+        if old.PROTOCOL_MINOR != 0:
+            self.skipTest("master's reader is 1.1 already")
+        w = self.writer11()
+        w.publish_view(view_json(1, [control(1, 5)]), page=1)
+        r = old.AntonShm(os.getpid(), shm_dir=self.dir, clock=self.clock)
+        try:
+            with self.assertLogs("anton_shm", "WARNING") as cm:
+                r.poll()
+            self.assertTrue(r.attached)
+            self.assertEqual(r.values[(1, "value")].display, 5.0)
+            self.assertTrue(any("section 6/0" in m for m in cm.output))
+        finally:
+            r.close()
+
+    def test_reader11_writer11(self):
+        w = self.writer11()
+        w.publish_pages(pages_list([1, 2, 3]))
+        w.publish_view(view_json(1, [control(1, 5)]), page=1)
+        w.publish_page(1, view_json(1, [control(1, 5)]))
+        w.publish_page(3, view_json(3, [control(3, 9)]))
+        with self.assertNoLogs("anton_shm", "WARNING"):
+            r = self.reader()
+            r.watch([3])
+            ch = r.poll()
+        self.assertTrue(r.has_page_views and r.has_page_gens)
+        self.assertEqual(w.readers()[0].watch, 1 << 3)
+        self.assertEqual(ch.page_views, {1, 3})
+        self.assertEqual(r.page_view(3)["page"]["id"], 3)
+        self.assertEqual(r.values[(3, "value")].display, 9.0)
+        self.assertEqual(r.page_meta(3).page, 3)
+
+    def test_page_gens_alone(self):
+        w = self.writer11(page_views=False)
+        w.publish_pages(pages_list([1, 2]))
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        self.assertTrue(r.has_page_gens)
+        self.assertFalse(r.has_page_views)
+        self.assertEqual(w.readers()[0].watch, 0, "no watch_pages without PAGE_VIEWS")
+        w.bump_pages({2})
+        self.assertEqual(self.tick(r).page_gens, {2})
+
+
+class PageGens(Base11):
+    def test_table(self):
+        w = self.writer11()
+        r = self.reader()
+        r.poll()
+        self.assertEqual(len(r.page_gens.gens), 32)
+        w.bump_pages({2, 5})
+        ch = self.tick(r)
+        self.assertEqual(ch.page_gens, {2, 5})
+        self.assertEqual((r.page_gen(2), r.page_gen(3)), (1, 0))
+        self.assertNotIn("all_pages", ch.kinds)
+        w.bump_pages(all_pages=True, pages_list=True)
+        ch = self.tick(r)
+        self.assertTrue({"all_pages", "page_list"} <= ch.kinds)
+        self.assertEqual(ch.page_gens, set(range(1, 32)))
+        self.assertEqual(r.page_gen(2), 2)
+        w.bump_pages({40})
+        self.assertEqual(self.tick(r).page_gens, set(), "ids beyond the table: entry 0")
+        self.assertEqual(r.page_gen(40), 2)
+        self.assertEqual(r.page_gens.gens[0], 2)
+
+    def test_increment_during_copy(self):
+        """§11.3: g remembered from before the copy: an increment during it is seen at the next poll"""
+        w = self.writer11()
+        r = self.reader()
+        r.poll()
+        done = []
+
+        def during(sid):
+            if sid == A.SEC_PAGE_GENS and not done:
+                done.append(1)
+                w.bump_pages({3})
+        r._after_copy = during
+        w.bump_pages({2})
+        self.tick(r)
+        r._after_copy = None
+        self.tick(r)
+        self.assertEqual((r.page_gen(2), r.page_gen(3)), (1, 1))
+
+    def test_n_from_the_section(self):
+        w = self.writer11()
+        s = w.secs[(A.SEC_PAGE_GENS, 0)]
+        w.w[s.off[0] // 4] = 8                          # n = 8
+        w.bump_pages({12})
+        r = self.reader()
+        r.poll()
+        self.assertEqual(len(r.page_gens.gens), 8)
+        self.assertEqual(r.page_gen(12), r.page_gens.gens[0])
+        w.w[s.off[0] // 4] = 5000                       # n beyond the capacity: clamped
+        w.bump_pages({2})
+        self.tick(r)
+        self.assertLessEqual(len(r.page_gens.gens), (s.cap - 16) // 4)
+
+
+class PageViews(Base11):
+    def test_entries_and_lazy_parse(self):
+        w = self.writer11()
+        w.publish_pages(pages_list(range(1, 7)))
+        for p in range(1, 7):
+            w.publish_page(p, view_json(p, [control(p, p)]))
+        r = self.reader()
+        r.watch_all()
+        ch = r.poll()
+        self.assertEqual(ch.page_views, set(range(1, 7)))
+        self.assertEqual(ch.page_layouts, set(range(1, 7)))
+        self.assertEqual(r.watching, frozenset(range(1, 7)))
+        self.assertEqual(w.readers()[0].watch, sum(1 << p for p in range(1, 7)))
+        # parsed: the current page at once, at most PARSE_PER_POLL hidden ones a poll
+        self.assertEqual(sorted(r._pv_view), [1, 2, 3])
+        self.assertEqual(len(r._pv_raw), 3)
+        self.assertEqual(r.page_view(6)["page"]["id"], 6, "parsed when asked for")
+        self.tick(r)
+        self.assertEqual(sorted(r._pv_raw), [], "the rest within the next poll")
+        self.assertEqual(r.values[(5, "value")].display, 5.0)
+
+    def test_unwatched_ignored(self):
+        w = self.writer11()
+        w.publish_pages(pages_list([1, 2, 3]))
+        w.publish_page(3, view_json(3, [control(3, 3)]))
+        r = self.reader()
+        r.watch([2])
+        ch = r.poll()
+        self.assertNotIn(3, ch.page_views, "an entry it neither shows nor mirrors")
+        r.watch([2, 3])
+        self.assertEqual(self.tick(r).page_views, {3}, "taken once watched, without a writer change")
+
+    def test_republished_during_copy(self):
+        w = self.writer11()
+        w.publish_page(2, view_json(2, [control(2, 1)]))
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        w.publish_page(2, view_json(2, [control(2, 2)]))
+        done = []
+
+        def during(sid):
+            if sid == ("page", 2) and not done:
+                done.append(1)
+                w.publish_page(2, view_json(2, [control(2, 3)]))
+                w.publish_page(2, view_json(2, [control(2, 4)]))
+        r._after_copy = during
+        ch = self.tick(r)
+        self.assertNotIn(2, ch.page_views, "dropped: state 2's gen moved during the copy")
+        self.assertEqual(r.values[(2, "value")].display, 1.0)
+        r._after_copy = None
+        self.assertEqual(self.tick(r).page_views, {2})
+        self.assertEqual(r.page_view(2)["controls"][0]["values"][0]["value"], 4)
+
+    def test_relayout_during_copy(self):
+        """A move (outgrowing the small class) while the reader copies: the directory moved, dropped"""
+        w = self.writer11()
+        w.publish_page(2, view_json(2, [control(2, 1)]))
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        w.publish_page(2, view_json(2, [control(2, 2)]))
+        done = []
+
+        def during(sid):
+            if sid == ("page", 2) and not done:
+                done.append(1)
+                big = view_json(2, [control(2, 3)])
+                big["pad"] = "x" * 70000
+                self.assertTrue(w.publish_page(2, big))
+                self.assertEqual(w.pv_offsets(2)[0], "large")
+        r._after_copy = during
+        ch = self.tick(r)
+        self.assertNotIn(2, ch.page_views)
+        r._after_copy = None
+        ch = self.tick(r)
+        self.assertEqual(ch.page_views, {2})
+        self.assertNotIn(2, ch.page_layouts, "a move is no layout change (R3)")
+        self.assertEqual(r.page_view(2)["controls"][0]["values"][0]["value"], 3)
+
+    def test_old_directory_copy(self):
+        """R2: a reader whose last directory take was dropped still holds the older offsets; an
+        entry copied through them is dropped even though the directory's gen didn't move during
+        the copy (it differs from the gen of the directory whose offsets were used)"""
+        w = self.writer11()
+        w.publish_page(2, view_json(2, [control(2, 1)]))
+        r = self.reader()
+        r.watch([2, 4])
+        r.poll()
+        d1 = r._pv_dir[2]
+        big = view_json(2, [control(2, 2)])
+        big["pad"] = "x" * 70000
+        self.assertTrue(w.publish_page(2, big))         # page 2 moves to a large slot (D2)
+        done = []
+
+        def during(sid):
+            if sid == A.SEC_PAGE_VIEWS and not done:
+                done.append(1)
+                # D3 while the reader copies D2: page 4 takes the small slot page 2 left
+                self.assertTrue(w.publish_page(4, view_json(4, [control(4, 4)])))
+                self.assertEqual(w.pv_offsets(4)[2], d1[1:])
+        r._after_copy = during
+        ch = self.tick(r)
+        self.assertEqual(r._pv_dir[2], d1, "the dropped take left the older offsets")
+        self.assertNotIn(2, ch.page_views, "page 2 through D1's offsets (page 4's region now): dropped")
+        self.assertNotIn(4, ch.page_views)
+        self.assertEqual(r.values[(2, "value")].display, 1.0)
+        r._after_copy = None
+        ch = self.tick(r)
+        self.assertEqual(ch.page_views, {2, 4})
+        self.assertEqual(r.page_view(2)["controls"][0]["values"][0]["value"], 2)
+        self.assertEqual(r.page_view(4)["page"]["id"], 4)
+
+    def test_reset_keeps_the_last(self):
+        w = self.writer11()
+        w.publish_page(2, view_json(2, [control(2, 1)]))
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        sw = w._pv_state_w(2)
+        w.w[sw + 3] = w.w[sw + 4] = 0                   # (a reset: lengths 0, gen + 1)
+        w.w[sw + 1] += 1
+        w._gen_any()
+        self.assertFalse(self.tick(r).page_views)
+        self.assertEqual(r.page_view(2)["page"]["id"], 2, "length 0: keep showing the last")
+
+    def test_release_and_back(self):
+        """§12.2: kept 10 s after leaving the served set, released at the next re-layout; the
+        reader keeps its last content; served again: new buffers, the same layout_gen"""
+        w = self.writer11()
+        w.publish_page(2, view_json(2, [control(2, 1)]), layout=True)
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        lg = r.page_meta(2).layout_gen
+        w.serve(set(), self.clock())
+        self.clock.t += 11
+        w.publish_page(3, view_json(3, [control(3, 3)]))  # (a re-layout: releases page 2)
+        self.assertIsNone(w.pv_offsets(2))
+        w.bump_pages({2})
+        self.tick(r)
+        self.assertNotIn(2, r._pv_dir)
+        self.assertEqual(r.page_view(2)["page"]["id"], 2, "released: the last content kept")
+        self.assertTrue(r.page_stale(2))
+        w.publish_page(2, view_json(2, [control(2, 5)]))
+        ch = self.tick(r)
+        self.assertEqual(ch.page_views, {2})
+        self.assertNotIn(2, ch.page_layouts)
+        self.assertEqual(r.page_meta(2).layout_gen, lg)
+        self.assertTrue(r.page_fresh(2))
+
+    def test_bad_directory_entries(self):
+        w = self.writer11()
+        w.publish_page(2, view_json(2, [control(2, 1)]))
+        w.publish_page(3, view_json(3, [control(3, 1)]))
+        s = w.secs[(A.SEC_PAGE_VIEWS, 0)]
+        content = bytearray(w._pv_dir_content())
+        e2, e3 = A.PV_DIR_HEADER + 2 * 16, A.PV_DIR_HEADER + 3 * 16
+        struct.pack_into("<I", content, e2 + 8, w.length)                   # page 2: outside the pool
+        o0 = struct.unpack_from("<I", content, e3 + 8)[0]
+        struct.pack_into("<I", content, e3 + 12, o0 + 16)                   # page 3: buffers overlapping
+        w._publish(s, bytes(content), True)
+        r = self.reader()
+        r.watch([2, 3])
+        r.poll()
+        self.assertEqual(r._pv_dir, {})
+
+    def test_stamp_staleness(self):
+        w = self.writer11()
+        w.publish_page(2, view_json(2, [control(2, 1)]))
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        self.assertTrue(r.page_fresh(2))
+        w.bump_pages({2})
+        self.tick(r)
+        self.assertTrue(r.page_stale(2), "stamp behind page_gen[2]: stale, shown")
+        self.assertIsNotNone(r.page_view(2))
+        w.publish_page(2, view_json(2, [control(2, 1)]))
+        self.tick(r)
+        self.assertTrue(r.page_fresh(2))
+
+    def test_parse_failure_final(self):
+        w = self.writer11()
+        w.publish_page(2, b"{broken")
+        r = self.reader()
+        r.watch([2])
+        with self.assertLogs("anton_shm", "WARNING") as cm:
+            r.poll()
+            self.assertIsNone(r.page_view(2))
+            w.push_values([(1, "value", 1.0, 1, "1")])
+            self.tick(r)
+        self.assertEqual(len([m for m in cm.output if "page 2" in m]), 1, "logged once")
+        w.publish_page(2, view_json(2, []))
+        self.tick(r)
+        self.assertEqual(r.page_view(2)["page"]["id"], 2)
+
+    def test_values_at_per_page(self):
+        """A hidden page's snapshot, parsed late, older than records applied: rewound, re-applied"""
+        w = self.writer11()
+        r = self.reader()
+        r.watch([2, 3, 4, 5])
+        r.poll()
+        at = w.values_gen()
+        w.push_values([(99, "value", 10.0, 10, "10")])
+        self.tick(r)
+        for p in (2, 3, 4):                             # (ahead in the lazy order)
+            w.publish_page(p, view_json(p, [control(10 * p + 1, p)]))
+        w.publish_page(5, view_json(5, [control(99, 5)]), values_at=at)
+        self.tick(r)
+        self.assertIn(5, r._pv_raw, "not parsed yet")
+        self.assertEqual(r.values[(99, "value")].display, 10.0)
+        r.page_view(5)
+        self.assertEqual(r.values[(99, "value")].display, 10.0, "the newer record re-applied on top")
+
+    def test_lapped_late_snapshot(self):
+        """§13.3: lapped VALUES and a hidden page's snapshot >= 512 records behind: the rewind resumes
+        inside the ring (no loop); the page's next refresh repairs it"""
+        w = self.writer11()
+        r = self.reader()
+        r.watch([2])
+        r.poll()
+        at = w.values_gen()
+        w.push_values([(21, "value", float(i), 0, str(i)) for i in range(700)])
+        w.publish_page(2, view_json(2, [control(21, 3)]), values_at=at)
+        self.tick(r)
+        self.assertEqual(r._r, w.values_gen())
+        self.assertEqual(r.values[(21, "value")].display, 699.0)
+        w.push_values([(99, "value", 1.0, 1, "1")])
+        self.tick(r)
+        self.assertEqual(r._r, w.values_gen(), "the cursor moved on")
+        w.publish_page(2, view_json(2, [control(21, 699)]))     # (the refresh)
+        self.tick(r)
+        self.assertEqual(r.values[(21, "value")].display, 699.0)
+
+
+class Follow(Base11):
+    """§12.3: following the source's current page"""
+
+    def test_by_view_prefix(self):
+        pub = self.publisher(n=3)
+        r = self.reader()
+        r.show(0)
+        self.go(r, 8)
+        self.assertEqual(r.followed, 1)
+        self.model.switch(2)
+        ch = self.go(r, 1, rounds=0)                   # the publisher's pass, the worker not yet
+        self.assertEqual(r.pages["current"], 2)
+        self.assertEqual(r.followed, 1, "PAGES moved; VIEW not yet")
+        self.assertNotIn("follow", ch.kinds)
+        pub.worker_round()                              # page 2's entry, then VIEW
+        ch = r.poll()
+        self.assertIn("follow", ch.kinds)
+        self.assertEqual(r.followed, 2)
+        self.assertTrue(r.page_fresh(2), "VIEW's page is q: entry q is already fresh")
+
+    def test_fallback_another_blocks_view(self):
+        """R7: VIEW follows another block's page: PAGES.current, the old page kept until the new
+        page's entry is fresh by its stamp"""
+        pub = self.publisher(n=3)
+        other = self.reader()
+        other.show(3)                                   # block 0: VIEW follows it (page 3)
+        r = self.reader()
+        r.show(0)
+        r.watch([1, 2, 3])
+        for _ in range(8):
+            other.poll()
+            self.go(r)
+        self.assertEqual((other.block, r.block), (0, 1))
+        self.assertEqual(r.view_meta.page, 3)
+        self.assertEqual(r.followed, 1)
+        self.model.switch(2)
+        other.poll()
+        self.go(r, 1, rounds=0)
+        self.assertTrue(r.page_stale(2), "the kept entry of the new current page is stale")
+        self.assertEqual(r.followed, 1, "the old page shown meanwhile")
+        pub.worker_round()
+        ch = r.poll()
+        self.assertEqual(r.followed, 2)
+        self.assertIn("follow", ch.kinds)
+
+    def test_fallback_timeout(self):
+        pub = self.publisher(n=3)
+        other = self.reader()
+        other.show(3)
+        r = self.reader()
+        r.show(0)
+        r.watch([1, 2, 3])
+        for _ in range(8):
+            other.poll()
+            self.go(r)
+        pub.worker = "manual"
+        self.model.switch(2)
+        for _ in range(4):
+            other.poll()
+            self.go(r, 1, dt=0.2, rounds=0)
+        self.assertEqual(r.followed, 1)
+        other.poll()
+        self.go(r, 1, dt=0.45, rounds=0)
+        self.assertEqual(r.followed, 2, "at the latest after FOLLOW_MAX")
+
+
+class Bursts(Base11):
+    """§13.5"""
+
+    def test_burst_done(self):
+        pub = self.publisher(n=6)
+        r = self.reader()
+        r.show(0)
+        r.watch_all()
+        self.go(r, 8)
+        self.assertTrue(r.settled)
+        self.model.switch(3)
+        self.go(r, 2)
+        self.model.reload()
+        ch = self.go(r, 1, rounds=0)
+        self.assertIn("all_pages", ch.kinds)
+        self.assertFalse(r.settled)
+        order = []
+        while pub.worker_round():
+            ch = r.poll()
+            order += sorted(ch.page_views)
+        self.assertEqual(order[0], 3, "the current page first")
+        self.assertEqual(sorted(order), [1, 2, 3, 4, 5, 6])
+        self.assertFalse(r.settled, "burst_done comes after the last page")
+        pub.worker_round()                              # (nothing due: completes the burst)
+        ch = r.poll()
+        self.assertIn("settled", ch.kinds)
+        self.assertTrue(r.settled)
+        self.assertEqual(pub.w.burst_done(), pub.w.all_gen())
+
+    def test_second_bulk_change(self):
+        pub = self.publisher(n=4)
+        r = self.reader()
+        r.show(0)
+        r.watch_all()
+        self.go(r, 8)
+        self.model.reload()
+        self.go(r, 1, rounds=2)
+        self.assertFalse(r.settled)
+        self.model.reload()                             # a further bulk change during the burst
+        self.go(r, 1, rounds=0)
+        a = r.page_gens.all_gen
+        pub.w.set_burst_done(a - 1)                     # (the first burst's completion, late)
+        r.poll()
+        self.assertFalse(r.settled, "waits for the later all_gen")
+        self.go(r, 1)
+        self.assertTrue(r.settled)
+
+    def test_burst_cap(self):
+        pub = self.publisher(n=4)
+        r = self.reader()
+        r.show(0)
+        r.watch_all()
+        self.go(r, 8)
+        self.model.reload()
+        self.go(r, 1, rounds=0)
+        self.assertFalse(r.settled)
+        self.go(r, 2, dt=0.4, rounds=0)
+        self.assertFalse(r.settled)
+        self.go(r, 1, dt=0.3, rounds=0)
+        self.assertTrue(r.settled, "1 s at most")
+
+    def test_fill_without_bulk(self):
+        """R4: a watch-all fill: complete when every watched page PAGES lists is fresh"""
+        pub = self.publisher(n=5)
+        r = self.reader()
+        r.show(0)
+        self.go(r, 8)
+        self.assertTrue(r.settled)
+        r.watch_all()
+        self.assertFalse(r.settled)
+        ch = self.go(r, 2, rounds=0)                   # (the block's mask reaches the writer)
+        self.assertFalse(r.settled)
+        pub.worker_round()
+        pub.worker_round()
+        r.poll()
+        self.assertFalse(r.settled, "pages missing")
+        while pub.worker_round():
+            pass
+        ch = r.poll()
+        self.assertIn("settled", ch.kinds)
+        self.assertTrue(all(r.page_fresh(p) for p in range(1, 6)))
+
+    def test_fill_cap_and_reshow(self):
+        pub = self.publisher(n=3)
+        r = self.reader()
+        r.show(0)
+        r.watch_all()
+        self.go(r, 8)
+        self.assertTrue(r.settled)
+        # hidden (no polls) 12 s: the writer releases the entries; back: a fill
+        for _ in range(12):
+            self.clock.t += 1.0
+            pub.step()
+        pub.model.changed(2)                            # (a change while hidden)
+        self.clock.t += 0.05
+        pub.step()
+        self.clock.t += 1.0
+        pub.step()
+        while pub.worker_round():
+            pass
+        ch = r.poll()
+        self.assertFalse(r.settled, "a fill after a hidden spell")
+        self.assertTrue(r.page_stale(2))
+        self.go(r, 8)
+        self.assertTrue(r.settled)
+        self.assertTrue(r.page_fresh(2))
+
+
+class Worker11(Base11):
+    """The 1.1 writer's behaviour that readers rely on (§11.2, §13.4, §14)"""
+
+    def test_page_gens_before_pages(self):
+        """A reader that sees the new current page sees its bump in the same poll"""
+        self.publisher(n=3)
+        r = self.reader()
+        r.show(0)
+        self.go(r, 8)
+        g = r.page_gen(2)
+        self.model.switch(2)
+        self.go(r, 1, rounds=0)
+        self.assertEqual(r.pages["current"], 2)
+        self.assertEqual(r.page_gen(2), g + 1)
+
+    def test_20ms_rules(self):
+        pub = self.publisher(n=3, min_gap=0.02)
+        r = self.reader()
+        r.show(0)
+        self.go(r, 8)
+        self.model.changed(1)
+        self.clock.t += 0.05
+        pub.step()
+        self.assertTrue(pub.worker_round())             # page 1: its entry and VIEW
+        self.assertFalse(pub.worker_round())
+        self.model.changed(1)
+        self.clock.t += 0.005
+        pub.step()
+        self.assertFalse(pub.worker_round(), "page 1 published < 20 ms ago: stays dirty")
+        self.clock.t += 0.016
+        self.assertTrue(pub.worker_round(), "merged into the next publish")
+        # VIEW's own rule: page 2 shown by VIEW (the block's page) right after VIEW showed page 1
+        r.show(2)
+        self.go(r, 1, dt=0.001, rounds=0)
+        self.model.changed(1)
+        self.clock.t += 0.001
+        pub.step()
+        self.assertFalse(pub.worker_round(), "VIEW published < 20 ms ago: page 2 waits")
+
+    def test_one_view_serves_entry_and_view(self):
+        pub = self.publisher(n=3)
+        r = self.reader()
+        r.show(0)
+        self.go(r, 8)
+        n = pub.page_views_made
+        self.model.changed(1)
+        ch = self.go(r, 1)
+        self.assertEqual(pub.page_views_made, n + 1)
+        self.assertTrue({"view", "page_views"} <= ch.kinds)
+        self.assertEqual(r.view_meta.values_at, r.page_meta(1).values_at)
+
+    def test_size_classes(self):
+        pub = self.publisher(n=3, big=(3,))
+        r = self.reader()
+        r.show(0)
+        r.watch_all()
+        self.go(r, 8)
+        self.assertEqual(pub.w.pv_offsets(1)[0], "small")
+        self.assertEqual(pub.w.pv_offsets(3)[0], "large", "a first content over 32 KiB")
+        self.assertEqual(pub.w.moves, 0)
+        # page 1 grows past its small buffer: it moves, no reader rebuild (R3)
+        lg = r.page_meta(1).layout_gen
+        self.model.changed(1, c11={"pad": "y" * 70000})
+        ch = self.go(r, 2)
+        self.assertEqual(pub.w.pv_offsets(1)[0], "large")
+        self.assertEqual(pub.w.moves, 1)
+        self.assertIn(1, ch.page_views)
+        self.assertNotIn(1, ch.page_layouts)
+        self.assertEqual(r.page_meta(1).layout_gen, lg)
+        self.assertNotIn("layout", ch.kinds)
+        self.assertEqual(r.page_view(1)["controls"][0]["pad"][:1], "y")
+
+    def test_detail_closes_length_zero(self):
+        views = F.load_views(PAGES / "step-seq-mk2-pages-native.json")
+        detail = F.load_views(PAGES / "step-seq-mk2-detail-native.json")
+        self.model = F.FixtureModel(views, detail=detail, clock=self.clock)
+        self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.clock, v11=True,
+                               worker="manual", sizes={"pool": 1 << 16}).start()
+        self.writers.append(self.pub.w)
+        r = self.reader()
+        r.show(0)
+        self.go(r, 8)
+        self.model.held[173] = self.clock() - 1
+        self.model._pad((173, "value"), next(c for c in views[0]["controls"] if c["id"] == 173),
+                        {"max": 1}, 0)
+        ch = self.go(r, 2)
+        d = self.model.overlay["page"]
+        self.assertEqual(r.detail_meta.page, d)
+        self.assertIn(d, ch.page_views, "the open detail page is served with the current page")
+        self.assertIsNotNone(r.view_of(d))
+        self.model.close_detail()
+        self.go(r, 2)
+        self.assertIsNone(r.detail_meta, "DETAIL_VIEW length 0")
+
+    def test_loading(self):
+        pub = self.publisher(n=3)
+        r = self.reader()
+        r.show(0)
+        r.watch_all()
+        self.go(r, 8)
+        n = pub.page_views_made
+        self.model._status = A.STATUS_LOADING
+        self.model.changed(2)
+        self.go(r, 8)
+        self.assertEqual(pub.page_views_made, n, "nothing while LOADING")
+        self.model._status = 0
+        ch = self.go(r, 1)
+        self.assertIn("all_pages", ch.kinds)
+        self.go(r, 1)
+        self.assertTrue(r.settled)
+        self.assertEqual(pub.w.burst_done(), pub.w.all_gen())
+
+    def test_value_refresh_once_a_second(self):
+        pub = self.publisher(n=3)
+        r = self.reader()
+        r.show(0)
+        r.watch_all()
+        self.go(r, 8)
+        n = pub.refreshes
+        for i in range(60):                             # 3 s of value events on page 2's control
+            self.model.pending.append((21, "value", float(i), i, str(i), 0))
+            self.go(r, 1)
+        self.assertIn(pub.refreshes - n, (2, 3), "page 2 refreshed at most once a second")
+
+    def test_gen_any_fetch_add(self):
+        w = self.writer11()
+        g0 = w.w[A.W_GEN_ANY]
+        import threading
+        ts = [threading.Thread(target=lambda: [w._gen_any() for _ in range(20000)]) for _ in range(3)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual((w.w[A.W_GEN_ANY] - g0) & A.M, 60000, "no increment lost")
+
+
+class Stress11(Base):
+    """A 1.1 writer process at full speed (min_gap 0): entries republished, moved between size
+    classes and reassigned, PAGE_GENS bumped, values pushed; the reader never takes a torn entry,
+    nor one of another page"""
+
+    def test_concurrent(self):
+        if not _has11():
+            self.skipTest("a writer without the 1.1 options")
+        ctx = mp.get_context("fork") if "fork" in mp.get_all_start_methods() else mp.get_context()
+        stop = ctx.Event()
+        ready = ctx.Event()
+        p = ctx.Process(target=_stress_writer11, args=(self.dir, stop, ready))
+        p.start()
+        ready.wait(10)
+        r = A.AntonShm(p.pid, shm_dir=self.dir)
+        self.readers.append(r)
+        r.watch(range(1, 13))
+        taken = moves = 0
+        end = time.monotonic() + STRESS
+        try:
+            while time.monotonic() < end:
+                ch = r.poll()
+                for pg in ch.page_views:
+                    v = r.page_view(pg)
+                    self.assertFalse(r._pv_bad, "a torn entry was taken (it failed to parse)")
+                    if v is None:
+                        continue
+                    taken += 1
+                    self.assertEqual(v["page"]["id"], pg, "another page's content")
+                    body = json.dumps(v["controls"]).encode()
+                    self.assertEqual(zlib.crc32(body), v["crc"], "a torn entry was taken")
+                    if len(body) > 32768:
+                        moves += 1
+        finally:
+            stop.set()
+            p.join()
+        self.assertGreater(taken, 10)
+        if STRESS > 1:
+            print(f"\nstress 1.1: {taken} entries taken ({moves} large) in {STRESS:.0f} s, none torn",
+                  file=sys.stderr)
+
+
+def _stress_writer11(d, stop, ready):
+    """Contents made beforehand, so the loop publishes as fast as Python can: 12 pages, 8 variants
+    each (one in 8 over 64 KiB: moves between the size classes), a page in and out of the served
+    set (released, its slot reused by others), PAGE_GENS bumps, values"""
+    w = W.ShmWriter(shm_dir=d, min_gap=0, page_gens=True, page_views=True,
+                    sizes={"pool": 1 << 16, "pv_nlarge": 4, "pv_nsmall": 6}).create()
+    w.publish_pages(pages_list(range(1, 13)))
+    variants = {}
+    for pg in range(1, 13):
+        for k in range(8):
+            n = 1 + (k * 7 + pg) % 50
+            controls = [{"id": 100 * pg + c, "values": [{"id": "v", "value": k, "text": str(k) * (1 + (k + c) % 40)}]}
+                        for c in range(n)]
+            if k == 7:
+                controls[0]["pad"] = "z" * 70000
+            variants[(pg, k)] = json.dumps({"page": {"id": pg}, "crc": zlib.crc32(json.dumps(controls).encode()),
+                                            "controls": controls}).encode()
+    ready.set()
+    i = 0
+    clock = time.monotonic
+    while not stop.is_set():
+        i += 1
+        pg = 1 + i % 12 if i % 4 == 0 else 1 + i % 2           # (pages 1 and 2 hot: torn copies possible)
+        if i % 64 == 0:
+            gone = 1 + (i // 4096) % 12
+            w.serve(set(range(1, 13)) - {gone}, clock() - 11)       # (released at the next re-layout)
+            w.bump_pages({pg})
+            w.push_values([(c, "s", float(i), i & 0x7FFFFFFF, str(i)) for c in range(4)])
+            w.beat()
+        w.publish_page(pg, variants[(pg, (i // 5) % 8)])
     w.cleanup()
     os._exit(0)
 

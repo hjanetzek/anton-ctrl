@@ -3,7 +3,7 @@
 # ******************************************************************************
 # ZYNTHIAN PROJECT: a fake anton.lv2 writer of the shared memory protocol
 #
-# docs/lv2-shm-protocol.md (protocol 1), the plugin's side in pure Python,
+# docs/lv2-shm-protocol.md (protocol 1.1), the plugin's side in pure Python,
 # following the spec's C writer sketch (§1.3 creation, §2.3 double buffers,
 # §3.4 the WIDGETS directory, §4.2 the value ring, §5.3 the reader blocks,
 # §6.2 the command consumer, §7 the publisher's pass). A test fixture: the
@@ -21,6 +21,17 @@
 #   cmds = w.consume()                           # the command ring
 #   w.cleanup()                                  # ALIVE off, magic 0, unlink
 #
+# Protocol 1.1 as options, a features bit each (a real 1.1 writer sets both):
+#
+#   w = ShmWriter(page_gens=True, page_views=True)
+#   w.bump_pages({2, 3}); w.bump_pages(all_pages=True, pages_list=True)   # PAGE_GENS (§11.2)
+#   w.serve({1, 2}, now)                         # the served set (entries kept 10 s after, §12.2)
+#   w.publish_page(2, view, values_at, stamp, layout=True)    # a PAGE_VIEWS entry (§13.4: size
+#                                                # classes, moves, re-layouts, the 20 ms rules)
+#   w.set_burst_done(w.all_gen())                # state 0 (§13.5)
+#
+# The view worker's scheduling (§14) is anton_shm_fake.Publisher's.
+#
 # The 20 ms rule (§2.3): publish_* return False (nothing written) when the
 # section's last publish was less than min_gap ago; tests that stress the
 # reader pass min_gap=0. A Python writer has no release stores: fine on x86
@@ -29,9 +40,11 @@
 
 import fcntl
 import json
+import logging
 import mmap
 import os
 import struct
+import threading
 import time
 from collections import namedtuple
 
@@ -47,10 +60,26 @@ CMD_CAP, CMD_RS, CMD_BLOCKS = 256, 64, 4
 CMD_BLOCKS_OFF, CMD_LISTS_OFF, CMD_RECORDS_OFF = 64, 320, 2048
 CMD_LEN = 20480
 
+PV_LARGE, PV_SMALL, PV_NLARGE, PV_NSMALL = 256 * KB, 64 * KB, 12, 20    # §13.4: 8,912,896 bytes
+RELEASE_S = 10.0                # §12.2: an entry kept this long after its page left the served set
+
+log = logging.getLogger("anton_shm_writer")
+
 Command = namedtuple("Command", "index cmd flags control arg producer value y value_id arg2 arg3")
 NO_VALUE_ID = (S.CMD_TOUCH_CONTROL, S.CMD_POT_CONTROL)     # (bytes 32-39: i32 arg2, arg3, §6.1)
 ReaderBlock = namedtuple("ReaderBlock", "index owner_pid beat page widgets_mode widgets caps widget_rate "
-										"reader_major reader_minor present")
+										"reader_major reader_minor present watch", defaults=(0,))
+
+
+class _Slot:
+	"""A PAGE_VIEWS pool slot (§13.4): two buffers of a size class at fixed offsets"""
+	__slots__ = ("cls", "cap", "off", "page", "used", "freed_at")
+
+	def __init__(self, cls, cap, off):
+		self.cls, self.cap, self.off = cls, cap, (off, off + cap)
+		self.page = None            # the page id it belongs to
+		self.used = False           # ever assigned (a region never assigned is free at once)
+		self.freed_at = -1e9        # the directory publish that took it from its page
 
 
 def _round(n):
@@ -67,16 +96,27 @@ class _Sec:
 class ShmWriter:
 	"""One instance's two files, written as the plugin writes them. sizes: {"pages", "view",
 	"detail", "values" (records), "dir", "pool"} overrides (defaults: the v1 writer's);
-	view_per_reader: the VIEW_PER_READER table (a VIEW and DETAIL_VIEW per block)."""
+	view_per_reader: the VIEW_PER_READER table (a VIEW and DETAIL_VIEW per block). 1.1: page_gens
+	(features bit 2, PAGE_GENS), page_views (bit 3, PAGE_VIEWS; sizes "pv_large", "pv_small",
+	"pv_nlarge", "pv_nsmall" override the pool's classes)."""
 
 	def __init__(self, pid=None, slot=0, shm_dir=S.SHM_DIR, min_gap=0.020, clock=time.monotonic,
-				 view_per_reader=False, sizes=None, nonce=None):
+				 view_per_reader=False, sizes=None, nonce=None, page_gens=False, page_views=False):
 		self.pid = os.getpid() if pid is None else pid
 		self.slot, self.shm_dir, self.min_gap, self.clock = slot, shm_dir, min_gap, clock
 		self.view_per_reader = view_per_reader
-		sz = {"pages": 64 * KB, "view": 256 * KB, "detail": 256 * KB, "values": 512, "dir": 4 * KB, "pool": POOL}
+		sz = {"pages": 64 * KB, "view": 256 * KB, "detail": 256 * KB, "values": 512, "dir": 4 * KB, "pool": POOL,
+			  "pv_large": PV_LARGE, "pv_small": PV_SMALL, "pv_nlarge": PV_NLARGE, "pv_nsmall": PV_NSMALL}
 		sz.update(sizes or {})
 		self.sizes = sz
+		self.page_gens, self.page_views = page_gens, page_views
+		self._gen_lock = threading.Lock()   # (gen_any is the one word two threads increment: fetch_add, §2.3)
+		self.pv_layout_gen = {}             # page id -> its layout_gen (§13.2: per page id, never moved by a move)
+		self.pv_last = {}                   # page id -> last content publish
+		self.pv_unserved = {}               # page id -> since when it is out of the served set
+		self.pv_dir_t = -1e9                # the last directory publish
+		self.relayouts = 0
+		self.moves = 0
 		self.nonce = int.from_bytes(os.urandom(8), "little") if nonce is None else nonce
 		self.path = os.path.join(shm_dir, f"anton_{self.pid}_{slot}")
 		self.cmd_path = self.path + ".cmd"
@@ -116,6 +156,10 @@ class ShmWriter:
 		for i in (range(CMD_BLOCKS) if self.view_per_reader else (0,)):
 			layout += [(S.SEC_VIEW, i, sz["view"], 2), (S.SEC_DETAIL_VIEW, i, sz["detail"], 2)]
 		layout += [(S.SEC_VALUES, 0, sz["values"] * S.VALUE_RECORD, 1), (S.SEC_WIDGETS, 0, sz["dir"], 2)]
+		if self.page_gens:
+			layout.append((S.SEC_PAGE_GENS, 0, PAGE, 1))
+		if self.page_views:
+			layout.append((S.SEC_PAGE_VIEWS, 0, PAGE, 2))
 		tab = 256
 		off = PAGE
 		secs = []
@@ -125,15 +169,22 @@ class ShmWriter:
 			secs.append((sid, index, cap, offs[0], offs[1]))
 		self.states_off = off
 		off += 64 * S.ENTRY_STATE
+		self.pv_states_off = off
+		off += S.PV_STATES * S.PV_STATE
 		self.pool_off = _round(off)
-		length = _round(self.pool_off + sz["pool"])
+		self.pv_pool_off = _round(self.pool_off + sz["pool"])
+		self.pv_pool_size = 2 * (sz["pv_nlarge"] * sz["pv_large"] + sz["pv_nsmall"] * sz["pv_small"]) \
+			if self.page_views else 0
+		length = _round(self.pv_pool_off + self.pv_pool_size)
 		fd, tmp = self._new(self.path, length, 0o644)
 		mm = mmap.mmap(fd, length)
 		w = memoryview(mm).cast("I")
-		struct.pack_into("<HHII", mm, 4, 1, 0, 256, length)
+		minor = 1 if self.page_gens or self.page_views else 0
+		struct.pack_into("<HHII", mm, 4, 1, minor, 256, length)
 		w[5], w[6], w[7] = self.slot, self.pid, S.FLAG_ALIVE
 		struct.pack_into("<Q", mm, 32, self.nonce)
-		w[11] = S.FEATURE_VIEW_PER_READER if self.view_per_reader else 0
+		w[11] = (S.FEATURE_VIEW_PER_READER if self.view_per_reader else 0) | \
+			(S.FEATURE_PAGE_GENS if self.page_gens else 0) | (S.FEATURE_PAGE_VIEWS if self.page_views else 0)
 		w[12], w[13] = len(secs), tab
 		w[S.W_STATUS] = S.STATUS_RUNTIME_ALIVE
 		self.secs = {}
@@ -144,6 +195,20 @@ class ShmWriter:
 		self.fd, self.mm, self.w = fd, mm, w
 		self.length = length
 		self._publish(self.secs[(S.SEC_WIDGETS, 0)], self._dir_content([]), True)     # (empty)
+		if self.page_gens:
+			s = self.secs[(S.SEC_PAGE_GENS, 0)]
+			w[s.off[0] // 4] = S.PV_PAGES                    # n (the rest: zeros)
+			self._set_len(s, 0, S.PAGE_GENS_HEADER + 4 * S.PV_PAGES)
+		if self.page_views:
+			self.pv_slots = []
+			o = self.pv_pool_off
+			for cls, n in (("large", sz["pv_nlarge"]), ("small", sz["pv_nsmall"])):
+				cap = sz[f"pv_{cls}"]
+				for _ in range(n):
+					self.pv_slots.append(_Slot(cls, cap, o))
+					o += 2 * cap
+			self.pv_entry = {}                               # page id -> its _Slot
+			self._publish(self.secs[(S.SEC_PAGE_VIEWS, 0)], self._pv_dir_content(), True)
 		mm[0:4] = S.STATE_MAGIC
 		os.rename(tmp, self.path)
 		return self
@@ -217,7 +282,8 @@ class ShmWriter:
 		return True
 
 	def _gen_any(self):
-		self.w[S.W_GEN_ANY] = (self.w[S.W_GEN_ANY] + 1) & S.M
+		with self._gen_lock:                                  # (__atomic_fetch_add, §2.3)
+			self.w[S.W_GEN_ANY] = (self.w[S.W_GEN_ANY] + 1) & S.M
 
 	def section_gen(self, sid, index=0):
 		return self.w[self.secs[(sid, index)].entry // 4 + 1]
@@ -322,6 +388,175 @@ class ShmWriter:
 		self._gen_any()
 		return True
 
+	# ---- 1.1: PAGE_GENS (§11) -------------------------------------------------------------------
+
+	def _pg_w(self):
+		return self.secs[(S.SEC_PAGE_GENS, 0)].off[0] // 4
+
+	def page_gen(self, p):
+		b = self._pg_w()
+		return self.w[b + 4 + (p if 0 < p < S.PV_PAGES else 0)]
+
+	def all_gen(self):
+		return self.w[self._pg_w() + 2]
+
+	def pages_gen(self):
+		return self.w[self._pg_w() + 1]
+
+	def bump_pages(self, pages=(), all_pages=False, pages_list=False, torn_hook=None):
+		"""One pass's increments (§11.2): page_gen of each page (ids beyond the table: entry 0), at
+		most once each; all_pages: every entry, then all_gen; pages_list: pages_gen. Then the
+		section's gen once, then gen_any. torn_hook: called between the entries' stores (tests)"""
+		b = self._pg_w()
+		w = self.w
+		idx = set(range(S.PV_PAGES)) if all_pages else {p if 0 < p < S.PV_PAGES else 0 for p in pages}
+		if not idx and not pages_list:
+			return False
+		for k, i in enumerate(sorted(idx)):
+			w[b + 4 + i] = (w[b + 4 + i] + 1) & S.M
+			if torn_hook is not None and k == 0:
+				torn_hook()
+		if all_pages:
+			w[b + 2] = (w[b + 2] + 1) & S.M
+		if pages_list:
+			w[b + 1] = (w[b + 1] + 1) & S.M
+		e = self.secs[(S.SEC_PAGE_GENS, 0)].entry // 4
+		w[e + 1] = (w[e + 1] + 1) & S.M
+		self._gen_any()
+		return True
+
+	# ---- 1.1: PAGE_VIEWS (§13) ------------------------------------------------------------------
+
+	def _pv_state_w(self, p):
+		return (self.pv_states_off + p * S.PV_STATE) // 4
+
+	def _pv_dir_content(self):
+		out = struct.pack("<IIII", S.PV_PAGES, self.pv_states_off, self.pv_pool_off, self.pv_pool_size)
+		for p in range(S.PV_PAGES):
+			sl = self.pv_entry.get(p) if p else None
+			out += S.PV_DIR_ENTRY.pack(p, sl.cap, *sl.off) if sl is not None else S.PV_DIR_ENTRY.pack(0, 0, 0, 0)
+		return out
+
+	def burst_done(self):
+		return self.w[self.pv_states_off // 4]
+
+	def set_burst_done(self, all_gen):
+		"""State 0's burst_done (release), then gen_any (§13.5)"""
+		self.w[self.pv_states_off // 4] = all_gen & S.M
+		self._gen_any()
+
+	def serve(self, pages, now=None):
+		"""The served set now: pages leaving it keep their entries RELEASE_S (§12.2)"""
+		now = self.clock() if now is None else now
+		for p in self.pv_entry:
+			if p in pages:
+				self.pv_unserved.pop(p, None)
+			else:
+				self.pv_unserved.setdefault(p, now)
+
+	def _usable(self, sl, now):
+		"""A free slot whose region may be written now: never assigned, or 20 ms after the directory
+		publish that took it from its page (§13.4)"""
+		return sl.page is None and (not sl.used or now - sl.freed_at >= self.min_gap)
+
+	def relayout(self, assign=None, now=None, force=False):
+		"""A re-layout (§13.4): release the entries unserved for RELEASE_S, give assign = (page,
+		class) a slot, reset the changed entries' states, publish the directory. Returns the
+		assigned slot (None: none free or usable; False: the directory's 20 ms rule)"""
+		now = self.clock() if now is None else now
+		if not force and now - self.pv_dir_t < self.min_gap:
+			return False
+		changed, freed = [], []
+		for p, t in list(self.pv_unserved.items()):
+			if now - t >= RELEASE_S and p in self.pv_entry:
+				sl = self.pv_entry.pop(p)
+				sl.page = None
+				freed.append(sl)
+				changed.append((p, None))
+				del self.pv_unserved[p]
+		got = None
+		if assign is not None:
+			p, cls = assign
+			order = [s for s in self.pv_slots if s.cls == cls] + \
+				([s for s in self.pv_slots if s.cls == "large"] if cls == "small" else [])
+			got = next((s for s in order if self._usable(s, now)), None)
+			if got is not None:
+				old = self.pv_entry.get(p)
+				if old is not None:
+					old.page = None
+					freed.append(old)
+					self.moves += 1
+				got.page, got.used = p, True
+				self.pv_entry[p] = got
+				self.pv_unserved.pop(p, None)
+				changed.append((p, got))
+		if not changed:
+			return got
+		for p, sl in changed:
+			sw = self._pv_state_w(p)
+			self.w[sw] = p if sl is not None else 0       # page id, lengths 0, active 0, gen + 1
+			self.w[sw + 3] = self.w[sw + 4] = 0
+			self.w[sw + 2] = 0
+			self.w[sw + 1] = (self.w[sw + 1] + 1) & S.M
+		self._publish(self.secs[(S.SEC_PAGE_VIEWS, 0)], self._pv_dir_content(), True)
+		self.pv_dir_t = now
+		for sl in freed:
+			sl.freed_at = now                               # (writable 20 ms after this directory)
+		self.relayouts += 1
+		return got
+
+	def pv_class(self, n):
+		"""The size class for a first content of n bytes: small up to half a small buffer"""
+		return "small" if n <= self.sizes["pv_small"] // 2 else "large"
+
+	def publish_page(self, p, view, values_at=None, stamp=None, layout=False, now=None):
+		"""A PAGE_VIEWS entry's content (§13.2, §13.4): the prefix (values_at: VALUES' gen now
+		unless given; the page's layout_gen, incremented with layout=True; p; stamp: page_gen[p]
+		now unless given), then the JSON. A page without an entry gets a slot of its class; one
+		outgrowing its small slot moves to a large one (a re-layout). True: published; False:
+		deferred (a 20 ms rule); None: no room (logged)"""
+		now = self.clock() if now is None else now
+		data = view if isinstance(view, (bytes, bytearray)) else json.dumps(view).encode()
+		n = S.VIEW_PREFIX + len(data)
+		if n > self.sizes["pv_large"]:
+			log.warning(f"page {p}: {n} bytes, larger than a large slot: not published")
+			return None
+		sl = self.pv_entry.get(p)
+		if sl is None or n > sl.cap:
+			cls = self.pv_class(n) if sl is None else "large"
+			got = self.relayout((p, cls), now)
+			if got is False:
+				return False
+			if got is None:
+				if any(s.page is None for s in self.pv_slots if s.cap >= n):
+					return False            # (a free slot not writable yet: 20 ms after its release)
+				log.warning(f"page {p}: no free slot for {n} bytes")
+				return None
+			sl = got
+		elif now - self.pv_last.get(p, -1e9) < self.min_gap:
+			return False
+		lg = self.pv_layout_gen.get(p, 0)
+		if layout:
+			lg = (lg + 1) & S.M
+			self.pv_layout_gen[p] = lg
+		va = self.values_gen() if values_at is None else values_at
+		st = (self.page_gen(p) if self.page_gens else 0) if stamp is None else stamp
+		content = struct.pack("<IIII", va, lg, p, st) + data
+		sw = self._pv_state_w(p)
+		b = self.w[sw + 2] ^ 1                              # never the active buffer
+		off = sl.off[b]
+		self.mm[off:off + n] = content
+		self.w[sw + 3 + b] = n
+		self.w[sw + 2] = b                                  # active (release)
+		self.w[sw + 1] = (self.w[sw + 1] + 1) & S.M          # gen (release)
+		self._gen_any()
+		self.pv_last[p] = now
+		return True
+
+	def pv_offsets(self, p):
+		sl = self.pv_entry.get(p)
+		return None if sl is None else (sl.cls, sl.cap, sl.off)
+
 	# ---- header words -----------------------------------------------------------------------------
 
 	def beat(self):
@@ -377,7 +612,7 @@ class ShmWriter:
 				if cw[b + 3] != g1:
 					lst = None
 			out.append(ReaderBlock(i, owner, beat, page, mode, lst, cw[b + 8], cw[b + 9], cw[b + 6], cw[b + 7],
-								   present))
+								   present, cw[b + S.B_WATCH] & ~1))
 		if mask != self.w[S.W_READERS_PRESENT]:
 			self.w[S.W_READERS_PRESENT] = mask
 			self._gen_any()
