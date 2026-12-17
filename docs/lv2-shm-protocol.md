@@ -1185,7 +1185,7 @@ Measured by the reader review on the Duet (MT8183, aarch64, Pi 4 class; Python 3
 
 ### 9.2 Measured on x86_64
 
-A stand-in for the Duet; **the Duet runs are still to do** (§9.3).
+Testing is in VMs on x86_64; Duet runs are **not planned** (the owner, 2026-12-18; §9.3).
 
 - **Page view sizes** (plugin-widgets, every preset): the largest shipped page view 25,132 bytes
   (Step Seq mk2 page 4: small, §3.6.4), 46,766 bytes overall (CARTESIAN 1.0 mk2: large); detail
@@ -1200,7 +1200,10 @@ A stand-in for the Duet; **the Duet runs are still to do** (§9.3).
   shipped presets the value refresh load while a sequencer runs is zero (their playheads are
   widget frames and their modulation makes no value events).
 
-### 9.3 To measure on the Duet
+### 9.3 Open measurements (not planned)
+
+The owner decided (2026-12-18) that no Duet runs are needed; testing is in VMs. The points stay
+here as the known unmeasured cases, should a device ever show a problem:
 
 1. **The per-page value refresh load (§7.4, priority 5):** the writer maps controls to pages
    from the views it published; whether the fallback (any value event of the slot refreshes

@@ -767,9 +767,9 @@ DrivenByMoss. The emulator side:
         mandatory, header minor 0, `features` reserved (0), no 1.0 compatibility paths
         (`docs/lv2-shm-protocol.md` Appendix A.1); the writer branch `wip/shm-one`, the reader
         plugin-widgets' `one-protocol-reader`.
-  - [ ] The shm protocol's §9.3 on the Duet: a load's burst and the value refresh load with a
-        preset whose values move while it plays (the shipped ones don't: the host figures are in
-        the plan's §11).
+  - [~] Not planned (the owner, 2026-12-18; testing is in VMs): the shm protocol's §9.3 on the
+        Duet (a load's burst and the value refresh load with a preset whose values move while it
+        plays; the shipped ones don't: the host figures are in the plan's §11).
   - [ ] A refused-commands counter in the shm state (plugin-widgets' wish; deferred): needs
         asynchronous command results from the library (queued calls, timeout 0, report no
         `ANTON_EREFUSED`; docs/lv2-shm-protocol.md §10.6).

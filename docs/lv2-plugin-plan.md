@@ -428,5 +428,5 @@ pages).
   modulate without value events), so the refresh load is zero. With a value set 20 times a
   second (Swing, page 8): 5 page views in 5 s, all page 8's (the control's page known from the
   views made); the fallback (every served page once a second) ran only for the values before
-  the first views. To be measured on the Duet with a preset whose values move while it plays.
+  the first views. A Duet measurement is not planned (the owner, 2026-12-18; testing is in VMs).
 
