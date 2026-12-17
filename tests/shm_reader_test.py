@@ -876,6 +876,24 @@ class Matrix(Base11):
         self.assertEqual(r.values[(3, "value")].display, 9.0)
         self.assertEqual(r.page_meta(3).page, 3)
 
+    def test_idle_poll(self):
+        """An idle poll against a 1.1 writer: gen_any and the beats, nothing else"""
+        w = self.writer11()
+        w.publish_pages(pages_list([1, 2]))
+        w.publish_page(1, view_json(1, []))
+        w.publish_page(2, view_json(2, []))
+        r = self.reader()
+        r.watch_all()
+        r.poll()
+        r.poll()
+        self.assertTrue(r.settled)
+
+        def boom(*a):
+            raise AssertionError("work in an idle poll")
+        r._scan = r._after_scan = r._follow = r._read_entries = boom
+        self.assertFalse(self.tick(r))
+        self.assertFalse(self.tick(r))
+
     def test_page_gens_alone(self):
         w = self.writer11(page_views=False)
         w.publish_pages(pages_list([1, 2]))

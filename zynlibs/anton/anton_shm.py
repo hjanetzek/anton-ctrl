@@ -298,6 +298,8 @@ class AntonShm:
 		self._fill = None               # since: a fill without a bulk change in progress (§13.5)
 		self._t_poll = None
 		self._rewound = False
+		self._recheck = True            # the wanted pages or the block's page may have changed: look again
+		self._lazy = False              # wanted entries wait to be parsed
 		self._dir_seen = None
 		self._entry_seen = {}
 		self._r = 0
@@ -326,6 +328,7 @@ class AntonShm:
 			mode = WIDGETS_LIST
 		self.shown, self.page, self.widgets_mode, self.widget_list = True, int(page), mode, lst
 		self.widget_rate = int(widget_rate)
+		self._recheck = True
 		self._write_block()
 
 	def hide(self):
@@ -350,6 +353,7 @@ class AntonShm:
 		self._watch_changed(old)
 
 	def _watch_changed(self, old):
+		self._recheck = True
 		if self._watched() - old and self.attached and self.has_page_views:
 			self._fill = self.clock()
 		self._write_block()
@@ -666,19 +670,24 @@ class AntonShm:
 			self._tend_block(now)
 		g = w[W_GEN_ANY]
 		self._rewound = False
-		if g != self._gen_any:
+		scanned = g != self._gen_any
+		if scanned:
 			self._gen_any = g
 			self._scan()
-		elif self._pv is not None and self._wanted() - self._pv_scanned:
-			new = self._wanted() - self._pv_scanned
-			self._pv_scanned |= new
-			self._read_entries(new)
-		self._follow(now)
-		if self._pv is not None:
-			self._after_scan(now)
-		if self._rewound:
-			self._read_values()
-		self.flush()
+		if scanned or self._recheck or self._follow_wait or self._lazy or self._burst or self._fill:
+			# (an idle poll skips this: one read of gen_any, as protocol 1.0)
+			if not scanned and self._pv is not None and self._wanted() - self._pv_scanned:
+				new = self._wanted() - self._pv_scanned
+				self._pv_scanned |= new
+				self._read_entries(new)
+			self._recheck = False
+			self._follow(now)
+			if self._pv is not None:
+				self._after_scan(now)
+			if self._rewound:
+				self._read_values()
+		if self._queue:
+			self.flush()
 
 	def _scan(self):
 		w, ch = self._w, self._pending
@@ -968,10 +977,12 @@ class AntonShm:
 				self._parse_page(d)
 		watched = self._wanted()
 		budget = PARSE_PER_POLL
+		self._lazy = False
 		for p in sorted(self._pv_raw):
-			if budget <= 0:
-				break
 			if p in watched:
+				if budget <= 0:
+					self._lazy = True
+					break
 				self._parse_page(p)
 				budget -= 1
 		self._settle(now)
@@ -1237,6 +1248,7 @@ class AntonShm:
 			finally:
 				self._unlock()
 		self._pending.kinds.add("block")
+		self._recheck = True
 		return True
 
 	def _free_block(self):
@@ -1259,6 +1271,7 @@ class AntonShm:
 			log.info(f"anton shm {self.path}: reader block {self.block} taken over")
 			self.block = None
 			self._pending.kinds.add("block")
+			self._recheck = True
 		if self.block is None:
 			if now - self._t_claim >= CHECK_EVERY:
 				self._claim(now)
