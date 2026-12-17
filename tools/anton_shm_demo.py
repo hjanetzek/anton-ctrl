@@ -17,6 +17,7 @@ The fake plugin's source:
     tools/anton_shm_demo.py [NAME] [--lib PRESET] [--theme tk] [--size 800x480]
     tools/anton_shm_demo.py step-seq-mk2 --shot out.png [--backend qt|tk] [--tab 2] [--hold 173]
     tools/anton_shm_demo.py euclid-drums-mini --writer        # only the plugin: attach from elsewhere
+    tools/anton_shm_demo.py step-seq-mk2 --protocol 1.0       # the fake plugin as a 1.0 writer
 
 NAME: a recording's name (step-seq-mk2, euclid-drums-mini, basic-lfo-mk2, ...; --list). The
 widget finds the files through ANTON_SHM_DIR (a private directory under /dev/shm) and the pid
@@ -81,6 +82,7 @@ class LibModel:
 		self.watched = set()
 		self._pages = self.an.pages(0)
 		self._views = {}
+		self._page_events = []
 
 	def close(self):
 		self.an.destroy()
@@ -102,6 +104,11 @@ class LibModel:
 			self._views[page] = v
 		return v
 
+	def drain_page_events(self):
+		"""1.1: the view events as the publisher's page bumps (§11.2)"""
+		ev, self._page_events = self._page_events, []
+		return ev
+
 	def poll(self):
 		z = self.z
 		recs = []
@@ -120,10 +127,18 @@ class LibModel:
 			if kind in (z.ANTON_VIEW_PAGE_SWITCHED, z.ANTON_VIEW_CONTROLS_CHANGED, z.ANTON_VIEW_OVERLAY,
 						z.ANTON_VIEW_ROW_CHANGED):
 				kinds.add("layout")
+			pg = {page} if isinstance(page, int) and page > 0 else None
+			if kind == z.ANTON_VIEW_CONTROLS_CHANGED:
+				self._page_events.append(("all", None))
+			elif kind in (z.ANTON_VIEW_OVERLAY, z.ANTON_VIEW_ROW_CHANGED):
+				self._page_events.append(("layout", None))         # (the current page; the publisher adds the detail)
+			elif kind != z.ANTON_VIEW_PAGE_SWITCHED:
+				self._page_events.append(("changed", pg))          # CHANGED (its page), SELECTION (the current)
 			if kind in (z.ANTON_VIEW_PAGE_SWITCHED, z.ANTON_VIEW_CONTROLS_CHANGED):
 				kinds.add("pages")
 		if over:
 			kinds |= {"view", "layout", "pages"}
+			self._page_events.append(("all", None))
 		if kinds:
 			self._views = {}
 			if "pages" in kinds:
@@ -300,6 +315,8 @@ def main(argv=None):
 	ap.add_argument("--hold", type=int, metavar="CONTROL", help="--shot: hold this momentary pad (a detail)")
 	ap.add_argument("--raw", action="store_true", help="the preset's own colours (ANTON_WIDGET_PALETTE=raw)")
 	ap.add_argument("--writer", action="store_true", help="only the fake plugin (until Ctrl-C)")
+	ap.add_argument("--protocol", default="1.1", choices=("1.0", "1.1"),
+					help="the fake plugin's protocol (1.1: PAGE_GENS, PAGE_VIEWS and its view worker)")
 	ap.add_argument("--quit", type=float, help="quit the runner after this many seconds")
 	ap.add_argument("-v", "--verbose", action="store_true")
 	a = ap.parse_args(argv)
@@ -322,7 +339,7 @@ def main(argv=None):
 			if a.name not in recordings():
 				ap.error(f"no recording {a.name!r} (--list)")
 			model = fixture_model(a.name)
-		pub = F.Publisher(model, pid=os.getpid(), slot=0, shm_dir=shm).start().run()
+		pub = F.Publisher(model, pid=os.getpid(), slot=0, shm_dir=shm, v11=a.protocol == "1.1").start().run()
 		try:
 			if a.writer:
 				print(f"anton fake plugin: ANTON_SHM_DIR={shm} pid {os.getpid()} slot 0 (Ctrl-C ends)")

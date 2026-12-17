@@ -3,7 +3,7 @@
 # ******************************************************************************
 # ZYNTHIAN PROJECT: Anton's LV2 plugin widget (a uniwidgets declaration, API 0.8)
 #
-# docs/lv2-plugin-plan.md P2, docs/lv2-shm-protocol.md (protocol 1). anton.lv2
+# docs/lv2-plugin-plan.md P2, docs/lv2-shm-protocol.md (protocol 1.1). anton.lv2
 # publishes its slot's UI state in /dev/shm/anton_<pid>_<slot>; this widget
 # shows it in zynthian's Tk and Qt UIs and in uniwidgets' standalone runner,
 # laid out as zynthian's Grid shows an in-process Anton source:
@@ -20,7 +20,15 @@
 #   - the detail page (the view's "overlay") framed over the page, as the unit
 #     and zynthian's Grid show it; BACK closes it (anton_detail_close).
 #
-# Values come from VIEW and the VALUES ring (anton_shm.Viewer); a control is
+# Pages: with a protocol 1.1 plugin (PAGE_VIEWS) the widget watches its page
+# tabs (prefetch), so every tab's view is live in the shared memory: a tab
+# switch shows the cached page at once (its entry, fresh by its stamp; a stale
+# one is shown until the plugin republishes it), the source's current page is
+# followed as anton_shm.followed says (§12.3), and the grid is rebuilt only when
+# the shown page's layout_gen moves or another page shows (a recolour or a name
+# only relabels). A 1.0 plugin: VIEW and DETAIL_VIEW, the block's page.
+#
+# Values come from the views and the VALUES ring (anton_shm.Viewer); a control is
 # a zw.Virtual whose user changes go back as commands: a touch or a drag
 # anton_set_value; zynthian's knobs anton_turn_pot (3 knob steps a detent,
 # ANTON_POT_KNOB_STEPS, touched while turning) on the controls the view's
@@ -216,6 +224,7 @@ class Anton(zw.Widget):
 	palette = None                  # None: the named colours mapped to the theme; False: the preset's own colours
 	shm_dir = None                  # None: $ANTON_SHM_DIR, else /dev/shm
 	slot = None                     # None: $ANTON_SHM_SLOT, else found (the only file of the pid)
+	prefetch = "tabs"               # 1.1: the pages watched besides the shown one: "tabs", "neighbours", "none"
 
 	def __init__(self):
 		self.viewer = None
@@ -242,6 +251,9 @@ class Anton(zw.Widget):
 		self.t_tick = None
 		self._tabbing = False
 		self._shape = None
+		self._ids = None            # (page id, detail page id) shown
+		self.rebuilds = 0           # the grid recomputed (a new page or layout_gen)
+		self.retakes = 0            # views taken without a recompute (values, colours, names)
 		self._finalizer = None
 		env = os.environ.get("ANTON_WIDGET_PALETTE", "")
 		if env == "raw":
@@ -275,7 +287,33 @@ class Anton(zw.Widget):
 
 	def _show(self):
 		if self.viewer is not None:
+			self.viewer.watch(self._prefetch())
 			self.viewer.show(page=self.want, widgets=A.WIDGETS_PAGE, widget_rate=self.rate)
+
+	def _prefetch(self):
+		"""The pages watched (1.1): the tabs, or the shown page's neighbours, or none"""
+		ids = [t[0] for t in self.tabs]
+		if self.prefetch == "tabs":
+			return ids
+		if self.prefetch == "neighbours" and ids:
+			cur = self._shown_page()
+			i = ids.index(cur) if cur in ids else 0
+			return ids[max(0, i - 1):i + 2]
+		return ()
+
+	def _v11(self):
+		return self.viewer is not None and self.viewer.has_page_views
+
+	def _shown_page(self):
+		"""The page id shown: the tab asked for, else the source's current page (as followed)"""
+		v = self.viewer
+		if self.want:
+			return self.want
+		if v is None:
+			return None
+		if self._v11():
+			return v.followed
+		return v.view_meta.page if v.view_meta is not None else self.current
 
 	# ---- the tick: poll the shared memory ----------------------------------------------------------
 
@@ -289,7 +327,8 @@ class Anton(zw.Widget):
 			self.t_tick = now
 			return
 		if self.t_tick is not None and now - self.t_tick > RESHOW_GAP:
-			# (hidden meanwhile: the heartbeat stopped and the plugin stopped publishing frames)
+			# (hidden meanwhile: the heartbeat stopped, the plugin stopped publishing frames and,
+			# 1.1, serving the watched pages: watched again, shown from the cache until refreshed)
 			self._show()
 			self.viewer.request_paint(0)
 		self.t_tick = now
@@ -308,8 +347,20 @@ class Anton(zw.Widget):
 				self._show()
 		if "pages" in k or "attach" in k:
 			self._take_pages()
-		if k & {"view", "layout", "detail", "detail_layout", "attach", "block"}:
-			self._take_view(bool(k & {"layout", "detail_layout", "attach"}) or ("detail" in k))
+		if self._v11():
+			if "follow" in k and self.prefetch == "neighbours":
+				v.watch(self._prefetch())
+			s = self._shown_page()
+			d = self._ids[1] if self._ids else None
+			if ch.page_views:
+				sv = v.view_of(s)                      # (the detail page its overlay shows)
+				ov = sv.get("overlay") if sv else None
+				d = ov.get("page") if isinstance(ov, dict) else d
+			if ch.page_views & {s, d} or k & {"follow", "attach", "block", "pages"} or \
+					k & {"view", "detail"} and v.page_meta(s) is None:
+				self._take_view(bool(ch.page_layouts & {s, d}) or "attach" in k)
+		elif k & {"view", "layout", "detail", "detail_layout", "attach", "block"}:
+			self._take_view(bool(k & {"layout", "detail_layout", "attach"}))
 		if ch.values:
 			for key in ch.values:
 				self._value(key)
@@ -323,6 +374,7 @@ class Anton(zw.Widget):
 		self.knobs, self.by_value, self.current = {}, {}, None
 		self.rates, self.rate = {}, 0
 		self._shape = None
+		self._ids = None
 		self.set_virtuals([])
 		self.rev += 1
 
@@ -339,6 +391,8 @@ class Anton(zw.Widget):
 		if tabs != self.tabs:
 			self.tabs = tabs
 			self.rev += 1
+			if self._v11():
+				self.viewer.watch(self._prefetch())
 		self._sync_tab()
 
 	def _sync_tab(self):
@@ -361,36 +415,69 @@ class Anton(zw.Widget):
 		if page_id != self.want:
 			self.want = page_id
 			self._show()
+			if self._v11() and self.viewer.view_of(page_id) is not None:
+				self._take_view(True)       # (the cached page at once: no round trip, §12)
+
+	def _views(self):
+		"""(page view, detail view or None, (page id, detail page id)) to show"""
+		v = self.viewer
+		if self._v11():
+			s = self._shown_page()
+			view = v.view_of(s)
+			ov = view.get("overlay") if view else None
+			d = ov.get("page") if isinstance(ov, dict) else None
+			dview = v.view_of(d) if d is not None else None
+			return view, dview, (s, d if dview is not None else None)
+		view = v.view
+		ov = view.get("overlay") if view else None
+		dview = v.detail if isinstance(ov, dict) else None
+		if dview is not None and (dview.get("page") or {}).get("id") != ov.get("page"):
+			dview = None                # (VIEW's overlay can come a few ms before its DETAIL_VIEW)
+		return view, dview, ((view or {}).get("page", {}).get("id"),
+							 (dview or {}).get("page", {}).get("id") if dview else None)
 
 	def _take_view(self, layout):
+		"""The shown page's view (and its detail's): the grid recomputed when another page shows
+		or its layout moved, else only colours, names and knobs (no Tk rebuild)"""
 		v = self.viewer
-		view = v.view
+		view, dview, ids = self._views()
+		if not layout and ids == self._ids and self.page is not None and view:
+			self.retakes += 1
+			self.knobs = self._knobs_of(view, dview)
+			self._take_colors(view, dview)
+			self._relabel(view, dview)
+			return
+		self._ids = ids if view else None
+		self.rebuilds += 1
 		page = G.view_grid(view) if view else None
 		detail = None
 		panel = None
-		if view and view.get("overlay") and v.detail:
-			detail = G.view_grid(v.detail)
+		if view and view.get("overlay") and dview:
+			detail = G.view_grid(dview)
 			panel = G.detail_place(view["overlay"], page.grid)
-		knobs = {}
-		for src in ((v.detail if detail is not None else None), view):
-			for kn in (src or {}).get("knobs") or ():
-				cid, pot = kn.get("controlId"), kn.get("potId")
-				if isinstance(cid, int) and cid and isinstance(pot, int):
-					knobs.setdefault((cid, kn.get("valueId") or "value"), pot)
-		self.knobs = knobs
+		self.knobs = self._knobs_of(view, dview if detail is not None else None)
 		self.page, self.detail, self.panel = page, detail, panel
 		self._sync_tab()
 		cells = self._placed(page, detail, panel)
 		shape = self._shape_of(cells)
-		self._take_colors(view, v.detail if detail is not None else None)
-		if shape != self._shape or layout and shape != self._shape:
+		self._take_colors(view, dview if detail is not None else None)
+		if shape != self._shape:
 			self._shape = shape
 			self.cells = cells
-			self._virtuals(view, v.detail if detail is not None else None)
+			self._virtuals(view, dview if detail is not None else None)
 			self.rev += 1
 		else:
-			self._relabel(view, v.detail if detail is not None else None)
+			self._relabel(view, dview if detail is not None else None)
 		self._show_rate()
+
+	def _knobs_of(self, view, dview):
+		knobs = {}
+		for src in (dview, view):
+			for kn in (src or {}).get("knobs") or ():
+				cid, pot = kn.get("controlId"), kn.get("potId")
+				if isinstance(cid, int) and cid and isinstance(pot, int):
+					knobs.setdefault((cid, kn.get("valueId") or "value"), pot)
+		return knobs
 
 	def _placed(self, page, detail, panel):
 		"""[(cell, in the detail?)]: the page's cells not under the panel, then the detail's in it"""
@@ -672,7 +759,7 @@ class Anton(zw.Widget):
 			return self._set_status(f"error: {v.error.text or v.error.code}", "alert")
 		if not v.full:
 			return self._set_status("display only", "warning")
-		if self.want and v.view_meta is not None and not v.view_served:
+		if self.want and v.view_meta is not None and not v.view_served and v.view_of(self.want) is None:
 			return self._set_status("page: other UI", "label")
 		self._set_status("", None)
 

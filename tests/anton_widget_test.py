@@ -11,7 +11,12 @@ frames, tests/fixtures/shm-widget). No JACK, no libanton.
   detail panel (opened by a held pad, closed by BACK), re-attaching after the plugin restarted,
   showing again after a hidden spell, display-only (the .cmd file not writable);
 - the Tk backend on uniwidgets' tkinter stand-in and the Qt backend offscreen: the tree drawn,
-  the display list's items.
+  the display list's items;
+- every core runtime test again against a protocol 1.1 plugin (the *11 classes), and 1.1's live
+  hidden pages (Hidden11): the tabs watched, a tab switch shown from the cache at once (no
+  round trip), a hidden page's change taken without a rebuild and shown on switching, values
+  and recolours without a rebuild (layout_gen), watched again after a hidden spell, the
+  source's page switch followed.
 
 ANTON_WIDGET_REAL=harness (or a plugin host's pid) adds RealPlugin: the widget on anton.lv2
 itself (build/lv2_harness --serve, no JACK; or jalv in a VM), Step Seq in real time.
@@ -74,6 +79,7 @@ def shm_base():
 @unittest.skipUnless(HAVE_ZW, "uniwidgets 0.8 not importable")
 class Base(unittest.TestCase):
 	name = "step-seq-mk2"
+	v11 = False                 # the fake plugin speaks protocol 1.1 (PAGE_GENS, PAGE_VIEWS, its view worker)
 
 	def setUp(self):
 		self.dir = tempfile.mkdtemp(prefix="anton-widget-test-", dir=shm_base())
@@ -93,7 +99,7 @@ class Base(unittest.TestCase):
 		detail = F.load_views(dpath) if dpath.exists() else None
 		self.model = F.FixtureModel(views, detail=detail, frames=frames(self.name), clock=self.now)
 		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.now,
-							   sizes={"pool": 4 << 20}).start()
+							   sizes={"pool": 4 << 20}, v11=self.v11).start()
 
 	def now(self):
 		return self.clock.t
@@ -495,13 +501,14 @@ class Mini(Base):
 @unittest.skipUnless(HAVE_ZW, "uniwidgets 0.8 not importable")
 class Backends(unittest.TestCase):
 	"""The Tk backend on the stand-in and Qt offscreen, in real time against a publisher thread"""
+	v11 = False
 
 	def setUp(self):
 		self.dir = tempfile.mkdtemp(prefix="anton-widget-test-", dir=shm_base())
 		os.environ["ANTON_SHM_DIR"] = self.dir
 		views = F.load_views(PAGES / "basic-lfo-mk2-pages-native.json")
 		self.model = F.FixtureModel(views, frames=frames("basic-lfo-mk2"))
-		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir).start().run(0.005)
+		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, v11=self.v11).start().run(0.005)
 
 	def tearDown(self):
 		self.pub.close()
@@ -568,6 +575,154 @@ class Backends(unittest.TestCase):
 		finally:
 			m.hide()
 			m.rt.w._release()
+
+
+class Backends11(Backends):
+	"""The backends against a 1.1 plugin (its view worker a thread of its own)"""
+	v11 = True
+
+
+# ---- protocol 1.1: every test above against a 1.1 plugin, and live hidden pages -------------------------
+
+class Attach11(Attach):
+	v11 = True
+
+
+class Pages11(Pages):
+	v11 = True
+
+
+class Values11(Values):
+	v11 = True
+
+
+class Widgets11(Widgets):
+	v11 = True
+
+
+class Detail11(Detail):
+	v11 = True
+
+
+class Palette11(Palette):
+	v11 = True
+
+
+class Restart11(Restart):
+	v11 = True
+
+
+class DisplayOnly11(DisplayOnly):
+	v11 = True
+
+
+class Mini11(Mini):
+	v11 = True
+
+
+class Hidden11(Base):
+	"""Live hidden pages (§12-§14): the widget watches its tabs"""
+	v11 = True
+
+	def test_tabs_watched(self):
+		self.run_for(1.0)
+		v = self.w.viewer
+		self.assertTrue(v.has_page_views)
+		self.assertEqual(v.watching, frozenset({1, 2, 3, 4}))
+		self.assertEqual([b.watch for b in self.pub.w.readers() if b.present], [0b11110])
+		self.assertTrue(all(v.page_fresh(p) for p in (1, 2, 3, 4)))
+		self.assertTrue(v.settled)
+
+	def test_tab_switch_from_the_cache(self):
+		self.run_for(1.0)
+		w = self.w
+		made = self.pub.page_views_made
+		w.tab = 2                                       # no plugin pass, no tick: the cached view
+		self.assertEqual(w.page.name, "Velocity")
+		self.assertIn("c17", w.virtuals)
+		self.assertEqual(self.pub.page_views_made, made, "no round trip")
+		self.run_for(0.3)
+		self.assertEqual(w.page.name, "Velocity")
+		self.assertEqual(w.want, 3)
+		self.assertEqual([b.page for b in self.pub.w.readers() if b.present], [3])
+		w.tab = 0
+		self.assertEqual(w.page.name, "Steps")
+
+	def test_hidden_page_change(self):
+		"""A pad recoloured on a page not shown: taken live (no rebuild of the shown page), shown at
+		the switch"""
+		self.run_for(1.0)
+		w = self.w
+		rebuilds, rev = w.rebuilds, w.rev
+		pad = next(c for c in self.model.views[3]["controls"] if c.get("type") == "pad" or c["id"] == 17)
+		self.model.recolor(3, pad["id"], "C44795")
+		self.run_for(0.2)
+		v = w.viewer
+		self.assertEqual(v.page_meta(3).stamp, v.page_gen(3), "the hidden page's entry is fresh")
+		self.assertEqual(next(c for c in v.page_view(3)["controls"] if c["id"] == pad["id"])["color"], "C44795")
+		self.assertEqual((w.rebuilds, w.rev), (rebuilds, rev), "the shown page untouched")
+		w.tab = 2
+		self.assertEqual(w.colors[pad["id"]], "C44795")
+
+	def test_values_and_colours_without_rebuild(self):
+		self.run_for(1.0)
+		w = self.w
+		rebuilds, rev = w.rebuilds, w.rev
+		self.model._set((188, "value"), 9)
+		self.model.recolor(1, 171, "03A598")
+		self.run_for(0.3)
+		self.assertEqual(w.virtual("c188").value, 9)
+		self.assertEqual(w.colors[171], "03A598")
+		self.assertEqual(w.rebuilds, rebuilds, "no grid recompute: layout_gen unchanged")
+		self.assertGreater(w.retakes, 0)
+		if self.mod.DYNAMIC_COLOURS:
+			self.assertEqual(w.rev, rev, "no Tk tree rebuild")
+		self.model.reload()                             # (an all-pages bump with layout events)
+		self.run_for(0.3)
+		self.assertGreater(w.rebuilds, rebuilds, "layout_gen moved: the grid recomputed")
+
+	def test_watched_again_after_hidden(self):
+		self.run_for(1.0)
+		for _ in range(24):                             # hidden 12 s: no ticks, the plugin passes on
+			self.clock.advance(0.5)
+			self.pub.step()
+		self.model.recolor(2, next(c["id"] for c in self.model.views[2]["controls"]), "F45C51")
+		for _ in range(30):
+			self.clock.advance(0.05)
+			self.pub.step()
+		self.assertFalse(any(b.present for b in self.pub.w.readers()))
+		self.assertEqual(sorted(self.pub.w.pv_entry), [1], "unwatched entries released after 10 s")
+		w = self.w
+		self.run_for(0.05)
+		self.assertEqual(w.page.name, "Steps", "shown again from the cache at once")
+		self.run_for(0.5)
+		v = w.viewer
+		self.assertEqual([b.watch for b in self.pub.w.readers() if b.present], [0b11110])
+		self.assertTrue(v.settled)
+		self.assertTrue(all(v.page_fresh(p) for p in (1, 2, 3, 4)), "served and refreshed again")
+		self.assertIn(("request_paint", 0), self.model.events)
+
+	def test_prefetch_neighbours(self):
+		self.w.prefetch = "neighbours"
+		self.run_for(1.0)
+		v = self.w.viewer
+		self.assertEqual(v.watching, frozenset({1, 2}))
+		self.w.tab = 2
+		self.run_for(0.3)
+		self.assertEqual(v.watching, frozenset({2, 3, 4}))
+		self.model.switch(4)                            # (the source's switch: followed, the tab dropped)
+		self.run_for(0.3)
+		self.assertEqual((self.w.want, v.followed), (0, 4))
+		self.assertEqual(v.watching, frozenset({3, 4}))
+
+	def test_source_switch_followed(self):
+		self.run_for(1.0)
+		w = self.w
+		self.model.switch(4)
+		self.run_for(0.2)
+		self.assertEqual(w.page.name, "Chance")
+		self.assertEqual(w.tab, 3)
+		self.assertEqual(w.viewer.followed, 4)
 
 
 # ---- the real plugin --------------------------------------------------------------------------------

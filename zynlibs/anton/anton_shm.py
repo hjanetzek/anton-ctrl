@@ -3,7 +3,7 @@
 # ******************************************************************************
 # ZYNTHIAN PROJECT: the Anton plugin's UI over shared memory, the reader side
 #
-# docs/lv2-shm-protocol.md (protocol 1): anton.lv2 publishes one slot's UI state
+# docs/lv2-shm-protocol.md (protocol 1.1): anton.lv2 publishes one slot's UI state
 # in /dev/shm/anton_<pid>_<slot>; a UI reads it and writes what it shows (its
 # reader block) and its input (the command ring) into anton_<pid>_<slot>.cmd.
 # This module is that UI side in pure Python (standard library only; no Qt, no
@@ -15,6 +15,17 @@
 #   if ch: ... shm.pages, shm.view, shm.detail, shm.values, shm.frames, shm.status
 #   shm.set_value(control, 0.5)         commands (queued when the lock is busy)
 #   shm.close()
+#
+# Protocol 1.1 (§11-§15; used when the writer's features say so, else 1.0):
+#
+#   shm.watch([2, 3]) / shm.watch_all() the pages mirrored (the block's watch_pages)
+#   shm.page_view(p), shm.page_meta(p)  a page's view from its PAGE_VIEWS entry (parsed
+#                                       when asked for, the shown page at once, others
+#                                       at most PARSE_PER_POLL a poll)
+#   shm.page_fresh(p), shm.page_gen(p)  its stamp against PAGE_GENS
+#   shm.followed                        the source's current page as a reader shows it (§12.3)
+#   shm.view_of(p)                      p's view: its entry, else VIEW / DETAIL_VIEW showing p
+#   shm.settled                         no burst (§13.5) or fill in progress
 #
 # Threads: poll(), show(), hide() and close() from one thread (the UI's); the
 # command calls from any thread (a mutex serialises the producer path).
@@ -37,7 +48,7 @@ log = logging.getLogger("anton_shm")
 M = 0xFFFFFFFF
 NONE_BLOCK = 0xFFFFFFFF
 SHM_DIR = "/dev/shm"
-PROTOCOL_MAJOR, PROTOCOL_MINOR = 1, 0
+PROTOCOL_MAJOR, PROTOCOL_MINOR = 1, 1
 
 # ---- the state file (§2) --------------------------------------------------------------------------
 
@@ -53,10 +64,21 @@ H_ERROR = 68            # i32 last_error, u32 cmd, u32 pid, char[64] text
 FLAG_ALIVE, FLAG_DEVICE_MINI = 1, 2
 STATUS_RUNTIME_ALIVE, STATUS_LOADING, STATUS_NO_PRESET = 1, 2, 4
 FEATURE_VIEW_PER_READER, FEATURE_BITMAP_ONLY = 1, 2
+FEATURE_PAGE_GENS, FEATURE_PAGE_VIEWS = 4, 8                   # 1.1 (§11, §12-§14)
 
 SEC_PAGES, SEC_VIEW, SEC_DETAIL_VIEW, SEC_VALUES, SEC_WIDGETS = 1, 2, 3, 4, 5
+SEC_PAGE_GENS, SEC_PAGE_VIEWS = 6, 7                            # 1.1
+SECTIONS = (SEC_PAGES, SEC_VIEW, SEC_DETAIL_VIEW, SEC_VALUES, SEC_WIDGETS, SEC_PAGE_GENS, SEC_PAGE_VIEWS)
+SINGLE_BUFFERED = (SEC_VALUES, SEC_PAGE_GENS)                   # (buffer 1's offset is 0)
 SECTION_ENTRY = 32
 VIEW_PREFIX = 16
+
+PAGE_GENS_HEADER = 16                                           # n, pages_gen, all_gen, reserved; u32[n]
+PV_DIR_HEADER = 16                                              # n, states, pool, pool size
+PV_DIR_ENTRY = struct.Struct("<IIII")                           # page id, capacity, offset 0, offset 1
+PV_PAGES = 32                                                   # entries 0-31 (page ids 1-31; 0 unused)
+PV_STATES = 33                                                  # state 0 (burst_done), states 1-32
+PV_STATE = 32                                                   # page id, gen, active, len0, len1
 
 VALUE_RECORD = 128
 VALUE_FMT = struct.Struct("<Iiiid32s48s")       # seq, control, midi, origin, display, value id, text
@@ -71,7 +93,7 @@ CMD_MAGIC = b"ANTC"
 C_WRITE_INDEX, C_READ_INDEX = 4, 5              # u32 word indices
 C_NONCE = 24
 BLOCK_SIZE = 64
-B_OWNER, B_BEAT, B_PAGE, B_WGEN, B_WMODE, B_WN, B_MAJOR, B_MINOR, B_CAPS, B_RATE = range(10)
+B_OWNER, B_BEAT, B_PAGE, B_WGEN, B_WMODE, B_WN, B_MAJOR, B_MINOR, B_CAPS, B_RATE, B_WATCH = range(11)
 WIDGET_LIST_MAX = 64
 RECORD = struct.Struct("<HHiiIdd32s")           # cmd, flags, control, arg, producer, value, y, value id
 
@@ -94,8 +116,14 @@ CHECK_EVERY = 1.0           # inode / magic checks, attach retries, block claims
 STALE_BLOCK = 5.0           # a live owner's beat unchanged that long may be taken over
 LOCK_RETRY = 0.002          # the producer's retry window, in 0.2 ms sleeps
 LOCK_SLEEP = 0.0002
+FOLLOW_MAX = 1.0            # §12.3: a page switch shown with a stale entry at the latest after this
+SETTLE_MAX = 1.0            # §13.5: a burst or fill counts as complete at the latest after this
+PRESENT_GAP = 1.0           # polls missing this long: the writer saw the block absent (a fill follows)
+PARSE_PER_POLL = 2          # hidden pages' entries parsed a poll (§13.6)
 
 ViewMeta = namedtuple("ViewMeta", "values_at layout_gen page block")
+PageMeta = namedtuple("PageMeta", "values_at layout_gen page stamp")        # a PAGE_VIEWS entry's prefix
+PageGens = namedtuple("PageGens", "pages_gen all_gen gens")                 # PAGE_GENS (gens: u32[n])
 Value = namedtuple("Value", "display midi text origin")
 Frame = namedtuple("Frame", "data frame_gen")
 Error = namedtuple("Error", "code cmd pid text")
@@ -103,24 +131,30 @@ Error = namedtuple("Error", "code cmd pid text")
 
 class Changes:
 	"""What one poll found: kinds (a set of "attach", "detach", "pages", "view", "layout", "detail",
-	"detail_layout", "values", "frames", "status", "error", "readers", "responding", "block"),
-	values (the (control, value id) keys that changed), frames (control ids)"""
+	"detail_layout", "values", "frames", "status", "error", "readers", "responding", "block"; 1.1:
+	"page_gens" (PAGE_GENS moved), "page_list" (its pages_gen), "all_pages" (its all_gen: a bulk
+	change), "page_views" (entries with new content), "page_layout" (an entry's layout_gen moved),
+	"follow" (followed moved), "settled" (a burst or fill completed)), values (the (control, value
+	id) keys that changed), frames (control ids); 1.1: page_gens (the page ids whose page_gen moved),
+	page_views (the page ids whose entry has new content), page_layouts (those whose layout_gen moved:
+	rebuild; the others: diff by control id)"""
 
-	__slots__ = ("kinds", "values", "frames")
+	__slots__ = ("kinds", "values", "frames", "page_gens", "page_views", "page_layouts")
 
 	def __init__(self):
 		self.kinds, self.values, self.frames = set(), set(), set()
+		self.page_gens, self.page_views, self.page_layouts = set(), set(), set()
 
 	def __bool__(self):
 		return bool(self.kinds)
 
 	def merge(self, other):
-		self.kinds |= other.kinds
-		self.values |= other.values
-		self.frames |= other.frames
+		for k in self.__slots__:
+			getattr(self, k).update(getattr(other, k))
 
 	def __repr__(self):
-		return f"Changes({sorted(self.kinds)}, values={len(self.values)}, frames={sorted(self.frames)})"
+		pv = f", page_views={sorted(self.page_views)}, page_layouts={sorted(self.page_layouts)}" if self.page_views else ""
+		return f"Changes({sorted(self.kinds)}, values={len(self.values)}, frames={sorted(self.frames)}{pv})"
 
 
 def _args(arg2=0, arg3=0):
@@ -187,11 +221,14 @@ class _Section:
 class AntonShm:
 	"""One attachment to an instance's two files. pid: the plugin host's (plugin_pid()); slot: the
 	instance's slot, or None to find it (§1.2: the only file of pid, else slot_port() -> the
-	plugin's shm_slot output port). caps: the reader block's (§5.2). shm_dir, clock: for tests."""
+	plugin's shm_slot output port). caps: the reader block's (§5.2). minor: the protocol minor this
+	reader speaks (1; 0: as a 1.0 reader, the writer's 1.1 features ignored). shm_dir, clock: for
+	tests."""
 
 	def __init__(self, pid=None, slot=None, caps=CAPS_DEFAULT, slot_port=None, shm_dir=SHM_DIR,
-				 clock=time.monotonic):
+				 clock=time.monotonic, minor=PROTOCOL_MINOR):
 		self.pid, self.slot_hint = pid, slot
+		self.minor = minor
 		self.caps, self.slot_port, self.shm_dir, self.clock = caps, slot_port, shm_dir, clock
 		self.mypid = os.getpid()
 		# what the UI asks for (show / hide)
@@ -201,6 +238,8 @@ class AntonShm:
 		self.widget_list = ()
 		self.widget_rate = 0
 		self.frame_filter = None        # None: every directory entry's frames; else a set of controls
+		self._watch_set = frozenset()  # 1.1: the pages mirrored (watch())
+		self._watch_all = False    # 1.1: every page PAGES lists (watch_all())
 		self._qlock = threading.Lock()
 		self._queue = deque()
 		self._after_copy = None         # tests: called between a copy and its re-check
@@ -223,10 +262,13 @@ class AntonShm:
 		self.readers_present = 0
 		self.responding = False
 		self.pages = None
-		self.view = None
+		self._view = self._detail = None
+		self._vraw = {}                 # "view" / "detail" -> content not parsed yet (1.1: parsed when asked for)
 		self.view_meta = None
-		self.detail = None
 		self.detail_meta = None
+		self.page_gens = None           # 1.1: PageGens
+		self.followed = None            # 1.1 (1.0: VIEW's page): the source's current page as shown (§12.3)
+		self.burst_done = None          # 1.1: PAGE_VIEWS state 0
 		self.values = {}                # (control, value id) -> Value
 		self.frames = {}                # control -> Frame
 		self.directory = {}             # control -> (entry index, capacity, off0, off1)
@@ -240,7 +282,25 @@ class AntonShm:
 		self._sections = {}
 		self._values = None
 		self._widgets = None
-		self._dir_seen = None
+		self._pg = None                 # 1.1: the PAGE_GENS section
+		self._pv = None                 # 1.1: the PAGE_VIEWS directory section
+		self._pv_dir = {}               # page -> (capacity, offset 0, offset 1), of the directory content taken
+		self._pv_dir_gen = None         # the gen of that content (§13.3's d.seen)
+		self._pv_states = None
+		self._pv_seen = {}              # page -> its state's gen taken
+		self._pv_raw = {}               # page -> content copied, not parsed yet
+		self._pv_view = {}              # page -> the parsed view
+		self._pv_meta = {}              # page -> PageMeta of the newest content
+		self._pv_bad = {}               # page -> the state gen whose content failed to parse
+		self._pv_scanned = frozenset()  # the pages whose entries the last scan read
+		self._follow_wait = None        # (page, since): PAGES' current page waiting for a fresh entry
+		self._burst = None              # (all_gen, since): a bulk change's burst in progress
+		self._fill = None               # since: a fill without a bulk change in progress (§13.5)
+		self._t_poll = None
+		self._rewound = False
+		self._recheck = True            # the wanted pages or the block's page may have changed: look again
+		self._lazy = False              # wanted entries wait to be parsed
+		self._dir_seen = None           # the gen of the WIDGETS directory content taken (§3.4's d.seen)
 		self._entry_seen = {}
 		self._r = 0
 		self._gen_any = None
@@ -268,11 +328,130 @@ class AntonShm:
 			mode = WIDGETS_LIST
 		self.shown, self.page, self.widgets_mode, self.widget_list = True, int(page), mode, lst
 		self.widget_rate = int(widget_rate)
+		self._recheck = True
 		self._write_block()
 
 	def hide(self):
 		"""The UI no longer shows the slot: the heartbeat stops (the block is kept)"""
 		self.shown = False
+
+	# ---- 1.1: the watch set (§12) ---------------------------------------------------------------
+
+	def watch(self, pages):
+		"""The pages this reader mirrors besides the one it shows (page ids 1-31; the source's
+		current page and its open detail page are served anyway). Written into the block only for
+		a writer with PAGE_VIEWS; a set that grew starts a fill (settled waits for it, §13.5)"""
+		new = frozenset(int(p) for p in pages if 0 < int(p) < PV_PAGES)
+		old = self._watched()
+		self._watch_set, self._watch_all = new, False
+		self._watch_changed(old)
+
+	def watch_all(self, on=True):
+		"""Mirror every page PAGES lists (follows the list as it changes)"""
+		old = self._watched()
+		self._watch_all = bool(on)
+		self._watch_changed(old)
+
+	def _watch_changed(self, old):
+		self._recheck = True
+		if self._watched() - old and self.attached and self.has_page_views:
+			self._fill = self.clock()
+		self._write_block()
+
+	def _watched(self):
+		if self._watch_all:
+			return frozenset(p.get("id") for p in (self.pages or {}).get("pages") or ()
+							 if isinstance(p.get("id"), int) and 0 < p.get("id") < PV_PAGES)
+		return self._watch_set
+
+	@property
+	def watching(self):
+		"""The pages watched (watch(), watch_all())"""
+		return self._watched()
+
+	def watch_mask(self):
+		"""The block's watch_pages (0 unless the writer has PAGE_VIEWS: nothing 1.1-only for a 1.0 writer)"""
+		if not self.features & FEATURE_PAGE_VIEWS:
+			return 0
+		m = 0
+		for p in self._watched():
+			m |= 1 << p
+		return m
+
+	@property
+	def has_page_gens(self):
+		return bool(self.features & FEATURE_PAGE_GENS) and self._pg is not None
+
+	@property
+	def has_page_views(self):
+		return bool(self.features & FEATURE_PAGE_VIEWS) and self._pv is not None
+
+	# ---- 1.1: page views (§13) --------------------------------------------------------------------
+
+	def page_gen(self, p):
+		"""page_gen[p] of PAGE_GENS (entry 0 for ids beyond the table), None without it"""
+		pg = self.page_gens
+		if pg is None or not pg.gens:
+			return None
+		return pg.gens[p] if 0 < p < len(pg.gens) else pg.gens[0]
+
+	def page_meta(self, p):
+		"""The prefix of p's newest entry content (PageMeta), None"""
+		return self._pv_meta.get(p)
+
+	def page_view(self, p):
+		"""p's view from its PAGE_VIEWS entry (parsed now if it wasn't), None while it has none"""
+		if p in self._pv_raw:
+			self._rewound = False
+			self._parse_page(p)
+			if self._rewound:
+				self._read_values()
+		return self._pv_view.get(p)
+
+	def page_fresh(self, p):
+		"""p's entry has content whose stamp is page_gen[p] (without PAGE_GENS: has content)"""
+		meta = self._pv_meta.get(p)
+		if meta is None:
+			return False
+		g = self.page_gen(p)
+		return g is None or meta.stamp == g
+
+	def page_stale(self, p):
+		"""p's entry has content, but its stamp is behind PAGE_GENS (shown; a republish follows while p is served)"""
+		return p in self._pv_meta and not self.page_fresh(p)
+
+	def view_of(self, p):
+		"""Page p's view: its PAGE_VIEWS entry, else VIEW or DETAIL_VIEW when they show p, else None"""
+		if p is None:
+			return None
+		v = self.page_view(p) if p in self._pv_meta else None
+		if v is not None:
+			return v
+		if self.view_meta is not None and self.view_meta.page == p:
+			return self.view
+		if self.detail_meta is not None and self.detail_meta.page == p:
+			return self.detail
+		return None
+
+	@property
+	def settled(self):
+		"""No bulk change's burst and no fill in progress (§13.5): a reader that builds from several
+		pages rebuilds once this turns True ("settled" in Changes)"""
+		return self._burst is None and self._fill is None
+
+	# ---- VIEW and DETAIL_VIEW (parsed when asked for while the writer has PAGE_VIEWS) ------------
+
+	@property
+	def view(self):
+		if "view" in self._vraw:
+			self._parse_view("view")
+		return self._view
+
+	@property
+	def detail(self):
+		if "detail" in self._vraw:
+			self._parse_view("detail")
+		return self._detail
 
 	@property
 	def view_served(self):
@@ -322,6 +501,8 @@ class AntonShm:
 		self._writer_beat, self._t_writer = self._w[W_WRITER_BEAT], now
 		self.responding = True
 		self._t_check = now
+		if self.has_page_views and (self._watch_set or self._watch_all):
+			self._fill = now
 		self._pending.kinds.add("attach")
 		if self.full:
 			self._claim(now)
@@ -350,6 +531,8 @@ class AntonShm:
 		self.nonce = struct.unpack_from("<Q", mm, H_NONCE)[0]
 		self.writer_pid = self._w[W_WRITER_PID]
 		self.features = self._w[W_FEATURES]
+		if self.minor < 1:
+			self.features &= ~(FEATURE_PAGE_GENS | FEATURE_PAGE_VIEWS)
 		self._read_table(hlen, flen)
 
 	def _read_table(self, hlen, flen):
@@ -361,20 +544,30 @@ class AntonShm:
 		for i in range(n):
 			base = tab + i * SECTION_ENTRY
 			sid, index = struct.unpack_from("<HH", self._mm, base)
+			if sid not in SECTIONS:
+				continue                    # (an id this reader doesn't know: skipped before its buffers, §2.2)
+			if sid == SEC_PAGE_GENS and not self.features & FEATURE_PAGE_GENS or \
+					sid == SEC_PAGE_VIEWS and not self.features & FEATURE_PAGE_VIEWS:
+				continue                    # (a section its features bit doesn't announce)
 			cap, off0, off1 = struct.unpack_from("<III", self._mm, base + 12)
-			offs = (off0,) if sid == SEC_VALUES else (off0, off1)
-			if any(o < end or o + cap > flen for o in offs) or cap == 0:
+			single = sid in SINGLE_BUFFERED
+			offs = (off0,) if single else (off0, off1)
+			if any(o < end or o + cap > flen for o in offs) or cap == 0 or \
+					not single and off0 < off1 + cap and off1 < off0 + cap:
 				log.warning(f"section {sid}/{index}: buffers outside the file, ignored")
 				continue
-			if sid not in (SEC_PAGES, SEC_VIEW, SEC_DETAIL_VIEW, SEC_VALUES, SEC_WIDGETS):
-				continue
-			secs[(sid, index)] = _Section(sid, index, base, cap, off0, off1 if sid != SEC_VALUES else 0)
+			secs[(sid, index)] = _Section(sid, index, base, cap, off0, 0 if single else off1)
 		if (SEC_VALUES, 0) not in secs or (SEC_VIEW, 0) not in secs:
 			raise ValueError("no VALUES or VIEW")
 		self._sections = secs
 		self._values = secs[(SEC_VALUES, 0)]
 		self._ring = self._values.cap // VALUE_RECORD
 		self._widgets = secs.get((SEC_WIDGETS, 0))
+		self._pg = secs.get((SEC_PAGE_GENS, 0))
+		self._pv = secs.get((SEC_PAGE_VIEWS, 0))
+		if self._pv is not None and self._pv.cap < PV_DIR_HEADER + PV_PAGES * PV_DIR_ENTRY.size:
+			log.warning(f"section {SEC_PAGE_VIEWS}: directory capacity {self._pv.cap} too small, ignored")
+			self._pv = None
 		self._table_end = end
 
 	def _map_cmd(self, path):
@@ -469,13 +662,32 @@ class AntonShm:
 		elif self.responding and now - self._t_writer >= WRITER_SILENT:
 			self.responding = False
 			self._pending.kinds.add("responding")
+		if self._t_poll is not None and now - self._t_poll > PRESENT_GAP and self.shown and self._pv is not None \
+				and self._watched():
+			self._fill = now            # (not polled: the block was absent, the writer may have released our entries)
+		self._t_poll = now
 		if self.full:
 			self._tend_block(now)
 		g = w[W_GEN_ANY]
-		if g != self._gen_any:
+		self._rewound = False
+		scanned = g != self._gen_any
+		if scanned:
 			self._gen_any = g
 			self._scan()
-		self.flush()
+		if scanned or self._recheck or self._follow_wait or self._lazy or self._burst or self._fill:
+			# (an idle poll skips this: one read of gen_any, as protocol 1.0)
+			if not scanned and self._pv is not None and self._wanted() - self._pv_scanned:
+				new = self._wanted() - self._pv_scanned
+				self._pv_scanned |= new
+				self._read_entries(new)
+			self._recheck = False
+			self._follow(now)
+			if self._pv is not None:
+				self._after_scan(now)
+			if self._rewound:
+				self._read_values()
+		if self._queue:
+			self.flush()
 
 	def _scan(self):
 		w, ch = self._w, self._pending
@@ -492,6 +704,10 @@ class AntonShm:
 			data = self._take(s)
 			if data is not None:
 				self._parse(s, data, self._take_pages)
+		if self._pg is not None:
+			# (after PAGES: the writer publishes PAGE_GENS first, so a "current" seen here already
+			# has its bump in the table read now, §11.2, §12.3)
+			self._read_page_gens()
 		idx = self._view_index()
 		for sid, kind in ((SEC_VIEW, "view"), (SEC_DETAIL_VIEW, "detail")):
 			s = self._sections.get((sid, idx)) or self._sections.get((sid, 0))
@@ -500,6 +716,8 @@ class AntonShm:
 			data = self._take(s)
 			if data is not None:
 				self._parse(s, data, lambda d, kind=kind: self._take_view(kind, d))
+		if self._pv is not None:
+			self._read_page_views()
 		self._read_values()
 		if self._widgets is not None:
 			self._read_widgets()
@@ -534,31 +752,278 @@ class AntonShm:
 				log.warning(f"anton shm section {s.sid}/{s.index} gen {s.seen}: {e}")
 
 	def _take_pages(self, data):
+		old = self._watched()
 		self.pages = json.loads(data) if data else None
 		self._pending.kinds.add("pages")
+		if self._watch_all and self._watched() != old:
+			if self._watched() - old and self.has_page_views:
+				self._fill = self.clock()
+			self._write_block()
 
 	def _take_view(self, kind, data):
 		if len(data) < VIEW_PREFIX:
 			if kind == "detail" and not data:
-				if self.detail is not None:
-					self.detail, self.detail_meta = None, None
+				self._vraw.pop("detail", None)
+				if self.detail_meta is not None or self._detail is not None:
+					self._detail, self.detail_meta = None, None
 					self._pending.kinds.add("detail")
 				return
 			raise ValueError("short view")
 		meta = ViewMeta(*struct.unpack_from("<IIII", data, 0))
-		view = json.loads(data[VIEW_PREFIX:]) if len(data) > VIEW_PREFIX else None
 		old = self.view_meta if kind == "view" else self.detail_meta
 		if kind == "view":
-			self.view, self.view_meta = view, meta
+			self.view_meta = meta
 		else:
-			self.detail, self.detail_meta = view, meta
+			self.detail_meta = meta
 		ch = self._pending
 		ch.kinds.add(kind)
 		if old is None or old.layout_gen != meta.layout_gen or old.page != meta.page:
 			ch.kinds.add("layout" if kind == "view" else "detail_layout")
+		s = self._sections.get((SEC_VIEW if kind == "view" else SEC_DETAIL_VIEW, self._view_index()))
+		self._vraw[kind] = (data, s.seen if s is not None else None)
+		if not self.has_page_views:
+			self._parse_view(kind)      # (1.0: at once; 1.1: the entries carry the same, VIEW is parsed when asked for)
+
+	def _parse_view(self, kind):
+		data, gen = self._vraw.pop(kind)
+		meta = self.view_meta if kind == "view" else self.detail_meta
+		try:
+			view = json.loads(data[VIEW_PREFIX:]) if len(data) > VIEW_PREFIX else None
+		except (ValueError, UnicodeDecodeError) as e:
+			log.warning(f"anton shm {kind} gen {gen}: {e}")
+			return
+		if kind == "view":
+			self._view = view
+		else:
+			self._detail = view
 		if view:
 			self._values_from_view(view)
 		self._rewind(meta.values_at)
+
+	# ---- 1.1: PAGE_GENS (§11) -----------------------------------------------------------------------
+
+	def _read_page_gens(self):
+		"""§11.3: copy the table when the section's gen moved; remember the gen loaded before the copy"""
+		s, w = self._pg, self._w
+		g = w[s.gen_w]
+		if g == s.seen and self.page_gens is not None:
+			return
+		raw = self._mm[s.off[0]:s.off[0] + min(s.cap, PAGE_GENS_HEADER + 4 * 256)]
+		if self._after_copy is not None:
+			self._after_copy(SEC_PAGE_GENS)
+		s.seen = g
+		if len(raw) < PAGE_GENS_HEADER:
+			return
+		n, pages_gen, all_gen, _r = struct.unpack_from("<IIII", raw, 0)
+		n = max(0, min(n, (len(raw) - PAGE_GENS_HEADER) // 4))
+		gens = struct.unpack_from(f"<{n}I", raw, PAGE_GENS_HEADER)
+		old = self.page_gens
+		new = PageGens(pages_gen, all_gen, gens)
+		if new == old:
+			return
+		self.page_gens = new
+		ch = self._pending
+		ch.kinds.add("page_gens")
+		if old is None:
+			ch.page_gens.update(range(1, n))
+			return
+		for p in range(1, n):
+			if p >= len(old.gens) or old.gens[p] != gens[p]:
+				ch.page_gens.add(p)
+		if pages_gen != old.pages_gen:
+			ch.kinds.add("page_list")
+		if all_gen != old.all_gen:
+			ch.kinds.add("all_pages")
+			self._burst = (all_gen, self.clock())
+
+	# ---- 1.1: PAGE_VIEWS (§13) ----------------------------------------------------------------------
+
+	def _wanted(self):
+		"""The pages whose entries this reader takes: the watched ones, its block's page, the
+		source's current page (and the one it waits to follow), the open detail page"""
+		want = set(self._watched())
+		if self.page:
+			want.add(self.page)
+		cur = (self.pages or {}).get("current")
+		for p in (cur, self.followed, self._follow_wait[0] if self._follow_wait else None,
+				  self.detail_meta.page if self.detail_meta is not None else None, self._open_detail()):
+			if isinstance(p, int) and 0 < p < PV_PAGES:
+				want.add(p)
+		return frozenset(want)
+
+	def _open_detail(self):
+		"""The detail page open over the shown page, as its parsed entry says (else None)"""
+		shown = self.page or self.followed
+		v = self._pv_view.get(shown) if shown else None
+		ov = v.get("overlay") if isinstance(v, dict) else None
+		p = ov.get("page") if isinstance(ov, dict) else None
+		return p if isinstance(p, int) else None
+
+	def _read_page_views(self):
+		s = self._pv
+		data = self._take(s)
+		if data is not None:
+			try:
+				self._take_pv_directory(data)
+			except (ValueError, struct.error) as e:
+				log.warning(f"anton shm section {SEC_PAGE_VIEWS} gen {s.seen}: {e}")
+				self._pv_dir = {}
+			self._pv_dir_gen = s.seen       # (the gen of the content whose offsets are held: d.seen)
+		if self._pv_states is not None:
+			bd = self._w[self._pv_states // 4]
+			if bd != self.burst_done:
+				self.burst_done = bd
+		self._pv_scanned = self._wanted()
+		self._read_entries(self._pv_scanned)
+
+	def _take_pv_directory(self, data):
+		if len(data) < PV_DIR_HEADER:
+			raise ValueError("short directory")
+		n, states, pool, size = struct.unpack_from("<IIII", data, 0)
+		if states < self._table_end or states % 4 or states + PV_STATES * PV_STATE > self._flen:
+			raise ValueError("entry states outside the file")
+		if pool < self._table_end or pool + size > self._flen:
+			raise ValueError("pool outside the file")
+		n = min(n, PV_PAGES, (len(data) - PV_DIR_HEADER) // PV_DIR_ENTRY.size)
+		d = {}
+		for p in range(1, n):
+			page, cap, o0, o1 = PV_DIR_ENTRY.unpack_from(data, PV_DIR_HEADER + p * PV_DIR_ENTRY.size)
+			if page != p or cap == 0:
+				continue
+			if any(o < pool or o + cap > pool + size for o in (o0, o1)) or (o0 < o1 + cap and o1 < o0 + cap):
+				continue                    # (buffers leaving the pool or overlapping each other: ignored)
+			d[p] = (cap, o0, o1)
+		self._pv_states = states
+		for p in list(self._pv_seen):
+			if d.get(p) != self._pv_dir.get(p):
+				del self._pv_seen[p]        # (moved or released: its next content is new)
+		self._pv_dir = d
+
+	def _read_entries(self, pages):
+		"""§13.3 for each page of pages that has buffers: copy new content, keep it raw"""
+		if self._pv_dir_gen is None or self._pv_states is None:
+			return
+		w, mm, s = self._w, self._mm, self._pv
+		ch = self._pending
+		base = self._pv_states // 4
+		for p in sorted(pages):
+			e = self._pv_dir.get(p)
+			if e is None:
+				continue
+			cap, o0, o1 = e
+			sw = base + p * (PV_STATE // 4)
+			g = w[sw + 1]
+			if g == self._pv_seen.get(p):
+				continue
+			if w[sw] != p:
+				continue                    # (reset or released: a newer directory comes)
+			a = w[sw + 2] & 1
+			n = min(w[sw + 3 + a], cap)
+			off = o1 if a else o0
+			data = mm[off:off + n]
+			if self._after_copy is not None:
+				self._after_copy(("page", p))
+			if w[sw + 1] != g or w[s.gen_w] != self._pv_dir_gen:
+				continue                    # republished, or not the directory whose offsets were used
+			self._pv_seen[p] = g
+			if n == 0:
+				continue                    # no content yet: keep the last
+			if n < VIEW_PREFIX:
+				log.warning(f"anton shm page {p} gen {g}: short content")
+				continue
+			meta = PageMeta(*struct.unpack_from("<IIII", data, 0))
+			if meta.page != p:
+				log.warning(f"anton shm page {p} gen {g}: content of page {meta.page}")
+				continue
+			old = self._pv_meta.get(p)
+			self._pv_meta[p] = meta
+			self._pv_raw[p] = (data, g)
+			ch.page_views.add(p)
+			ch.kinds.add("page_views")
+			if old is None or old.layout_gen != meta.layout_gen:
+				ch.page_layouts.add(p)
+				ch.kinds.add("page_layout")
+
+	def _parse_page(self, p):
+		"""An entry's content: the view, its values, then the VALUES rewind to its values_at (§13.3 5)"""
+		data, g = self._pv_raw.pop(p)
+		meta = self._pv_meta[p]
+		try:
+			view = json.loads(data[VIEW_PREFIX:]) if len(data) > VIEW_PREFIX else None
+		except (ValueError, UnicodeDecodeError) as e:
+			if self._pv_bad.get(p) != g:
+				self._pv_bad[p] = g
+				log.warning(f"anton shm page {p} gen {g}: {e}")
+			return
+		self._pv_view[p] = view
+		if view:
+			self._values_from_view(view)
+		self._rewind(meta.values_at)
+
+	def _after_scan(self, now):
+		"""Each poll with PAGE_VIEWS: the page followed (§12.3), the shown pages parsed at once and
+		up to PARSE_PER_POLL hidden ones (§13.6), bursts and fills (§13.5)"""
+		focus = [p for p in (self.page or self.followed, (self.pages or {}).get("current")) if p]
+		for p in focus:
+			if p in self._pv_raw:
+				self._parse_page(p)
+		d = self._open_detail()
+		if d in self._pv_raw:
+			self._parse_page(d)
+		if d is not None and d not in self._pv_scanned:
+			self._pv_scanned |= {d}
+			self._read_entries([d])     # (the overlay just seen: its entry may be there already)
+			if d in self._pv_raw:
+				self._parse_page(d)
+		watched = self._wanted()
+		budget = PARSE_PER_POLL
+		self._lazy = False
+		for p in sorted(self._pv_raw):
+			if p in watched:
+				if budget <= 0:
+					self._lazy = True
+					break
+				self._parse_page(p)
+				budget -= 1
+		self._settle(now)
+
+	def _follow(self, now):
+		"""§12.3: follow the source's current page by VIEW's prefix page while VIEW follows it for
+		this reader; else by PAGES' current, showing the page shown until the new page's entry is
+		fresh by its stamp, or FOLLOW_MAX (1.0: at once)"""
+		vm = self.view_meta
+		cur = (self.pages or {}).get("current")
+		new = self.followed
+		if vm is not None and (vm.block == NONE_BLOCK or self.block is not None and vm.block == self.block and
+							   self.page == 0):
+			new, self._follow_wait = vm.page, None
+		elif isinstance(cur, int):
+			if self.followed is None or cur == self.followed or self.page_fresh(cur) or not self.has_page_views:
+				new, self._follow_wait = cur, None
+			else:
+				if self._follow_wait is None or self._follow_wait[0] != cur:
+					self._follow_wait = (cur, now)
+				if now - self._follow_wait[1] >= FOLLOW_MAX:
+					new, self._follow_wait = cur, None
+		if new != self.followed:
+			self.followed = new
+			self._pending.kinds.add("follow")
+
+	def _settle(self, now):
+		ch = self._pending
+		if self._burst is not None:
+			a, since = self._burst
+			if self.burst_done is not None and (self.burst_done - a) & M < 0x80000000 or now - since >= SETTLE_MAX:
+				self._burst = None
+				if self._fill is None:
+					ch.kinds.add("settled")
+		if self._fill is not None:
+			listed = {p.get("id") for p in (self.pages or {}).get("pages") or ()}
+			want = [p for p in self._watched() if p in listed]
+			if self.pages is not None and all(self.page_fresh(p) for p in want) or now - self._fill >= SETTLE_MAX:
+				self._fill = None
+				if self._burst is None:
+					ch.kinds.add("settled")
 
 	def _values_from_view(self, view):
 		ch = self._pending
@@ -585,6 +1050,7 @@ class AntonShm:
 		"""§4.3: a snapshot older than the records applied: re-apply values_at .. gen-1 on top"""
 		if 0 < (self._r - values_at) & M < 0x80000000:
 			self._r = values_at
+			self._rewound = True
 
 	# ---- VALUES (§4) ----------------------------------------------------------------------------
 
@@ -638,8 +1104,8 @@ class AntonShm:
 		data = self._take(s)
 		if data is not None:
 			self._parse(s, data, self._take_directory)
-		dir_gen = s.seen
-		if dir_gen is None or not self.directory:
+		dir_gen = self._dir_seen       # (the gen of the directory whose offsets are held, not s.seen:
+		if dir_gen is None or not self.directory:  # a failed parse moves s.seen but keeps the older offsets)
 			return
 		ch = self._pending
 		for control, (k, cap, off0, off1) in self.directory.items():
@@ -686,6 +1152,7 @@ class AntonShm:
 				continue
 			d[control] = (k, cap, off0, off1)
 		self._states_off = states
+		self._dir_seen = self._widgets.seen
 		if d != self.directory:
 			# (an entry reassigned or moved: its frames are new; unchanged ones keep their gen)
 			self._entry_seen = {key: g for key, g in self._entry_seen.items()
@@ -772,7 +1239,7 @@ class AntonShm:
 				cw[b + B_OWNER] = 0
 				for f in range(1, BLOCK_SIZE // 4):
 					cw[b + f] = 0
-				cw[b + B_MAJOR], cw[b + B_MINOR] = PROTOCOL_MAJOR, PROTOCOL_MINOR
+				cw[b + B_MAJOR], cw[b + B_MINOR] = PROTOCOL_MAJOR, min(self.minor, PROTOCOL_MINOR)
 				cw[b + B_CAPS] = self.caps
 				self.block = pick
 				self._wgen = 0
@@ -782,6 +1249,7 @@ class AntonShm:
 			finally:
 				self._unlock()
 		self._pending.kinds.add("block")
+		self._recheck = True
 		return True
 
 	def _free_block(self):
@@ -804,6 +1272,7 @@ class AntonShm:
 			log.info(f"anton shm {self.path}: reader block {self.block} taken over")
 			self.block = None
 			self._pending.kinds.add("block")
+			self._recheck = True
 		if self.block is None:
 			if now - self._t_claim >= CHECK_EVERY:
 				self._claim(now)
@@ -820,13 +1289,16 @@ class AntonShm:
 
 	def _write_block_locked(self):
 		lst = self.widget_list if self.widgets_mode == WIDGETS_LIST else ()
-		want = (self.page, self.widgets_mode, lst, self.widget_rate, self.caps)
+		mask = self.watch_mask()
+		want = (self.page, self.widgets_mode, lst, self.widget_rate, self.caps, mask)
 		if want == self._block_sent:
 			return
 		cw, b = self._cw, self._bw(self.block, 0)
 		cw[b + B_PAGE] = self.page & M
 		cw[b + B_RATE] = self.widget_rate & M
 		cw[b + B_CAPS] = self.caps
+		if self.features & FEATURE_PAGE_VIEWS:
+			cw[b + B_WATCH] = mask      # (1.1, §12.1: one aligned store; never for a 1.0 writer)
 		if self._block_sent is None or want[1:3] != self._block_sent[1:3]:
 			# widgets_gen is a seqlock: odd while the set changes (§5.2)
 			g = cw[b + B_WGEN]
@@ -949,14 +1421,24 @@ _shared_lock = threading.Lock()
 class Viewer:
 	"""One widget instance's handle on the process' shared attachment (acquire()). Its show/hide
 	feed the attachment's block: the most recently shown viewer's page; its widgets the union of
-	the shown viewers on that page (WIDGETS_PAGE wins over lists). poll() returns this viewer's
-	changes since its last poll (each viewer sees every change). Command calls pass through."""
+	the shown viewers on that page (WIDGETS_PAGE wins over lists); 1.1: its watched pages the union
+	of the shown viewers' (watch, watch_all). poll() returns this viewer's changes since its last
+	poll (each viewer sees every change). Command calls pass through."""
 
 	def __init__(self, shm, key):
 		self.shm, self._key = shm, key
 		self.shown, self.page, self.widgets, self.widget_rate = False, 0, WIDGETS_PAGE, 0
+		self.watch_pages, self.watch_all_pages = frozenset(), False
 		self._t = 0
 		self._changes = Changes()
+
+	def watch(self, pages):
+		self.watch_pages, self.watch_all_pages = frozenset(pages), False
+		_combine(self.shm)
+
+	def watch_all(self, on=True):
+		self.watch_all_pages = bool(on)
+		_combine(self.shm)
 
 	def show(self, page=0, widgets=WIDGETS_PAGE, widget_rate=0):
 		self.shown, self.page, self.widgets, self.widget_rate = True, page, widgets, widget_rate
@@ -991,6 +1473,10 @@ class Viewer:
 
 def _combine(shm):
 	shown = [v for v in shm._viewers if v.shown]
+	if any(v.watch_all_pages for v in shown):
+		shm.watch_all()
+	else:
+		shm.watch(frozenset().union(*(v.watch_pages for v in shown)))
 	if not shown:
 		shm.hide()
 		return
