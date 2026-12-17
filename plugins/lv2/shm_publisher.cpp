@@ -1,31 +1,54 @@
 /*
- * shm_publisher.cpp - anton.lv2's publisher thread (shm_publisher.h;
- * docs/lv2-shm-protocol.md §7, protocol 1).
+ * shm_publisher.cpp - anton.lv2's publisher thread and view worker
+ * (shm_publisher.h; docs/lv2-shm-protocol.md §7 and §14, protocol 1.1).
  *
- * One thread per process, started by the first attached instance and
- * stopped (joined) by the last one's detach; the runtime outlives it. Every
- * 5 ms, under the list's mutex, a pass:
+ * Two threads per process, started by the first attached instance and
+ * stopped (joined, the worker first) by the last one's detach; the runtime
+ * outlives them.
+ *
+ * The publisher, every 5 ms, under the list's mutex, a pass:
  *   1. each instance's command ring consumed (flock NB; executed after the
  *      unlock, every call with timeout 0; a failure into the error fields);
  *   2. anton_read_values drained, each event to its slot's VALUES ring
  *      (this thread is the only caller of anton_read_values and
  *      anton_read_view in the process: the rings are the runtime's);
- *   3. anton_read_view drained: the slots' sections marked dirty (layout
- *      events noted), widget frames ready noted;
+ *   3. anton_read_view drained: PAGE_GENS' increments by §11.2's
+ *      attribution (CHANGED its page; PAGE_SWITCHED the old and the new
+ *      current page; OVERLAY the current and the detail page; ROW_CHANGED,
+ *      SELECTION the current page; CONTROLS_CHANGED, a load's end, a
+ *      restore, an overflow every page, all_gen and pages_gen), the layout
+ *      counters per page id, widget frames ready noted;
  *   4. the reader blocks: presence (a beat seen within 1 s), the page VIEW
  *      follows (the lowest present block's; none: the source's current
- *      page), the union of the present blocks' widget sets (mode 1: the Lua
- *      widgets of the block's page and its open detail) watched with
+ *      page), the blocks' pages and watch_pages, the union of the present
+ *      blocks' widget sets (mode 1: the Lua widgets of the block's page and
+ *      its open detail, from the worker's views) watched with
  *      anton_widget_watch, laid out in the WIDGETS directory;
- *   5. the dirty sections published when their buffer may be reused (20 ms):
- *      PAGES, VIEW and DETAIL_VIEW (values_at the VALUES gen after step 2,
- *      then anton_page_view; the snapshot refreshed once a second while
- *      the slot's values change);
+ *   5. PAGE_GENS (nothing while LOADING), then PAGES (anton_pages: the
+ *      current page and the page ids), then the page work handed to the
+ *      worker (the served set, VIEW's block and page, the layout counters,
+ *      the controls with value events, LOADING) and the worker woken;
  *   6. new widget frames (anton_widget_frame) at the readers' rate;
  *   7. status (RUNTIME_ALIVE, LOADING, NO_PRESET), the writer heartbeat.
- * The only calls that wait are anton_pages and anton_page_view (a short
- * timeout; one that runs out ends the pass's waiting calls), so the
- * heartbeat keeps its 250 ms.
+ * Its only waiting call is anton_pages (a short timeout; one that runs out
+ * ends the pass's waiting calls), so the heartbeat keeps its 250 ms.
+ *
+ * The view worker makes every anton_page_view call of the process (§14):
+ * round-robin over the slots, one page per slot per round, the dirty page
+ * of the highest priority (§14.3) whose targets are past the 20 ms rule;
+ * one call per page writes its PAGE_VIEWS entry (placed, moved or the
+ * expired ones released first: §13.4), then VIEW and DETAIL_VIEW if they
+ * show it; burst_done when every served page was made after an all-pages
+ * bump (§13.5). Its mutex (Worker::mu) guards the hand-off and is never
+ * held across a call into libanton; an instance's detach waits until the
+ * worker has left its slot.
+ *
+ * Environment: ANTON_SHM_STATS=1 (the worker's queue depth, page views a
+ * second and bursts as notes in the log: §17's measurements). For tests:
+ * ANTON_SHM_RELEASE_MS (the 10 s release of §12.2), ANTON_SHM_PV_SMALL and
+ * ANTON_SHM_PV_SMALL_FIT (the small class's capacity, 64 KiB, and the
+ * largest new entry it takes, half of it), ANTON_SHM_VIEW_DELAY_MS (a
+ * sleep after each page view: a firmware thread answering late).
  */
 #include "shm_publisher.h"
 #include "shm_writer.h"
@@ -277,12 +300,14 @@ class Parser
 /* --- an instance --- */
 
 /* what a page view says about a page: its id, the detail open over it,
- * its Lua widgets and every control's size */
+ * its Lua widgets and every control's size; allGen: the all_gen the
+ * worker read before the call that made it */
 struct PageInfo {
     int id = 0;
     int overlay = 0;
     std::vector<Widget> widgets;
     std::map<int32_t, std::pair<uint32_t, uint32_t>> sizes;
+    uint32_t allGen = 0;
 };
 
 bool pageInfo(const char *json, size_t n, PageInfo &out)
@@ -319,6 +344,68 @@ bool pageInfo(const char *json, size_t n, PageInfo &out)
     return true;
 }
 
+/* page id p's index in the per-page tables: p, or 0 (the catch-all) for
+ * ids >= 32 (§11.1) */
+inline uint32_t idx(int page)
+{
+    return page > 0 && page < (int)PAGE_GENS_N ? (uint32_t)page : 0;
+}
+
+/* the publisher's hand-off to the worker (§14.1), under Worker::mu */
+struct Handoff {
+    bool loading = true;
+    int current = 0;          /* the source's current page (0: not known yet) */
+    uint32_t served = 0;      /* bits 1-31: the current page, the present blocks' pages and
+                                 watch_pages (§12.2; the detail page the worker adds) */
+    uint32_t viewBlock = NONE_BLOCK;
+    uint32_t viewRequest = 0; /* the page VIEW's block asked for (0: the current one) */
+    int viewPage = 0;         /* the page VIEW shows: the request, else the current page */
+    uint32_t layout[PAGE_GENS_N] = {}; /* layout events per page id (§13.2) */
+    uint32_t lost = 0;        /* value events lost (snapshots wanted) */
+    std::vector<int32_t> valueControls; /* the controls with value events since */
+    bool valueAll = false;    /* (too many to list) */
+};
+
+/* the worker's own per page id */
+struct WPage {
+    uint32_t stamp = 0, allSeen = 0; /* page_gen and all_gen of the last call */
+    bool done = false;               /* a call made at that stamp (published or failed) */
+    bool failed = false;
+    bool noRoom = false;             /* no entry for it (logged) */
+    bool valueDirty = false;         /* its controls had value events since */
+    bool snap = false;               /* a snapshot wanted (values lost) */
+    uint64_t at = 0;                 /* the last call */
+    uint32_t size = 0;               /* its last view's length (prefix included) */
+    uint64_t servedAt = 0;           /* the last time in the served set */
+};
+
+/* the worker's own per slot (§14.1: VIEW, DETAIL_VIEW, PAGE_VIEWS) */
+struct WSlot {
+    WPage page[PAGE_GENS_N];
+    uint32_t lostSeen = 0;
+    std::map<int32_t, int> ctlPage; /* each control's page, from the views made */
+    int detail = 0;                 /* the detail open (the last view's "overlay") */
+    /* VIEW and DETAIL_VIEW as published */
+    bool viewKnown = false;
+    uint32_t viewBlock = NONE_BLOCK, viewRequest = 0;
+    int viewPage = 0;
+    uint32_t viewLayoutGen = 0, viewLayoutSeen = 0;
+    bool detailOn = false;
+    int detailPage = 0;
+    uint32_t detailBlock = NONE_BLOCK;
+    uint32_t detailLayoutGen = 0, detailLayoutSeen = 0;
+    uint64_t retryAt = 0;
+    uint32_t burstStored = 0; /* burst_done as stored */
+    /* measurements (ANTON_SHM_STATS) */
+    uint32_t burstSeen = 0;
+    uint64_t burstStart = 0;
+    int burstDepth = 0;
+    uint32_t burstCalls = 0;
+    uint32_t calls = 0, valueCalls = 0;
+    int depthMax = 0;
+    uint64_t statsAt = 0;
+};
+
 struct Inst {
     int slot = -1;
     Link *link = nullptr;
@@ -326,23 +413,24 @@ struct Inst {
     void *logCtx = nullptr;
     Files files;
 
-    /* what is to be published */
-    bool pagesDirty = true, viewDirty = true, layoutDirty = true;
+    /* --- the publisher's --- */
+    bool pagesDirty = true;
     uint64_t retryAt = 0;
     bool wasLoading = false, wasLoaded = false;
-    /* the VIEW published last */
-    bool viewKnown = false;
-    uint32_t viewBlock = NONE_BLOCK;
-    uint32_t viewRequest = 0; /* the page asked for (0: the current one) */
-    int shownPage = -1;       /* its page id */
-    uint32_t layoutGen = 0;
-    bool detailOn = false;
-    int detailPage = 0;
-    uint32_t detailLayoutGen = 0;
-    uint64_t viewAt = 0;
-    bool valuesSince = false; /* values of the slot since the snapshot */
-    /* page views asked for the widget sets (key: the page asked for) */
-    std::map<uint32_t, PageInfo> pages;
+    uint32_t loadsSeen = 0;
+    int current = 0;          /* the source's current page (PAGES, PAGE_SWITCHED) */
+    bool currentKnown = false;
+    uint32_t existing = 0;    /* the page ids PAGES lists (bits 1-31) */
+    uint32_t layout[PAGE_GENS_N] = {};
+    uint32_t lost = 0;
+    /* this pass's PAGE_GENS increments (§11.2) */
+    uint32_t bump = 0;
+    bool bumpAll = false, bumpPages = false;
+    /* the worker's page views (their widgets and sizes), copied */
+    std::map<int, PageInfo> pages;
+    uint32_t pagesSeq = 0;
+    std::vector<int32_t> valueControls; /* this pass's */
+    bool valueAll = false;
     /* the reader blocks' last whole widget sets */
     uint32_t setMode[CMD_BLOCKS] = { WIDGETS_PAGE, WIDGETS_PAGE, WIDGETS_PAGE, WIDGETS_PAGE };
     std::vector<int32_t> setList[CMD_BLOCKS];
@@ -358,6 +446,14 @@ struct Inst {
     int rate = WIDGET_RATE_CAP;
     std::vector<Value> values; /* this pass's */
 
+    /* --- shared, under Worker::mu --- */
+    Handoff handoff;
+    std::map<int, PageInfo> results; /* the worker's latest view of each page */
+    uint32_t resultsSeq = 0;
+
+    /* --- the worker's --- */
+    WSlot ws;
+
     void logf(int level, const char *format, ...) __attribute__((format(printf, 3, 4)))
     {
         if (!log) {
@@ -370,17 +466,32 @@ struct Inst {
         va_end(args);
         log(logCtx, level, line);
     }
-    void allDirty()
+    /* a bulk change (§11.2): every page bumped, the page list too; every
+     * page's layout moves */
+    void allChanged()
     {
-        pagesDirty = viewDirty = layoutDirty = true;
-        pages.clear();
+        bumpAll = bumpPages = true;
+        pagesDirty = true;
+        for (uint32_t &l : layout) {
+            l++;
+        }
+    }
+    void pageChanged(int page, bool layoutEvent)
+    {
+        if (page <= 0) {
+            return;
+        }
+        bump |= 1u << idx(page);
+        if (layoutEvent) {
+            layout[idx(page)]++;
+        }
     }
 };
 
 /* the process's publisher (heap-allocated, never destroyed: the thread may
  * outlive static destruction at exit) */
 struct Publisher {
-    std::mutex life;  /* attach / detach: the thread's start and stop */
+    std::mutex life;  /* attach / detach: the threads' start and stop */
     std::mutex pass;  /* the list, a pass */
     std::vector<Inst *> list;
     std::thread *thread = nullptr;
@@ -399,6 +510,29 @@ Publisher &publisher()
 {
     static Publisher *p = new Publisher;
     return *p;
+}
+
+/* the process's view worker (§14): every anton_page_view call; VIEW,
+ * DETAIL_VIEW and PAGE_VIEWS. mu is held for microseconds, never across a
+ * call into libanton */
+struct Worker {
+    std::mutex mu;
+    std::condition_variable cv; /* a kick, the worker leaving a slot */
+    std::vector<Inst *> list;   /* under mu */
+    Inst *busy = nullptr;       /* the slot the worker is in (under mu) */
+    bool stop = false, kick = false;
+    std::thread *thread = nullptr; /* (Publisher::life) */
+    anton_runtime *rt = nullptr;
+    size_t next = 0;
+    uint64_t releaseNs = 10000 * MS; /* §12.2: a page left served keeps its entry */
+    bool stats = false;
+    int delayMs = 0; /* (tests: a firmware thread that answers late) */
+};
+
+Worker &worker()
+{
+    static Worker *w = new Worker;
+    return *w;
 }
 
 std::string lastError(anton_runtime *rt)
@@ -425,16 +559,14 @@ struct Budget {
     bool spent = false;
 };
 
-/* anton_pages / anton_page_view: the JSON, or an error (a late answer
- * spends the budget) */
-int fetch(anton_runtime *rt, Inst &x, int page, bool pages, std::string &out, Budget &budget)
+/* anton_pages: the JSON, or an error (a late answer spends the budget) */
+int fetchPages(anton_runtime *rt, Inst &x, std::string &out, Budget &budget)
 {
     if (budget.spent) {
         return ANTON_ETIMEDOUT;
     }
     char *json = nullptr;
-    const int result = pages ? anton_pages(rt, x.slot, &json, WAIT_MS)
-                             : anton_page_view(rt, x.slot, page, &json, WAIT_MS);
+    const int result = anton_pages(rt, x.slot, &json, WAIT_MS);
     if (result == ANTON_ETIMEDOUT) {
         budget.spent = true;
     }
@@ -445,20 +577,21 @@ int fetch(anton_runtime *rt, Inst &x, int page, bool pages, std::string &out, Bu
     return result == ANTON_OK && !json ? ANTON_EIO : result;
 }
 
-/* a page's view for the widget sets, cached until a view event changes it */
-const PageInfo *pageFor(anton_runtime *rt, Inst &x, uint32_t page, Budget &budget)
+/* a page's view for the widget sets: the worker's latest, if made after
+ * the last bulk change (a load's pages are not the old ones) */
+const PageInfo *pageFor(Inst &x, int page)
 {
-    auto found = x.pages.find(page);
-    if (found != x.pages.end()) {
-        return &found->second;
+    if (page == 0) {
+        if (!x.currentKnown) {
+            return nullptr;
+        }
+        page = x.current;
     }
-    std::string json;
-    PageInfo info;
-    if (fetch(rt, x, (int)page, false, json, budget) != ANTON_OK
-        || !pageInfo(json.data(), json.size(), info)) {
+    auto found = x.pages.find(page);
+    if (found == x.pages.end() || found->second.allGen != x.files.allGen()) {
         return nullptr;
     }
-    return &(x.pages[page] = info);
+    return &found->second;
 }
 
 /* --- 1. commands --- */
@@ -530,13 +663,16 @@ void commands(anton_runtime *rt, Inst &x)
 
 /* --- 4. the reader blocks, the widget sets --- */
 
-void readers(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t *viewBlock,
-             uint32_t *viewPage)
+/* the blocks: VIEW's block and page, the served pages of the blocks (their
+ * pages and watch_pages, §12.2) */
+void readers(anton_runtime *rt, Inst &x, uint64_t now, uint32_t *viewBlock, uint32_t *viewPage,
+             uint32_t *servedByBlocks)
 {
     Block blocks[CMD_BLOCKS];
     x.files.readBlocks(now, blocks);
     *viewBlock = NONE_BLOCK;
     *viewPage = 0;
+    *servedByBlocks = 0;
     uint32_t mask = 0;
     int rate = 0;
     for (uint32_t i = 0; i < CMD_BLOCKS; i++) {
@@ -554,6 +690,10 @@ void readers(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t 
             *viewBlock = i;
             *viewPage = b.page;
         }
+        if (b.page > 0 && b.page < PV_PAGES) {
+            *servedByBlocks |= 1u << b.page;
+        }
+        *servedByBlocks |= b.watch;
         rate = std::max(rate, b.rate ? (int)b.rate : WIDGET_RATE_CAP);
     }
     x.rate = std::min(WIDGET_RATE_CAP, std::max(1, rate ? rate : WIDGET_RATE_CAP));
@@ -579,11 +719,11 @@ void readers(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t 
         if (!(mask & 1u << i) || !x.setKnown[i]) {
             continue;
         }
-        const uint32_t page = blocks[i].page;
+        const int page = (int)blocks[i].page;
         if (x.setMode[i] == WIDGETS_PAGE) {
-            const PageInfo *info = pageFor(rt, x, page, budget);
+            const PageInfo *info = pageFor(x, page);
             if (!info) {
-                complete = false;
+                complete = false; /* (the worker's view to come: a later pass) */
                 continue;
             }
             const int overlay = info->overlay;
@@ -591,7 +731,7 @@ void readers(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t 
                 add(w.control, w.w, w.h);
             }
             if (overlay) {
-                const PageInfo *detail = pageFor(rt, x, (uint32_t)overlay, budget);
+                const PageInfo *detail = pageFor(x, overlay);
                 if (!detail) {
                     complete = false;
                     continue;
@@ -601,7 +741,7 @@ void readers(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t 
                 }
             }
         } else if (x.setMode[i] == WIDGETS_LIST) {
-            const PageInfo *info = pageFor(rt, x, page, budget);
+            const PageInfo *info = pageFor(x, page);
             for (int32_t control : x.setList[i]) {
                 uint32_t w = 146, h = 146;
                 bool sized = false;
@@ -626,7 +766,7 @@ void readers(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t 
         }
     }
     if (!complete) {
-        return; /* (a page view to come: the next pass) */
+        return;
     }
     std::vector<int32_t> controls;
     for (const Widget &w : want) {
@@ -671,108 +811,53 @@ void readers(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t 
     x.directory = want;
 }
 
-/* --- 5. PAGES, VIEW, DETAIL_VIEW --- */
+/* --- 5. PAGES (PAGE_GENS before it) --- */
 
-void publishSections(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget, uint32_t block,
-                     uint32_t request)
+void publishPages(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget)
 {
-    if (x.link->loading.load(std::memory_order_relaxed) || now < x.retryAt) {
+    if (x.link->loading.load(std::memory_order_relaxed) || now < x.retryAt || !x.pagesDirty
+        || !x.files.due(SEC_PAGES, 0, now)) {
         return;
     }
-    if (x.pagesDirty && x.files.due(SEC_PAGES, 0, now)) {
-        std::string json;
-        const int result = fetch(rt, x, 0, true, json, budget);
-        if (result == ANTON_OK) {
-            if (x.files.publishPages(json.data(), (uint32_t)json.size(), now)) {
-                x.pagesDirty = false;
-                Json v;
-                if (Parser(json.data(), json.size()).parse(v)) {
-                    const Json *device = v.get("device");
-                    const bool mini = device && device->type == Json::STR && device->s == "mini";
-                    x.files.setFlags((x.files.flags() & ~(uint32_t)FLAG_DEVICE_MINI)
-                                     | (mini ? FLAG_DEVICE_MINI : 0));
-                }
-            } else if (x.files.lastTooBig()) {
-                x.logf(0, "anton: slot %d: the page list (%zu bytes) does not fit\n", x.slot,
-                       json.size());
-                x.pagesDirty = false;
-            }
-        } else {
-            x.retryAt = now + RETRY_NS;
-            return;
-        }
-    }
-    if (!x.viewKnown || block != x.viewBlock || request != x.viewRequest) {
-        x.viewDirty = x.layoutDirty = true;
-    }
-    if (x.valuesSince && now - x.viewAt >= SNAPSHOT_NS) {
-        x.viewDirty = true; /* the snapshot refreshed (§3.2) */
-    }
-    if (!x.viewDirty || !x.files.due(SEC_VIEW, 0, now) || !x.files.due(SEC_DETAIL_VIEW, 0, now)) {
-        return;
-    }
-    /* values_at: the records drained up to now (step 2) are in the ring */
-    const uint32_t valuesAt = x.files.valuesGen();
     std::string json;
-    if (fetch(rt, x, (int)request, false, json, budget) != ANTON_OK) {
+    if (fetchPages(rt, x, json, budget) != ANTON_OK) {
         x.retryAt = now + RETRY_NS;
         return;
     }
-    PageInfo info;
-    if (!pageInfo(json.data(), json.size(), info)) {
-        x.logf(1, "anton: slot %d: a page view that is not JSON\n", x.slot);
-        x.viewDirty = false;
+    if (x.files.publishPages(json.data(), (uint32_t)json.size(), now)) {
+        x.pagesDirty = false;
+    } else if (x.files.lastTooBig()) {
+        x.logf(0, "anton: slot %d: the page list (%zu bytes) does not fit\n", x.slot,
+               json.size());
+        x.pagesDirty = false;
+    } else {
         return;
     }
-    std::string detail;
-    PageInfo detailInfo;
-    if (info.overlay) {
-        if (fetch(rt, x, info.overlay, false, detail, budget) != ANTON_OK
-            || !pageInfo(detail.data(), detail.size(), detailInfo)) {
-            x.retryAt = now + RETRY_NS;
-            return;
-        }
-    }
-    const bool newPage = !x.viewKnown || info.id != x.shownPage || block != x.viewBlock
-                         || request != x.viewRequest;
-    const uint32_t layoutGen = x.layoutGen + ((x.layoutDirty || newPage) ? 1 : 0);
-    if (!x.files.publishView(SEC_VIEW, 0, valuesAt, layoutGen, (uint32_t)info.id, block,
-                             json.data(), (uint32_t)json.size(), now)) {
-        if (x.files.lastTooBig()) {
-            x.logf(0, "anton: slot %d: page %d's view (%zu bytes) does not fit\n", x.slot,
-                   info.id, json.size());
-            x.viewDirty = false;
-        }
+    Json v;
+    if (!Parser(json.data(), json.size()).parse(v)) {
         return;
     }
-    x.layoutGen = layoutGen;
-    x.pages[request] = info;
-    if (info.overlay) {
-        const bool newDetail = !x.detailOn || info.overlay != x.detailPage;
-        const uint32_t g = x.detailLayoutGen + ((x.layoutDirty || newPage || newDetail) ? 1 : 0);
-        if (x.files.publishView(SEC_DETAIL_VIEW, 0, valuesAt, g, (uint32_t)info.overlay, block,
-                                detail.data(), (uint32_t)detail.size(), now)) {
-            x.detailLayoutGen = g;
-            x.detailOn = true;
-            x.detailPage = info.overlay;
-            x.pages[(uint32_t)info.overlay] = detailInfo;
-        } else if (x.files.lastTooBig()) {
-            x.logf(0, "anton: slot %d: detail page %d's view (%zu bytes) does not fit\n", x.slot,
-                   info.overlay, detail.size());
-        }
-    } else if (x.detailOn) {
-        x.files.publishView(SEC_DETAIL_VIEW, 0, valuesAt, x.detailLayoutGen, 0, block, nullptr, 0,
-                            now);
-        x.detailOn = false;
-        x.detailPage = 0;
+    const Json *device = v.get("device");
+    const bool mini = device && device->type == Json::STR && device->s == "mini";
+    x.files.setFlags((x.files.flags() & ~(uint32_t)FLAG_DEVICE_MINI) | (mini ? FLAG_DEVICE_MINI : 0));
+    /* the current page and the pages there are (anton_pages is the
+     * authority: a load gives no PAGE_SWITCHED) */
+    const int current = (int)v.num("current");
+    if (current > 0) {
+        x.current = current;
+        x.currentKnown = true;
     }
-    x.viewKnown = true;
-    x.viewBlock = block;
-    x.viewRequest = request;
-    x.shownPage = info.id;
-    x.viewDirty = x.layoutDirty = false;
-    x.viewAt = now;
-    x.valuesSince = false;
+    uint32_t existing = 0;
+    const Json *list = v.get("pages");
+    if (list && list->type == Json::ARR) {
+        for (const Json &p : list->a) {
+            const int id = (int)p.num("id");
+            if (id > 0 && id < (int)PV_PAGES) {
+                existing |= 1u << id;
+            }
+        }
+    }
+    x.existing = existing;
 }
 
 /* --- 6. widget frames --- */
@@ -823,11 +908,60 @@ void frames(anton_runtime *rt, Inst &x, uint64_t now)
     }
 }
 
+/* --- the hand-off to the worker --- */
+
+/* the slot's served set and VIEW's page to the worker, with the pass's
+ * layout counters and value controls, and the worker's page views back;
+ * true: the worker has something new */
+bool handOff(Worker &wk, Inst &x, uint32_t viewBlock, uint32_t viewRequest, uint32_t byBlocks)
+{
+    const bool loading = x.link->loading.load(std::memory_order_relaxed);
+    const int current = x.currentKnown ? x.current : 0;
+    uint32_t served = byBlocks;
+    if (x.existing) {
+        served &= x.existing; /* (a page that isn't there is never served) */
+    }
+    if (current > 0 && current < (int)PV_PAGES) {
+        served |= 1u << current;
+    }
+    served &= ~1u;
+    const int viewPage = viewRequest ? (int)viewRequest : current;
+    std::lock_guard<std::mutex> lock(wk.mu);
+    Handoff &h = x.handoff;
+    bool changed = h.loading != loading || h.current != current || h.served != served
+                   || h.viewBlock != viewBlock || h.viewRequest != viewRequest
+                   || h.viewPage != viewPage || h.lost != x.lost
+                   || memcmp(h.layout, x.layout, sizeof h.layout) != 0;
+    h.loading = loading;
+    h.current = current;
+    h.served = served;
+    h.viewBlock = viewBlock;
+    h.viewRequest = viewRequest;
+    h.viewPage = viewPage;
+    memcpy(h.layout, x.layout, sizeof h.layout);
+    h.lost = x.lost;
+    if (x.valueAll || h.valueControls.size() + x.valueControls.size() > 512) {
+        h.valueAll = true;
+        h.valueControls.clear();
+    } else if (!h.valueAll) {
+        h.valueControls.insert(h.valueControls.end(), x.valueControls.begin(),
+                               x.valueControls.end());
+    }
+    x.valueControls.clear();
+    x.valueAll = false;
+    if (x.resultsSeq != x.pagesSeq) {
+        x.pages = x.results;
+        x.pagesSeq = x.resultsSeq;
+    }
+    return changed;
+}
+
 /* --- the pass --- */
 
 void runPass(Publisher &p, uint64_t now)
 {
     anton_runtime *rt = p.rt;
+    Worker &wk = worker();
     Inst *bySlot[SLOTS] = {};
     for (Inst *x : p.list) {
         bySlot[x->slot] = x;
@@ -873,21 +1007,32 @@ void runPass(Publisher &p, uint64_t now)
     for (Inst *x : p.list) {
         if (!x->values.empty()) {
             x->files.pushValues(x->values.data(), (int)x->values.size());
+            for (const Value &v : x->values) {
+                if (x->valueControls.size() >= 512) {
+                    x->valueAll = true;
+                    break;
+                }
+                if (std::find(x->valueControls.begin(), x->valueControls.end(), v.control)
+                    == x->valueControls.end()) {
+                    x->valueControls.push_back(v.control);
+                }
+            }
             x->values.clear();
-            x->valuesSince = true;
         }
         if (lost) {
-            x->viewDirty = true; /* values lost: a snapshot */
+            x->lost++; /* values lost: snapshots */
         }
     }
-    /* 3. view events */
+    /* 3. view events: PAGE_GENS' bumps and the layout counters by §11.2's
+     * attribution */
     for (int round = 0; round < 64; round++) {
         int overflow = 0;
         const int n = anton_read_view(rt, p.viewEvents.data(), (int)p.viewEvents.size(),
                                       &overflow);
         if (overflow) {
             for (Inst *x : p.list) {
-                x->allDirty();
+                x->allChanged();
+                x->currentKnown = false;
                 x->pending.insert(x->watched.begin(), x->watched.end());
             }
         }
@@ -900,37 +1045,37 @@ void runPass(Publisher &p, uint64_t now)
                 continue;
             }
             Inst &x = *bySlot[e.slot];
+            const int current = x.currentKnown ? x.current : 0;
             switch (e.kind) {
                 case ANTON_VIEW_CHANGED:
-                    if (x.shownPage < 0 || e.page == x.shownPage
-                        || (x.detailOn && e.page == x.detailPage)) {
-                        x.viewDirty = true;
-                    }
+                    x.pageChanged(e.page, false);
                     break;
                 case ANTON_VIEW_PAGE_SWITCHED:
-                    /* (a page shown by its number changes too: its knobs
-                     * and overlay are the current page's only) */
-                    x.pagesDirty = x.viewDirty = true;
-                    x.pages.clear();
-                    if (x.viewRequest == 0) {
-                        x.layoutDirty = true;
+                    /* the previous and the new current page (their knobs
+                     * and overlay depend on which is current) */
+                    x.pageChanged(current, true);
+                    x.pageChanged(e.page, true);
+                    if (e.page > 0) {
+                        x.current = e.page;
+                        x.currentKnown = true;
                     }
+                    x.pagesDirty = true; /* ("current") */
                     break;
                 case ANTON_VIEW_CONTROLS_CHANGED:
-                    x.allDirty();
+                    x.allChanged();
                     break;
                 case ANTON_VIEW_ROW_CHANGED:
-                    x.viewDirty = x.layoutDirty = true;
+                    x.pageChanged(current, true);
                     break;
                 case ANTON_VIEW_SELECTION:
-                    x.viewDirty = true;
+                    x.pageChanged(current, false);
                     break;
                 case ANTON_VIEW_FRAME_READY:
                     x.pending.insert(e.arg);
                     break;
                 case ANTON_VIEW_OVERLAY:
-                    x.viewDirty = x.layoutDirty = true;
-                    x.pages.clear();
+                    x.pageChanged(current, true);
+                    x.pageChanged(e.page, true);
                     break;
                 default:
                     break;
@@ -942,20 +1087,41 @@ void runPass(Publisher &p, uint64_t now)
     }
     Budget budget;
     for (Inst *x : p.list) {
-        /* a load's end: everything afresh */
+        /* a load's (or a restore's) end: everything afresh, one all-pages
+         * bump; nothing bumped while it runs (§11.2) */
         const bool loading = x->link->loading.load(std::memory_order_relaxed);
         const bool loaded = x->link->loaded.load(std::memory_order_relaxed);
-        if ((x->wasLoading && !loading) || loaded != x->wasLoaded) {
-            x->allDirty();
+        const uint32_t loads = x->link->loads.load(std::memory_order_relaxed);
+        if (loading) {
+            x->bump = 0;
+            x->bumpAll = x->bumpPages = false;
+        } else if (x->wasLoading || loaded != x->wasLoaded || loads != x->loadsSeen) {
+            x->allChanged();
+            x->currentKnown = false; /* (anton_pages says which) */
             x->pending.insert(x->watched.begin(), x->watched.end());
         }
         x->wasLoading = loading;
         x->wasLoaded = loaded;
+        x->loadsSeen = loads;
+        const bool bumped = x->bump || x->bumpAll || x->bumpPages;
+        /* 5a. PAGE_GENS, before PAGES (§11.2) */
+        if (bumped && x->files.v11()) {
+            x->files.bumpPageGens(x->bump, x->bumpAll, x->bumpPages);
+        }
+        x->bump = 0;
+        x->bumpAll = x->bumpPages = false;
         /* 4. the readers */
-        uint32_t block, page;
-        readers(rt, *x, now, budget, &block, &page);
-        /* 5. the sections */
-        publishSections(rt, *x, now, budget, block, page);
+        uint32_t block, page, byBlocks;
+        readers(rt, *x, now, &block, &page, &byBlocks);
+        /* 5b. PAGES */
+        publishPages(rt, *x, now, budget);
+        /* 5c. the page work to the worker (it makes VIEW, DETAIL_VIEW and
+         * PAGE_VIEWS: §14.1) */
+        if (handOff(wk, *x, block, page, byBlocks) || bumped) {
+            std::lock_guard<std::mutex> lock(wk.mu);
+            wk.kick = true;
+            wk.cv.notify_all();
+        }
         /* 6. frames */
         frames(rt, *x, now);
         /* 7. status, heartbeat */
@@ -982,8 +1148,405 @@ void loop(void)
     }
 }
 
+/* --- the view worker (§14) --- */
+
+/* what one slot's turn did */
+struct Turn {
+    bool called = false;  /* an anton_page_view call */
+    bool waiting = false; /* dirty pages wait (20 ms, a re-layout) */
+    bool info = false;    /* a page view for the publisher */
+    PageInfo pageInfo;
+};
+
+uint32_t servedSet(const Handoff &h, const WSlot &w)
+{
+    uint32_t served = h.served;
+    if (w.detail > 0 && w.detail < (int)PV_PAGES) {
+        served |= 1u << w.detail; /* the open detail page, automatically (§12.2) */
+    }
+    if (h.viewPage > 0 && h.viewPage < (int)PV_PAGES) {
+        served |= 1u << h.viewPage;
+    }
+    return served & ~1u;
+}
+
+/* §13.5: burst_done = all_gen once every served page was made (or failed)
+ * from a stamp taken after that all-pages bump */
+void burstCheck(Worker &wk, Inst &x, const Handoff &h, uint32_t served, int viewPage,
+                uint64_t now)
+{
+    WSlot &w = x.ws;
+    const uint32_t ag = x.files.allGen();
+    if (ag == w.burstStored || !h.current) {
+        return; /* (the current page not known yet: the publisher asks anton_pages) */
+    }
+    for (uint32_t p = 1; p < PV_PAGES; p++) {
+        if ((served & 1u << p) && (!w.page[p].done || w.page[p].allSeen != ag)) {
+            return;
+        }
+    }
+    if (viewPage >= (int)PV_PAGES && (!w.page[0].done || w.page[0].allSeen != ag)) {
+        return;
+    }
+    x.files.setBurstDone(ag);
+    w.burstStored = ag;
+    if (wk.stats) {
+        x.logf(2, "anton: slot %d: shm stats: burst %u done in %.1f ms: %u page views, "
+               "queue depth %d\n", x.slot, ag, (double)(now - w.burstStart) / 1e6, w.burstCalls,
+               w.burstDepth);
+    }
+}
+
+/* one slot's turn: at most one anton_page_view (§14.3: the dirty page of
+ * the highest priority whose targets may all be written), published into
+ * its PAGE_VIEWS entry, then VIEW and DETAIL_VIEW if they show it */
+Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
+{
+    Turn t;
+    WSlot &w = x.ws;
+    Files &f = x.files;
+    if (h.loading) {
+        return t; /* (the marks stay; the load's end bumps all) */
+    }
+    /* value events: the pages of their controls (unknown: every page) */
+    if (h.lost != w.lostSeen) {
+        w.lostSeen = h.lost;
+        for (WPage &p : w.page) {
+            p.snap = true;
+        }
+    }
+    for (int32_t c : h.valueControls) {
+        auto it = w.ctlPage.find(c);
+        if (it == w.ctlPage.end()) {
+            h.valueAll = true;
+            break;
+        }
+        w.page[idx(it->second)].valueDirty = true;
+    }
+    if (h.valueAll) {
+        for (WPage &p : w.page) {
+            p.valueDirty = true;
+        }
+    }
+    const int viewPage = h.viewPage;
+    const uint32_t served = servedSet(h, w);
+    for (uint32_t p = 1; p < PV_PAGES; p++) {
+        if (served & 1u << p) {
+            w.page[p].servedAt = now;
+        }
+    }
+    /* entries out of the served set for 10 s released (§12.2) */
+    uint32_t release = 0;
+    const uint32_t entries = f.pvEntries();
+    for (uint32_t p = 1; p < PV_PAGES; p++) {
+        if ((entries & 1u << p) && !(served & 1u << p) && now - w.page[p].servedAt >= wk.releaseNs) {
+            release |= 1u << p;
+        }
+    }
+    /* the served pages without an entry get theirs in one re-layout (a
+     * watch-all fill: one directory publish, not one every 20 ms), sized
+     * by their last view (unknown: small; a first content above 32 KiB
+     * moves it to a large one, §13.4); the expired ones released in it */
+    std::pair<uint32_t, uint32_t> want[PV_PAGES];
+    int wants = 0;
+    const uint32_t listed = (h.served | (w.detail > 0 && w.detail < (int)PV_PAGES ? 1u << w.detail : 0))
+                            & ~1u;
+    for (uint32_t p = 1; p < PV_PAGES; p++) {
+        if ((listed & 1u << p) && !f.pvCapacity(p) && !w.page[p].noRoom) {
+            want[wants++] = { p, w.page[p].size ? w.page[p].size : VIEW_PREFIX };
+        }
+    }
+    if (wants) {
+        if (f.pvPlaceAll(want, wants, release, now) < 0) {
+            t.waiting = true;
+        }
+    }
+    if (release && !f.pvRelease(release, now)) {
+        t.waiting = true;
+    }
+    if (wk.stats && now - w.statsAt >= 1000 * MS) {
+        if (w.calls) {
+            x.logf(2, "anton: slot %d: shm stats: %u page views in %.2f s (%u value refreshes), "
+                   "queue depth max %d\n", x.slot, w.calls, (double)(now - w.statsAt) / 1e9,
+                   w.valueCalls, w.depthMax);
+        }
+        w.calls = w.valueCalls = 0;
+        w.depthMax = 0;
+        w.statsAt = now;
+    }
+    if (now < w.retryAt) {
+        t.waiting = true;
+        return t;
+    }
+    /* the detail closed: DETAIL_VIEW length 0 (§3.3) */
+    if (w.detailOn && !w.detail) {
+        if (f.due(SEC_DETAIL_VIEW, 0, now)) {
+            f.publishView(SEC_DETAIL_VIEW, 0, f.valuesGen(), w.detailLayoutGen, 0, h.viewBlock,
+                          nullptr, 0, now);
+            w.detailOn = false;
+            w.detailPage = 0;
+        } else {
+            t.waiting = true;
+        }
+    }
+    /* the dirty page to make (§14.3) */
+    const uint32_t ag = f.allGen();
+    if (ag != w.burstSeen) {
+        w.burstSeen = ag;
+        w.burstStart = now;
+        w.burstCalls = 0;
+        w.burstDepth = 0;
+    }
+    int best = -1, bestPrio = 9, depth = 0;
+    int bestValue = 0;
+    auto consider = [&](int p) {
+        WPage &wp = w.page[idx(p)];
+        const uint32_t pg = f.pageGen((uint32_t)p);
+        const bool isView = p == viewPage;
+        const bool isDetail = w.detail && p == w.detail;
+        const bool viewNeeds = isView
+                               && (!w.viewKnown || w.viewPage != p || w.viewBlock != h.viewBlock
+                                   || w.viewRequest != h.viewRequest);
+        const bool detailNeeds = isDetail
+                                 && (!w.detailOn || w.detailPage != p || w.detailBlock != h.viewBlock);
+        const bool stale = !wp.done || wp.stamp != pg || wp.allSeen != ag;
+        const bool content = p >= (int)PV_PAGES || wp.noRoom || f.pvHasContent((uint32_t)p);
+        const bool value = wp.valueDirty && now - wp.at >= SNAPSHOT_NS;
+        bool dirty;
+        if (wp.failed && !stale) {
+            /* (a page that isn't there: again after a bump; VIEW's and
+             * DETAIL_VIEW's every 50 ms, §10.10) */
+            dirty = (isView || isDetail) && now - wp.at >= RETRY_NS;
+        } else {
+            dirty = stale || !content || viewNeeds || detailNeeds || value || wp.snap;
+        }
+        if (!dirty) {
+            return;
+        }
+        depth++;
+        bool ok = now - wp.at >= MIN_GAP_NS;
+        if (p < (int)PV_PAGES && f.pvCapacity((uint32_t)p)) {
+            ok = ok && f.pvDue((uint32_t)p, now);
+        }
+        if (isView) {
+            ok = ok && f.due(SEC_VIEW, 0, now);
+        }
+        if (isDetail) {
+            ok = ok && f.due(SEC_DETAIL_VIEW, 0, now);
+        }
+        if (!ok) {
+            t.waiting = true;
+            return;
+        }
+        int prio;
+        if (p == h.current || isView) {
+            prio = 1;
+        } else if (isDetail) {
+            prio = 2;
+        } else if (wp.done && stale && pg - wp.stamp > ag - wp.allSeen) {
+            prio = 3; /* its own events */
+        } else if (stale || !content || wp.snap) {
+            prio = 4; /* an all-pages bump, newly served, reset */
+        } else {
+            prio = 5; /* the value refresh */
+        }
+        if (prio < bestPrio || (prio == bestPrio && p < best)) {
+            best = p;
+            bestPrio = prio;
+            bestValue = prio == 5;
+        }
+    };
+    for (uint32_t p = 1; p < PV_PAGES; p++) {
+        if (served & 1u << p) {
+            consider((int)p);
+        }
+    }
+    if (viewPage >= (int)PV_PAGES) {
+        consider(viewPage);
+    }
+    w.depthMax = std::max(w.depthMax, depth);
+    w.burstDepth = std::max(w.burstDepth, depth);
+    if (best < 0) {
+        burstCheck(wk, x, h, served, viewPage, now);
+        return t;
+    }
+    /* the call: all_gen before the stamp (so a stamp taken after a bump
+     * is seen with that bump's all_gen), the stamp before the call
+     * (§13.2), values_at (acquire) before it too */
+    const uint32_t ag2 = f.allGen();
+    const uint32_t pg = f.pageGen((uint32_t)best);
+    const uint32_t va = f.valuesGen();
+    char *json = nullptr;
+    const int r = anton_page_view(wk.rt, x.slot, best, &json, WAIT_MS);
+    if (wk.delayMs > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(wk.delayMs));
+    }
+    now = nowNs();
+    t.called = true;
+    w.calls++;
+    w.burstCalls++;
+    w.valueCalls += bestValue;
+    WPage &wp = w.page[idx(best)];
+    wp.at = now;
+    if (r == ANTON_ETIMEDOUT) {
+        anton_free(json);
+        w.retryAt = now + RETRY_NS; /* (the slot, not the publisher's pass) */
+        return t;
+    }
+    PageInfo info;
+    const uint32_t n = r == ANTON_OK && json ? (uint32_t)strlen(json) : 0;
+    if (n) {
+        wp.size = n + VIEW_PREFIX;
+    }
+    if (r != ANTON_OK || !json || !pageInfo(json, n, info)) {
+        if (r == ANTON_OK && json) {
+            x.logf(1, "anton: slot %d: page %d's view is not JSON\n", x.slot, best);
+        }
+        anton_free(json);
+        wp.stamp = pg;
+        wp.allSeen = ag2;
+        wp.done = wp.failed = true;
+        burstCheck(wk, x, h, servedSet(h, w), viewPage, now);
+        return t;
+    }
+    /* the detail open over the current page: every view of the source says
+     * (its "overlay") */
+    w.detail = info.overlay;
+    for (const auto &s : info.sizes) {
+        w.ctlPage[s.first] = best;
+    }
+    info.allGen = ag2;
+    if (!info.id) {
+        info.id = best;
+    }
+    t.info = true;
+    t.pageInfo = info;
+    if (best < (int)PV_PAGES) {
+        /* the entry first (§14.1), placed or moved if it doesn't fit */
+        const int placed = f.pvPlace((uint32_t)best, n + VIEW_PREFIX, release, now);
+        if (placed < 0 || (placed > 0 && !f.pvDue((uint32_t)best, now))) {
+            anton_free(json);
+            t.waiting = true; /* (a re-layout or its 20 ms first: the page stays dirty) */
+            return t;
+        }
+        if (placed == 0) {
+            if (!wp.noRoom) {
+                x.logf(0, "anton: slot %d: no PAGE_VIEWS entry for page %d (%u bytes)\n", x.slot,
+                       best, n + VIEW_PREFIX);
+            }
+            wp.noRoom = true;
+        } else {
+            wp.noRoom = false;
+            const uint32_t prefix[4] = { va, h.layout[idx(best)], (uint32_t)best, pg };
+            f.pvPublish((uint32_t)best, prefix, json, n, now);
+        }
+    }
+    wp.stamp = pg;
+    wp.allSeen = ag2;
+    wp.done = true;
+    wp.failed = wp.valueDirty = wp.snap = false;
+    /* then VIEW (§3.2) */
+    if (best == viewPage) {
+        const bool newPage = !w.viewKnown || w.viewPage != best || w.viewBlock != h.viewBlock
+                             || w.viewRequest != h.viewRequest;
+        const uint32_t seq = h.layout[idx(best)];
+        const uint32_t lg = w.viewLayoutGen + ((newPage || seq != w.viewLayoutSeen) ? 1 : 0);
+        const bool done = f.publishView(SEC_VIEW, 0, va, lg, (uint32_t)best, h.viewBlock, json, n,
+                                        now);
+        if (!done && f.lastTooBig()) {
+            x.logf(0, "anton: slot %d: page %d's view (%u bytes) does not fit\n", x.slot, best, n);
+        }
+        if (done || f.lastTooBig()) {
+            w.viewKnown = true;
+            w.viewPage = best;
+            w.viewBlock = h.viewBlock;
+            w.viewRequest = h.viewRequest;
+            w.viewLayoutGen = lg;
+            w.viewLayoutSeen = seq;
+        }
+    }
+    /* and DETAIL_VIEW (§3.3) */
+    if (w.detail && best == w.detail) {
+        const bool newDetail = !w.detailOn || w.detailPage != best;
+        const uint32_t seq = h.layout[idx(best)];
+        const uint32_t lg = w.detailLayoutGen + ((newDetail || seq != w.detailLayoutSeen) ? 1 : 0);
+        const bool done = f.publishView(SEC_DETAIL_VIEW, 0, va, lg, (uint32_t)best, h.viewBlock,
+                                        json, n, now);
+        if (!done && f.lastTooBig()) {
+            x.logf(0, "anton: slot %d: detail page %d's view (%u bytes) does not fit\n", x.slot,
+                   best, n);
+        }
+        if (done || f.lastTooBig()) {
+            w.detailOn = true;
+            w.detailPage = best;
+            w.detailBlock = h.viewBlock;
+            w.detailLayoutGen = lg;
+            w.detailLayoutSeen = seq;
+        }
+    }
+    anton_free(json);
+    burstCheck(wk, x, h, servedSet(h, w), viewPage, now);
+    return t;
+}
+
+void workerLoop(void)
+{
+    Worker &wk = worker();
+    while (true) {
+        bool called = false, waiting = false;
+        size_t n;
+        {
+            std::lock_guard<std::mutex> lock(wk.mu);
+            if (wk.stop) {
+                return;
+            }
+            n = wk.list.size();
+        }
+        /* a round: one page view per slot (§14.3) */
+        for (size_t k = 0; k < n; k++) {
+            Inst *x;
+            Handoff h;
+            {
+                std::lock_guard<std::mutex> lock(wk.mu);
+                if (wk.stop) {
+                    return;
+                }
+                if (wk.list.empty()) {
+                    break;
+                }
+                x = wk.list[(wk.next + k) % wk.list.size()];
+                wk.busy = x;
+                h = x->handoff;
+                x->handoff.valueControls.clear();
+                x->handoff.valueAll = false;
+            }
+            Turn t = serveSlot(wk, *x, h, nowNs());
+            {
+                std::lock_guard<std::mutex> lock(wk.mu);
+                if (t.info) {
+                    x->results[t.pageInfo.id] = std::move(t.pageInfo);
+                    x->resultsSeq++;
+                }
+                wk.busy = nullptr;
+            }
+            wk.cv.notify_all();
+            called = called || t.called;
+            waiting = waiting || t.waiting;
+        }
+        std::unique_lock<std::mutex> lock(wk.mu);
+        wk.next = wk.list.empty() ? 0 : (wk.next + 1) % wk.list.size();
+        if (!called) {
+            /* idle: woken by the publisher, every 20 ms while dirty pages
+             * wait, else every 100 ms (the value refreshes, releases) */
+            wk.cv.wait_for(lock, std::chrono::milliseconds(waiting ? 20 : 100),
+                           [&wk] { return wk.stop || wk.kick; });
+        }
+        wk.kick = false;
+    }
+}
+
 /* at exit: every instance's files cleaned up and unlinked (the mappings
- * kept: the thread may still be in a pass) */
+ * kept: the threads may still be in a pass or a page) */
 void atExit(void)
 {
     Publisher &p = publisher();
@@ -997,6 +1560,12 @@ void atExit(void)
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    {
+        Worker &wk = worker();
+        std::lock_guard<std::mutex> lock(wk.mu);
+        wk.stop = true;
+        wk.cv.notify_all();
     }
     std::lock_guard<std::mutex> sleep(p.sleepLock);
     p.stop = true;
@@ -1027,6 +1596,7 @@ int attach(anton_runtime *rt, int slot, Link *link, LogFn log, void *ctx)
         return -22;
     }
     Publisher &p = publisher();
+    Worker &wk = worker();
     std::lock_guard<std::mutex> life(p.life);
     {
         std::lock_guard<std::mutex> guard(p.pass);
@@ -1046,8 +1616,17 @@ int attach(anton_runtime *rt, int slot, Link *link, LogFn log, void *ctx)
     x->logCtx = ctx;
     x->wasLoading = link->loading.load();
     x->wasLoaded = link->loaded.load();
-    const int result = x->files.create(shmDir(), (int)getpid(), slot, Sizes(), MIN_GAP_NS, 0,
-                                       false, statusOf(rt, link));
+    x->loadsSeen = link->loads.load();
+    Sizes sizes;
+    if (const char *small = getenv("ANTON_SHM_PV_SMALL")) {
+        sizes.pvSmall = (uint32_t)strtoul(small, nullptr, 10);
+        sizes.pvSmallFit = sizes.pvSmall / 2;
+    }
+    if (const char *fit = getenv("ANTON_SHM_PV_SMALL_FIT")) {
+        sizes.pvSmallFit = (uint32_t)strtoul(fit, nullptr, 10);
+    }
+    const int result = x->files.create(shmDir(), (int)getpid(), slot, sizes, MIN_GAP_NS, 0,
+                                       false, statusOf(rt, link), true);
     if (result != 0) {
         x->logf(0, "anton: slot %d: no shared memory UI state: %s\n", slot,
                 x->files.error().c_str());
@@ -1056,6 +1635,13 @@ int attach(anton_runtime *rt, int slot, Link *link, LogFn log, void *ctx)
     }
     link->shmSlot.store(slot);
     {
+        std::lock_guard<std::mutex> lock(wk.mu);
+        if (!wk.rt) {
+            wk.rt = rt; /* (the process's one runtime; set before the worker starts) */
+        }
+        wk.list.push_back(x);
+    }
+    {
         std::lock_guard<std::mutex> guard(p.pass);
         p.rt = rt;
         p.list.push_back(x);
@@ -1063,6 +1649,21 @@ int attach(anton_runtime *rt, int slot, Link *link, LogFn log, void *ctx)
     if (!p.exitHook) {
         p.exitHook = true;
         atexit(atExit);
+    }
+    if (!wk.thread) {
+        const char *release = getenv("ANTON_SHM_RELEASE_MS");
+        if (release && release[0]) {
+            wk.releaseNs = (uint64_t)strtoull(release, nullptr, 10) * MS;
+        }
+        const char *delay = getenv("ANTON_SHM_VIEW_DELAY_MS");
+        wk.delayMs = delay && delay[0] ? atoi(delay) : 0;
+        const char *stats = getenv("ANTON_SHM_STATS");
+        wk.stats = stats && stats[0] && strcmp(stats, "0") != 0;
+        {
+            std::lock_guard<std::mutex> lock(wk.mu);
+            wk.stop = false;
+        }
+        wk.thread = new std::thread(workerLoop);
     }
     if (!p.thread) {
         {
@@ -1077,6 +1678,7 @@ int attach(anton_runtime *rt, int slot, Link *link, LogFn log, void *ctx)
 void detach(int slot)
 {
     Publisher &p = publisher();
+    Worker &wk = worker();
     std::lock_guard<std::mutex> life(p.life);
     Inst *x = nullptr;
     bool last = false;
@@ -1091,15 +1693,35 @@ void detach(int slot)
         }
         last = p.list.empty();
     }
-    if (last && p.thread) {
-        {
-            std::lock_guard<std::mutex> sleep(p.sleepLock);
-            p.stop = true;
+    if (x) {
+        /* out of the worker's list, and the worker out of the slot (§14.1)
+         * before the files go */
+        std::unique_lock<std::mutex> lock(wk.mu);
+        wk.list.erase(std::remove(wk.list.begin(), wk.list.end(), x), wk.list.end());
+        wk.cv.wait(lock, [&wk, x] { return wk.busy != x; });
+    }
+    if (last) {
+        /* the worker first, then the publisher (§14.1) */
+        if (wk.thread) {
+            {
+                std::lock_guard<std::mutex> lock(wk.mu);
+                wk.stop = true;
+            }
+            wk.cv.notify_all();
+            wk.thread->join();
+            delete wk.thread;
+            wk.thread = nullptr;
         }
-        p.wake.notify_all();
-        p.thread->join();
-        delete p.thread;
-        p.thread = nullptr;
+        if (p.thread) {
+            {
+                std::lock_guard<std::mutex> sleep(p.sleepLock);
+                p.stop = true;
+            }
+            p.wake.notify_all();
+            p.thread->join();
+            delete p.thread;
+            p.thread = nullptr;
+        }
     }
     if (!x) {
         return;

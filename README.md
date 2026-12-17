@@ -787,7 +787,7 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
   varying block lengths in `build/lv2_harness`); the roll's first steps a period late (LV2 has
   no "starting" state: the plugin hears of the roll in its first cycle).
 
-- **The UI's state in shared memory** (`docs/lv2-shm-protocol.md`, protocol 1; P2): each
+- **The UI's state in shared memory** (`docs/lv2-shm-protocol.md`, protocol 1.1; P2): each
   instance publishes its slot's page list, page views, value events and Lua widget frames in
   `/dev/shm/anton_<pid>_<slot>` and takes commands from UIs through
   `/dev/shm/anton_<pid>_<slot>.cmd` (made at `activate()` or a state restore, removed at
@@ -795,8 +795,11 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
   `zynlibs/anton/anton_shm.py` reads them, `plugins/lv2/widget/zynthian_widget_anton.py` is
   the uniwidgets widget. One publisher thread per process (`plugins/lv2/shm_publisher.cpp`,
   not real-time, never `run()`) reads the runtime's value and view rings, publishes at most
-  every 20 ms per section, and executes the commands (every call queued, timeout 0).
-  `ANTON_SHM_DIR` moves the files (tests).
+  every 20 ms per section, and executes the commands (every call queued, timeout 0). Protocol
+  1.1: a change generation per page (`PAGE_GENS`) and live views of the pages a UI watches
+  (its `watch_pages`, `PAGE_VIEWS`), all page views made by a view worker thread so the
+  publisher never waits for one. `ANTON_SHM_DIR` moves the files (tests); `ANTON_SHM_STATS=1`
+  logs the worker's page views, queue depth and bursts.
 
 ```sh
 tests/hostio_test.py                # the host-I/O backend from Python, no JACK: the grid at
@@ -806,6 +809,8 @@ tests/lv2plugin_test.py --jack      # jalv and Carla on a JACK server (a VM: "A 
 tests/lv2shm_test.py                # the UI state from another process: build/lv2_harness --serve
                                     # (attach, values, commands, the detail, frames, two instances)
 tests/lv2shm_test.py --jack         # the same from jalv and Carla (a JACK server)
+tests/lv2shm11_test.py              # protocol 1.1 (tests/shm11_reader.py, the harness): PAGE_GENS,
+                                    # the watch set, PAGE_VIEWS, the worker, a load's burst
 tests/shm_reader_test.py --writer real  # the reader's tests on the plugin's writer
                                     # (build/libanton_shm_writer.so)
 ANTON_WIDGET_REAL=harness tests/anton_widget_test.py RealPlugin  # the widget on the plugin
@@ -864,13 +869,14 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   (the window's scripts on Qt's offscreen platform), `pipes.sh`, `engine_test.py`,
   `jack_test.py` and `anton_test.py --jack` against `jackd -d dummy`, `widget_test.py`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `grid_fixtures_test.py`,
-  `hostio_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`
-  and `shm_reader_test.py --writer real` (the plugin's UI state), `tools/rename_gate.py`.
+  `hostio_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`,
+  `lv2shm11_test.py` and `shm_reader_test.py --writer real` (the plugin's UI state),
+  `tools/rename_gate.py`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.
 - **alpine** (musl, `-DHIRES=OFF`): the headless build, the library and the LV2 plugin;
   `anton_test.py`, `grid_fixtures_test.py`, `hostio_test.py`, `lv2plugin_test.py` (no lv2lint),
-  `lv2shm_test.py`, `shm_reader_test.py --writer real`,
+  `lv2shm_test.py`, `lv2shm11_test.py`, `shm_reader_test.py --writer real`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
 

@@ -1,21 +1,27 @@
 /*
  * shm_writer.h - one anton.lv2 instance's two shared memory files, the
- * writer's side of docs/lv2-shm-protocol.md (protocol 1): the state file
- * /dev/shm/anton_<pid>_<slot> and its .cmd file. The mechanics only (§1.3
- * creation, §1.4 cleanup and the sweep, §2.3 double buffers, §3.4 the
- * WIDGETS directory, §4.2 the value ring, §5.3 the reader blocks, §6.2 the
- * command consumer, the header's words); what is published when is the
- * publisher's (shm_publisher.cpp). Nothing here calls libanton.
+ * writer's side of docs/lv2-shm-protocol.md (protocol 1.0, and 1.1 with
+ * create(v11)): the state file /dev/shm/anton_<pid>_<slot> and its .cmd
+ * file. The mechanics only (§1.3 creation, §1.4 cleanup and the sweep, §2.3
+ * double buffers, §3.4 the WIDGETS directory, §4.2 the value ring, §5.3 the
+ * reader blocks, §6.2 the command consumer, the header's words; 1.1: §11
+ * PAGE_GENS, §13 the PAGE_VIEWS directory, entry states and pool); what is
+ * published when is the publisher's and the view worker's
+ * (shm_publisher.cpp). Nothing here calls libanton.
  *
- * One thread writes (the publisher; the tests' own). Times are the
- * caller's (nanoseconds of CLOCK_MONOTONIC, or a test's clock): the 20 ms
- * rule of §2.3 is checked against them.
+ * Each section has one writing thread (§14.1): the publisher writes the
+ * header words, PAGES, VALUES, WIDGETS, PAGE_GENS and the .cmd file's
+ * read_index; the view worker VIEW, DETAIL_VIEW and PAGE_VIEWS (the pv*
+ * calls). gen_any, the one word both increment, by fetch_add (§2.3).
+ * Times are the caller's (nanoseconds of CLOCK_MONOTONIC, or a test's
+ * clock): the 20 ms rule of §2.3 is checked against them.
  */
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace antonshm
@@ -25,6 +31,7 @@ namespace antonshm
 enum : uint32_t {
     MAJOR = 1,
     MINOR = 0,
+    MINOR_11 = 1,
     HEADER_LEN = 256,
     SECTION_ENTRY = 32,
     SEC_PAGES = 1,
@@ -32,12 +39,23 @@ enum : uint32_t {
     SEC_DETAIL_VIEW = 3,
     SEC_VALUES = 4,
     SEC_WIDGETS = 5,
+    SEC_PAGE_GENS = 6,
+    SEC_PAGE_VIEWS = 7,
     FLAG_ALIVE = 1,
     FLAG_DEVICE_MINI = 2,
     STATUS_RUNTIME_ALIVE = 1,
     STATUS_LOADING = 2,
     STATUS_NO_PRESET = 4,
     FEATURE_VIEW_PER_READER = 1,
+    FEATURE_PAGE_GENS = 4,
+    FEATURE_PAGE_VIEWS = 8,
+    PAGE_GENS_N = 32,      /* page_gen entries (§11.1); entry 0 the catch-all */
+    PV_PAGES = 32,         /* PAGE_VIEWS directory entries (page ids 1-31) */
+    PV_LARGE = 256 * 1024, /* §13.4: one buffer of a large slot */
+    PV_SMALL = 64 * 1024,  /* one buffer of a small slot */
+    PV_SMALL_FIT = 32 * 1024, /* a new entry's content up to this: small */
+    PV_NLARGE = 12,
+    PV_NSMALL = 20,
     VIEW_PREFIX = 16,
     NONE_BLOCK = 0xFFFFFFFFu,
     VALUE_RECORD = 128,
@@ -85,6 +103,10 @@ struct Sizes {
     uint32_t values = 512; /* records */
     uint32_t dir = 4096;
     uint32_t pool = 2 * (64 * 65536 + 1024 * 600 * 4); /* 13,303,808 (§3.4) */
+    /* 1.1: PAGE_VIEWS' small class (§13.4: 64 KiB, a new entry up to 32 KiB
+     * takes one; tests make them smaller) */
+    uint32_t pvSmall = PV_SMALL;
+    uint32_t pvSmallFit = PV_SMALL_FIT;
 };
 
 /* a value event as a VALUES record carries it (§4.1) */
@@ -111,6 +133,7 @@ struct Command {
 /* a reader block as the writer sees it (§5.2, §5.3) */
 struct Block {
     uint32_t owner, beat, page, mode, caps, rate, major, minor;
+    uint32_t watch; /* 1.1: watch_pages (offset 40), bit 0 cleared */
     bool present;
     bool listValid; /* the widget set read whole (the seqlock even and unmoved) */
     std::vector<int32_t> list;
@@ -135,7 +158,8 @@ class Files
      * 0, or -errno (what failed in error()) */
     int create(const std::string &dir, int pid, int slot, const Sizes &sizes = Sizes(),
                uint64_t minGapNs = MIN_GAP_NS, uint64_t nonce = 0, bool viewPerReader = false,
-               uint32_t status = STATUS_RUNTIME_ALIVE);
+               uint32_t status = STATUS_RUNTIME_ALIVE, bool v11 = false);
+    bool v11() const { return minor11; }
     /* §1.4: ALIVE off, magic 0 (release), the two files unlinked (when
      * unlink), unmapped */
     void cleanup(bool unlink = true);
@@ -164,8 +188,8 @@ class Files
     bool publishView(uint32_t sid, uint32_t index, uint32_t valuesAt, uint32_t layoutGen,
                      uint32_t page, uint32_t block, const void *json, uint32_t n, uint64_t now,
                      bool force = false);
-    /* the last publish refused for size: the section and the length (log) */
-    uint32_t lastTooBig() const { return tooBig; }
+    /* the length of this thread's last publish refused for size (log) */
+    uint32_t lastTooBig() const;
 
     /* VALUES (§4.2): records, then gen_any once */
     void pushValues(const Value *values, int n);
@@ -204,8 +228,54 @@ class Files
      * copied out, read_index advanced, unlocked */
     bool consume(std::vector<Command> &out);
 
-    /* the raw words (tests) */
+    /* the raw words (tests); an acquire load */
     uint32_t sectionGen(uint32_t sid, uint32_t index = 0) const;
+
+    /* --- 1.1, the publisher: PAGE_GENS (§11.2) --- */
+    /* one pass's increments: page_gen[p] for each bit p of mask (bit 0 the
+     * catch-all for ids >= 32), every entry then all_gen when all,
+     * pages_gen when pages; then the section's gen once and gen_any. At
+     * most one increment per entry */
+    void bumpPageGens(uint32_t mask, bool all, bool pages);
+    /* acquire loads (the worker's stamps): page_gen of page id p (>= 32:
+     * entry 0), all_gen, pages_gen */
+    uint32_t pageGen(uint32_t page) const;
+    uint32_t allGen() const;
+    uint32_t pagesGen() const;
+
+    /* --- 1.1, the view worker: PAGE_VIEWS (§13) --- */
+    /* the entry of page (1-31) fit for a content of bytes (prefix
+     * included): kept if it has one that holds it, else a free slot (a
+     * new entry: small up to 32 KiB, else large; one outgrowing small: a
+     * large one; no small free: a large one), the entries of release
+     * freed in the same re-layout, the changed states reset, the new
+     * directory published. A fresh small entry (never published) whose
+     * content is above 32 KiB moves to a large one. 1: the entry is there
+     * (see pvDue), 0: no room or too big (capacity 0), -1: a re-layout
+     * needed and the directory not due (20 ms) */
+    int pvPlace(uint32_t page, uint32_t bytes, uint32_t release, uint64_t now);
+    /* the same for n pages at once, in one re-layout (a fill: one directory
+     * publish, not one each 20 ms): the number of pages with an entry,
+     * or -1 */
+    int pvPlaceAll(const std::pair<uint32_t, uint32_t> *want, int n, uint32_t release,
+                   uint64_t now);
+    /* a re-layout that only frees the entries of release (false: the
+     * directory not due) */
+    bool pvRelease(uint32_t release, uint64_t now);
+    /* may page's entry be written at now: it has one, 20 ms since its last
+     * publish, and 20 ms since the directory publish that gave its region
+     * to it from another (or itself at other offsets) */
+    bool pvDue(uint32_t page, uint64_t now) const;
+    /* page's content (the 16-byte prefix, the JSON) to its entry (§2.3 on
+     * its state); false: no entry, too big or not due */
+    bool pvPublish(uint32_t page, const uint32_t prefix[4], const void *json, uint32_t n,
+                   uint64_t now);
+    uint32_t pvCapacity(uint32_t page) const;
+    bool pvHasContent(uint32_t page) const;
+    /* the pages that have an entry (bit p) */
+    uint32_t pvEntries() const;
+    /* state 0's burst_done (release), then gen_any */
+    void setBurstDone(uint32_t allGen);
 
   private:
     struct Section {
@@ -242,7 +312,27 @@ class Files
     uint64_t instanceNonce = 0;
     uint64_t minGap = MIN_GAP_NS;
     uint32_t statesOff = 0, poolOff = 0, poolLen = 0;
-    uint32_t tooBig = 0;
+    bool minor11 = false;
+    uint32_t pvSmallFit = PV_SMALL_FIT;
+    /* PAGE_VIEWS (the worker's): the states' offset, the pool, its slots
+     * (large ones first) and each page id's entry */
+    uint32_t pvStatesOff = 0, pvPoolOff = 0, pvPoolLen = 0;
+    struct PvSlot {
+        uint32_t cap = 0, off[2] = { 0, 0 };
+        int page = 0;        /* 0: free */
+        bool used = false;   /* ever given to an entry */
+        uint64_t freeAt = 0; /* the directory publish that took it from its last owner */
+    };
+    struct PvEntry {
+        int slot = -1;
+        uint64_t last = 0, notBefore = 0;
+        bool published = false;
+    };
+    PvSlot pvSlots[PV_NLARGE + PV_NSMALL];
+    PvEntry pv[PV_PAGES];
+    bool pvLayout(uint32_t release, const std::vector<std::pair<uint32_t, int>> &moves,
+                  uint64_t now);
+    void pvReset(uint32_t page, uint32_t id);
     std::vector<Section> sections;
     std::vector<Entry> entries;
     struct Seen {
