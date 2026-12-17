@@ -702,6 +702,19 @@ class Hidden11(Base):
 		self.assertTrue(all(v.page_fresh(p) for p in (1, 2, 3, 4)), "served and refreshed again")
 		self.assertIn(("request_paint", 0), self.model.events)
 
+	def test_prefetch_neighbours(self):
+		self.w.prefetch = "neighbours"
+		self.run_for(1.0)
+		v = self.w.viewer
+		self.assertEqual(v.watching, frozenset({1, 2}))
+		self.w.tab = 2
+		self.run_for(0.3)
+		self.assertEqual(v.watching, frozenset({2, 3, 4}))
+		self.model.switch(4)                            # (the source's switch: followed, the tab dropped)
+		self.run_for(0.3)
+		self.assertEqual((self.w.want, v.followed), (0, 4))
+		self.assertEqual(v.watching, frozenset({3, 4}))
+
 	def test_source_switch_followed(self):
 		self.run_for(1.0)
 		w = self.w

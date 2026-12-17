@@ -348,6 +348,8 @@ class Anton(zw.Widget):
 		if "pages" in k or "attach" in k:
 			self._take_pages()
 		if self._v11():
+			if "follow" in k and self.prefetch == "neighbours":
+				v.watch(self._prefetch())
 			s = self._shown_page()
 			d = self._ids[1] if self._ids else None
 			if ch.page_views:
