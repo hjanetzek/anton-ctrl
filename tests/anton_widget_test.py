@@ -335,6 +335,108 @@ class Detail(Base):
 		self.assertIn(("detail_close",), self.model.events)
 
 
+class Palette(Base):
+	"""Colours as zynthian's Qt Grid colours Anton pages: the editor's six -> the theme's palette roles
+	(uniwidgets API 0.9; an older uniwidgets: the hexes), others raw, empty white; Lua widgets: 0..5
+	the palette roles, 16 the cell's background"""
+
+	def roles(self):
+		return self.mod.PALETTE_ROLES
+
+	def resolved(self, c):
+		"""A role or zw.Color as the Tk theme draws it"""
+		from types import SimpleNamespace
+		from uniwidgets.core import theme as TH
+		from uniwidgets.tk import role_table
+		return TH.resolve(c() if callable(c) else c, role_table(SimpleNamespace()))
+
+	def test_selected_step_is_green(self):
+		"""Step Seq's selected step (PAD_SELECTED 03A598 while the detail shows) is paletteGreen
+		(the Tk theme's hl; 03A598 in themes that keep the editor's colours), not the select / active red"""
+		self.run_for(0.5)
+		pad = self.w.virtual("c173")
+		pad.set_value(1)
+		self.run_for(0.7)
+		pad.set_value(0)
+		self.run_for(0.5)
+		w = self.w
+		self.assertIsNotNone(w.detail)
+		# the preset recolours the held step (the fake keeps its recorded view: as the unit's
+		# step-seq-mk2-detail-native.json shows it)
+		pad3 = next(c for c in self.model.views[1]["controls"] if c["id"] == 173)
+		pad3["color"] = "03A598"
+		self.pub._dirty.add("view")
+		self.run_for(0.3)
+		self.assertEqual(w.colors[173], "03A598")
+		node = next(n for n in self.rt.nodes if n.kind == "momentary" and n.props.get("sym") == "c173")
+		col = node.props["color"]
+		col = col() if callable(col) else col
+		if self.roles():
+			self.assertEqual(w.color_of(173), "palette_green")
+			self.assertEqual(col, "palette_green")
+			self.assertEqual(self.resolved(col), "#00c000")         # (the Tk theme's palette_green)
+		else:
+			self.assertEqual(w.color_of(173), "#03a598")
+			self.assertEqual(col, "#03a598")
+		self.assertNotIn(self.resolved(col), ("#ff0000", self.resolved("select"), self.resolved("active")))
+		# the others: F49500 the orange role (or raw), 5A5A5A (an off step) raw
+		self.assertEqual(w.color_of(171), "palette_orange" if self.roles() else "#f49500")
+		off = next(c for c, h in w.colors.items() if h == "5A5A5A")
+		self.assertEqual(w.color_of(off), "#5a5a5a")
+		self.assertIsInstance(w.color_of(off), zw.Color)
+
+	def test_mapping(self):
+		self.run_for(0.5)
+		w = self.w
+		six = {"FFFFFF": "white", "F45C51": "red", "F49500": "orange", "529DEC": "blue", "03A598": "green",
+			   "C44795": "purple"}
+		for h, name in six.items():
+			w.colors[1] = h
+			self.assertEqual(w.color_of(1), f"palette_{name}" if self.roles() else "#" + h.lower())
+			kw = w._colour_kw(h)
+			self.assertEqual(kw, {"role": f"palette_{name}"} if self.roles() else {"color": "#" + h.lower()})
+		for raw in ("5A5A5A", "262626"):
+			w.colors[1] = raw
+			self.assertEqual(w.color_of(1), "#" + raw.lower())
+			self.assertEqual(w._colour_kw(raw), {"color": "#" + raw.lower()})
+		self.assertEqual(w._colour_kw(""), {"role": "palette_white"} if self.roles() else {"color": "#ffffff"})
+		# ANTON_WIDGET_PALETTE=raw: always the hexes
+		w.palette = False
+		w.colors[1] = "03A598"
+		self.assertEqual(w.color_of(1), "#03a598")
+		self.assertIs(w.list_palette(), False)
+
+	def test_display_list_palette(self):
+		import struct
+		from uniwidgets.core import displaylist as D
+		from uniwidgets.core.draw import Graphics
+		self.run_for(1.0)
+		dl = next(n for n in self.rt.nodes if n.kind == "displaylist")
+		bg = "palette_background" if self.roles() else "panel"
+		self.assertEqual(dl.props["bg"], bg)
+		m = D.colour_map(dl.props["palette"], dl.props["bg"])
+		names = ("white", "red", "orange", "blue", "green", "purple")
+		hexes = ("#ffffff", "#f45c51", "#f49500", "#529dec", "#03a598", "#c44795")
+		self.assertEqual([m[i] for i in range(6)],
+						 [f"palette_{n}" for n in names] if self.roles() else list(hexes))
+		self.assertEqual(m[16], bg)
+		# drawn: GREEN, BACKGROUND, a raw ARGB
+		ops = [(0x04, struct.pack("<IB3x", 0xFF000000, 4)), (0x13, struct.pack("<4f", 0, 0, 1, 1)),
+			   (0x04, struct.pack("<IB3x", 0xFF000000, 16)), (0x13, struct.pack("<4f", 1, 0, 1, 1)),
+			   (0x04, struct.pack("<IB3x", 0xFF5A5A5A, 255)), (0x13, struct.pack("<4f", 2, 0, 1, 1))]
+		data = b"ED" + bytes([1, 16]) + struct.pack("<HHIHH", 3, 1, len(ops), 0, 0)
+		for op, payload in ops:
+			data += struct.pack("<HHI", op, 0, len(payload)) + payload
+		g = Graphics(3, 1)
+		D.render(D.decode(data), g, 3, 1, m)
+		self.assertEqual([dict(i[2])["color"] for i in g.items if i[0] == "rect"],
+						 ["palette_green" if self.roles() else "#03a598", bg, "#5a5a5a"])
+		# the cells' backdrop on the same background
+		g = Graphics(800, 400)
+		self.w.draw_backdrop(g, None)
+		self.assertEqual(dict(g.items[0][2]).get("color"), bg)
+
+
 class Restart(Base):
 	def test_reattach_after_the_plugin_restarted(self):
 		self.run_for(0.5)
