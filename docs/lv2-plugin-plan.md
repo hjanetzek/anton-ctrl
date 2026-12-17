@@ -100,11 +100,24 @@ Instead of lanes as an engine-specific channel:
 - **MIDI out:** 14-bit CC/NRPN at frame offsets for MIDI-controlled engines (the same path as the
   notes).
 - The lane table (which pipe a CV port carries) is set by the preset (a target `{output=N}` in the
-  `modulation` module) and published in the shm UI state with names and ranges.
+  `modulation` module). **4 lanes per instance** (fixed ports). Static metadata in the TTL
+  (`lv2:name`, `lv2:minimum`/`lv2:maximum`, so bipolarity is known without shm); the dynamic part
+  in the shm state per lane: `active` (the preset feeds it: an unused lane is not offered as a
+  source), its name and its range.
 
-zynthian's modulation manager then needs no Anton case: a plugin's CV or control outputs are its
-generic sources (the same as any LV2 LFO plugin's), and electra-engine's planned jalv automation
-ring stays useful for driving plugins without CV inputs, fed from any source.
+**The owner's position (2026-12-17, with electra-engine): LV2 CV is supported by zynthian's
+modulation, it doesn't replace it.** The ModulationManager stays: bindings per ZS3/snapshot, base
+vs effective values, depth, curves, the learn UX, the jalv automation ring for plugins without CV
+inputs. A plugin's CV or control outputs become **generic sources** (any LV2 plugin's, not an Anton
+case), in two kinds of binding, both owned by the manager:
+- **routed:** a CV output to a plugin's CV input, a JACK connection the manager asks zynautoconnect
+  for (sample-accurate, no zynthian processing);
+- **sampled:** a CV or control output to any zctrl target, through electra-engine's planned
+  **native renderer** in zynlibs (a C JACK client reading CV ports per frame and writing the jalv
+  automation rings, CC at frames, or CV out; Python can't read JACK audio ports). It generalises
+  from "Anton lanes" to "any CV/control output".
+electra-engine starts with control outputs (per block, read from jalv's output values), then CV
+via the renderer.
 
 ## 5. Parameters as ports (for automation and generic hosts)
 
@@ -122,7 +135,17 @@ The plugin complements zynthian_engine_anton first, then may replace it:
   construction, modulation through LV2 outputs, the same plugin in desktop hosts;
 - **against:** the in-process engine's direct calls (page views, lanes without shm), already built
   and tested; the widget has to move to shm.
-electra-engine decides with the owner after phase 2 (the UI over shm working in zynthian).
+Before any replacement the plugin path must match the in-process engine on (electra-engine's
+list): the Grid's native pages including the Mini and detail pages; live colours on all pages;
+pushes by control id; the port map (Outputs, the master chain); timestamped lanes into modulation;
+snapshot state including zynthian's `zynthian_port_map`/`zynthian_layout`; load time and CPU per
+source. electra-engine decides with the owner after phase 2 (the UI over shm working in zynthian).
+
+The shm protocol (docs/lv2-shm-protocol.md) covers any page via the reader's page (and
+`VIEW_PER_READER`), detail pages (`DETAIL_VIEW`), value texts and origins (`VALUES`) and the last
+failed command (header). Still open for parity (2026-12-17): live colours of pages no reader shows
+(a per-page change generation, so a reader knows which page to fetch) and request/reply commands
+(a page view of page N without showing it, stats) with a request id and a reply section.
 
 ## 7. Steps
 
@@ -132,7 +155,7 @@ electra-engine decides with the owner after phase 2 (the UI over shm working in 
 | P2 | the shm UI state (§3) and the command ring; a uniwidgets declaration drawing it (Grid layout, AntonWidget), its tests | here (plugin, widget) | the Sequencer presets play and edit from zynthian's widget in a chain, as with the in-process engine |
 | P3 | CV and control outputs for lanes (§4), the `{output=N}` target, MIDI 14-bit at frames | here | an LFO preset's CV output modulates a plugin's CV input in a zynthian chain, sample-accurate |
 | P4 | cell ports (§5) if decided; desktop-host polish (`patch:Set` input) | here | automation of cells in Ardour |
-| Z | zynthian: the plugin in its LV2 list, the widget, the modulation manager taking LV2 CV/control outputs as sources | zynthian-ui (electra-engine) | a chain with anton.lv2 and a synth, modulated by it |
+| Z | zynthian: (1) anton.lv2 in the LV2 list and its widget (plugin-widgets); (2) the modulation manager taking CV/control outputs of any LV2 plugin as sources, routed and sampled (§4), control outputs first; (3) sampled CV via the native renderer in zynlibs, which also feeds the jalv automation ring | zynthian-ui (electra-engine, plugin-widgets) | a chain with anton.lv2 and a synth, modulated by it through a routed and a sampled binding |
 
 ## 8. Open points
 
@@ -140,7 +163,7 @@ electra-engine decides with the owner after phase 2 (the UI over shm working in 
    into `patch:Set`, CV and cell ports versus the shm protocol.
 2. Complement or replace zynthian_engine_anton (§6).
 3. The command ring's permissions (same user on zynthian; a socket otherwise?).
-4. CV lanes per instance: a fixed number (e.g. 4) and how presets assign them.
+4. ~~CV lanes per instance~~: 4, with per-lane `active` and name in shm (§4).
 5. **S2 is backend-independent, and both backends need it** (zynthian-host, 2026-12-16). Today's lag
    (notes a constant three JACK periods behind the transport, measured with jacktest as JACK
    transport master) isn't how notes leave: the JACK backend already writes them at frame offsets.
