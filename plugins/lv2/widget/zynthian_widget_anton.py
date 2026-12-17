@@ -3,14 +3,15 @@
 # ******************************************************************************
 # ZYNTHIAN PROJECT: Anton's LV2 plugin widget (a uniwidgets declaration, API 0.8)
 #
-# docs/lv2-plugin-plan.md P2, docs/lv2-shm-protocol.md (protocol 1.1). anton.lv2
+# docs/lv2-plugin-plan.md P2, docs/lv2-shm-protocol.md (protocol 1). anton.lv2
 # publishes its slot's UI state in /dev/shm/anton_<pid>_<slot>; this widget
 # shows it in zynthian's Tk and Qt UIs and in uniwidgets' standalone runner,
 # laid out as zynthian's Grid shows an in-process Anton source:
 #
 #   - the page tabs (the source's pages; detail pages are panels, not tabs),
 #     the status at the right of them (waiting, loading, not responding,
-#     display only, another UI choosing the page, the plugin's last error);
+#     display only, another UI choosing the page, the plugin's last error, a
+#     plugin of another protocol);
 #   - the page's grid (anton_grid.view_grid: the cells with their spans, the
 #     group label bands, a Mini preset's 4 x 2 grid and context buttons):
 #     numbers and lists as knobs, two-entry lists and toggle pads as toggles,
@@ -20,13 +21,13 @@
 #   - the detail page (the view's "overlay") framed over the page, as the unit
 #     and zynthian's Grid show it; BACK closes it (anton_detail_close).
 #
-# Pages: with a protocol 1.1 plugin (PAGE_VIEWS) the widget watches its page
-# tabs (prefetch), so every tab's view is live in the shared memory: a tab
+# Pages: the widget watches its page tabs (prefetch), so every tab's view is
+# live in the shared memory (PAGE_VIEWS): a tab
 # switch shows the cached page at once (its entry, fresh by its stamp; a stale
 # one is shown until the plugin republishes it), the source's current page is
 # followed as anton_shm.followed says (§12.3), and the grid is rebuilt only when
 # the shown page's layout_gen moves or another page shows (a recolour or a name
-# only relabels). A 1.0 plugin: VIEW and DETAIL_VIEW, the block's page.
+# only relabels).
 #
 # Values come from the views and the VALUES ring (anton_shm.Viewer); a control is
 # a zw.Virtual whose user changes go back as commands: a touch or a drag
@@ -224,7 +225,7 @@ class Anton(zw.Widget):
 	palette = None                  # None: the named colours mapped to the theme; False: the preset's own colours
 	shm_dir = None                  # None: $ANTON_SHM_DIR, else /dev/shm
 	slot = None                     # None: $ANTON_SHM_SLOT, else found (the only file of the pid)
-	prefetch = "tabs"               # 1.1: the pages watched besides the shown one: "tabs", "neighbours", "none"
+	prefetch = "tabs"               # the pages watched besides the shown one: "tabs", "neighbours", "none"
 
 	def __init__(self):
 		self.viewer = None
@@ -291,7 +292,7 @@ class Anton(zw.Widget):
 			self.viewer.show(page=self.want, widgets=A.WIDGETS_PAGE, widget_rate=self.rate)
 
 	def _prefetch(self):
-		"""The pages watched (1.1): the tabs, or the shown page's neighbours, or none"""
+		"""The pages watched: the tabs, or the shown page's neighbours, or none"""
 		ids = [t[0] for t in self.tabs]
 		if self.prefetch == "tabs":
 			return ids
@@ -301,19 +302,11 @@ class Anton(zw.Widget):
 			return ids[max(0, i - 1):i + 2]
 		return ()
 
-	def _v11(self):
-		return self.viewer is not None and self.viewer.has_page_views
-
 	def _shown_page(self):
 		"""The page id shown: the tab asked for, else the source's current page (as followed)"""
-		v = self.viewer
 		if self.want:
 			return self.want
-		if v is None:
-			return None
-		if self._v11():
-			return v.followed
-		return v.view_meta.page if v.view_meta is not None else self.current
+		return self.viewer.followed if self.viewer is not None else None
 
 	# ---- the tick: poll the shared memory ----------------------------------------------------------
 
@@ -327,8 +320,8 @@ class Anton(zw.Widget):
 			self.t_tick = now
 			return
 		if self.t_tick is not None and now - self.t_tick > RESHOW_GAP:
-			# (hidden meanwhile: the heartbeat stopped, the plugin stopped publishing frames and,
-			# 1.1, serving the watched pages: watched again, shown from the cache until refreshed)
+			# (hidden meanwhile: the heartbeat stopped, the plugin stopped publishing frames and
+			# serving the watched pages: watched again, shown from the cache until refreshed)
 			self._show()
 			self.viewer.request_paint(0)
 		self.t_tick = now
@@ -347,20 +340,17 @@ class Anton(zw.Widget):
 				self._show()
 		if "pages" in k or "attach" in k:
 			self._take_pages()
-		if self._v11():
-			if "follow" in k and self.prefetch == "neighbours":
-				v.watch(self._prefetch())
-			s = self._shown_page()
-			d = self._ids[1] if self._ids else None
-			if ch.page_views:
-				sv = v.view_of(s)                      # (the detail page its overlay shows)
-				ov = sv.get("overlay") if sv else None
-				d = ov.get("page") if isinstance(ov, dict) else d
-			if ch.page_views & {s, d} or k & {"follow", "attach", "block", "pages"} or \
-					k & {"view", "detail"} and v.page_meta(s) is None:
-				self._take_view(bool(ch.page_layouts & {s, d}) or "attach" in k)
-		elif k & {"view", "layout", "detail", "detail_layout", "attach", "block"}:
-			self._take_view(bool(k & {"layout", "detail_layout", "attach"}))
+		if "follow" in k and self.prefetch == "neighbours":
+			v.watch(self._prefetch())
+		s = self._shown_page()
+		d = self._ids[1] if self._ids else None
+		if ch.page_views:
+			sv = v.view_of(s)                          # (the detail page its overlay shows)
+			ov = sv.get("overlay") if sv else None
+			d = ov.get("page") if isinstance(ov, dict) else d
+		if ch.page_views & {s, d} or k & {"follow", "attach", "block", "pages"} or \
+				k & {"view", "detail"} and v.page_meta(s) is None:
+			self._take_view(bool(ch.page_layouts & {s, d}) or "attach" in k)
 		if ch.values:
 			for key in ch.values:
 				self._value(key)
@@ -391,8 +381,7 @@ class Anton(zw.Widget):
 		if tabs != self.tabs:
 			self.tabs = tabs
 			self.rev += 1
-			if self._v11():
-				self.viewer.watch(self._prefetch())
+			self.viewer.watch(self._prefetch())
 		self._sync_tab()
 
 	def _sync_tab(self):
@@ -415,26 +404,18 @@ class Anton(zw.Widget):
 		if page_id != self.want:
 			self.want = page_id
 			self._show()
-			if self._v11() and self.viewer.view_of(page_id) is not None:
+			if self.viewer is not None and self.viewer.view_of(page_id) is not None:
 				self._take_view(True)       # (the cached page at once: no round trip, §12)
 
 	def _views(self):
 		"""(page view, detail view or None, (page id, detail page id)) to show"""
 		v = self.viewer
-		if self._v11():
-			s = self._shown_page()
-			view = v.view_of(s)
-			ov = view.get("overlay") if view else None
-			d = ov.get("page") if isinstance(ov, dict) else None
-			dview = v.view_of(d) if d is not None else None
-			return view, dview, (s, d if dview is not None else None)
-		view = v.view
+		s = self._shown_page()
+		view = v.view_of(s)
 		ov = view.get("overlay") if view else None
-		dview = v.detail if isinstance(ov, dict) else None
-		if dview is not None and (dview.get("page") or {}).get("id") != ov.get("page"):
-			dview = None                # (VIEW's overlay can come a few ms before its DETAIL_VIEW)
-		return view, dview, ((view or {}).get("page", {}).get("id"),
-							 (dview or {}).get("page", {}).get("id") if dview else None)
+		d = ov.get("page") if isinstance(ov, dict) else None
+		dview = v.view_of(d) if d is not None else None
+		return view, dview, (s, d if dview is not None else None)
 
 	def _take_view(self, layout):
 		"""The shown page's view (and its detail's): the grid recomputed when another page shows
@@ -748,6 +729,8 @@ class Anton(zw.Widget):
 		if v is None:
 			return
 		if not v.attached:
+			if v.protocol_error:
+				return self._set_status(f"plugin: {v.protocol_error}", "alert")
 			return self._set_status(f"waiting for the plugin (pid {self.pid})", "warning")
 		if not v.responding:
 			return self._set_status("not responding", "alert")

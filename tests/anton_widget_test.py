@@ -9,11 +9,11 @@ frames, tests/fixtures/shm-widget). No JACK, no libanton.
   (a pad's set_value, a knob's turn_pot on the current page's knobs and step_value elsewhere, a
   switch callback's push, a Lua widget's touches), display list frames and the widget rate, the
   detail panel (opened by a held pad, closed by BACK), re-attaching after the plugin restarted,
-  showing again after a hidden spell, display-only (the .cmd file not writable);
+  showing again after a hidden spell, display-only (the .cmd file not writable), a plugin
+  without PAGE_VIEWS (a stale bundle) refused with a status;
 - the Tk backend on uniwidgets' tkinter stand-in and the Qt backend offscreen: the tree drawn,
   the display list's items;
-- every core runtime test again against a protocol 1.1 plugin (the *11 classes), and 1.1's live
-  hidden pages (Hidden11): the tabs watched, a tab switch shown from the cache at once (no
+- live hidden pages (Hidden): the tabs watched, a tab switch shown from the cache at once (no
   round trip), a hidden page's change taken without a rebuild and shown on switching, values
   and recolours without a rebuild (layout_gen), watched again after a hidden spell, the
   source's page switch followed.
@@ -29,6 +29,7 @@ are skipped. Qt tests need PySide6.
 import importlib.util
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -79,7 +80,6 @@ def shm_base():
 @unittest.skipUnless(HAVE_ZW, "uniwidgets 0.8 not importable")
 class Base(unittest.TestCase):
 	name = "step-seq-mk2"
-	v11 = False                 # the fake plugin speaks protocol 1.1 (PAGE_GENS, PAGE_VIEWS, its view worker)
 
 	def setUp(self):
 		self.dir = tempfile.mkdtemp(prefix="anton-widget-test-", dir=shm_base())
@@ -99,7 +99,7 @@ class Base(unittest.TestCase):
 		detail = F.load_views(dpath) if dpath.exists() else None
 		self.model = F.FixtureModel(views, detail=detail, frames=frames(self.name), clock=self.now)
 		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.now,
-							   sizes={"pool": 4 << 20}, v11=self.v11).start()
+							   sizes={"pool": 4 << 20}).start()
 
 	def now(self):
 		return self.clock.t
@@ -152,6 +152,22 @@ class Attach(Base):
 		self.pub = None
 		self.run_for(0.3)
 		self.assertIn("waiting for the plugin", self.w.status[0])
+		self.assertIsNone(self.w.page)
+
+	def test_stale_plugin(self):
+		"""A plugin without PAGE_VIEWS (section 7 renamed in its table: an older anton.lv2): refused,
+		the status says why"""
+		self.pub.close()
+		self.start()
+		mm = self.pub.w.mm
+		n, tab = struct.unpack_from("<II", mm, 48)
+		for i in range(n):
+			if struct.unpack_from("<H", mm, tab + 32 * i)[0] == A.SEC_PAGE_VIEWS:
+				struct.pack_into("<H", mm, tab + 32 * i, 99)
+		with self.assertLogs("anton_shm", "ERROR"):
+			self.run_for(1.5)
+		self.assertFalse(self.w.viewer.attached)
+		self.assertEqual(self.w.status, ("plugin: needs protocol 1 with PAGE_VIEWS (sections 6 and 7)", "alert"))
 		self.assertIsNone(self.w.page)
 
 
@@ -500,15 +516,15 @@ class Mini(Base):
 
 @unittest.skipUnless(HAVE_ZW, "uniwidgets 0.8 not importable")
 class Backends(unittest.TestCase):
-	"""The Tk backend on the stand-in and Qt offscreen, in real time against a publisher thread"""
-	v11 = False
+	"""The Tk backend on the stand-in and Qt offscreen, in real time against a publisher thread (its
+	view worker a thread of its own)"""
 
 	def setUp(self):
 		self.dir = tempfile.mkdtemp(prefix="anton-widget-test-", dir=shm_base())
 		os.environ["ANTON_SHM_DIR"] = self.dir
 		views = F.load_views(PAGES / "basic-lfo-mk2-pages-native.json")
 		self.model = F.FixtureModel(views, frames=frames("basic-lfo-mk2"))
-		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, v11=self.v11).start().run(0.005)
+		self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir).start().run(0.005)
 
 	def tearDown(self):
 		self.pub.close()
@@ -577,57 +593,12 @@ class Backends(unittest.TestCase):
 			m.rt.w._release()
 
 
-class Backends11(Backends):
-	"""The backends against a 1.1 plugin (its view worker a thread of its own)"""
-	v11 = True
-
-
-# ---- protocol 1.1: every test above against a 1.1 plugin, and live hidden pages -------------------------
-
-class Attach11(Attach):
-	v11 = True
-
-
-class Pages11(Pages):
-	v11 = True
-
-
-class Values11(Values):
-	v11 = True
-
-
-class Widgets11(Widgets):
-	v11 = True
-
-
-class Detail11(Detail):
-	v11 = True
-
-
-class Palette11(Palette):
-	v11 = True
-
-
-class Restart11(Restart):
-	v11 = True
-
-
-class DisplayOnly11(DisplayOnly):
-	v11 = True
-
-
-class Mini11(Mini):
-	v11 = True
-
-
-class Hidden11(Base):
+class Hidden(Base):
 	"""Live hidden pages (§12-§14): the widget watches its tabs"""
-	v11 = True
 
 	def test_tabs_watched(self):
 		self.run_for(1.0)
 		v = self.w.viewer
-		self.assertTrue(v.has_page_views)
 		self.assertEqual(v.watching, frozenset({1, 2, 3, 4}))
 		self.assertEqual([b.watch for b in self.pub.w.readers() if b.present], [0b11110])
 		self.assertTrue(all(v.page_fresh(p) for p in (1, 2, 3, 4)))

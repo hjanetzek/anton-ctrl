@@ -3,7 +3,7 @@
 # ******************************************************************************
 # ZYNTHIAN PROJECT: a fake anton.lv2 writer of the shared memory protocol
 #
-# docs/lv2-shm-protocol.md (protocol 1.1), the plugin's side in pure Python,
+# docs/lv2-shm-protocol.md (protocol 1), the plugin's side in pure Python,
 # following the spec's C writer sketch (§1.3 creation, §2.3 double buffers,
 # §3.4 the WIDGETS directory, §4.2 the value ring, §5.3 the reader blocks,
 # §6.2 the command consumer, §7 the publisher's pass). A test fixture: the
@@ -21,9 +21,8 @@
 #   cmds = w.consume()                           # the command ring
 #   w.cleanup()                                  # ALIVE off, magic 0, unlink
 #
-# Protocol 1.1 as options, a features bit each (a real 1.1 writer sets both):
+# The other pages:
 #
-#   w = ShmWriter(page_gens=True, page_views=True)
 #   w.bump_pages({2, 3}); w.bump_pages(all_pages=True, pages_list=True)   # PAGE_GENS (§11.2)
 #   w.serve({1, 2}, now)                         # the served set (entries kept 10 s after, §12.2)
 #   w.publish_page(2, view, values_at, stamp, layout=True)    # a PAGE_VIEWS entry (§13.4: size
@@ -68,7 +67,7 @@ log = logging.getLogger("anton_shm_writer")
 Command = namedtuple("Command", "index cmd flags control arg producer value y value_id arg2 arg3")
 NO_VALUE_ID = (S.CMD_TOUCH_CONTROL, S.CMD_POT_CONTROL)     # (bytes 32-39: i32 arg2, arg3, §6.1)
 ReaderBlock = namedtuple("ReaderBlock", "index owner_pid beat page widgets_mode widgets caps widget_rate "
-										"reader_major reader_minor present watch", defaults=(0,))
+										"reader_major reader_minor present watch", defaults=(0,))   # (reader_minor: reserved)
 
 
 class _Slot:
@@ -95,21 +94,17 @@ class _Sec:
 
 class ShmWriter:
 	"""One instance's two files, written as the plugin writes them. sizes: {"pages", "view",
-	"detail", "values" (records), "dir", "pool"} overrides (defaults: the v1 writer's);
-	view_per_reader: the VIEW_PER_READER table (a VIEW and DETAIL_VIEW per block). 1.1: page_gens
-	(features bit 2, PAGE_GENS), page_views (bit 3, PAGE_VIEWS; sizes "pv_large", "pv_small",
-	"pv_nlarge", "pv_nsmall" override the pool's classes)."""
+	"detail", "values" (records), "dir", "pool", and the PAGE_VIEWS pool's classes "pv_large",
+	"pv_small", "pv_nlarge", "pv_nsmall"} overrides (defaults: the plugin's)."""
 
-	def __init__(self, pid=None, slot=0, shm_dir=S.SHM_DIR, min_gap=0.020, clock=time.monotonic,
-				 view_per_reader=False, sizes=None, nonce=None, page_gens=False, page_views=False):
+	def __init__(self, pid=None, slot=0, shm_dir=S.SHM_DIR, min_gap=0.020, clock=time.monotonic, sizes=None,
+				 nonce=None):
 		self.pid = os.getpid() if pid is None else pid
 		self.slot, self.shm_dir, self.min_gap, self.clock = slot, shm_dir, min_gap, clock
-		self.view_per_reader = view_per_reader
 		sz = {"pages": 64 * KB, "view": 256 * KB, "detail": 256 * KB, "values": 512, "dir": 4 * KB, "pool": POOL,
 			  "pv_large": PV_LARGE, "pv_small": PV_SMALL, "pv_nlarge": PV_NLARGE, "pv_nsmall": PV_NSMALL}
 		sz.update(sizes or {})
 		self.sizes = sz
-		self.page_gens, self.page_views = page_gens, page_views
 		self._gen_lock = threading.Lock()   # (gen_any is the one word two threads increment: fetch_add, §2.3)
 		self.pv_layout_gen = {}             # page id -> its layout_gen (§13.2: per page id, never moved by a move)
 		self.pv_last = {}                   # page id -> last content publish
@@ -152,14 +147,9 @@ class ShmWriter:
 		self.cfd, self.cmm, self.cw = cfd, cmm, memoryview(cmm).cast("I")
 
 		sz = self.sizes
-		layout = [(S.SEC_PAGES, 0, sz["pages"], 2)]
-		for i in (range(CMD_BLOCKS) if self.view_per_reader else (0,)):
-			layout += [(S.SEC_VIEW, i, sz["view"], 2), (S.SEC_DETAIL_VIEW, i, sz["detail"], 2)]
-		layout += [(S.SEC_VALUES, 0, sz["values"] * S.VALUE_RECORD, 1), (S.SEC_WIDGETS, 0, sz["dir"], 2)]
-		if self.page_gens:
-			layout.append((S.SEC_PAGE_GENS, 0, PAGE, 1))
-		if self.page_views:
-			layout.append((S.SEC_PAGE_VIEWS, 0, PAGE, 2))
+		layout = [(S.SEC_PAGES, 0, sz["pages"], 2), (S.SEC_VIEW, 0, sz["view"], 2), (S.SEC_DETAIL_VIEW, 0, sz["detail"], 2),
+				  (S.SEC_VALUES, 0, sz["values"] * S.VALUE_RECORD, 1), (S.SEC_WIDGETS, 0, sz["dir"], 2),
+				  (S.SEC_PAGE_GENS, 0, PAGE, 1), (S.SEC_PAGE_VIEWS, 0, PAGE, 2)]
 		tab = 256
 		off = PAGE
 		secs = []
@@ -173,19 +163,15 @@ class ShmWriter:
 		off += S.PV_STATES * S.PV_STATE
 		self.pool_off = _round(off)
 		self.pv_pool_off = _round(self.pool_off + sz["pool"])
-		self.pv_pool_size = 2 * (sz["pv_nlarge"] * sz["pv_large"] + sz["pv_nsmall"] * sz["pv_small"]) \
-			if self.page_views else 0
+		self.pv_pool_size = 2 * (sz["pv_nlarge"] * sz["pv_large"] + sz["pv_nsmall"] * sz["pv_small"])
 		length = _round(self.pv_pool_off + self.pv_pool_size)
 		fd, tmp = self._new(self.path, length, 0o644)
 		mm = mmap.mmap(fd, length)
 		w = memoryview(mm).cast("I")
-		minor = 1 if self.page_gens or self.page_views else 0
-		struct.pack_into("<HHII", mm, 4, 1, minor, 256, length)
+		struct.pack_into("<HHII", mm, 4, S.PROTOCOL_MAJOR, S.PROTOCOL_MINOR, 256, length)
 		w[5], w[6], w[7] = self.slot, self.pid, S.FLAG_ALIVE
 		struct.pack_into("<Q", mm, 32, self.nonce)
-		w[11] = (S.FEATURE_VIEW_PER_READER if self.view_per_reader else 0) | \
-			(S.FEATURE_PAGE_GENS if self.page_gens else 0) | (S.FEATURE_PAGE_VIEWS if self.page_views else 0)
-		w[12], w[13] = len(secs), tab
+		w[12], w[13] = len(secs), tab           # (features, w[11]: 0, as the plugin's)
 		w[S.W_STATUS] = S.STATUS_RUNTIME_ALIVE
 		self.secs = {}
 		for i, (sid, index, cap, o0, o1) in enumerate(secs):
@@ -195,20 +181,18 @@ class ShmWriter:
 		self.fd, self.mm, self.w = fd, mm, w
 		self.length = length
 		self._publish(self.secs[(S.SEC_WIDGETS, 0)], self._dir_content([]), True)     # (empty)
-		if self.page_gens:
-			s = self.secs[(S.SEC_PAGE_GENS, 0)]
-			w[s.off[0] // 4] = S.PV_PAGES                    # n (the rest: zeros)
-			self._set_len(s, 0, S.PAGE_GENS_HEADER + 4 * S.PV_PAGES)
-		if self.page_views:
-			self.pv_slots = []
-			o = self.pv_pool_off
-			for cls, n in (("large", sz["pv_nlarge"]), ("small", sz["pv_nsmall"])):
-				cap = sz[f"pv_{cls}"]
-				for _ in range(n):
-					self.pv_slots.append(_Slot(cls, cap, o))
-					o += 2 * cap
-			self.pv_entry = {}                               # page id -> its _Slot
-			self._publish(self.secs[(S.SEC_PAGE_VIEWS, 0)], self._pv_dir_content(), True)
+		s = self.secs[(S.SEC_PAGE_GENS, 0)]
+		w[s.off[0] // 4] = S.PV_PAGES                        # n (the rest: zeros)
+		self._set_len(s, 0, S.PAGE_GENS_HEADER + 4 * S.PV_PAGES)
+		self.pv_slots = []
+		o = self.pv_pool_off
+		for cls, n in (("large", sz["pv_nlarge"]), ("small", sz["pv_nsmall"])):
+			cap = sz[f"pv_{cls}"]
+			for _ in range(n):
+				self.pv_slots.append(_Slot(cls, cap, o))
+				o += 2 * cap
+		self.pv_entry = {}                                   # page id -> its _Slot
+		self._publish(self.secs[(S.SEC_PAGE_VIEWS, 0)], self._pv_dir_content(), True)
 		mm[0:4] = S.STATE_MAGIC
 		os.rename(tmp, self.path)
 		return self
@@ -292,16 +276,16 @@ class ShmWriter:
 		data = pages if isinstance(pages, (bytes, bytearray)) else json.dumps(pages).encode()
 		return self._publish(self.secs[(S.SEC_PAGES, 0)], data, force)
 
-	def publish_view(self, view, page=1, block=S.NONE_BLOCK, layout=False, index=0, detail=False,
+	def publish_view(self, view, page=1, block=S.NONE_BLOCK, layout=False, detail=False,
 					 values_at=None, force=False):
 		"""VIEW (or DETAIL_VIEW): the prefix (values_at: VALUES' gen now, unless given; layout_gen,
 		incremented with layout=True or a new page; page; block), then the JSON. view None with
 		detail=True: no detail (length 0)."""
 		sid = S.SEC_DETAIL_VIEW if detail else S.SEC_VIEW
-		s = self.secs[(sid, index)]
+		s = self.secs[(sid, 0)]
 		if view is None:
 			return self._publish(s, b"", force)
-		key = (sid, index)
+		key = sid
 		lg, last_page = self.layout_gen.get(key, (0, None))
 		if layout or page != last_page:
 			lg = (lg + 1) & S.M
@@ -388,7 +372,7 @@ class ShmWriter:
 		self._gen_any()
 		return True
 
-	# ---- 1.1: PAGE_GENS (§11) -------------------------------------------------------------------
+	# ---- PAGE_GENS (§11) ------------------------------------------------------------------------
 
 	def _pg_w(self):
 		return self.secs[(S.SEC_PAGE_GENS, 0)].off[0] // 4
@@ -425,7 +409,7 @@ class ShmWriter:
 		self._gen_any()
 		return True
 
-	# ---- 1.1: PAGE_VIEWS (§13) ------------------------------------------------------------------
+	# ---- PAGE_VIEWS (§13) -----------------------------------------------------------------------
 
 	def _pv_state_w(self, p):
 		return (self.pv_states_off + p * S.PV_STATE) // 4
@@ -542,7 +526,7 @@ class ShmWriter:
 			lg = (lg + 1) & S.M
 			self.pv_layout_gen[p] = lg
 		va = self.values_gen() if values_at is None else values_at
-		st = (self.page_gen(p) if self.page_gens else 0) if stamp is None else stamp
+		st = self.page_gen(p) if stamp is None else stamp
 		content = struct.pack("<IIII", va, lg, p, st) + data
 		sw = self._pv_state_w(p)
 		b = self.w[sw + 2] ^ 1                              # never the active buffer

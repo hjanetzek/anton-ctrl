@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """shm_reader_test.py - the reader side of the Anton plugin's shared memory protocol
-(docs/lv2-shm-protocol.md, protocol 1.1): zynlibs/anton/anton_shm.py against the fake writer
+(docs/lv2-shm-protocol.md, protocol 1): zynlibs/anton/anton_shm.py against the fake writer
 zynlibs/anton/anton_shm_writer.py, which follows the spec's C writer sketch; and
 zynlibs/anton/anton_grid.py on the recorded page views. No JACK, no libanton.
 
-- attaching: the glob, several slots (shm_slot), header checks (slot, pid, magic, version),
-  re-attach on a re-created file (new nonce, new inode), the writer gone, the writer heartbeat;
+- attaching: the glob, several slots (shm_slot), header checks (slot, pid, magic, version), a
+  writer without sections 6 or 7 refused loudly (protocol_error), re-attach on a re-created file (new nonce, new inode), the writer gone, the writer heartbeat;
 - double buffers: a copy overlapping a publish dropped and taken at the next poll; a parse
   failure final for its gen; the idle poll;
 - VALUES: in order, lapped between polls (resume at gen - 384), lapped during a copy, a
@@ -14,7 +14,7 @@ zynlibs/anton/anton_grid.py on the recorded page views. No JACK, no libanton.
 - WIDGETS: frames, a reassignment during a copy, length 0 (keep the last);
 - reader blocks: claim, beat, presence, widgets_gen seqlock, several readers (blocks 0 and 1,
   VIEW served to block 0 only), take-over of a silent live block after 5 s, a dead owner's,
-  VIEW_PER_READER, the shared attachment per process (acquire);
+  the shared attachment per process (acquire);
 - commands: records as sent, a busy lock (kept queued, turn deltas summed), a full ring,
   value ids over 32 bytes refused, bursts from several processes;
 - display-only (the .cmd not writable): no block, no commands, VIEW index 0;
@@ -22,11 +22,8 @@ zynlibs/anton/anton_grid.py on the recorded page views. No JACK, no libanton.
 - concurrency: a writer process publishing as fast as it can (min_gap 0) and pushing values,
   the reader never taking a torn view or record (--stress SECONDS, default 1).
 
-Protocol 1.1 (§16; the fake writer's page_gens / page_views options, anton_shm_fake.Publisher's
-view worker):
-- the matrix: a 1.1 reader against a 1.0 writer (no watch_pages written), a 1.0 reader (minor=0,
-  and master's reader as built) against a 1.1 writer (sections 6 and 7 skipped, no warning from
-  this reader), 1.1 against 1.1, PAGE_GENS alone;
+The other pages (§11-§16; anton_shm_fake.Publisher's view worker):
+- the entries at attach, the idle poll;
 - PAGE_GENS: the table, an increment during the copy, n from the section;
 - PAGE_VIEWS: entries and the lazy parse, unwatched pages ignored, an entry republished or moved
   during its copy, R2 (a copy through an older directory's offsets after a dropped take), a reset
@@ -36,23 +33,23 @@ view worker):
   stamp and by the 1 s cap;
 - bursts and fills (§13.5): burst_done with the current page first, a second bulk change in a
   burst, the 1 s cap, a watch-all fill without a bulk change, a fill after a hidden spell;
-- the 1.1 writer: PAGE_GENS before PAGES, the 20 ms rule per target, one page view for the entry
+- the writer: PAGE_GENS before PAGES, the 20 ms rule per target, one page view for the entry
   and VIEW, the size classes and a move without a rebuild (R3), DETAIL_VIEW length 0, LOADING,
   the value refresh once a second, gen_any by fetch_add;
-- concurrency (Stress11): a 1.1 writer process republishing, moving and reassigning entries at
+- concurrency (Stress11): a writer process republishing, moving and reassigning entries at
   full speed, the reader never taking a torn entry or another page's.
 
 With --writer real the same tests run against the plugin's writer (plugins/lv2/shm_writer.cpp,
-build/libanton_shm_writer.so, through tests/shm_real_writer.py) instead of the fake: 1.0 and 1.1
-(PAGE_GENS, the watch set, PAGE_VIEWS' placement and publishes are the C++ writer's;
-anton_shm_fake.Publisher's scheduling runs over it). Skipped there: PAGE_GENS alone (the plugin
-writes both 1.1 sections or neither).
+build/libanton_shm_writer.so, through tests/shm_real_writer.py) instead of the fake (PAGE_GENS,
+the watch set, PAGE_VIEWS' placement and publishes are the C++ writer's;
+anton_shm_fake.Publisher's scheduling runs over it).
 
     tests/shm_reader_test.py [--stress SECONDS] [--writer fake|real] [--writer-lib PATH] [-v]
 """
 import argparse
 import json
 import logging
+import mmap
 import multiprocessing as mp
 import os
 import shutil
@@ -149,8 +146,11 @@ class Attach(Base):
         self.assertEqual((r.slot, r.block), (3, 0))
         self.assertIn("attach", ch.kinds)
         self.assertEqual(r.pages["current"], 1)
+        self.assertNotIn((1, "value"), r.values, "VIEW parsed when asked for")
+        self.assertEqual(r.view["page"]["id"], 1)
         self.assertEqual(r.values[(1, "value")].display, 64.0)
         self.assertEqual(r.view_meta.page, 1)
+        self.assertEqual(r.poll().values, {(1, "value")}, "the parse's values: in the next poll's changes")
         self.assertFalse(r.poll(), "an idle poll finds nothing")
 
     def test_no_file_and_retry(self):
@@ -177,6 +177,56 @@ class Attach(Base):
         r = self.reader()
         r.poll()
         self.assertFalse(r.attached, "the header's slot must match the name")
+
+    def _retag(self, path, sid, new):
+        """Section sid of the state file's table renamed to new (an id the reader skips: a writer without it)"""
+        with open(path, "r+b") as f:
+            mm = mmap.mmap(f.fileno(), 0)
+            try:
+                n, tab = struct.unpack_from("<II", mm, 48)
+                for i in range(n):
+                    if struct.unpack_from("<H", mm, tab + i * A.SECTION_ENTRY)[0] == sid:
+                        struct.pack_into("<H", mm, tab + i * A.SECTION_ENTRY, new)
+            finally:
+                mm.close()
+
+    def test_missing_sections(self):
+        """A writer without PAGE_GENS or PAGE_VIEWS (a stale bundle): refused loudly, logged once,
+        attached once the file has them"""
+        for sid in (A.SEC_PAGE_GENS, A.SEC_PAGE_VIEWS):
+            with self.subTest(section=sid):
+                w = self.writer()
+                self._retag(w.path, sid, 99)
+                r = self.reader()
+                with self.assertLogs("anton_shm", "ERROR") as cm:
+                    ch = r.poll()
+                self.assertFalse(r.attached)
+                self.assertIn("protocol", ch.kinds)
+                self.assertIn("needs protocol 1 with PAGE_VIEWS", r.protocol_error)
+                self.assertIn("stale anton.lv2", cm.output[0])
+                with self.assertNoLogs("anton_shm", "ERROR"):
+                    ch = self.tick(r, 1.1)
+                self.assertFalse(r.attached or "protocol" in ch.kinds, "retried, logged once")
+                self._retag(w.path, 99, sid)
+                ch = self.tick(r, 1.1)
+                self.assertTrue(r.attached)
+                self.assertIn("protocol", ch.kinds)
+                self.assertIsNone(r.protocol_error)
+                r.close()
+                self.readers.remove(r)
+                w.cleanup()
+                self.writers.remove(w)
+
+    def test_other_major(self):
+        w = self.writer()
+        with open(w.path, "r+b") as f:
+            f.seek(4)
+            f.write(struct.pack("<H", 2))
+        r = self.reader()
+        with self.assertLogs("anton_shm", "ERROR"):
+            r.poll()
+        self.assertFalse(r.attached)
+        self.assertIn("protocol 2", r.protocol_error)
 
     def test_recreated(self):
         w = self.writer()
@@ -260,11 +310,11 @@ class DoubleBuffers(Base):
         r._after_copy = during
         ch = self.tick(r)
         self.assertNotIn("view", ch.kinds, "the copy is dropped")
-        self.assertEqual(r.values[(1, "value")].display, 1.0)
+        self.assertEqual(r.view["controls"][0]["values"][0]["value"], 1)
         r._after_copy = None
         ch = self.tick(r)
         self.assertIn("view", ch.kinds)
-        self.assertEqual(r.values[(1, "value")].display, 4.0)
+        self.assertEqual(r.view["controls"][0]["values"][0]["value"], 4)
 
     def test_parse_failure_final(self):
         w = self.writer()
@@ -530,18 +580,6 @@ class Blocks(Base):
         self.tick(r, 1.1)
         self.assertEqual(r.block, 1)
 
-    def test_view_per_reader(self):
-        w = self.writer(view_per_reader=True)
-        r0, r1 = self.reader(), self.reader()
-        r0.poll()
-        r1.poll()
-        w.publish_view(view_json(1, [control(1, 1)]), page=1, block=0, index=0)
-        w.publish_view(view_json(4, [control(1, 4)]), page=4, block=1, index=1)
-        self.tick(r0)
-        r1.poll()
-        self.assertEqual((r0.view_meta.page, r1.view_meta.page), (1, 4))
-        self.assertTrue(r0.view_served and r1.view_served)
-
     def test_shared_per_process(self):
         w = self.writer()
         v1 = A.acquire(os.getpid(), shm_dir=self.dir, clock=self.clock)
@@ -684,6 +722,7 @@ class DisplayOnly(Base):
         self.assertFalse(r.full)
         self.assertIsNone(r.block)
         self.assertFalse(r.set_value(1, 1.0), "display-only: nothing sent")
+        self.assertEqual(r.view["page"]["id"], 1)
         self.assertEqual(r.values[(1, "value")].display, 1.0)
         self.assertFalse(r.view_served)
 
@@ -770,12 +809,7 @@ def _stress_writer(d, stop, ready):
     os._exit(0)
 
 
-# ---- protocol 1.1 (§11-§16) ---------------------------------------------------------------------------
-
-def _has11():
-    import inspect
-    return "page_views" in inspect.signature(W.ShmWriter.__init__).parameters
-
+# ---- the other pages (§11-§16) ------------------------------------------------------------------------
 
 def pages_list(ids, current=1, detail=()):
     return {"current": current, "device": "mk2",
@@ -794,21 +828,11 @@ def page_views(n=4, big=()):
 
 
 class Base11(Base):
-    def setUp(self):
-        if not _has11():
-            self.skipTest("a writer without the 1.1 options")
-        super().setUp()
-
-    def writer11(self, **kw):
-        kw.setdefault("page_gens", True)
-        kw.setdefault("page_views", True)
-        return self.writer(**kw)
-
     def publisher(self, n=4, worker="manual", min_gap=0.0, big=(), **kw):
         self.model = F.FixtureModel(page_views(n, big), clock=self.clock)
         kw.setdefault("sizes", {"pool": 1 << 16})
         self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.clock,
-                               min_gap=min_gap, v11=kw.pop("v11", True), worker=worker, **kw).start()
+                               min_gap=min_gap, worker=worker, **kw).start()
         self.writers.append(self.pub.w)
         return self.pub
 
@@ -825,69 +849,9 @@ class Base11(Base):
         return ch
 
 
-class Matrix(Base11):
-    """§16: 1.0 / 1.1 readers against 1.0 / 1.1 writers"""
-
-    def test_reader11_writer10(self):
+class Attach11(Base11):
+    def test_entries_at_attach(self):
         w = self.writer()
-        w.publish_pages(pages_list([1, 2]))
-        w.publish_view(view_json(1, [control(1, 5)]), page=1)
-        r = self.reader()
-        r.watch([2])
-        r.poll()
-        self.assertFalse(r.has_page_views or r.has_page_gens)
-        self.assertEqual(w.cw[(W.CMD_BLOCKS_OFF + r.block * A.BLOCK_SIZE) // 4 + A.B_WATCH], 0,
-                         "no watch_pages for a 1.0 writer")
-        self.assertEqual(w.readers()[0].reader_minor, 1)
-        self.assertEqual(r.values[(1, "value")].display, 5.0)
-        self.assertEqual(r.view_of(1)["page"]["id"], 1, "view_of: VIEW when it shows the page")
-        self.assertIsNone(r.view_of(2))
-        self.assertTrue(r.settled)
-
-    def test_reader10_writer11(self):
-        w = self.writer11()
-        w.publish_pages(pages_list([1, 2]))
-        w.publish_view(view_json(1, [control(1, 5)]), page=1)
-        w.publish_page(2, view_json(2, [control(2, 7)]))
-        with self.assertNoLogs("anton_shm", "WARNING"):
-            r = self.reader(minor=0)
-            r.watch([2])
-            r.poll()
-        self.assertTrue(r.attached)
-        self.assertFalse(r.has_page_views or r.has_page_gens, "sections 6 and 7 skipped")
-        self.assertNotIn((A.SEC_PAGE_GENS, 0), r._sections)
-        b = w.readers()[0]
-        self.assertEqual((b.watch, b.reader_minor), (0, 0))
-        self.assertEqual(r.values[(1, "value")].display, 5.0)
-        self.assertNotIn((2, "value"), r.values)
-
-    def test_master_reader_writer11(self):
-        """The 1.0 reader as built (master's anton_shm.py) attaches to a 1.1 writer; it logs the
-        spurious section 6 warning (§15's reader note) that this branch's reader fixes"""
-        try:
-            src = subprocess.run(["git", "-C", str(REPO), "show", "master:zynlibs/anton/anton_shm.py"],
-                                 capture_output=True, text=True, check=True).stdout
-        except (OSError, subprocess.CalledProcessError):
-            self.skipTest("no git / no master")
-        import types
-        old = types.ModuleType("anton_shm_master")
-        exec(compile(src, "anton_shm_master.py", "exec"), old.__dict__)
-        if old.PROTOCOL_MINOR != 0:
-            self.skipTest("master's reader is 1.1 already")
-        w = self.writer11()
-        w.publish_view(view_json(1, [control(1, 5)]), page=1)
-        r = old.AntonShm(os.getpid(), shm_dir=self.dir, clock=self.clock)
-        try:
-            with self.assertLogs("anton_shm", "WARNING") as cm:
-                r.poll()
-            self.assertTrue(r.attached)
-            self.assertEqual(r.values[(1, "value")].display, 5.0)
-            self.assertTrue(any("section 6/0" in m for m in cm.output))
-        finally:
-            r.close()
-
-    def test_reader11_writer11(self):
-        w = self.writer11()
         w.publish_pages(pages_list([1, 2, 3]))
         w.publish_view(view_json(1, [control(1, 5)]), page=1)
         w.publish_page(1, view_json(1, [control(1, 5)]))
@@ -896,7 +860,6 @@ class Matrix(Base11):
             r = self.reader()
             r.watch([3])
             ch = r.poll()
-        self.assertTrue(r.has_page_views and r.has_page_gens)
         self.assertEqual(w.readers()[0].watch, 1 << 3)
         self.assertEqual(ch.page_views, {1, 3})
         self.assertEqual(r.page_view(3)["page"]["id"], 3)
@@ -904,8 +867,8 @@ class Matrix(Base11):
         self.assertEqual(r.page_meta(3).page, 3)
 
     def test_idle_poll(self):
-        """An idle poll against a 1.1 writer: gen_any and the beats, nothing else"""
-        w = self.writer11()
+        """An idle poll: gen_any and the beats, nothing else"""
+        w = self.writer()
         w.publish_pages(pages_list([1, 2]))
         w.publish_page(1, view_json(1, []))
         w.publish_page(2, view_json(2, []))
@@ -921,22 +884,9 @@ class Matrix(Base11):
         self.assertFalse(self.tick(r))
         self.assertFalse(self.tick(r))
 
-    def test_page_gens_alone(self):
-        w = self.writer11(page_views=False)
-        w.publish_pages(pages_list([1, 2]))
-        r = self.reader()
-        r.watch([2])
-        r.poll()
-        self.assertTrue(r.has_page_gens)
-        self.assertFalse(r.has_page_views)
-        self.assertEqual(w.readers()[0].watch, 0, "no watch_pages without PAGE_VIEWS")
-        w.bump_pages({2})
-        self.assertEqual(self.tick(r).page_gens, {2})
-
-
 class PageGens(Base11):
     def test_table(self):
-        w = self.writer11()
+        w = self.writer()
         r = self.reader()
         r.poll()
         self.assertEqual(len(r.page_gens.gens), 32)
@@ -957,7 +907,7 @@ class PageGens(Base11):
 
     def test_increment_during_copy(self):
         """§11.3: g remembered from before the copy: an increment during it is seen at the next poll"""
-        w = self.writer11()
+        w = self.writer()
         r = self.reader()
         r.poll()
         done = []
@@ -974,7 +924,7 @@ class PageGens(Base11):
         self.assertEqual((r.page_gen(2), r.page_gen(3)), (1, 1))
 
     def test_n_from_the_section(self):
-        w = self.writer11()
+        w = self.writer()
         s = w.secs[(A.SEC_PAGE_GENS, 0)]
         w.w[s.off[0] // 4] = 8                          # n = 8
         w.bump_pages({12})
@@ -990,7 +940,7 @@ class PageGens(Base11):
 
 class PageViews(Base11):
     def test_entries_and_lazy_parse(self):
-        w = self.writer11()
+        w = self.writer()
         w.publish_pages(pages_list(range(1, 7)))
         for p in range(1, 7):
             w.publish_page(p, view_json(p, [control(p, p)]))
@@ -1010,7 +960,7 @@ class PageViews(Base11):
         self.assertEqual(r.values[(5, "value")].display, 5.0)
 
     def test_unwatched_ignored(self):
-        w = self.writer11()
+        w = self.writer()
         w.publish_pages(pages_list([1, 2, 3]))
         w.publish_page(3, view_json(3, [control(3, 3)]))
         r = self.reader()
@@ -1021,7 +971,7 @@ class PageViews(Base11):
         self.assertEqual(self.tick(r).page_views, {3}, "taken once watched, without a writer change")
 
     def test_republished_during_copy(self):
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]))
         r = self.reader()
         r.watch([2])
@@ -1044,7 +994,7 @@ class PageViews(Base11):
 
     def test_relayout_during_copy(self):
         """A move (outgrowing the small class) while the reader copies: the directory moved, dropped"""
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]))
         r = self.reader()
         r.watch([2])
@@ -1072,7 +1022,7 @@ class PageViews(Base11):
         """R2: a reader whose last directory take was dropped still holds the older offsets; an
         entry copied through them is dropped even though the directory's gen didn't move during
         the copy (it differs from the gen of the directory whose offsets were used)"""
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]))
         r = self.reader()
         r.watch([2, 4])
@@ -1102,7 +1052,7 @@ class PageViews(Base11):
         self.assertEqual(r.page_view(4)["page"]["id"], 4)
 
     def test_reset_keeps_the_last(self):
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]))
         r = self.reader()
         r.watch([2])
@@ -1117,7 +1067,7 @@ class PageViews(Base11):
     def test_release_and_back(self):
         """§12.2: kept 10 s after leaving the served set, released at the next re-layout; the
         reader keeps its last content; served again: new buffers, the same layout_gen"""
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]), layout=True)
         r = self.reader()
         r.watch([2])
@@ -1140,7 +1090,7 @@ class PageViews(Base11):
         self.assertTrue(r.page_fresh(2))
 
     def test_bad_directory_entries(self):
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]))
         w.publish_page(3, view_json(3, [control(3, 1)]))
         s = w.secs[(A.SEC_PAGE_VIEWS, 0)]
@@ -1156,7 +1106,7 @@ class PageViews(Base11):
         self.assertEqual(r._pv_dir, {})
 
     def test_stamp_staleness(self):
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, view_json(2, [control(2, 1)]))
         r = self.reader()
         r.watch([2])
@@ -1171,7 +1121,7 @@ class PageViews(Base11):
         self.assertTrue(r.page_fresh(2))
 
     def test_parse_failure_final(self):
-        w = self.writer11()
+        w = self.writer()
         w.publish_page(2, b"{broken")
         r = self.reader()
         r.watch([2])
@@ -1187,7 +1137,7 @@ class PageViews(Base11):
 
     def test_values_at_per_page(self):
         """A hidden page's snapshot, parsed late, older than records applied: rewound, re-applied"""
-        w = self.writer11()
+        w = self.writer()
         r = self.reader()
         r.watch([2, 3, 4, 5])
         r.poll()
@@ -1206,7 +1156,7 @@ class PageViews(Base11):
     def test_lapped_late_snapshot(self):
         """§13.3: lapped VALUES and a hidden page's snapshot >= 512 records behind: the rewind resumes
         inside the ring (no loop); the page's next refresh repairs it"""
-        w = self.writer11()
+        w = self.writer()
         r = self.reader()
         r.watch([2])
         r.poll()
@@ -1474,7 +1424,7 @@ class Worker11(Base11):
         views = F.load_views(PAGES / "step-seq-mk2-pages-native.json")
         detail = F.load_views(PAGES / "step-seq-mk2-detail-native.json")
         self.model = F.FixtureModel(views, detail=detail, clock=self.clock)
-        self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.clock, v11=True,
+        self.pub = F.Publisher(self.model, pid=os.getpid(), slot=0, shm_dir=self.dir, clock=self.clock,
                                worker="manual", sizes={"pool": 1 << 16}).start()
         self.writers.append(self.pub.w)
         r = self.reader()
@@ -1523,7 +1473,7 @@ class Worker11(Base11):
         self.assertIn(pub.refreshes - n, (2, 3), "page 2 refreshed at most once a second")
 
     def test_gen_any_fetch_add(self):
-        w = self.writer11()
+        w = self.writer()
         g0 = w.w[A.W_GEN_ANY]
         import threading
         ts = [threading.Thread(target=lambda: [w._gen_any() for _ in range(20000)]) for _ in range(3)]
@@ -1535,13 +1485,11 @@ class Worker11(Base11):
 
 
 class Stress11(Base):
-    """A 1.1 writer process at full speed (min_gap 0): entries republished, moved between size
+    """A writer process at full speed (min_gap 0): entries republished, moved between size
     classes and reassigned, PAGE_GENS bumped, values pushed; the reader never takes a torn entry,
     nor one of another page"""
 
     def test_concurrent(self):
-        if not _has11():
-            self.skipTest("a writer without the 1.1 options")
         ctx = mp.get_context("fork") if "fork" in mp.get_all_start_methods() else mp.get_context()
         stop = ctx.Event()
         ready = ctx.Event()
@@ -1572,7 +1520,7 @@ class Stress11(Base):
             p.join()
         self.assertGreater(taken, 10)
         if STRESS > 1:
-            print(f"\nstress 1.1: {taken} entries taken ({moves} large) in {STRESS:.0f} s, none torn",
+            print(f"\nstress (entries): {taken} entries taken ({moves} large) in {STRESS:.0f} s, none torn",
                   file=sys.stderr)
 
 
@@ -1580,7 +1528,7 @@ def _stress_writer11(d, stop, ready):
     """Contents made beforehand, so the loop publishes as fast as Python can: 12 pages, 8 variants
     each (one in 8 over 64 KiB: moves between the size classes), a page in and out of the served
     set (released, its slot reused by others), PAGE_GENS bumps, values"""
-    w = W.ShmWriter(shm_dir=d, min_gap=0, page_gens=True, page_views=True,
+    w = W.ShmWriter(shm_dir=d, min_gap=0,
                     sizes={"pool": 1 << 16, "pv_nlarge": 4, "pv_nsmall": 6}).create()
     w.publish_pages(pages_list(range(1, 13)))
     variants = {}
@@ -1677,9 +1625,17 @@ def main():
     STRESS = args.stress
     if args.writer == "real":
         sys.path.insert(0, str(HERE))
+        import inspect
         import shm_real_writer
         shm_real_writer.load(args.writer_lib)
         W.ShmWriter = shm_real_writer.RealShmWriter
+        if "page_views" in inspect.signature(W.ShmWriter.__init__).parameters:
+            class Real(shm_real_writer.RealShmWriter):      # (a writer that still has its 1.0 mode: never)
+                def __init__(self, *a, **kw):
+                    kw.setdefault("page_gens", True)
+                    kw.setdefault("page_views", True)
+                    super().__init__(*a, **kw)
+            W.ShmWriter = Real
         print(f"the plugin's writer: {args.writer_lib}", file=sys.stderr)
     logging.basicConfig(level=logging.ERROR)
     unittest.main(argv=[sys.argv[0]] + rest, verbosity=2 if args.verbose else 1)
