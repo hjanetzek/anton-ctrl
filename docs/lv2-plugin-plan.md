@@ -1,7 +1,8 @@
 # Plan: Anton as an LV2 plugin (libanton in a host's process, the UI as shared state)
 
 Status: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2's
-writer built (2026-12-16, branch `wip/lv2-p2`; §10), its widget plugin-widgets'; P3, P4 and Z
+writer built (2026-12-16, branch `wip/lv2-p2`; §10), its protocol 1.1 writer (2026-12-17,
+branch `wip/lv2-shm11`; §11), its widget and the 1.1 reader plugin-widgets'; P3, P4 and Z
 open. Asked by the owner after the question "could we make an
 LV2 plugin based on libanton, with the UI state and draw commands sent to the host, as
 zynthian-fm1player does?". zynthian stays the main target; desktop LV2 hosts come for free where
@@ -332,4 +333,96 @@ which the plugin refused: neither instance of a Carla project took its preset, s
 runs (§9) measured Step Seq twice. Taken now with or without the NUL. jalv 1.10's console
 shows no output port values (`monitors` keeps the default, `-p` prints nothing for them), so
 `shm_slot` is checked in the harness.
+
+## 11. P2's protocol 1.1 writer as built (2026-12-17)
+
+The plugin's side of `docs/lv2-shm-protocol.md` §11-§17 (protocol 1.1: `PAGE_GENS`, the watch
+set, `PAGE_VIEWS`, the view worker), branch `wip/lv2-shm11`. The 1.1 reader is
+plugin-widgets'; the tests use their own (`tests/shm11_reader.py`).
+
+**Threads and ownership** (`plugins/lv2/shm_publisher.cpp`):
+- **The publisher** (§10's thread) keeps the command rings, `anton_read_values` and
+  `anton_read_view` (still their only caller), `VALUES`, `PAGES` (`anton_pages`, the current
+  page and the page ids from it), `WIDGETS`, the header, and now `PAGE_GENS`: each pass's
+  view events give `page_gen` increments by §11.2's attribution (at most one per page per
+  pass; a page id >= 32 to entry 0), CONTROLS_CHANGED, a load's or restore's end and an
+  overflow of the view ring an all-pages bump with `all_gen` and `pages_gen`; nothing while
+  `LOADING`. `PAGE_GENS` is published before `PAGES`. A load's end is seen by a counter the
+  instance moves (`Link::loads`), so a restore shorter than a pass is not missed. It also
+  keeps a layout counter per page id (the layout events by the same attribution). It calls
+  `anton_page_view` no more: the widget sets (mode 1: the Lua widgets of the block's page and
+  its detail) come from the worker's latest views, taken only when made after the last
+  all-pages bump.
+- **The view worker** (one per process, started and stopped with the publisher, stopped
+  first) makes every `anton_page_view` call and writes `VIEW`, `DETAIL_VIEW` and
+  `PAGE_VIEWS`. The publisher hands it, per slot and under the worker's mutex (held for
+  microseconds, never across a library call), the served set (the current page, the present
+  blocks' pages and `watch_pages`, cut to the pages `PAGES` lists), VIEW's block and page, the
+  layout counters, the controls with value events, a values-lost count and `LOADING`, and
+  wakes it (a condition variable) when anything of that moved or a page was bumped. It hands
+  back each page's view (widgets, sizes, overlay). The worker adds the open detail page (the
+  last view's `"overlay"`) and VIEW's page to the served set.
+- **Scheduling:** round-robin over the slots, one call per slot per round; per slot the dirty
+  page of §14.3's priority (current or VIEW's page; the detail; own events, told by
+  `page_gen` having moved more than `all_gen`; all-pages bumps, new and reset entries; value
+  refreshes), lowest page id first, whose targets (the entry, VIEW, DETAIL_VIEW as they show
+  it) are past 20 ms. A page is dirty when its stamp or `all_gen` moved since its last call,
+  it has no content, VIEW or DETAIL_VIEW changed to it (or VIEW's block), a snapshot is due
+  after lost values, or a value refresh is due (at most once a second; a control's page from
+  the views made, an unknown control refreshes every served page). Stamps: `all_gen`, then
+  `page_gen[p]`, then `VALUES`' gen, all acquire loads before the call. A failed call (a page
+  that isn't there) counts as done until its page is bumped (VIEW's and DETAIL_VIEW's page:
+  retried every 50 ms, §10.10); a timeout holds the slot for 50 ms. Idle it sleeps until woken,
+  20 ms while dirty pages wait for their 20 ms, else at most 100 ms.
+- **One call, every target:** the entry first (placed or moved if it doesn't fit), then
+  `VIEW` if it shows the page (`layout_gen` moves for a new page or block or when the page's
+  layout counter moved), then `DETAIL_VIEW` if the page is the open detail; `DETAIL_VIEW`
+  length 0 when a view says the overlay closed. `burst_done = all_gen` once every served page
+  was made (or failed) from a stamp taken after that bump and the current page is known.
+- **Cleanup:** an instance's detach takes it off the publisher's list, then the worker's, and
+  waits (the condition variable) until the worker is not in that slot before its files go.
+
+**The files** (`plugins/lv2/shm_writer.cpp`): header and `.cmd` minor 1, `features` bits 2 and 3;
+the table's `PAGE_GENS` (single-buffered, 4 KiB, n = 32, created with gen 1) and `PAGE_VIEWS`
+(the directory, 2 x 4 KiB); the 33 entry states after the widget states; the pool after the
+widget pool: 12 large slots (2 x 256 KiB) and 20 small (2 x 64 KiB), 8,912,896 bytes, never
+written but by a publish (the state file 23.5 MB of address space). A page entering the served
+set gets its entry in one re-layout with the other new ones (a watch-all fill is one directory
+publish, not one every 20 ms), sized by its last view (unknown: small); a fresh small entry
+whose first content is above 32 KiB, or one outgrowing 64 KiB, moves to a large slot; no
+compaction; an entry out of the served set for 10 s is released. A region another entry had is
+written 20 ms after the directory publish that took it at the earliest (free slots ready for
+writing are taken first). Every `gen_any` increment is a `fetch_add` (R1, the 1.0 paths too).
+The tests' C interface (`anton_shmw_*`) still makes 1.0 files.
+
+**Environment:** `ANTON_SHM_STATS=1` logs the worker's page views a second, queue depth and
+each burst (§17's numbers). For tests: `ANTON_SHM_RELEASE_MS`, `ANTON_SHM_PV_SMALL` /
+`ANTON_SHM_PV_SMALL_FIT` (the small class), `ANTON_SHM_VIEW_DELAY_MS` (a late firmware
+thread); `ANTON_LV2_LAYOUT` (the plugin: a preset's project layout, "mini" for the Mini's
+pages).
+
+**Tests** (host only, no JACK):
+
+| Test | What | Result |
+| --- | --- | --- |
+| `tests/lv2shm11_test.py` | the harness with Step Seq in its Mini layout (9 pages), the 1.1 test reader: the header (minor 1, bits 2 and 3, `.cmd` minor 1), the current page served with no watch; every page watched, entries stamped and fresh; a step toggled recolours hidden pages 3 and 5 (their `page_gen` alone, republished, no `layout_gen` move); a page switch (Next) bumps the old and new page, VIEW follows with the entry already fresh; the detail (a held pad) bumps the current and detail page, served without its bit, DETAIL_VIEW 0 when closed; an unwatched page's kept entry stale by its stamp, released after the delay (page id 0), watched again with its `layout_gen`; a load: nothing bumped while LOADING, one all-pages bump, `pages_gen`, every entry new with a new `layout_gen`, `burst_done`; a value changing 20 times a second refreshes only its page, once a second; with every view 100 ms late the burst takes 1.2 s, the current page first then by page id, and values set meanwhile come back within 21 ms, the heartbeat moving; Step Seq mk2 with a small class just above page 1's view: page 1 moves to a large entry when the detail's overlay makes it longer, pages 2-4 keep their place and `layout_gen` | passes; under TSan (`build-tsan`, `-DSANITIZE_THREAD=ON`, four harness processes) no report |
+| `tests/lv2shm_test.py` | the 1.0 tests on the 1.1 writer (only the `features` check changed: bits 0 and 1 clear, 2 and 3 set) | passes; under TSan no report (also `build-tsan/lv2_harness --quick`) |
+| `tests/shm_reader_test.py` (both writers), `tests/anton_widget_test.py` RealPlugin, `ctest` (10 tests, `lv2shm11_test` added) | | pass |
+
+**§17 on the host** (x86_64, a stand-in for the Duet; `ANTON_SHM_STATS`):
+- A page view costs 0.2-0.3 ms on an idle firmware thread (one-page bursts 0.2-0.5 ms).
+- **A load's burst**, Mini Step Seq with all 9 pages watched (the largest shipped preset: no
+  shipped preset has 12 pages): 9 page views, queue depth 9, `burst_done` 2.1-2.5 ms after
+  the all-pages bump (16.5 ms under TSan); the reader saw it 2.1 ms after `LOADING` cleared.
+  With page views 100 ms late (a busy firmware thread) the burst took 1.2 s and the
+  publisher's work (commands, values, heartbeat) did not wait for it.
+- A watch-all fill (8 pages besides the current one, the reader already present): 7.4 ms
+  from writing `watch_pages` to every entry fresh (one re-layout; ~170 ms with one re-layout
+  per page, which the batched assignment replaced).
+- **While a sequencer runs:** the shipped presets change neither values nor views while the
+  transport rolls (Step Seq's and Euclid Drums' playheads are widget frames; the LFO presets
+  modulate without value events), so the refresh load is zero. With a value set 20 times a
+  second (Swing, page 8): 5 page views in 5 s, all page 8's (the control's page known from the
+  views made); the fallback (every served page once a second) ran only for the values before
+  the first views. To be measured on the Duet with a preset whose values move while it plays.
 

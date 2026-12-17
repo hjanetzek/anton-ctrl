@@ -179,7 +179,8 @@ class Plugin(unittest.TestCase):
                          A.STATUS_RUNTIME_ALIVE)
         self.assertTrue(r.flags & A.FLAG_ALIVE)
         self.assertFalse(r.flags & A.FLAG_DEVICE_MINI)
-        self.assertEqual(r.features, 0, "v1: no VIEW_PER_READER, no BITMAP_ONLY")
+        self.assertEqual(r.features & 3, 0, "no VIEW_PER_READER, no BITMAP_ONLY")
+        self.assertEqual(r.features & 12, 12, "1.1: PAGE_GENS and PAGE_VIEWS, together")
         self.assertIn((188, "value"), r.values)
 
     def test_02_present_and_heartbeat(self):

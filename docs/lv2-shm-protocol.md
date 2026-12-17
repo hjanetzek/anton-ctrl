@@ -13,7 +13,8 @@ plugin-widgets, anton-zynthian, electra-engine.**
 - **Protocol 1.1** (§11-§17, additions only): live views of pages no reader shows, for parity
   with zynthian's in-process Grid. Drafted in `docs/lv2-shm-protocol-1.1.md` (110ea83, revision 2
   4a28d6c) and folded in here as minor 1 after the reviews (Appendix A: what the drafts dropped
-  and how the review points were taken). Not built yet. Where §1-§10 say how a 1.1 writer
+  and how the review points were taken). Built: the plugin's writer (2026-12-17, branch
+  `wip/lv2-shm11`; `docs/lv2-plugin-plan.md` §11); the reader is plugin-widgets'. Where §1-§10 say how a 1.1 writer
   differs, they say so ("1.1:"); a 1.0 reader can ignore those notes.
 
 Context for P2: the reader is a uniwidgets declaration, and uniwidgets 0.7 lacks what it needs.

@@ -285,6 +285,12 @@ int loadPreset(Anton *self, anton_runtime *rt, const std::string &rel)
         return ANTON_EINVAL;
     }
     const std::string path = self->bundle + "presets/" + rel;
+    /* (tests: ANTON_LV2_LAYOUT, the project layout a preset is loaded
+     * with: "mini" for a Mini preset's many pages; default "auto") */
+    const char *layout = getenv("ANTON_LV2_LAYOUT");
+    if (layout && layout[0]) {
+        anton_source_layout(rt, self->slot, layout);
+    }
     self->link.loading.store(true);
     const int result = whenFree([&] {
         return anton_source_load(rt, self->slot, path.c_str(), nullptr, nullptr, self->jackOut,
@@ -292,6 +298,7 @@ int loadPreset(Anton *self, anton_runtime *rt, const std::string &rel)
     });
     /* (a failed load leaves no source in the slot) */
     self->link.loaded.store(result == ANTON_OK);
+    self->link.loads.fetch_add(1);
     self->link.loading.store(false);
     if (result != ANTON_OK) {
         lv2_log_error(&self->logger, "anton: slot %d: %s could not be loaded: %s\n", self->slot,
@@ -730,6 +737,7 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
             if (result == ANTON_OK) {
                 self->link.loaded.store(true);
             }
+            self->link.loads.fetch_add(1);
             self->link.loading.store(false);
             if (result == ANTON_OK) {
                 restored = true;

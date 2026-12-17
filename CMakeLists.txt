@@ -534,7 +534,7 @@ if(PYTHON3)
 	if(TARGET anton_lv2)
 		add_test(NAME shm_reader_test_real COMMAND "${PYTHON3}" "${T}/shm_reader_test.py"
 			--writer real --writer-lib "$<TARGET_FILE:anton_shm_writer>")
-		foreach(t lv2plugin_test lv2shm_test lv2bundle_test)
+		foreach(t lv2plugin_test lv2shm_test lv2shm11_test lv2bundle_test)
 			add_test(NAME ${t} COMMAND "${PYTHON3}" "${T}/${t}.py" --build "${CMAKE_BINARY_DIR}")
 		endforeach()
 	endif()
