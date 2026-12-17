@@ -292,7 +292,12 @@ class Plugin11(Base):
             th.join()
         loading = [s for s in samples if s[1] & A.STATUS_LOADING]
         self.assertTrue(loading, "the load seen (LOADING)")
-        self.assertEqual(len({s[3] for s in loading}), 1, "nothing bumped while LOADING")
+        # (a sample reads the status before PAGE_GENS, and the writer bumps the load's end and
+        # clears LOADING in one pass: the samples at the window's edges may straddle it)
+        inner = [s for k, s in enumerate(samples[1:-1], 1)
+                 if all(x[1] & A.STATUS_LOADING for x in samples[k - 1:k + 2])]
+        self.assertGreater(len(inner), 3, "the load seen (LOADING)")
+        self.assertEqual(len({s[3] for s in inner}), 1, "nothing bumped while LOADING")
         self.assertGreater(r.page_gens.pages_gen, pages0, "pages_gen")
         self.assertTrue(all(g != b for g, b in zip(gens(r)[1:10], before[1:10])), "every page bumped")
         for p in range(1, 10):
