@@ -100,9 +100,9 @@ jobs:
         run: tests/shm_reader_test.py
       - name: tests/pattern_test.py
         run: tests/pattern_test.py
-      - name: tests/anton_widget_test.py (the zynthian widget, uniwidgets v0.3.0)
+      - name: tests/anton_widget_test.py (the zynthian widget, uniwidgets v0.4.0)
         run: |
-          git clone -q --depth 1 -b v0.3.0 https://github.com/hjanetzek/uniwidgets.git /tmp/uniwidgets
+          git clone -q --depth 1 -b v0.4.0 https://github.com/hjanetzek/uniwidgets.git /tmp/uniwidgets
           QT_QPA_PLATFORM=offscreen PYTHONPATH=/tmp/uniwidgets ANTON_WIDGET_REAL=harness tests/anton_widget_test.py
       - name: tests/hostio_test.py (the host-I/O backend, no JACK)
         run: tests/hostio_test.py
