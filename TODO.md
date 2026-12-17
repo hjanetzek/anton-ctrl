@@ -759,15 +759,17 @@ DrivenByMoss. The emulator side:
         (`ANTON_WIDGET_REAL`).
   - [x] Carla's state strings come without a terminating NUL: the plugin took none of its
         project's presets (both instances played Step Seq, P1's Carla runs too); fixed with P2.
-  - [x] P2's protocol 1.1 writer (2026-12-17, branch `wip/lv2-shm11`;
-        `docs/lv2-plugin-plan.md` §11): `PAGE_GENS`, the watch set, `PAGE_VIEWS` and a view
-        worker thread making every page view; `tests/lv2shm11_test.py` (its own 1.1 reader,
-        `tests/shm11_reader.py`), TSan clean.
-  - [ ] The 1.1 reader (plugin-widgets): `anton_shm.py` skips sections 6 and 7 before checking
-        their buffers (§15's note: it logs "section 6/0: buffers outside the file" at every
-        attach to a 1.1 writer), writes `watch_pages`, takes `PAGE_VIEWS` entries.
-  - [ ] §17 on the Duet: a load's burst and the value refresh load with a preset whose values
-        move while it plays (the shipped ones don't: the host figures are in the plan's §11).
+  - [x] P2's page views (2026-12-17, branch `wip/lv2-shm11`; `docs/lv2-plugin-plan.md` §11):
+        `PAGE_GENS`, the watch set, `PAGE_VIEWS` and a view worker thread making every page
+        view; `tests/lv2shm_pages_test.py` (its own reader, `tests/shm_pages_reader.py`), TSan
+        clean.
+  - [x] One shm protocol (2026-12-17, the owner's decision): protocol 1 with what was 1.1
+        mandatory, header minor 0, `features` reserved (0), no 1.0 compatibility paths
+        (`docs/lv2-shm-protocol.md` Appendix A.1); the writer branch `wip/shm-one`, the reader
+        plugin-widgets' `one-protocol-reader`.
+  - [ ] The shm protocol's §9.3 on the Duet: a load's burst and the value refresh load with a
+        preset whose values move while it plays (the shipped ones don't: the host figures are in
+        the plan's §11).
   - [ ] A refused-commands counter in the shm state (plugin-widgets' wish; deferred): needs
         asynchronous command results from the library (queued calls, timeout 0, report no
         `ANTON_EREFUSED`; docs/lv2-shm-protocol.md §10.6).

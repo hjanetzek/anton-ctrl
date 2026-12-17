@@ -6,13 +6,19 @@ against the real writer: tests/shm_reader_test.py --writer real [--writer-lib PA
 
 The mechanics are the C++ writer's (creation, the double buffers, the value ring, the WIDGETS
 directory and entries, the header words, the error seqlock, the reader blocks with their
-watch_pages, the command consumer, the sweep, cleanup; 1.1 with page_gens and page_views: the
-PAGE_GENS increments, PAGE_VIEWS' placement in the size classes, moves, re-layouts, releases,
-the 20 ms rules of the directory and the entries, the entry publishes, burst_done); what the
-publisher thread and the view worker decide (layout_gen, which page, when; the 10 s release of
-an entry no longer served, §12.2) is the caller's here as in the fake (anton_shm_fake.Publisher
-schedules over this writer as over the fake). The plugin's writer has PAGE_GENS and PAGE_VIEWS
-together: a test asking for one alone is skipped.
+watch_pages, the command consumer, the sweep, cleanup, the PAGE_GENS increments, PAGE_VIEWS'
+placement in the size classes, moves, re-layouts, releases, the 20 ms rules of the directory and
+the entries, the entry publishes, burst_done); what the publisher thread and the view worker
+decide (layout_gen, which page, when; the 10 s release of an entry no longer served, §5.4.2) is
+the caller's here as in the fake (anton_shm_fake.Publisher schedules over this writer as over
+the fake).
+
+There is one protocol 1 (docs/lv2-shm-protocol.md): the file always has PAGE_GENS and PAGE_VIEWS,
+features 0, minor 0. The options of the 1.0 compatibility paths are still accepted so that
+callers written for them keep working, and ignored: page_gens= and page_views= (both sections
+are always there), view_per_reader= (one VIEW and DETAIL_VIEW, index 0: publish_view with another
+index publishes nothing and returns False). self.v11, self.page_gens and self.page_views are
+always True.
 
 The .cmd file is mapped here too, read-write, as `cw` (the tests write reader blocks into it as
 other readers would), and the state file as `w` (read-write: the few tests that break the file
@@ -35,7 +41,7 @@ import anton_shm_writer as W
 
 PAGE = 4096
 PV_LARGE = 256 * 1024
-RELEASE_S = 10.0                # §12.2: an entry kept this long after its page left the served set
+RELEASE_S = 10.0                # §5.4.2: an entry kept this long after its page left the served set
 log = logging.getLogger("anton_shm_writer")
 
 
@@ -78,15 +84,14 @@ def load(path):
     vp, u32, u64, i32 = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_int32
     lib.anton_shmw_create.restype = vp
     lib.anton_shmw_create.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(_Sizes), u64,
-                                      u64, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+                                      u64, ctypes.c_char_p, ctypes.c_int]
     lib.anton_shmw_nonce.restype = u64
     lib.anton_shmw_nonce.argtypes = [vp]
     lib.anton_shmw_cleanup.argtypes = [vp, ctypes.c_int]
     lib.anton_shmw_close.argtypes = [vp]
     lib.anton_shmw_sweep.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
     lib.anton_shmw_publish_pages.argtypes = [vp, ctypes.c_char_p, u32, u64, ctypes.c_int]
-    lib.anton_shmw_publish_view.argtypes = [vp, u32, u32, u32, u32, u32, u32, ctypes.c_char_p, u32, u64,
-                                            ctypes.c_int]
+    lib.anton_shmw_publish_view.argtypes = [vp, u32, u32, u32, u32, u32, ctypes.c_char_p, u32, u64, ctypes.c_int]
     lib.anton_shmw_push_values.argtypes = [vp, ctypes.POINTER(_Value), ctypes.c_int]
     lib.anton_shmw_section_gen.restype = u32
     lib.anton_shmw_section_gen.argtypes = [vp, u32, u32]
@@ -125,18 +130,17 @@ class RealShmWriter:
     """anton_shm_writer.ShmWriter's interface over the C++ writer"""
 
     def __init__(self, pid=None, slot=0, shm_dir=S.SHM_DIR, min_gap=0.020, clock=None, view_per_reader=False,
-                 sizes=None, nonce=None, page_gens=False, page_views=False):
+                 sizes=None, nonce=None, page_gens=True, page_views=True):
         import time
         self.lib = _lib
         if self.lib is None:
             raise RuntimeError("shm_real_writer.load(path) first")
-        if page_gens != page_views:
-            raise unittest.SkipTest("the plugin's writer has PAGE_GENS and PAGE_VIEWS together (1.1), never one alone")
-        self.page_gens = self.page_views = self.v11 = bool(page_gens)
+        # (page_gens, page_views, view_per_reader: the 1.0 compatibility options, ignored)
+        self.page_gens = self.page_views = self.v11 = True
         self.pid = os.getpid() if pid is None else pid
         self.slot, self.shm_dir, self.min_gap = slot, shm_dir, min_gap
         self.clock = clock or time.monotonic
-        self.view_per_reader = view_per_reader
+        self.view_per_reader = False
         sz = {"pages": 64 * 1024, "view": 256 * 1024, "detail": 256 * 1024, "values": 512, "dir": 4096,
               "pool": W.POOL, "pv_large": PV_LARGE, "pv_small": 0, "pv_nlarge": 0, "pv_nsmall": 0}
         sz.update(sizes or {})
@@ -152,8 +156,8 @@ class RealShmWriter:
         self.cfd = None
         self.w = self.mm = None
         self.fd = None
-        # 1.1: the view worker's bookkeeping (policy, not mechanics: the plugin's worker keeps the same)
-        self.pv_layout_gen = {}             # page id -> its layout_gen (§13.2: per page id)
+        # the view worker's bookkeeping (policy, not mechanics: the plugin's worker keeps the same)
+        self.pv_layout_gen = {}             # page id -> its layout_gen (§3.6.2: per page id)
         self.pv_last = {}                   # page id -> its last content publish (seconds)
         self.pv_unserved = {}               # page id -> since when it is out of the served set
         self.moves = 0
@@ -170,8 +174,7 @@ class RealShmWriter:
                        s["pv_nlarge"], s["pv_nsmall"])
         why = ctypes.create_string_buffer(256)
         self.h = self.lib.anton_shmw_create(self.shm_dir.encode(), self.pid, self.slot, ctypes.byref(sizes),
-                                            int(self.min_gap * 1e9), self._nonce, int(self.view_per_reader),
-                                            int(self.v11), why, 256)
+                                            int(self.min_gap * 1e9), self._nonce, why, 256)
         if not self.h:
             raise OSError(why.value.decode())
         self.nonce = self.lib.anton_shmw_nonce(self.h)
@@ -245,16 +248,18 @@ class RealShmWriter:
     def publish_view(self, view, page=1, block=S.NONE_BLOCK, layout=False, index=0, detail=False,
                      values_at=None, force=False):
         sid = S.SEC_DETAIL_VIEW if detail else S.SEC_VIEW
+        if index != 0:
+            return False                # (no per-reader VIEW: only index 0 exists)
         if view is None:
             return self._published(sid, index, bool(self.lib.anton_shmw_publish_view(
-                self.h, sid, index, 0, 0, 0, 0, None, 0, self._now(), int(force))))
+                self.h, sid, 0, 0, 0, 0, None, 0, self._now(), int(force))))
         key = (sid, index)
         lg, last_page = self.layout_gen.get(key, (0, None))
         if layout or page != last_page:
             lg = (lg + 1) & S.M
         data = view if isinstance(view, (bytes, bytearray)) else json.dumps(view).encode()
         va = self.values_gen() if values_at is None else values_at
-        ok = bool(self.lib.anton_shmw_publish_view(self.h, sid, index, va & S.M, lg, page & S.M, block & S.M,
+        ok = bool(self.lib.anton_shmw_publish_view(self.h, sid, va & S.M, lg, page & S.M, block & S.M,
                                                    bytes(data), len(data), self._now(), int(force)))
         if ok:
             self.layout_gen[key] = (lg, page)
@@ -333,10 +338,10 @@ class RealShmWriter:
                                  c.arg2, c.arg3))
         return out
 
-    # ---- 1.1: PAGE_GENS (§11), the publisher's --------------------------------------------------
+    # ---- PAGE_GENS (§3.5), the publisher's -------------------------------------------------------
 
     def bump_pages(self, pages=(), all_pages=False, pages_list=False, torn_hook=None):
-        """One pass's increments (§11.2) by the C++ writer: page_gen of each page (ids beyond the
+        """One pass's increments (§3.5.2) by the C++ writer: page_gen of each page (ids beyond the
         table: entry 0); all_pages: every entry, then all_gen; pages_list: pages_gen. (torn_hook:
         the fake's; not between this writer's stores)"""
         mask = 0
@@ -358,7 +363,7 @@ class RealShmWriter:
     def pages_gen(self):
         return self.lib.anton_shmw_page_gen(self.h, 2, 0)
 
-    # ---- 1.1: PAGE_VIEWS (§13), the view worker's ------------------------------------------------
+    # ---- PAGE_VIEWS (§3.6), the view worker's -----------------------------------------------------
 
     def burst_done(self):
         return self.lib.anton_shmw_page_gen(self.h, 3, 0)
@@ -397,7 +402,7 @@ class RealShmWriter:
                 del self.pv_unserved[p]
 
     def serve(self, pages, now=None):
-        """The served set now: pages leaving it keep their entries RELEASE_S (§12.2), then are
+        """The served set now: pages leaving it keep their entries RELEASE_S (§5.4.2), then are
         released (the C++ writer's re-layout, when the directory is due; else with the next)"""
         now = self.clock() if now is None else now
         for p in self.pv_entry:
@@ -420,7 +425,7 @@ class RealShmWriter:
         return n
 
     def publish_page(self, p, view, values_at=None, stamp=None, layout=False, now=None):
-        """A PAGE_VIEWS entry's content, placed and published by the C++ writer (§13.2, §13.4):
+        """A PAGE_VIEWS entry's content, placed and published by the C++ writer (§3.6.2, §3.6.4):
         the prefix (values_at: VALUES' gen now unless given; the page's layout_gen, incremented
         with layout=True; p; stamp: page_gen[p] now unless given), then the JSON. True:
         published; False: deferred (a 20 ms rule); None: no room (logged)"""

@@ -1,15 +1,15 @@
 /*
  * shm_writer.h - one anton.lv2 instance's two shared memory files, the
- * writer's side of docs/lv2-shm-protocol.md (protocol 1.0, and 1.1 with
- * create(v11)): the state file /dev/shm/anton_<pid>_<slot> and its .cmd
- * file. The mechanics only (§1.3 creation, §1.4 cleanup and the sweep, §2.3
- * double buffers, §3.4 the WIDGETS directory, §4.2 the value ring, §5.3 the
- * reader blocks, §6.2 the command consumer, the header's words; 1.1: §11
- * PAGE_GENS, §13 the PAGE_VIEWS directory, entry states and pool); what is
+ * writer's side of docs/lv2-shm-protocol.md (protocol 1): the state file
+ * /dev/shm/anton_<pid>_<slot> and its .cmd file. The mechanics only (§1.3
+ * creation, §1.4 cleanup and the sweep, §2.3 double buffers, §3.4 the
+ * WIDGETS directory, §3.5 PAGE_GENS, §3.6 the PAGE_VIEWS directory, entry
+ * states and pool, §4.2 the value ring, §5.3 the reader blocks, §6.2 the
+ * command consumer, the header's words); what is
  * published when is the publisher's and the view worker's
  * (shm_publisher.cpp). Nothing here calls libanton.
  *
- * Each section has one writing thread (§14.1): the publisher writes the
+ * Each section has one writing thread (§7.2): the publisher writes the
  * header words, PAGES, VALUES, WIDGETS, PAGE_GENS and the .cmd file's
  * read_index; the view worker VIEW, DETAIL_VIEW and PAGE_VIEWS (the pv*
  * calls). gen_any, the one word both increment, by fetch_add (§2.3).
@@ -30,8 +30,7 @@ namespace antonshm
 /* the protocol's numbers (docs/lv2-shm-protocol.md) */
 enum : uint32_t {
     MAJOR = 1,
-    MINOR = 0,
-    MINOR_11 = 1,
+    MINOR = 0, /* (no minor versions: always 0) */
     HEADER_LEN = 256,
     SECTION_ENTRY = 32,
     SEC_PAGES = 1,
@@ -46,12 +45,9 @@ enum : uint32_t {
     STATUS_RUNTIME_ALIVE = 1,
     STATUS_LOADING = 2,
     STATUS_NO_PRESET = 4,
-    FEATURE_VIEW_PER_READER = 1,
-    FEATURE_PAGE_GENS = 4,
-    FEATURE_PAGE_VIEWS = 8,
-    PAGE_GENS_N = 32,      /* page_gen entries (§11.1); entry 0 the catch-all */
+    PAGE_GENS_N = 32,      /* page_gen entries (§3.5.1); entry 0 the catch-all */
     PV_PAGES = 32,         /* PAGE_VIEWS directory entries (page ids 1-31) */
-    PV_LARGE = 256 * 1024, /* §13.4: one buffer of a large slot */
+    PV_LARGE = 256 * 1024, /* §3.6.4: one buffer of a large slot */
     PV_SMALL = 64 * 1024,  /* one buffer of a small slot */
     PV_SMALL_FIT = 32 * 1024, /* a new entry's content up to this: small */
     PV_NLARGE = 12,
@@ -103,7 +99,7 @@ struct Sizes {
     uint32_t values = 512; /* records */
     uint32_t dir = 4096;
     uint32_t pool = 2 * (64 * 65536 + 1024 * 600 * 4); /* 13,303,808 (§3.4) */
-    /* 1.1: PAGE_VIEWS' small class (§13.4: 64 KiB, a new entry up to 32 KiB
+    /* PAGE_VIEWS' small class (§3.6.4: 64 KiB, a new entry up to 32 KiB
      * takes one; tests make them smaller) */
     uint32_t pvSmall = PV_SMALL;
     uint32_t pvSmallFit = PV_SMALL_FIT;
@@ -136,8 +132,8 @@ struct Command {
 
 /* a reader block as the writer sees it (§5.2, §5.3) */
 struct Block {
-    uint32_t owner, beat, page, mode, caps, rate, major, minor;
-    uint32_t watch; /* 1.1: watch_pages (offset 40), bit 0 cleared */
+    uint32_t owner, beat, page, mode, caps, rate, major;
+    uint32_t watch; /* watch_pages (offset 40), bit 0 cleared */
     bool present;
     bool listValid; /* the widget set read whole (the seqlock even and unmoved) */
     std::vector<int32_t> list;
@@ -161,9 +157,8 @@ class Files
      * sized, filled, the nonce, magic last, renamed). nonce 0: getrandom.
      * 0, or -errno (what failed in error()) */
     int create(const std::string &dir, int pid, int slot, const Sizes &sizes = Sizes(),
-               uint64_t minGapNs = MIN_GAP_NS, uint64_t nonce = 0, bool viewPerReader = false,
-               uint32_t status = STATUS_RUNTIME_ALIVE, bool v11 = false);
-    bool v11() const { return minor11; }
+               uint64_t minGapNs = MIN_GAP_NS, uint64_t nonce = 0,
+               uint32_t status = STATUS_RUNTIME_ALIVE);
     /* §1.4: ALIVE off, magic 0 (release), the two files unlinked (when
      * unlink), unmapped */
     void cleanup(bool unlink = true);
@@ -186,10 +181,9 @@ class Files
     bool due(uint32_t sid, uint32_t index, uint64_t now) const;
     /* PAGES: the JSON as is; false: not due (and not force), or too big */
     bool publishPages(const void *json, uint32_t n, uint64_t now, bool force = false);
-    /* VIEW / DETAIL_VIEW (index: the reader block with VIEW_PER_READER,
-     * else 0): the prefix (§3.2) and the JSON; json NULL: length 0 (no
-     * detail) */
-    bool publishView(uint32_t sid, uint32_t index, uint32_t valuesAt, uint32_t layoutGen,
+    /* VIEW / DETAIL_VIEW: the prefix (§3.2) and the JSON; json NULL: length
+     * 0 (no detail) */
+    bool publishView(uint32_t sid, uint32_t valuesAt, uint32_t layoutGen,
                      uint32_t page, uint32_t block, const void *json, uint32_t n, uint64_t now,
                      bool force = false);
     /* the length of this thread's last publish refused for size (log) */
@@ -235,7 +229,7 @@ class Files
     /* the raw words (tests); an acquire load */
     uint32_t sectionGen(uint32_t sid, uint32_t index = 0) const;
 
-    /* --- 1.1, the publisher: PAGE_GENS (§11.2) --- */
+    /* --- the publisher: PAGE_GENS (§3.5.2) --- */
     /* one pass's increments: page_gen[p] for each bit p of mask (bit 0 the
      * catch-all for ids >= 32), every entry then all_gen when all,
      * pages_gen when pages; then the section's gen once and gen_any. At
@@ -247,7 +241,7 @@ class Files
     uint32_t allGen() const;
     uint32_t pagesGen() const;
 
-    /* --- 1.1, the view worker: PAGE_VIEWS (§13) --- */
+    /* --- the view worker: PAGE_VIEWS (§3.6) --- */
     /* the entry of page (1-31) fit for a content of bytes (prefix
      * included): kept if it has one that holds it, else a free slot (a
      * new entry: small up to 32 KiB, else large; one outgrowing small: a
@@ -317,7 +311,6 @@ class Files
     uint64_t instanceNonce = 0;
     uint64_t minGap = MIN_GAP_NS;
     uint32_t statesOff = 0, poolOff = 0, poolLen = 0;
-    bool minor11 = false;
     uint32_t pvSmallFit = PV_SMALL_FIT;
     uint32_t pvNLarge = PV_NLARGE, pvNSmall = PV_NSMALL;
     /* PAGE_VIEWS (the worker's): the states' offset, the pool, its slots

@@ -1,6 +1,6 @@
 /*
  * shm_publisher.h - anton.lv2's publisher thread and view worker
- * (docs/lv2-shm-protocol.md §7, §14; protocol 1.1): one of each per
+ * (docs/lv2-shm-protocol.md §7; protocol 1): one of each per
  * process. The publisher is the only reader of libanton's value and view
  * rings in it, writes each instance's VALUES, PAGES, PAGE_GENS, WIDGETS and
  * header and executes their command rings; the worker makes every

@@ -1,9 +1,9 @@
 # Plan: Anton as an LV2 plugin (libanton in a host's process, the UI as shared state)
 
 Status: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2's
-writer built (2026-12-16, branch `wip/lv2-p2`; §10), its protocol 1.1 writer (2026-12-17,
-branch `wip/lv2-shm11`; §11), its widget and the 1.1 reader plugin-widgets'; P3, P4 and Z
-open. Asked by the owner after the question "could we make an
+writer built (2026-12-16, branch `wip/lv2-p2`; §10), its page views (2026-12-17, branch
+`wip/lv2-shm11`; §11; since 2026-12-17 one shm protocol 1, no 1.0/1.1 distinction), its widget
+and the reader plugin-widgets'; P3, P4 and Z open. Asked by the owner after the question "could we make an
 LV2 plugin based on libanton, with the UI state and draw commands sent to the host, as
 zynthian-fm1player does?". zynthian stays the main target; desktop LV2 hosts come for free where
 the standard mechanisms reach.
@@ -142,11 +142,11 @@ pushes by control id; the port map (Outputs, the master chain); timestamped lane
 snapshot state including zynthian's `zynthian_port_map`/`zynthian_layout`; load time and CPU per
 source. electra-engine decides with the owner after phase 2 (the UI over shm working in zynthian).
 
-The shm protocol (docs/lv2-shm-protocol.md) covers any page via the reader's page (and
-`VIEW_PER_READER`), detail pages (`DETAIL_VIEW`), value texts and origins (`VALUES`) and the last
-failed command (header). Still open for parity (2026-12-17): live colours of pages no reader shows
-(a per-page change generation, so a reader knows which page to fetch) and request/reply commands
-(a page view of page N without showing it, stats) with a request id and a reply section.
+The shm protocol (docs/lv2-shm-protocol.md) covers any page via the reader's page, detail pages
+(`DETAIL_VIEW`), value texts and origins (`VALUES`) and the last failed command (header). Live
+colours of pages no reader shows, open for parity until 2026-12-17, came with `PAGE_GENS`, the
+watch set and `PAGE_VIEWS` (§11; the protocol's §3.5, §3.6, §5.4); request/reply commands were
+dropped (the protocol's Appendix A.2).
 
 ## 7. Steps
 
@@ -334,17 +334,19 @@ runs (§9) measured Step Seq twice. Taken now with or without the NUL. jalv 1.10
 shows no output port values (`monitors` keeps the default, `-p` prints nothing for them), so
 `shm_slot` is checked in the harness.
 
-## 11. P2's protocol 1.1 writer as built (2026-12-17)
+## 11. P2's page views as built (2026-12-17)
 
-The plugin's side of `docs/lv2-shm-protocol.md` §11-§17 (protocol 1.1: `PAGE_GENS`, the watch
-set, `PAGE_VIEWS`, the view worker), branch `wip/lv2-shm11`. The 1.1 reader is
-plugin-widgets'; the tests use their own (`tests/shm11_reader.py`).
+The plugin's side of `docs/lv2-shm-protocol.md` §3.5, §3.6, §5.4 and §7 (`PAGE_GENS`, the watch
+set, `PAGE_VIEWS`, the view worker), branch `wip/lv2-shm11`; built as "protocol 1.1" and, by the
+owner's decision the same day, made the only protocol 1 (header minor 0, `features` 0, no 1.0
+paths; the protocol's Appendix A.1). The reader is plugin-widgets'; the tests use their own
+(`tests/shm_pages_reader.py`).
 
 **Threads and ownership** (`plugins/lv2/shm_publisher.cpp`):
 - **The publisher** (§10's thread) keeps the command rings, `anton_read_values` and
   `anton_read_view` (still their only caller), `VALUES`, `PAGES` (`anton_pages`, the current
   page and the page ids from it), `WIDGETS`, the header, and now `PAGE_GENS`: each pass's
-  view events give `page_gen` increments by §11.2's attribution (at most one per page per
+  view events give `page_gen` increments by §3.5.2's attribution (at most one per page per
   pass; a page id >= 32 to entry 0), CONTROLS_CHANGED, a load's or restore's end and an
   overflow of the view ring an all-pages bump with `all_gen` and `pages_gen`; nothing while
   `LOADING`. `PAGE_GENS` is published before `PAGES`. A load's end is seen by a counter the
@@ -363,7 +365,7 @@ plugin-widgets'; the tests use their own (`tests/shm11_reader.py`).
   back each page's view (widgets, sizes, overlay). The worker adds the open detail page (the
   last view's `"overlay"`) and VIEW's page to the served set.
 - **Scheduling:** round-robin over the slots, one call per slot per round; per slot the dirty
-  page of §14.3's priority (current or VIEW's page; the detail; own events, told by
+  page of §7.4's priority (current or VIEW's page; the detail; own events, told by
   `page_gen` having moved more than `all_gen`; all-pages bumps, new and reset entries; value
   refreshes), lowest page id first, whose targets (the entry, VIEW, DETAIL_VIEW as they show
   it) are past 20 ms. A page is dirty when its stamp or `all_gen` moved since its last call,
@@ -382,7 +384,7 @@ plugin-widgets'; the tests use their own (`tests/shm11_reader.py`).
 - **Cleanup:** an instance's detach takes it off the publisher's list, then the worker's, and
   waits (the condition variable) until the worker is not in that slot before its files go.
 
-**The files** (`plugins/lv2/shm_writer.cpp`): header and `.cmd` minor 1, `features` bits 2 and 3;
+**The files** (`plugins/lv2/shm_writer.cpp`): header and `.cmd` major 1 minor 0, `features` 0;
 the table's `PAGE_GENS` (single-buffered, 4 KiB, n = 32, created with gen 1) and `PAGE_VIEWS`
 (the directory, 2 x 4 KiB); the 33 entry states after the widget states; the pool after the
 widget pool: 12 large slots (2 x 256 KiB) and 20 small (2 x 64 KiB), 8,912,896 bytes, never
@@ -392,13 +394,13 @@ publish, not one every 20 ms), sized by its last view (unknown: small); a fresh 
 whose first content is above 32 KiB, or one outgrowing 64 KiB, moves to a large slot; no
 compaction; an entry out of the served set for 10 s is released. A region another entry had is
 written 20 ms after the directory publish that took it at the earliest (free slots ready for
-writing are taken first). Every `gen_any` increment is a `fetch_add` (R1, the 1.0 paths too).
-The tests' C interface (`anton_shmw_*`) makes 1.0 and 1.1 files: `tests/shm_reader_test.py
---writer real` runs the 1.1 tests on the C++ writer's `PAGE_GENS`, watch set and `PAGE_VIEWS`
+writing are taken first). Every `gen_any` increment is a `fetch_add` (R1). The tests' C
+interface (`anton_shmw_*`) makes the same files: `tests/shm_reader_test.py --writer real` runs
+the reader tests on the C++ writer's `PAGE_GENS`, watch set and `PAGE_VIEWS`
 (`tests/shm_real_writer.py`; a test may make the pool's slot counts smaller, as with the fake).
 
 **Environment:** `ANTON_SHM_STATS=1` logs the worker's page views a second, queue depth and
-each burst (§17's numbers). For tests: `ANTON_SHM_RELEASE_MS`, `ANTON_SHM_PV_SMALL` /
+each burst (the protocol's §9). For tests: `ANTON_SHM_RELEASE_MS`, `ANTON_SHM_PV_SMALL` /
 `ANTON_SHM_PV_SMALL_FIT` (the small class), `ANTON_SHM_VIEW_DELAY_MS` (a late firmware
 thread); `ANTON_LV2_LAYOUT` (the plugin: a preset's project layout, "mini" for the Mini's
 pages).
@@ -407,11 +409,11 @@ pages).
 
 | Test | What | Result |
 | --- | --- | --- |
-| `tests/lv2shm11_test.py` | the harness with Step Seq in its Mini layout (9 pages), the 1.1 test reader: the header (minor 1, bits 2 and 3, `.cmd` minor 1), the current page served with no watch; every page watched, entries stamped and fresh; a step toggled recolours hidden pages 3 and 5 (their `page_gen` alone, republished, no `layout_gen` move); a page switch (Next) bumps the old and new page, VIEW follows with the entry already fresh; the detail (a held pad) bumps the current and detail page, served without its bit, DETAIL_VIEW 0 when closed; an unwatched page's kept entry stale by its stamp, released after the delay (page id 0), watched again with its `layout_gen`; a load: nothing bumped while LOADING, one all-pages bump, `pages_gen`, every entry new with a new `layout_gen`, `burst_done`; a value changing 20 times a second refreshes only its page, once a second; with every view 100 ms late the burst takes 1.2 s, the current page first then by page id, and values set meanwhile come back within 21 ms, the heartbeat moving; Step Seq mk2 with a small class just above page 1's view: page 1 moves to a large entry when the detail's overlay makes it longer, pages 2-4 keep their place and `layout_gen` | passes; under TSan (`build-tsan`, `-DSANITIZE_THREAD=ON`, four harness processes) no report |
-| `tests/lv2shm_test.py` | the 1.0 tests on the 1.1 writer (only the `features` check changed: bits 0 and 1 clear, 2 and 3 set) | passes; under TSan no report (also `build-tsan/lv2_harness --quick`) |
-| `tests/shm_reader_test.py` (both writers), `tests/anton_widget_test.py` RealPlugin, `ctest` (10 tests, `lv2shm11_test` added) | | pass |
+| `tests/lv2shm_pages_test.py` (was `lv2shm11_test.py`) | the harness with Step Seq in its Mini layout (9 pages), the test reader: the header (major 1 minor 0, `features` 0, the `.cmd` the same), the current page served with no watch; every page watched, entries stamped and fresh; a step toggled recolours hidden pages 3 and 5 (their `page_gen` alone, republished, no `layout_gen` move); a page switch (Next) bumps the old and new page, VIEW follows with the entry already fresh; the detail (a held pad) bumps the current and detail page, served without its bit, DETAIL_VIEW 0 when closed; an unwatched page's kept entry stale by its stamp, released after the delay (page id 0), watched again with its `layout_gen`; a load: nothing bumped while LOADING, one all-pages bump, `pages_gen`, every entry new with a new `layout_gen`, `burst_done`; a value changing 20 times a second refreshes only its page, once a second; with every view 100 ms late the burst takes 1.2 s, the current page first then by page id, and values set meanwhile come back within 21 ms, the heartbeat moving; Step Seq mk2 with a small class just above page 1's view: page 1 moves to a large entry when the detail's overlay makes it longer, pages 2-4 keep their place and `layout_gen` | passes; under TSan (`build-tsan`, `-DSANITIZE_THREAD=ON`, four harness processes) no report |
+| `tests/lv2shm_test.py` | the tests of §10 on this writer (the header check: minor 0, `features` 0, sections 1-7) | passes; under TSan no report (also `build-tsan/lv2_harness --quick`) |
+| `tests/shm_reader_test.py` (both writers), `tests/anton_widget_test.py` RealPlugin, `ctest` (10 tests, `lv2shm_pages_test` added) | | pass |
 
-**§17 on the host** (x86_64, a stand-in for the Duet; `ANTON_SHM_STATS`):
+**The protocol's §9 on the host** (x86_64, a stand-in for the Duet; `ANTON_SHM_STATS`):
 - A page view costs 0.2-0.3 ms on an idle firmware thread (one-page bursts 0.2-0.5 ms).
 - **A load's burst**, Mini Step Seq with all 9 pages watched (the largest shipped preset: no
   shipped preset has 12 pages): 9 page views, queue depth 9, `burst_done` 2.1-2.5 ms after

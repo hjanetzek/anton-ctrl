@@ -1,6 +1,6 @@
 /*
  * shm_publisher.cpp - anton.lv2's publisher thread and view worker
- * (shm_publisher.h; docs/lv2-shm-protocol.md §7 and §14, protocol 1.1).
+ * (shm_publisher.h; docs/lv2-shm-protocol.md §7, protocol 1).
  *
  * Two threads per process, started by the first attached instance and
  * stopped (joined, the worker first) by the last one's detach; the runtime
@@ -12,7 +12,7 @@
  *   2. anton_read_values drained, each event to its slot's VALUES ring
  *      (this thread is the only caller of anton_read_values and
  *      anton_read_view in the process: the rings are the runtime's);
- *   3. anton_read_view drained: PAGE_GENS' increments by §11.2's
+ *   3. anton_read_view drained: PAGE_GENS' increments by §3.5.2's
  *      attribution (CHANGED its page; PAGE_SWITCHED the old and the new
  *      current page; OVERLAY the current and the detail page; ROW_CHANGED,
  *      SELECTION the current page; CONTROLS_CHANGED, a load's end, a
@@ -33,19 +33,19 @@
  * Its only waiting call is anton_pages (a short timeout; one that runs out
  * ends the pass's waiting calls), so the heartbeat keeps its 250 ms.
  *
- * The view worker makes every anton_page_view call of the process (§14):
+ * The view worker makes every anton_page_view call of the process (§7):
  * round-robin over the slots, one page per slot per round, the dirty page
- * of the highest priority (§14.3) whose targets are past the 20 ms rule;
+ * of the highest priority (§7.4) whose targets are past the 20 ms rule;
  * one call per page writes its PAGE_VIEWS entry (placed, moved or the
- * expired ones released first: §13.4), then VIEW and DETAIL_VIEW if they
+ * expired ones released first: §3.6.4), then VIEW and DETAIL_VIEW if they
  * show it; burst_done when every served page was made after an all-pages
- * bump (§13.5). Its mutex (Worker::mu) guards the hand-off and is never
+ * bump (§3.6.5). Its mutex (Worker::mu) guards the hand-off and is never
  * held across a call into libanton; an instance's detach waits until the
  * worker has left its slot.
  *
  * Environment: ANTON_SHM_STATS=1 (the worker's queue depth, page views a
- * second and bursts as notes in the log: §17's measurements). For tests:
- * ANTON_SHM_RELEASE_MS (the 10 s release of §12.2), ANTON_SHM_PV_SMALL and
+ * second and bursts as notes in the log: §9's measurements). For tests:
+ * ANTON_SHM_RELEASE_MS (the 10 s release of §5.4.2), ANTON_SHM_PV_SMALL and
  * ANTON_SHM_PV_SMALL_FIT (the small class's capacity, 64 KiB, and the
  * largest new entry it takes, half of it), ANTON_SHM_VIEW_DELAY_MS (a
  * sleep after each page view: a firmware thread answering late).
@@ -345,22 +345,22 @@ bool pageInfo(const char *json, size_t n, PageInfo &out)
 }
 
 /* page id p's index in the per-page tables: p, or 0 (the catch-all) for
- * ids >= 32 (§11.1) */
+ * ids >= 32 (§3.5.1) */
 inline uint32_t idx(int page)
 {
     return page > 0 && page < (int)PAGE_GENS_N ? (uint32_t)page : 0;
 }
 
-/* the publisher's hand-off to the worker (§14.1), under Worker::mu */
+/* the publisher's hand-off to the worker (§7.2), under Worker::mu */
 struct Handoff {
     bool loading = true;
     int current = 0;          /* the source's current page (0: not known yet) */
     uint32_t served = 0;      /* bits 1-31: the current page, the present blocks' pages and
-                                 watch_pages (§12.2; the detail page the worker adds) */
+                                 watch_pages (§5.4.2; the detail page the worker adds) */
     uint32_t viewBlock = NONE_BLOCK;
     uint32_t viewRequest = 0; /* the page VIEW's block asked for (0: the current one) */
     int viewPage = 0;         /* the page VIEW shows: the request, else the current page */
-    uint32_t layout[PAGE_GENS_N] = {}; /* layout events per page id (§13.2) */
+    uint32_t layout[PAGE_GENS_N] = {}; /* layout events per page id (§3.6.2) */
     uint32_t lost = 0;        /* value events lost (snapshots wanted) */
     std::vector<int32_t> valueControls; /* the controls with value events since */
     bool valueAll = false;    /* (too many to list) */
@@ -379,7 +379,7 @@ struct WPage {
     uint64_t servedAt = 0;           /* the last time in the served set */
 };
 
-/* the worker's own per slot (§14.1: VIEW, DETAIL_VIEW, PAGE_VIEWS) */
+/* the worker's own per slot (§7.2: VIEW, DETAIL_VIEW, PAGE_VIEWS) */
 struct WSlot {
     WPage page[PAGE_GENS_N];
     uint32_t lostSeen = 0;
@@ -423,7 +423,7 @@ struct Inst {
     uint32_t existing = 0;    /* the page ids PAGES lists (bits 1-31) */
     uint32_t layout[PAGE_GENS_N] = {};
     uint32_t lost = 0;
-    /* this pass's PAGE_GENS increments (§11.2) */
+    /* this pass's PAGE_GENS increments (§3.5.2) */
     uint32_t bump = 0;
     bool bumpAll = false, bumpPages = false;
     /* the worker's page views (their widgets and sizes), copied */
@@ -466,7 +466,7 @@ struct Inst {
         va_end(args);
         log(logCtx, level, line);
     }
-    /* a bulk change (§11.2): every page bumped, the page list too; every
+    /* a bulk change (§3.5.2): every page bumped, the page list too; every
      * page's layout moves */
     void allChanged()
     {
@@ -512,7 +512,7 @@ Publisher &publisher()
     return *p;
 }
 
-/* the process's view worker (§14): every anton_page_view call; VIEW,
+/* the process's view worker (§7): every anton_page_view call; VIEW,
  * DETAIL_VIEW and PAGE_VIEWS. mu is held for microseconds, never across a
  * call into libanton */
 struct Worker {
@@ -524,7 +524,7 @@ struct Worker {
     std::thread *thread = nullptr; /* (Publisher::life) */
     anton_runtime *rt = nullptr;
     size_t next = 0;
-    uint64_t releaseNs = 10000 * MS; /* §12.2: a page left served keeps its entry */
+    uint64_t releaseNs = 10000 * MS; /* §5.4.2: a page left served keeps its entry */
     bool stats = false;
     int delayMs = 0; /* (tests: a firmware thread that answers late) */
 };
@@ -664,7 +664,7 @@ void commands(anton_runtime *rt, Inst &x)
 /* --- 4. the reader blocks, the widget sets --- */
 
 /* the blocks: VIEW's block and page, the served pages of the blocks (their
- * pages and watch_pages, §12.2) */
+ * pages and watch_pages, §5.4.2) */
 void readers(anton_runtime *rt, Inst &x, uint64_t now, uint32_t *viewBlock, uint32_t *viewPage,
              uint32_t *servedByBlocks)
 {
@@ -1023,7 +1023,7 @@ void runPass(Publisher &p, uint64_t now)
             x->lost++; /* values lost: snapshots */
         }
     }
-    /* 3. view events: PAGE_GENS' bumps and the layout counters by §11.2's
+    /* 3. view events: PAGE_GENS' bumps and the layout counters by §3.5.2's
      * attribution */
     for (int round = 0; round < 64; round++) {
         int overflow = 0;
@@ -1088,7 +1088,7 @@ void runPass(Publisher &p, uint64_t now)
     Budget budget;
     for (Inst *x : p.list) {
         /* a load's (or a restore's) end: everything afresh, one all-pages
-         * bump; nothing bumped while it runs (§11.2) */
+         * bump; nothing bumped while it runs (§3.5.2) */
         const bool loading = x->link->loading.load(std::memory_order_relaxed);
         const bool loaded = x->link->loaded.load(std::memory_order_relaxed);
         const uint32_t loads = x->link->loads.load(std::memory_order_relaxed);
@@ -1104,8 +1104,8 @@ void runPass(Publisher &p, uint64_t now)
         x->wasLoaded = loaded;
         x->loadsSeen = loads;
         const bool bumped = x->bump || x->bumpAll || x->bumpPages;
-        /* 5a. PAGE_GENS, before PAGES (§11.2) */
-        if (bumped && x->files.v11()) {
+        /* 5a. PAGE_GENS, before PAGES (§3.5.2) */
+        if (bumped) {
             x->files.bumpPageGens(x->bump, x->bumpAll, x->bumpPages);
         }
         x->bump = 0;
@@ -1116,7 +1116,7 @@ void runPass(Publisher &p, uint64_t now)
         /* 5b. PAGES */
         publishPages(rt, *x, now, budget);
         /* 5c. the page work to the worker (it makes VIEW, DETAIL_VIEW and
-         * PAGE_VIEWS: §14.1) */
+         * PAGE_VIEWS: §7.2) */
         if (handOff(wk, *x, block, page, byBlocks) || bumped) {
             std::lock_guard<std::mutex> lock(wk.mu);
             wk.kick = true;
@@ -1148,7 +1148,7 @@ void loop(void)
     }
 }
 
-/* --- the view worker (§14) --- */
+/* --- the view worker (§7) --- */
 
 /* what one slot's turn did */
 struct Turn {
@@ -1162,7 +1162,7 @@ uint32_t servedSet(const Handoff &h, const WSlot &w)
 {
     uint32_t served = h.served;
     if (w.detail > 0 && w.detail < (int)PV_PAGES) {
-        served |= 1u << w.detail; /* the open detail page, automatically (§12.2) */
+        served |= 1u << w.detail; /* the open detail page, automatically (§5.4.2) */
     }
     if (h.viewPage > 0 && h.viewPage < (int)PV_PAGES) {
         served |= 1u << h.viewPage;
@@ -1170,7 +1170,7 @@ uint32_t servedSet(const Handoff &h, const WSlot &w)
     return served & ~1u;
 }
 
-/* §13.5: burst_done = all_gen once every served page was made (or failed)
+/* §3.6.5: burst_done = all_gen once every served page was made (or failed)
  * from a stamp taken after that all-pages bump */
 void burstCheck(Worker &wk, Inst &x, const Handoff &h, uint32_t served, int viewPage,
                 uint64_t now)
@@ -1197,7 +1197,7 @@ void burstCheck(Worker &wk, Inst &x, const Handoff &h, uint32_t served, int view
     }
 }
 
-/* one slot's turn: at most one anton_page_view (§14.3: the dirty page of
+/* one slot's turn: at most one anton_page_view (§7.4: the dirty page of
  * the highest priority whose targets may all be written), published into
  * its PAGE_VIEWS entry, then VIEW and DETAIL_VIEW if they show it */
 Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
@@ -1235,7 +1235,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
             w.page[p].servedAt = now;
         }
     }
-    /* entries out of the served set for 10 s released (§12.2) */
+    /* entries out of the served set for 10 s released (§5.4.2) */
     uint32_t release = 0;
     const uint32_t entries = f.pvEntries();
     for (uint32_t p = 1; p < PV_PAGES; p++) {
@@ -1246,7 +1246,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
     /* the served pages without an entry get theirs in one re-layout (a
      * watch-all fill: one directory publish, not one every 20 ms), sized
      * by their last view (unknown: small; a first content above 32 KiB
-     * moves it to a large one, §13.4); the expired ones released in it */
+     * moves it to a large one, §3.6.4); the expired ones released in it */
     std::pair<uint32_t, uint32_t> want[PV_PAGES];
     int wants = 0;
     const uint32_t listed = (h.served | (w.detail > 0 && w.detail < (int)PV_PAGES ? 1u << w.detail : 0))
@@ -1281,7 +1281,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
     /* the detail closed: DETAIL_VIEW length 0 (§3.3) */
     if (w.detailOn && !w.detail) {
         if (f.due(SEC_DETAIL_VIEW, 0, now)) {
-            f.publishView(SEC_DETAIL_VIEW, 0, f.valuesGen(), w.detailLayoutGen, 0, h.viewBlock,
+            f.publishView(SEC_DETAIL_VIEW, f.valuesGen(), w.detailLayoutGen, 0, h.viewBlock,
                           nullptr, 0, now);
             w.detailOn = false;
             w.detailPage = 0;
@@ -1289,7 +1289,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
             t.waiting = true;
         }
     }
-    /* the dirty page to make (§14.3) */
+    /* the dirty page to make (§7.4) */
     const uint32_t ag = f.allGen();
     if (ag != w.burstSeen) {
         w.burstSeen = ag;
@@ -1372,7 +1372,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
     }
     /* the call: all_gen before the stamp (so a stamp taken after a bump
      * is seen with that bump's all_gen), the stamp before the call
-     * (§13.2), values_at (acquire) before it too */
+     * (§3.6.2), values_at (acquire) before it too */
     const uint32_t ag2 = f.allGen();
     const uint32_t pg = f.pageGen((uint32_t)best);
     const uint32_t va = f.valuesGen();
@@ -1422,7 +1422,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
     t.info = true;
     t.pageInfo = info;
     if (best < (int)PV_PAGES) {
-        /* the entry first (§14.1), placed or moved if it doesn't fit */
+        /* the entry first (§7.2), placed or moved if it doesn't fit */
         const int placed = f.pvPlace((uint32_t)best, n + VIEW_PREFIX, release, now);
         if (placed < 0 || (placed > 0 && !f.pvDue((uint32_t)best, now))) {
             anton_free(json);
@@ -1451,7 +1451,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
                              || w.viewRequest != h.viewRequest;
         const uint32_t seq = h.layout[idx(best)];
         const uint32_t lg = w.viewLayoutGen + ((newPage || seq != w.viewLayoutSeen) ? 1 : 0);
-        const bool done = f.publishView(SEC_VIEW, 0, va, lg, (uint32_t)best, h.viewBlock, json, n,
+        const bool done = f.publishView(SEC_VIEW, va, lg, (uint32_t)best, h.viewBlock, json, n,
                                         now);
         if (!done && f.lastTooBig()) {
             x.logf(0, "anton: slot %d: page %d's view (%u bytes) does not fit\n", x.slot, best, n);
@@ -1470,7 +1470,7 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
         const bool newDetail = !w.detailOn || w.detailPage != best;
         const uint32_t seq = h.layout[idx(best)];
         const uint32_t lg = w.detailLayoutGen + ((newDetail || seq != w.detailLayoutSeen) ? 1 : 0);
-        const bool done = f.publishView(SEC_DETAIL_VIEW, 0, va, lg, (uint32_t)best, h.viewBlock,
+        const bool done = f.publishView(SEC_DETAIL_VIEW, va, lg, (uint32_t)best, h.viewBlock,
                                         json, n, now);
         if (!done && f.lastTooBig()) {
             x.logf(0, "anton: slot %d: detail page %d's view (%u bytes) does not fit\n", x.slot,
@@ -1502,7 +1502,7 @@ void workerLoop(void)
             }
             n = wk.list.size();
         }
-        /* a round: one page view per slot (§14.3) */
+        /* a round: one page view per slot (§7.4) */
         for (size_t k = 0; k < n; k++) {
             Inst *x;
             Handoff h;
@@ -1626,7 +1626,7 @@ int attach(anton_runtime *rt, int slot, Link *link, LogFn log, void *ctx)
         sizes.pvSmallFit = (uint32_t)strtoul(fit, nullptr, 10);
     }
     const int result = x->files.create(shmDir(), (int)getpid(), slot, sizes, MIN_GAP_NS, 0,
-                                       false, statusOf(rt, link), true);
+                                       statusOf(rt, link));
     if (result != 0) {
         x->logf(0, "anton: slot %d: no shared memory UI state: %s\n", slot,
                 x->files.error().c_str());
@@ -1694,14 +1694,14 @@ void detach(int slot)
         last = p.list.empty();
     }
     if (x) {
-        /* out of the worker's list, and the worker out of the slot (§14.1)
+        /* out of the worker's list, and the worker out of the slot (§7.2)
          * before the files go */
         std::unique_lock<std::mutex> lock(wk.mu);
         wk.list.erase(std::remove(wk.list.begin(), wk.list.end(), x), wk.list.end());
         wk.cv.wait(lock, [&wk, x] { return wk.busy != x; });
     }
     if (last) {
-        /* the worker first, then the publisher (§14.1) */
+        /* the worker first, then the publisher (§7.2) */
         if (wk.thread) {
             {
                 std::lock_guard<std::mutex> lock(wk.mu);

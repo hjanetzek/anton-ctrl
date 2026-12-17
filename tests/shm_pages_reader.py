@@ -1,16 +1,18 @@
-"""shm11_reader.py - a test reader for protocol 1.1's additions (docs/lv2-shm-protocol.md
-§11-§13): PAGE_GENS, the watch set (watch_pages in the reader block) and the PAGE_VIEWS
-entries, on top of the 1.0 reader (zynlibs/anton/anton_shm.py: attach, the reader block,
-VALUES, VIEW, commands). Written for tests/lv2shm11_test.py, after the spec's §13.7 sketch;
-plugin-widgets builds the real 1.1 reader.
+"""shm_pages_reader.py - a test reader for the page views of protocol 1 (docs/lv2-shm-protocol.md
+§3.5, §3.6, §5.4): PAGE_GENS, the watch set (watch_pages in the reader block) and the PAGE_VIEWS
+entries, taken here by the spec's rules on their own, on top of the reader
+zynlibs/anton/anton_shm.py (attach, the reader block, VALUES, VIEW, commands). Written for
+tests/lv2shm_pages_test.py, after the spec's §3.6.7 sketch. No negotiation: a file without
+section 6 or 7 is refused at attach ("needs protocol 1 with PAGE_VIEWS"), and the watch set is
+always written.
 
-    r = Shm11(pid, shm_dir=d)
-    r.watch(1 << 2 | 1 << 3)          # watch_pages (§12.1); written at each tick
+    r = ShmPages(pid, shm_dir=d)
+    r.watch(1 << 2 | 1 << 3)          # watch_pages (§5.4.1); written at each tick
     r.poll()
     r.page_gens.all_gen, r.page_gens.page_gen[3], r.burst_done
     r.entries[3].stamp, r.entries[3].view, r.entries[3].fresh(r.page_gens)
 
-Every take follows the spec's reader rules (§2.3, §11.3, §13.3) and is recorded in r.takes
+Every take follows the spec's reader rules (§2.3, §3.5.3, §3.6.3) and is recorded in r.takes
 (time, page, stamp, layout_gen, length, capacity) for the tests' checks.
 """
 import json
@@ -23,10 +25,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "zynlibs" / "anton"))
 import anton_shm as A  # noqa: E402
 
-log = logging.getLogger("shm11")
+log = logging.getLogger("shm_pages")
 M = 0xFFFFFFFF
 SEC_PAGE_GENS, SEC_PAGE_VIEWS = 6, 7
-FEATURE_PAGE_GENS, FEATURE_PAGE_VIEWS = 4, 8
 B_WATCH = 10                    # the reader block's word 10 (offset 40): watch_pages
 
 
@@ -39,7 +40,7 @@ class PageGens:
 
 
 class Entry:
-	"""A taken PAGE_VIEWS entry: the prefix (§13.2) and the JSON, parsed lazily"""
+	"""A taken PAGE_VIEWS entry: the prefix (§3.6.2) and the JSON, parsed lazily"""
 
 	def __init__(self, page, data, state_gen, cap, off):
 		self.values_at, self.layout_gen, self.id, self.stamp = struct.unpack_from("<IIII", data, 0)
@@ -57,7 +58,7 @@ class Entry:
 		return gens is not None and self.stamp == gens.of(self.page)
 
 
-class Shm11(A.AntonShm):
+class ShmPages(A.AntonShm):
 	def __init__(self, *args, **kw):
 		self.watch_pages = 0
 		super().__init__(*args, **kw)
@@ -77,38 +78,27 @@ class Shm11(A.AntonShm):
 		self._pv_states = self._pv_pool = self._pv_pool_len = 0
 		self.watch_written = None
 
-	# ---- the table: sections 6 and 7 skipped by the 1.0 reader, taken here ----
+	# ---- the table: sections 6 and 7 taken here (whatever the base reader does with them) ----
 
 	def _read_table(self, hlen, flen):
 		n, tab = self._w[A.W_NSEC], self._w[A.W_SECTAB]
-		rest = []
+		got = {}
 		for i in range(n):
 			base = tab + i * A.SECTION_ENTRY
 			sid, index = struct.unpack_from("<HH", self._mm, base)
 			cap, off0, off1 = struct.unpack_from("<III", self._mm, base + 12)
-			if sid in (SEC_PAGE_GENS, SEC_PAGE_VIEWS):
+			if sid in (SEC_PAGE_GENS, SEC_PAGE_VIEWS) and index == 0:
 				end = tab + n * A.SECTION_ENTRY
 				offs = (off0,) if sid == SEC_PAGE_GENS else (off0, off1)
 				if cap == 0 or any(o < end or o + cap > flen for o in offs):
 					raise ValueError(f"section {sid}: buffers outside the file")
-				rest.append(A._Section(sid, index, base, cap, off0, off1 if sid == SEC_PAGE_VIEWS else 0))
-		# (the 1.0 reader's table without 6 and 7: it would warn about 6's buffer 1)
-		super()._read_table(hlen, flen) if not rest else self._read_table10(hlen, flen)
-		for s in rest:
-			if s.sid == SEC_PAGE_GENS:
-				self._pg_sec = s
-			else:
-				self._pv_sec = s
+				got[sid] = A._Section(sid, index, base, cap, off0, off1 if sid == SEC_PAGE_VIEWS else 0)
+		if len(got) != 2:
+			raise ValueError("needs protocol 1 with PAGE_VIEWS (sections 6 and 7)")
+		super()._read_table(hlen, flen)
+		self._pg_sec, self._pv_sec = got[SEC_PAGE_GENS], got[SEC_PAGE_VIEWS]
 
-	def _read_table10(self, hlen, flen):
-		saved = A.log.level
-		A.log.setLevel(logging.ERROR)   # section 6/0's warning (§15's reader note), known here
-		try:
-			A.AntonShm._read_table(self, hlen, flen)
-		finally:
-			A.log.setLevel(saved)
-
-	# ---- the watch set (§12.1) ----
+	# ---- the watch set (§5.4.1): always written ----
 
 	def watch(self, mask):
 		"""watch_pages: bit p for page id p (bit 0 never set)"""
@@ -116,10 +106,14 @@ class Shm11(A.AntonShm):
 
 	def _tend_block(self, now):
 		super()._tend_block(now)
-		if self.block is not None and self._cw is not None and self.features & FEATURE_PAGE_VIEWS:
+		if self.block is not None and self._cw is not None:
 			if self.watch_written != self.watch_pages:
 				self._cw[self._bw(self.block, B_WATCH)] = self.watch_pages
 				self.watch_written = self.watch_pages
+
+	def watch_mask(self):
+		"""the mask the base reader writes with its block, if it does: the same"""
+		return self.watch_pages
 
 	def _claim(self, now):
 		self.watch_written = None
@@ -135,7 +129,7 @@ class Shm11(A.AntonShm):
 			self._read_page_views()
 
 	def _read_page_gens(self):
-		"""§11.3: the table copied when gen moved; g remembered is the one loaded before the copy"""
+		"""§3.5.3: the table copied when gen moved; g remembered is the one loaded before the copy"""
 		s, w = self._pg_sec, self._w
 		g = w[s.gen_w]
 		if g == self._pg_seen:
@@ -170,7 +164,7 @@ class Shm11(A.AntonShm):
 				continue
 			if pid != p:
 				raise ValueError(f"PAGE_VIEWS entry {p}: page id {pid}")
-			# untrusted (§13.3): inside the pool, not overlapping
+			# untrusted (§3.6.3): inside the pool, not overlapping
 			if o0 < pool or o1 < pool or o0 + cap > pool + plen or o1 + cap > pool + plen \
 					or abs(o0 - o1) < cap:
 				log.warning(f"PAGE_VIEWS entry {p}: buffers outside the pool, ignored")
@@ -188,7 +182,7 @@ class Shm11(A.AntonShm):
 		self._pending.kinds.add("pv_dir")
 
 	def _take_entry(self, p, cap, off):
-		"""§13.3 steps 1-5"""
+		"""§3.6.3 steps 1-5"""
 		w = self._w
 		st = (self._pv_states + 32 * p) // 4
 		g = w[st + 1]

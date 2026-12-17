@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""lv2shm11_test.py - protocol 1.1's writer in anton.lv2 (docs/lv2-shm-protocol.md §11-§17;
-plugins/lv2/shm_publisher.cpp, shm_writer.cpp) read by a 1.1 test reader (tests/shm11_reader.py)
-from this process, the plugin in build/lv2_harness --serve (no JACK). Step Seq in its Mini
+"""lv2shm_pages_test.py - the page views of anton.lv2's protocol 1 writer (docs/lv2-shm-protocol.md
+§3.5 PAGE_GENS, §3.6 PAGE_VIEWS, §5.4 the watch set, §7 the view worker; plugins/lv2/shm_publisher.cpp,
+shm_writer.cpp) read by a test reader (tests/shm_pages_reader.py) from this process, the plugin in build/lv2_harness --serve (no JACK). Step Seq in its Mini
 layout (ANTON_LV2_LAYOUT=mini: nine pages, page buttons, a step's knobs on other pages
 recoloured when it toggles):
 
-- the header: minor 1, features PAGE_GENS and PAGE_VIEWS together, the .cmd minor 1; after the
-  load all_gen, pages_gen and burst_done; the current page's entry served with no watch;
+- the header: protocol 1, minor 0, features 0 (reserved), the .cmd the same; after the load
+  all_gen, pages_gen and burst_done; the current page's entry served with no watch;
 - the watch set: every page watched, the entries stamped and fresh, the fill complete;
 - PAGE_GENS' bumps: a step toggled recolours hidden pages (their page_gen, a republish, no
   layout_gen move); a page switch bumps the old and the new current page (layout_gen moves,
@@ -23,10 +23,10 @@ recoloured when it toggles):
 - the size classes (Step Seq mk2, ANTON_SHM_PV_SMALL just above page 1's view): page 1
   outgrows its small entry when the detail opens and moves to a large one; another page's
   entry is not moved or given a new layout_gen;
-- the measurements of §17 on the host (printed): the worker's queue depth and the time to
+- the measurements of §9 on the host (printed): the worker's queue depth and the time to
   burst_done after a load of the 9-page Mini preset, the page views while the transport rolls.
 
-    tests/lv2shm11_test.py [--build build] [--harness-log FILE] [-v]
+    tests/lv2shm_pages_test.py [--build build] [--harness-log FILE] [-v]
 """
 import argparse
 import os
@@ -43,7 +43,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lv2shm_test as L  # noqa: E402  (Host, poll_until)
-import shm11_reader as R  # noqa: E402
+import shm_pages_reader as R  # noqa: E402
 
 A = R.A
 poll_until = L.poll_until
@@ -84,7 +84,7 @@ class Base(unittest.TestCase):
         if HARNESS_LOG:     # (one file a host)
             HOSTS[0] += 1
             L.HARNESS_LOG = f"{HARNESS_LOG}.{HOSTS[0]}-{cls.__name__}"
-        cls.dir = tempfile.mkdtemp(prefix="anton-lv2shm11-test-", dir=L.shm_base())
+        cls.dir = tempfile.mkdtemp(prefix="anton-lv2shm-pages-test-", dir=L.shm_base())
         env = {"ANTON_SHM_STATS": "1", "ANTON_SHM_RELEASE_MS": str(RELEASE_MS)}
         if cls.LAYOUT:
             env["ANTON_LV2_LAYOUT"] = cls.LAYOUT
@@ -112,7 +112,7 @@ class Base(unittest.TestCase):
 
     @classmethod
     def reader(cls, **kw):
-        r = R.Shm11(cls.host.pid, shm_dir=cls.dir, **kw)
+        r = R.ShmPages(cls.host.pid, shm_dir=cls.dir, **kw)
         cls.readers.append(r)
         return r
 
@@ -120,24 +120,24 @@ class Base(unittest.TestCase):
         return all(p in r.entries and r.entries[p].fresh(r.page_gens) for p in pages)
 
 
-class Plugin11(Base):
+class PluginPages(Base):
     """One host, the tests in order"""
 
     def test_01_header(self):
         r = self.reader()
-        Plugin11.r = r
+        PluginPages.r = r
         self.assertTrue(poll_until([r], lambda: r.attached and r.page_gens is not None and r.view is not None
                                    and 1 in r.entries and r.burst_done is not None, timeout=10))
-        self.assertEqual(struct.unpack_from("<HH", r._mm, 4), (1, 1), "header: protocol 1.1")
-        self.assertEqual(struct.unpack_from("<HH", r._cmm, 4), (1, 1), ".cmd: 1.1")
-        self.assertEqual(r.features & 12, 12, "PAGE_GENS and PAGE_VIEWS, together")
+        self.assertEqual(struct.unpack_from("<HH", r._mm, 4), (1, 0), "header: protocol 1, minor 0")
+        self.assertEqual(struct.unpack_from("<HH", r._cmm, 4), (1, 0), ".cmd: protocol 1, minor 0")
+        self.assertEqual(struct.unpack_from("<I", r._mm, 44)[0], 0, "features: reserved, 0")
         self.assertEqual(r.page_gens.n, 32)
         self.assertEqual(r.pages["device"], "mini")
         self.assertEqual(len(r.pages["pages"]), 9)
         self.assertTrue(poll_until([r], lambda: r.burst_done == r.page_gens.all_gen, timeout=3))
         self.assertGreaterEqual(r.page_gens.all_gen, 1, "the load's end: an all-pages bump")
         self.assertGreaterEqual(r.page_gens.pages_gen, 1)
-        # no reader present: the current page only (always served, §12.2)
+        # no reader present: the current page only (always served, §5.4.2)
         self.assertEqual(sorted(r.dir), [1])
         e = r.entries[1]
         self.assertEqual((e.id, e.page), (1, 1))
@@ -195,7 +195,7 @@ class Plugin11(Base):
 
         def switched():
             if r.view_meta.page == 2 and not seen:
-                # §12.3: when VIEW's page becomes 2, entry 2 is already fresh
+                # §5.4.3: when VIEW's page becomes 2, entry 2 is already fresh
                 seen.append((r.entries[2].stamp, r.page_gens.of(2)))
             return r.view_meta.page == 2 and r.pages["current"] == 2 and self.fresh(r, (1, 2))
         push(r, NEXT)
@@ -213,7 +213,7 @@ class Plugin11(Base):
 
     def test_05_overlay(self):
         r = self.r
-        r.watch(ALL & ~(1 << 9))   # the detail page is served without its bit (§12.2)
+        r.watch(ALL & ~(1 << 9))   # the detail page is served without its bit (§5.4.2)
         poll_until([r], lambda: False, timeout=0.3)
         before = gens(r)
         lg9 = r.entries[9].layout_gen
@@ -245,7 +245,7 @@ class Plugin11(Base):
         push(r, PAD1)              # page 3 recoloured while it is not served
         self.assertTrue(poll_until([r], lambda: gens(r)[3] != g3, timeout=3))
         self.assertIn(3, r.dir, "kept")
-        self.assertTrue(r.stale(3), "a kept entry of an unserved page: stale by its stamp (§13.3)")
+        self.assertTrue(r.stale(3), "a kept entry of an unserved page: stale by its stamp (§3.6.3)")
         poll_until([r], lambda: False, timeout=0.2)
         self.assertTrue(r.stale(3), "and not republished")
         self.assertTrue(poll_until([r], lambda: sorted(r.dir) == [1, 2], timeout=RELEASE_MS / 1000 + 2),
@@ -309,8 +309,8 @@ class Plugin11(Base):
               f"LOADING cleared (reader-side, 2 ms polls)", file=sys.stderr)
 
     def test_08_rolling(self):
-        """§17.1: the page views while the sequencer runs and a value changes 20 times a second
-        (printed): only its page refreshed, at most once a second (§14.3 priority 5)"""
+        """§9.3 item 1: the page views while the sequencer runs and a value changes 20 times a second
+        (printed): only its page refreshed, at most once a second (§7.4 priority 5)"""
         r = self.r
         poll_until([r], lambda: self.fresh(r, range(1, 10)), timeout=3)
         c = next(c for c in r.entries[8].view["controls"] if c.get("name") == "Swing")
@@ -375,7 +375,7 @@ class Busy(Base):
         t_end = time.monotonic()
         bumped = gens(r)   # (a view in flight when the load began comes with an older stamp)
         self.assertTrue(r.burst_in_progress(), "the burst runs (9 x 100 ms)")
-        # the burst in priority order (§14.3): the current page, then the others by page id
+        # the burst in priority order (§7.4): the current page, then the others by page id
         order = []
         poll_until([r], lambda: [order.append(t[1]) for t in r.takes[len(order):]] and False, timeout=0.25,
                    dt=0.002)
