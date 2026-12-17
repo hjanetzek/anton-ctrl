@@ -238,8 +238,8 @@ class AntonShm:
 		self.widget_list = ()
 		self.widget_rate = 0
 		self.frame_filter = None        # None: every directory entry's frames; else a set of controls
-		self.watch_pages = frozenset()  # 1.1: the pages mirrored (watch())
-		self.watch_all_pages = False    # 1.1: every page PAGES lists (watch_all())
+		self._watch_set = frozenset()  # 1.1: the pages mirrored (watch())
+		self._watch_all = False    # 1.1: every page PAGES lists (watch_all())
 		self._qlock = threading.Lock()
 		self._queue = deque()
 		self._after_copy = None         # tests: called between a copy and its re-check
@@ -343,13 +343,13 @@ class AntonShm:
 		a writer with PAGE_VIEWS; a set that grew starts a fill (settled waits for it, §13.5)"""
 		new = frozenset(int(p) for p in pages if 0 < int(p) < PV_PAGES)
 		old = self._watched()
-		self.watch_pages, self.watch_all_pages = new, False
+		self._watch_set, self._watch_all = new, False
 		self._watch_changed(old)
 
 	def watch_all(self, on=True):
 		"""Mirror every page PAGES lists (follows the list as it changes)"""
 		old = self._watched()
-		self.watch_all_pages = bool(on)
+		self._watch_all = bool(on)
 		self._watch_changed(old)
 
 	def _watch_changed(self, old):
@@ -359,10 +359,10 @@ class AntonShm:
 		self._write_block()
 
 	def _watched(self):
-		if self.watch_all_pages:
+		if self._watch_all:
 			return frozenset(p.get("id") for p in (self.pages or {}).get("pages") or ()
 							 if isinstance(p.get("id"), int) and 0 < p.get("id") < PV_PAGES)
-		return self.watch_pages
+		return self._watch_set
 
 	@property
 	def watching(self):
@@ -501,7 +501,7 @@ class AntonShm:
 		self._writer_beat, self._t_writer = self._w[W_WRITER_BEAT], now
 		self.responding = True
 		self._t_check = now
-		if self.has_page_views and (self.watch_pages or self.watch_all_pages):
+		if self.has_page_views and (self._watch_set or self._watch_all):
 			self._fill = now
 		self._pending.kinds.add("attach")
 		if self.full:
@@ -755,7 +755,7 @@ class AntonShm:
 		old = self._watched()
 		self.pages = json.loads(data) if data else None
 		self._pending.kinds.add("pages")
-		if self.watch_all_pages and self._watched() != old:
+		if self._watch_all and self._watched() != old:
 			if self._watched() - old and self.has_page_views:
 				self._fill = self.clock()
 			self._write_block()

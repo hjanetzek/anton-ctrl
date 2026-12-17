@@ -429,7 +429,10 @@ class Anton(zw.Widget):
 			dview = v.view_of(d) if d is not None else None
 			return view, dview, (s, d if dview is not None else None)
 		view = v.view
-		dview = v.detail if view and view.get("overlay") else None
+		ov = view.get("overlay") if view else None
+		dview = v.detail if isinstance(ov, dict) else None
+		if dview is not None and (dview.get("page") or {}).get("id") != ov.get("page"):
+			dview = None                # (VIEW's overlay can come a few ms before its DETAIL_VIEW)
 		return view, dview, ((view or {}).get("page", {}).get("id"),
 							 (dview or {}).get("page", {}).get("id") if dview else None)
 
