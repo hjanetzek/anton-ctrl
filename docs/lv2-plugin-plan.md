@@ -464,7 +464,7 @@ LFO's or an envelope's) taken with the output's polarity (as `bipolar` = the out
 unipolar LFO on output 1 swings -1..1, a bipolar one on output 3 0..1; the steps' values as they
 are), then `offset + depth`, held to the output's range. Its declared range is the output's;
 `name` (default `LFO`, `Envelope` or `Steps`) is the pipe's label (`pipe_declareLabel`, the
-lanes list's `label L`, anton_lanes `"label"`, API next). Chosen because the lanes are already
+lanes list's `label L`, anton_lanes `"label"`, API 20). Chosen because the lanes are already
 the engine's way out, made ahead and revised with markers: nothing new in the engine's timing,
 and a script's `pipe.send` on `outN` reaches the output too (LIVE, held). **Outside the plugin**
 (the standalone host, zynthian's in-process engine) it is an ordinary lane named `outN` with the

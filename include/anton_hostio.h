@@ -140,7 +140,7 @@ typedef struct {
     uint8_t *out_bytes;                    /* the out events' bytes */
     uint32_t out_bytes_size;
     int out_count;                         /* (result) */
-    /* API next (results, for a struct_size that covers them): the cycle's
+    /* API 20 (results, for a struct_size that covers them): the cycle's
      * times on the library's clock (CLOCK_MONOTONIC, the delay-locked loop
      * of "Time" above, shared by the process's ports): frame 0's time and
      * the frames' rate, so the caller maps a time (a lane sample's time_us)

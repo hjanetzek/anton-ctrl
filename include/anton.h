@@ -29,7 +29,7 @@
  * last int field "reserved" names it rev now (uint32; the layout is
  * unchanged).
  *
- * API next (wip/lv2-p3, the number at the merge; ABI 1, additive): anton.lv2's
+ * API 20 also (ABI 1, additive): anton.lv2's
  * CV outputs (docs/lv2-plugin-plan.md P3). anton_lane_info (a lane's slot
  * and name by its id, real-time safe); anton_lanes "label" (the name a
  * modulation's {output = N, name = ...} target gives its lane, null
@@ -802,7 +802,7 @@ int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *
  * timestamped samples (anton_read_lane_samples), 1, 2, ... in the order
  * the lanes appear, never given to another lane in the runtime (a source
  * loaded again gets new ids for its lanes).
- * "label" (API next; null when none): a name for people the sender gave the
+ * "label" (API 20; null when none): a name for people the sender gave the
  * lane (a modulation's {output = N, name = ...} target: anton.lv2 shows it
  * as its CV output's name) */
 int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
@@ -1153,7 +1153,7 @@ int anton_lane_reader_horizon(anton_lane_reader *reader, int horizon_us);
  * reader not open, no room), ANTON_EDEAD as anton_lane_reader_read */
 int anton_lane_reader_try_read(anton_lane_reader *reader, anton_lane_slim *samples, int max,
                                int *overflow);
-/* API next: a lane's sender slot and name by its id (anton_lane_slim's
+/* API 20: a lane's sender slot and name by its id (anton_lane_slim's
  * lane_id), for a real-time reader that renders lanes by name (anton.lv2's
  * CV outputs: the lanes "out1" to "out4" of its slot). Real-time safe, as
  * try_read: the lane table's lock-free directory, no allocation, no error

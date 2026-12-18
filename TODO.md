@@ -398,7 +398,7 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         `lane_rules()`. Readers of their own (`anton_lane_reader_open`, up to 4: their own
         position, rules and overflow; Python `LaneReader`) for zynthian's Python manager and
         its later native renderer into jalv. jack_frames' basis documented (anton.h).
-  - [x] **Lane lookahead** (API next, WP1 of the LV2 modulation work;
+  - [x] **Lane lookahead** (API 20, WP1 of the LV2 modulation work;
         docs/lane-lookahead-plan.md "As built", anton.h "Lane lookahead"): samples published
         ahead of their time up to the largest open reader's horizon (each reader its own,
         filtered at the read), revision markers before a revision's samples, `rev` and
@@ -794,7 +794,7 @@ DrivenByMoss. The emulator side:
         lane reader (`try_read`, the markers' rule, the host-I/O cycle's clock, linear
         interpolation), output control ports `lane_N_value`, the modulation target
         `{output = N}` (lanes 1-2 bipolar, 3-4 unipolar), the shm section `LANES` (8), the
-        Automation presets feeding outputs; `tests/lv2cv_test.py` (TSan clean); API next:
+        Automation presets feeding outputs; `tests/lv2cv_test.py` (TSan clean); API 20:
         `anton_lane_info`, anton_lanes `label`, the host-I/O cycle's `start_us` and
         `us_per_frame`.
   - [ ] P3's MIDI out: a parameter target's 14-bit CC/NRPN at frame offsets in `run()` (the
