@@ -29,6 +29,15 @@
  * last int field "reserved" names it rev now (uint32; the layout is
  * unchanged).
  *
+ * API next (wip/lv2-p3, the number at the merge; ABI 1, additive): anton.lv2's
+ * CV outputs (docs/lv2-plugin-plan.md P3). anton_lane_info (a lane's slot
+ * and name by its id, real-time safe); anton_lanes "label" (the name a
+ * modulation's {output = N, name = ...} target gives its lane, null
+ * without); anton_hostio_cycle_args' results start_us and us_per_frame (the
+ * cycle's frame 0 and the frames' rate on CLOCK_MONOTONIC, anton_hostio.h).
+ * The firmware's modulation target {output = N} (N 1-4): the lane "outN"
+ * of its slot, its values in the output's range (LUA-API.md).
+ *
  * API 19: anton_abi_version() and the rule above.
  *
  * API 18: anton_hostio.h (the host-I/O backend):
@@ -792,7 +801,10 @@ int anton_read_lanes(anton_runtime *rt, anton_lane_sample *lanes, int max, int *
  * "id" (API 13; null before the lane's first sample): the lane's id in the
  * timestamped samples (anton_read_lane_samples), 1, 2, ... in the order
  * the lanes appear, never given to another lane in the runtime (a source
- * loaded again gets new ids for its lanes) */
+ * loaded again gets new ids for its lanes).
+ * "label" (API next; null when none): a name for people the sender gave the
+ * lane (a modulation's {output = N, name = ...} target: anton.lv2 shows it
+ * as its CV output's name) */
 int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
 
 /* Timestamped lanes (API 13): every sample a data pipe carries, with its
@@ -1141,6 +1153,15 @@ int anton_lane_reader_horizon(anton_lane_reader *reader, int horizon_us);
  * reader not open, no room), ANTON_EDEAD as anton_lane_reader_read */
 int anton_lane_reader_try_read(anton_lane_reader *reader, anton_lane_slim *samples, int max,
                                int *overflow);
+/* API next: a lane's sender slot and name by its id (anton_lane_slim's
+ * lane_id), for a real-time reader that renders lanes by name (anton.lv2's
+ * CV outputs: the lanes "out1" to "out4" of its slot). Real-time safe, as
+ * try_read: the lane table's lock-free directory, no allocation, no error
+ * text. slot and name may be NULL; name gets at most size - 1 bytes and a
+ * NUL. ANTON_OK; ANTON_ENOSOURCE no such lane (none yet, or gone);
+ * ANTON_EBUSY its entry was being written (a lane made or dropped at this
+ * moment: ask again); ANTON_EINVAL no runtime, lane_id 0, size < 1. */
+int anton_lane_info(anton_runtime *rt, uint32_t lane_id, int32_t *slot, char *name, int size);
 
 /* view events: what the page views of the source in slot show has
  * changed. Three sources, one set of hashes (none repeats another's event,

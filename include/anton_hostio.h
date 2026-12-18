@@ -140,6 +140,14 @@ typedef struct {
     uint8_t *out_bytes;                    /* the out events' bytes */
     uint32_t out_bytes_size;
     int out_count;                         /* (result) */
+    /* API next (results, for a struct_size that covers them): the cycle's
+     * times on the library's clock (CLOCK_MONOTONIC, the delay-locked loop
+     * of "Time" above, shared by the process's ports): frame 0's time and
+     * the frames' rate, so the caller maps a time (a lane sample's time_us)
+     * to a frame of this cycle, frame = (time_us - start_us) / us_per_frame,
+     * on the same clock as the output's frames (anton.lv2's CV outputs) */
+    double start_us;                       /* (result) us */
+    double us_per_frame;                   /* (result) */
 } anton_hostio_cycle_args;
 
 /* (timeout_ms: both wait until the firmware thread has taken the port in

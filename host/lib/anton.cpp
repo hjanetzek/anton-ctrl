@@ -3335,6 +3335,39 @@ ANTON_EXPORT int anton_lane_reader_try_read(anton_lane_reader *reader, anton_lan
     return readLaneSamples(r, samples, max, overflow, true);
 }
 
+/* API next: real-time safe, from the lane directory (no lock, no
+ * allocation, no error text) */
+ANTON_EXPORT int anton_lane_info(anton_runtime *rt, uint32_t lane_id, int32_t *slot, char *name,
+                                 int size)
+{
+    if (!rt || lane_id == 0 || (name && size < 1)) {
+        return ANTON_EINVAL;
+    }
+    for (int l = 0; l < maxLanes; l++) {
+        if (rt->laneDir[l].id.load(std::memory_order_acquire) != lane_id) {
+            continue;
+        }
+        LaneDirView view;
+        if (!readLaneDir(rt, l, view, name != nullptr)) {
+            return ANTON_EBUSY;
+        }
+        if (view.id != lane_id) {
+            break;
+        }
+        if (slot) {
+            *slot = view.slot;
+        }
+        if (name) {
+            const size_t n = strnlen(view.name, sizeof view.name - 1);
+            const size_t room = (size_t)size - 1 < n ? (size_t)size - 1 : n;
+            memcpy(name, view.name, room);
+            name[room] = 0;
+        }
+        return ANTON_OK;
+    }
+    return ANTON_ENOSOURCE;
+}
+
 namespace
 {
 
@@ -3446,6 +3479,16 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                     declared.clear();
                 }
             }
+            /* the name an output target gave it (API next: "label L"
+             * before "declared") */
+            std::string label;
+            const size_t labelAt = line.find(" label ");
+            if (labelAt != std::string::npos) {
+                const size_t from = labelAt + 7;
+                const size_t to = line.find(' ', from);
+                label = unescapeName(line.substr(from, to == std::string::npos ? std::string::npos
+                                                                                : to - from));
+            }
             uint64_t samples = 0;
             uint32_t id = 0, rev = 0;
             float min = 0, max = 0;
@@ -3486,6 +3529,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
             out += (out.size() > 1 ? "," : "");
             out += "{\"slot\":" + std::to_string(laneSlot) + ",\"bank\":" + std::to_string(bank)
                    + ",\"bankSlot\":" + std::to_string(bankSlot) + ",\"name\":" + jsonText(name)
+                   + ",\"label\":" + (label.empty() ? std::string("null") : jsonText(label))
                    + ",\"id\":" + (id ? std::to_string(id) : std::string("null"))
                    + ",\"samples\":" + std::to_string(samples)
                    + ",\"rev\":" + std::to_string(rev)

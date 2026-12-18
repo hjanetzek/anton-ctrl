@@ -97,6 +97,13 @@ clock), and jumps to the position at the next Start, Continue or Song Position.
   none where it does not. anton_lanes reports it as the lane's `range` (and `declared`) from
   the start, before any sample, and `lanes list` on the control port; without a declaration
   the range is what has been seen.
+- `{output = N [, name = "..."]}` (N 1-4): the preset's output N, in anton.lv2 its CV output
+  `lane_N` and control output `lane_N_value` (docs/lv2-plugin-plan.md §12). A pipe target on the
+  pipe `outN` whose values are in the output's range: outputs 1-2 bipolar, 3-4 unipolar, the
+  generator taking the output's polarity (`bipolar` as the output's), then `offset + depth`,
+  held to the range (steps' values as they are); the range declared is the output's; `name`
+  (default the kind: `LFO`, `Envelope`, `Steps`) is the pipe's label (`pipe_declareLabel`,
+  anton_lanes `label`). Outside the plugin an ordinary lane named `outN`.
 - `{control = id [, value = "value"]}` or `{device = d, type = PT_*, number = n}`: a preset
   parameter's MIDI out, as `parameterMap.modulate` (the mk2's: "the modulated value is sent, but
   it is not saved in the Parameter Map or processed by Lua callbacks or value formatters"):
