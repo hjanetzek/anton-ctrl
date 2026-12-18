@@ -14,8 +14,7 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API next (numbered at the merge; ANTON_API_VERSION stays 19 until then,
- * ABI 1: additive only, the structs' sizes unchanged): lane lookahead
+ * API 20 (this version; ABI 1: additive only, the structs' sizes unchanged): lane lookahead
  * (docs/lane-lookahead-plan.md). The modulation engine publishes its lane
  * samples ahead of their time, up to the largest horizon of the open
  * readers (at most 100 ms), and revises them when an event changes them: a
@@ -30,7 +29,7 @@
  * last int field "reserved" names it rev now (uint32; the layout is
  * unchanged).
  *
- * API 19 (this version): anton_abi_version() and the rule above.
+ * API 19: anton_abi_version() and the rule above.
  *
  * API 18: anton_hostio.h (the host-I/O backend):
  * include/anton_hostio.h, a slot's MIDI exchanged
@@ -325,7 +324,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 19
+#define ANTON_API_VERSION 20
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -423,7 +422,7 @@ typedef struct {
                               end of the window), default 5 (at most 200
                               ANTON_VIEW_CHANGED per page per second);
                               -1: none (every pass); 0: the default */
-    /* API next (lane lookahead; an older caller's struct_size leaves the
+    /* API 20 (lane lookahead; an older caller's struct_size leaves the
      * default) */
     int lane_lookahead_us; /* the default reader's horizon at the start
                               (anton_lane_horizon changes it): its samples
@@ -844,7 +843,7 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  *
  * lane_seq (anton_lane_slim): the sample's number in its lane, 0, 1, 2 ...
  * from the lane's first sample, given as it is sent (anton_lanes "samples"
- * counts them; API next: lane_seq counts the lane's records in the ring,
+ * counts them; API 20: lane_seq counts the lane's records in the ring,
  * its markers too, and anton_lanes "samples" the latest-value table's,
  * the same without a lookahead); consecutive per lane but where samples of
  * the lane were lost in the ring, or left out by a rule (below), or (API
@@ -912,7 +911,7 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  * grid point. max_rate_hz 0: every sample. */
 #define ANTON_LANE_JACK_FRAMES 1 /* anton_lane_stamped.flags: jack_frames is set */
 #define ANTON_LANE_LOST 2        /* API 14: samples of this lane lost in the ring before it */
-/* API next (lane lookahead, below): what the record is. A sample is AHEAD
+/* API 20 (lane lookahead, below): what the record is. A sample is AHEAD
  * or LIVE; a MARKER is no sample */
 #define ANTON_LANE_AHEAD 4  /* a sample published before its time (time_us
                                was in the future when it was made): a
@@ -933,7 +932,7 @@ typedef struct {
     float value;
     uint32_t jack_frames; /* with ANTON_LANE_JACK_FRAMES */
     int32_t flags;        /* ANTON_LANE_* */
-    uint32_t rev;         /* API next: the lane's revision (API <= 19: the
+    uint32_t rev;         /* API 20: the lane's revision (API <= 19: the
                              field "reserved", 0) */
     char name[64];
 } anton_lane_stamped;
@@ -952,7 +951,7 @@ typedef struct {
     float value;
     uint32_t jack_frames; /* with ANTON_LANE_JACK_FRAMES */
     int32_t flags;        /* ANTON_LANE_* */
-    uint32_t rev;         /* API next: the lane's revision (API <= 19: the
+    uint32_t rev;         /* API 20: the lane's revision (API <= 19: the
                              field "reserved", 0) */
 } anton_lane_slim;
 /* as anton_read_lane_samples, the same ring and rules */
@@ -986,7 +985,7 @@ int anton_lane_rules(anton_runtime *rt, const anton_lane_rule *rules, int n);
  * readers go with the runtime (anton_destroy); a reader closed or of a
  * runtime gone is ANTON_EINVAL. anton_stats "rings" "lanes" "samples":
  * the default reader's "queued", "lost", "rules" and "readers", the opened
- * ones' [{"queued","lost","rules"}]. API next: each reader's "horizonUs",
+ * ones' [{"queued","lost","rules"}]. API 20: each reader's "horizonUs",
  * "held" (records waiting for its horizon) and "busy" (try_read's
  * ANTON_EBUSY answers); "lookaheadUs" (the engine's) and "frameJumps". */
 typedef struct anton_lane_reader anton_lane_reader;
@@ -999,7 +998,7 @@ int anton_lane_reader_rules(anton_lane_reader *reader, const anton_lane_rule *ru
 int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, int max,
                            int *overflow);
 
-/* Lane lookahead (API next; docs/lane-lookahead-plan.md, docs/modulation.md)
+/* Lane lookahead (API 20; docs/lane-lookahead-plan.md, docs/modulation.md)
  *
  * The native modulation engine's values are functions of their parameters
  * and of time (or of the transport's position), so it publishes each pipe

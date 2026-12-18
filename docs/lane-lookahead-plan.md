@@ -1,7 +1,6 @@
 # Plan: lane lookahead (samples published ahead of their time, revised when they change)
 
-Status: built on `wip/lane-lookahead` (2026-12-18), "API next" in include/anton.h (numbered at
-the merge, 20 if nothing else claims it), ABI 1; see "As built" at the end. Plan approved by the
+Status: built (2026-12-18), API 20, ABI 1; see "As built" at the end. Plan approved by the
 owner (2026-12-18). WP1 of the LV2 modulation work:
 zynthian-host builds it (a wip branch, the next API number), anton-zynthian reviews the header
 before the merge. WP2: electra-engine's native renderer `zynlibs/zynmod` consumes it. WP3:

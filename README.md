@@ -574,7 +574,7 @@ an.source_unload(0); an.read_log(); an.destroy()
   mapped through the runtime's own clients with the offset of JACK's clock (CLOCK_MONOTONIC_RAW
   with jackd2, CLOCK_MONOTONIC with pipewire-jack) measured at each read (anton.h). Tested in
   `tests/modulation_test.py`.
-- **Lane lookahead (API next, `docs/lane-lookahead-plan.md`):** the modulation engine publishes
+- **Lane lookahead (API 20, `docs/lane-lookahead-plan.md`):** the modulation engine publishes
   its lane samples ahead of their time, up to the largest horizon of the open readers (at most
   100 ms): each reader its own (`anton_options.lane_lookahead_us` and `anton_lane_horizon` the
   default reader's, `anton_lane_reader_horizon` an opened one's), handed a sample only once its

@@ -21,7 +21,7 @@
 #                                          lane_seq, lost)]
 #   an.lane_rules([LaneRule(slot=0, name="lfo", max_rate_hz=100)])  # the reader's lanes (API 14)
 #   reader = an.lane_reader([LaneRule(slot=1)])  # a reader of its own (API 14): reader.read()
-#   reader.horizon(8000)    # API next: its samples up to 8 ms ahead of their time (lane lookahead)
+#   reader.horizon(8000)    # API 20: its samples up to 8 ms ahead of their time (lane lookahead)
 #   an.page_view(0)  -> dict (01 52's document)
 #   an.widget_watch(1, 7)                # a Lua widget (L3): FRAME_READY events
 #   ops, generation = an.widget_frame(1, 7)   # its display list (bytes)
@@ -43,7 +43,7 @@ import os
 import struct
 
 # additions only: a library of this API or newer works (anton.h "Versions")
-ANTON_API_VERSION = 19
+ANTON_API_VERSION = 20
 # breaking changes: required exactly (a library without anton_abi_version is ABI 1)
 ANTON_ABI_VERSION = 1
 
@@ -152,7 +152,7 @@ class anton_options(ctypes.Structure):
 		("paint_purity", ctypes.c_int),
 		("lua_watchdog_ms", ctypes.c_int),
 		("view_coalesce_ms", ctypes.c_int),
-		("lane_lookahead_us", ctypes.c_int),  # API next (lane lookahead)
+		("lane_lookahead_us", ctypes.c_int),  # API 20 (lane lookahead)
 	]
 
 
@@ -179,7 +179,7 @@ class anton_lane_sample(ctypes.Structure):
 
 ANTON_LANE_JACK_FRAMES = 1
 ANTON_LANE_LOST = 2  # API 14: samples of this lane lost in the ring before this one
-# API next (lane lookahead, include/anton.h "Lane lookahead"): a sample made
+# API 20 (lane lookahead, include/anton.h "Lane lookahead"): a sample made
 # ahead of its time, one made at (or after) it, a revision marker (no sample:
 # the lane's samples from its time on are its rev's)
 ANTON_LANE_AHEAD = 4
@@ -196,7 +196,7 @@ class anton_lane_stamped(ctypes.Structure):
 		("value", ctypes.c_float),
 		("jack_frames", ctypes.c_uint32),
 		("flags", ctypes.c_int32),
-		("rev", ctypes.c_uint32),  # API next (was reserved, 0)
+		("rev", ctypes.c_uint32),  # API 20 (was reserved, 0)
 		("name", ctypes.c_char * 64),
 	]
 
@@ -211,7 +211,7 @@ class anton_lane_slim(ctypes.Structure):
 		("value", ctypes.c_float),
 		("jack_frames", ctypes.c_uint32),
 		("flags", ctypes.c_int32),
-		("rev", ctypes.c_uint32),  # API next (was reserved, 0)
+		("rev", ctypes.c_uint32),  # API 20 (was reserved, 0)
 	]
 
 
@@ -251,7 +251,7 @@ class anton_lane_rule(ctypes.Structure):
 # a timestamped lane sample (read_lane_samples): time_us on CLOCK_MONOTONIC
 # (time.monotonic_ns() // 1000), jack_frames its JACK frame time or None;
 # lane_seq its number in its lane, lost: samples of its lane were lost in the
-# ring before it (API 14; the lane's ramp starts again here). API next (lane
+# ring before it (API 14; the lane's ramp starts again here). API 20 (lane
 # lookahead): rev the lane's revision, flags ANTON_LANE_AHEAD, _LIVE or
 # _MARKER (a revision marker: no sample, value 0; the lane's samples from
 # time_us on are rev's; include/anton.h "Lane lookahead" has the reader's rule)
@@ -383,7 +383,7 @@ class anton:
 			"anton_lane_reader_close": (i, [p]),
 			"anton_lane_reader_rules": (i, [p, ctypes.POINTER(anton_lane_rule), i]),
 			"anton_lane_reader_read": (i, [p, ctypes.POINTER(anton_lane_slim), i, ctypes.POINTER(i)]),
-			# API next (lane lookahead): absent from an API 19 library
+			# API 20 (lane lookahead): absent from an API 19 library
 			"anton_lane_horizon": (i, [p, i]),
 			"anton_lane_reader_horizon": (i, [p, i]),
 			"anton_lane_reader_try_read": (i, [p, ctypes.POINTER(anton_lane_slim), i, ctypes.POINTER(i)]),
@@ -443,7 +443,7 @@ class anton:
 		preset's Lua before the call running over gets a Lua error (250; -1:
 		off). view_coalesce_ms: the view events a setter's change pushes, at
 		most one look at a source per this many ms (5; -1: none).
-		lane_lookahead_us (API next): the default reader's horizon, its lane
+		lane_lookahead_us (API 20): the default reader's horizon, its lane
 		samples up to this far ahead of their time (0-100000; 0: none)."""
 		options = anton_options()
 		self.libanton.anton_options_init(ctypes.byref(options))
@@ -671,7 +671,7 @@ class anton:
 			self.rt, array, count))
 
 	def lane_horizon(self, horizon_us):
-		"""The default reader's horizon (API next, lane lookahead): its samples
+		"""The default reader's horizon (API 20, lane lookahead): its samples
 		up to horizon_us (0-100000) ahead of their time; the engine computes
 		ahead to the largest horizon of the open readers."""
 		return self._check("anton_lane_horizon", self.libanton.anton_lane_horizon(
@@ -680,7 +680,7 @@ class anton:
 	def lane_reader(self, rules=(), horizon_us=None):
 		"""A LaneReader of its own (API 14): its own position in the ring
 		(from now on), its own rules and overflow; up to 4 open. horizon_us
-		(API next): its horizon (0 when opened)."""
+		(API 20): its horizon (0 when opened)."""
 		return LaneReader(self, rules, horizon_us)
 
 	def read_view(self):
@@ -799,13 +799,13 @@ class LaneReader:
 			self.horizon(horizon_us)
 
 	def horizon(self, horizon_us):
-		"""this reader's horizon (API next): its samples up to horizon_us
+		"""this reader's horizon (API 20): its samples up to horizon_us
 		(0-100000) ahead of their time, the rest when they come into it"""
 		return self.an._check("anton_lane_reader_horizon",
 			self.an.libanton.anton_lane_reader_horizon(self.reader, horizon_us))
 
 	def try_read(self, max_samples=None):
-		"""anton_lane_reader_try_read (API next; for C callers' real-time
+		"""anton_lane_reader_try_read (API 20; for C callers' real-time
 		threads, here for the tests): ([LaneSample], overflowed), or (None,
 		False) while the reader's lock is held elsewhere (ANTON_EBUSY). One
 		call, at most max_samples (the buffer's size)."""

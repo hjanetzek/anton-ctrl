@@ -111,7 +111,7 @@ clock), and jumps to the position at the next Start, Continue or Song Position.
   second, default 20), from the main loop, with the latest sample and its time on the
   `schedule.now()` clock; under the watchdog like every call into Lua.
 
-**Lane lookahead** (API next; `include/anton.h` "Lane lookahead", `docs/lane-lookahead-plan.md`).
+**Lane lookahead** (API 20; `include/anton.h` "Lane lookahead", `docs/lane-lookahead-plan.md`).
 While a lane reader of the library asks for a horizon (`anton_options.lane_lookahead_us` for the
 default reader, `anton_lane_horizon`, `anton_lane_reader_horizon`), the engine publishes each pipe
 target's samples ahead of their time: at each tick the grid times up to the tick plus the largest
