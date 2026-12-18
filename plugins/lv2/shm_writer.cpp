@@ -196,6 +196,7 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     layout.push_back({ SEC_WIDGETS, 0, sizes.dir, 2 });
     layout.push_back({ SEC_PAGE_GENS, 0, PAGE, 1 });
     layout.push_back({ SEC_PAGE_VIEWS, 0, PAGE, 2 });
+    layout.push_back({ SEC_LANES, 0, PAGE, 1 });
     const uint32_t table = HEADER_LEN;
     uint64_t off = PAGE;
     sections.clear();
@@ -299,6 +300,20 @@ int Files::create(const std::string &dir, int pid, int slot, const Sizes &sizes,
     *word(g->entry + 4) = 1;
     /* an empty PAGE_VIEWS directory (the static offsets) */
     pvLayout(0, {}, 0);
+    /* LANES: every lane inactive, its range, no name (§3.7); gen 1 */
+    {
+        Lane lanes[LANES_N];
+        for (uint32_t i = 0; i < LANES_N; i++) {
+            lanes[i].min = i < 2 ? -1.0f : 0.0f;
+            lanes[i].max = 1.0f;
+        }
+        Section *l = section(SEC_LANES, 0);
+        *word(l->off[0] + 4) = LANES_N;
+        *word(l->off[0] + 8) = LANE_ENTRY;
+        *word(l->entry + 24) = 16 + LANE_ENTRY * LANES_N;
+        writeLanes(lanes);
+        *word(l->entry + 4) = 1;
+    }
     storeRelease(word(H_MAGIC), STATE_MAGIC);
     if (rename(tmp.c_str(), statePath.c_str()) != 0) {
         result = -errno;
@@ -549,6 +564,59 @@ uint32_t Files::pagesGen() const
 {
     const Section *s = section(SEC_PAGE_GENS, 0);
     return state && s ? loadAcquire(word(s->off[0] + 4)) : 0;
+}
+
+/* --- LANES (§3.7) --- */
+
+void Files::writeLanes(const Lane lanes[LANES_N])
+{
+    Section *s = section(SEC_LANES, 0);
+    if (!state || !s) {
+        return;
+    }
+    uint32_t *seq = word(s->off[0]);
+    const uint32_t v = loadRelaxed(seq);
+    storeRelaxed(seq, v + 1);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    for (uint32_t i = 0; i < LANES_N; i++) {
+        const uint32_t e = s->off[0] + 16 + i * LANE_ENTRY;
+        uint32_t words[LANE_ENTRY / 4] = {};
+        words[0] = lanes[i].active ? LANE_ACTIVE : 0;
+        memcpy(&words[1], &lanes[i].min, 4);
+        memcpy(&words[2], &lanes[i].max, 4);
+        char name[LANE_NAME] = {};
+        strncpy(name, lanes[i].name, LANE_NAME - 1);
+        memcpy(&words[4], name, LANE_NAME);
+        for (uint32_t k = 0; k < LANE_ENTRY / 4; k++) {
+            storeRelaxed(word(e + 4 * k), words[k]);
+        }
+    }
+    storeRelease(seq, v + 2);
+    for (uint32_t i = 0; i < LANES_N; i++) {
+        lanesShown[i] = lanes[i];
+        lanesShown[i].name[LANE_NAME - 1] = 0;
+    }
+}
+
+bool Files::publishLanes(const Lane lanes[LANES_N])
+{
+    Section *s = section(SEC_LANES, 0);
+    if (!state || !s) {
+        return false;
+    }
+    bool same = true;
+    for (uint32_t i = 0; i < LANES_N && same; i++) {
+        same = lanes[i].active == lanesShown[i].active && lanes[i].min == lanesShown[i].min
+               && lanes[i].max == lanesShown[i].max
+               && strncmp(lanes[i].name, lanesShown[i].name, LANE_NAME - 1) == 0;
+    }
+    if (same) {
+        return false;
+    }
+    writeLanes(lanes);
+    storeRelease(word(s->entry + 4), loadRelaxed(word(s->entry + 4)) + 1);
+    genAny();
+    return true;
 }
 
 /* --- PAGE_VIEWS (§3.6) --- */

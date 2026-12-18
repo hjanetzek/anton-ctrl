@@ -50,6 +50,7 @@
  * largest new entry it takes, half of it), ANTON_SHM_VIEW_DELAY_MS (a
  * sleep after each page view: a firmware thread answering late).
  */
+#include "lanes.h"
 #include "shm_publisher.h"
 #include "shm_writer.h"
 
@@ -82,6 +83,8 @@ const int WAIT_MS = 150;              /* anton_pages / anton_page_view */
 const uint64_t RETRY_NS = 50 * MS;    /* after a refused or late answer */
 const uint64_t SNAPSHOT_NS = 1000 * MS;
 const int WIDGET_RATE_CAP = 30;       /* anton_options.widget_rate (the plugin's: the default) */
+const uint64_t LANES_NS = 1000 * MS;  /* LANES: anton_lanes at least this often */
+const uint64_t LANES_SOON_NS = 100 * MS; /* and at most this often for a lane run() saw fed */
 
 uint64_t nowNs(void)
 {
@@ -445,6 +448,10 @@ struct Inst {
     uint32_t presentMask = 0;
     int rate = WIDGET_RATE_CAP;
     std::vector<Value> values; /* this pass's */
+    /* LANES (§3.7): when anton_lanes is asked next, the outputs it found
+     * fed */
+    uint64_t lanesAt = 0;
+    uint32_t lanesActive = 0;
 
     /* --- shared, under Worker::mu --- */
     Handoff handoff;
@@ -575,6 +582,54 @@ int fetchPages(anton_runtime *rt, Inst &x, std::string &out, Budget &budget)
     }
     anton_free(json);
     return result == ANTON_OK && !json ? ANTON_EIO : result;
+}
+
+/* LANES (§3.7): which of the outputs' lanes ("out1" .. "out4") the slot's
+ * preset has and the names their targets gave them, from anton_lanes */
+void publishLanes(anton_runtime *rt, Inst &x, uint64_t now, Budget &budget)
+{
+    const uint32_t fed = x.link->lanesFed.load(std::memory_order_relaxed);
+    const bool soon = (fed & ~x.lanesActive) && now >= x.lanesAt - (LANES_NS - LANES_SOON_NS);
+    if (budget.spent || (now < x.lanesAt && !soon)) {
+        return;
+    }
+    x.lanesAt = now + LANES_NS;
+    char *json = nullptr;
+    const int result = anton_lanes(rt, x.slot, &json, WAIT_MS);
+    if (result == ANTON_ETIMEDOUT) {
+        budget.spent = true;
+    }
+    Json v;
+    const bool parsed = result == ANTON_OK && json && Parser(json, strlen(json)).parse(v)
+                        && v.type == Json::ARR;
+    anton_free(json);
+    if (!parsed) {
+        x.lanesAt = now + RETRY_NS;
+        return;
+    }
+    Files::Lane lanes[LANES_N];
+    uint32_t active = 0;
+    for (uint32_t o = 0; o < LANES_N; o++) {
+        lanes[o].min = antonlanes::minimum((int)o);
+        lanes[o].max = antonlanes::maximum((int)o);
+    }
+    for (const Json &lane : v.a) {
+        const Json *name = lane.get("name");
+        if (lane.type != Json::OBJ || (int)lane.num("slot", -1) != x.slot || !name
+            || name->type != Json::STR || name->s.size() != 4 || name->s.compare(0, 3, "out")
+            || name->s[3] < '1' || name->s[3] >= '1' + (int)LANES_N) {
+            continue;
+        }
+        const int o = name->s[3] - '1';
+        lanes[o].active = true;
+        active |= 1u << o;
+        const Json *label = lane.get("label");
+        if (label && label->type == Json::STR) {
+            snprintf(lanes[o].name, sizeof lanes[o].name, "%s", label->s.c_str());
+        }
+    }
+    x.lanesActive = active;
+    x.files.publishLanes(lanes);
 }
 
 /* a page's view for the widget sets: the worker's latest, if made after
@@ -1099,6 +1154,9 @@ void runPass(Publisher &p, uint64_t now)
             x->allChanged();
             x->currentKnown = false; /* (anton_pages says which) */
             x->pending.insert(x->watched.begin(), x->watched.end());
+            /* the lanes afresh: run() says again which get samples */
+            x->link->lanesFed.store(0, std::memory_order_relaxed);
+            x->lanesAt = 0;
         }
         x->wasLoading = loading;
         x->wasLoaded = loaded;
@@ -1124,6 +1182,10 @@ void runPass(Publisher &p, uint64_t now)
         }
         /* 6. frames */
         frames(rt, *x, now);
+        /* LANES (not while a load runs) */
+        if (!loading) {
+            publishLanes(rt, *x, now, budget);
+        }
         /* 7. status, heartbeat */
         x->files.setStatus(statusOf(rt, x->link));
         x->files.beat();

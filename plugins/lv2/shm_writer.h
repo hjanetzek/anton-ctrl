@@ -4,13 +4,13 @@
  * /dev/shm/anton_<pid>_<slot> and its .cmd file. The mechanics only (§1.3
  * creation, §1.4 cleanup and the sweep, §2.3 double buffers, §3.4 the
  * WIDGETS directory, §3.5 PAGE_GENS, §3.6 the PAGE_VIEWS directory, entry
- * states and pool, §4.2 the value ring, §5.3 the reader blocks, §6.2 the
+ * states and pool, §3.7 LANES, §4.2 the value ring, §5.3 the reader blocks, §6.2 the
  * command consumer, the header's words); what is
  * published when is the publisher's and the view worker's
  * (shm_publisher.cpp). Nothing here calls libanton.
  *
  * Each section has one writing thread (§7.2): the publisher writes the
- * header words, PAGES, VALUES, WIDGETS, PAGE_GENS and the .cmd file's
+ * header words, PAGES, VALUES, WIDGETS, PAGE_GENS, LANES and the .cmd file's
  * read_index; the view worker VIEW, DETAIL_VIEW and PAGE_VIEWS (the pv*
  * calls). gen_any, the one word both increment, by fetch_add (§2.3).
  * Times are the caller's (nanoseconds of CLOCK_MONOTONIC, or a test's
@@ -40,6 +40,11 @@ enum : uint32_t {
     SEC_WIDGETS = 5,
     SEC_PAGE_GENS = 6,
     SEC_PAGE_VIEWS = 7,
+    SEC_LANES = 8,
+    LANES_N = 4,         /* §3.7: the modulation lanes (anton.lv2's four outputs) */
+    LANE_ENTRY = 64,
+    LANE_ACTIVE = 1,
+    LANE_NAME = 48,
     FLAG_ALIVE = 1,
     FLAG_DEVICE_MINI = 2,
     STATUS_RUNTIME_ALIVE = 1,
@@ -226,6 +231,17 @@ class Files
      * copied out, read_index advanced, unlocked */
     bool consume(std::vector<Command> &out);
 
+    /* --- the publisher: LANES (§3.7) --- */
+    /* the lanes' table under its seqlock (odd while written), then the
+     * section's gen and gen_any; nothing when it is what is there
+     * (false). name NUL-terminated (cut to 47 bytes) */
+    struct Lane {
+        bool active = false;
+        float min = 0, max = 1;
+        char name[LANE_NAME] = "";
+    };
+    bool publishLanes(const Lane lanes[LANES_N]);
+
     /* the raw words (tests); an acquire load */
     uint32_t sectionGen(uint32_t sid, uint32_t index = 0) const;
 
@@ -334,6 +350,8 @@ class Files
     void pvReset(uint32_t page, uint32_t id);
     std::vector<Section> sections;
     std::vector<Entry> entries;
+    Lane lanesShown[LANES_N];
+    void writeLanes(const Lane lanes[LANES_N]);
     struct Seen {
         uint32_t owner = 0, beat = 0;
         uint64_t at = 0;

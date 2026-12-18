@@ -7,7 +7,9 @@ electra-engine. Built: the plugin's writer (`plugins/lv2/shm_writer.cpp`, `shm_p
 reader always ship together in the anton.lv2 bundle, so there is one protocol and nothing to
 negotiate: a reader checks the magic and the major version, and needs the sections `PAGE_GENS`
 (6) and `PAGE_VIEWS` (7). Part of P2 of `docs/lv2-plugin-plan.md` §3. How it came to be (a
-1.0 and a 1.1 draft, merged): Appendix A.
+1.0 and a 1.1 draft, merged): Appendix A. Since P3 (2026-12-18, `docs/lv2-plugin-plan.md` §12)
+also `LANES` (8, §3.7): the modulation outputs' names and which the preset feeds; an addition
+within protocol 1 (a reader that doesn't know it skips it, §2.2).
 
 Context for P2: the reader is a uniwidgets declaration, and uniwidgets 0.7 lacks what it needs.
 plugin-widgets builds these for **uniwidgets API 0.8**: a tick hook for declarations
@@ -175,21 +177,24 @@ nothing is optional, so nothing is announced: Appendix A.)
 | 28 | `u32` | length of the content in buffer 1 |
 
 Section ids: 1 `PAGES`, 2 `VIEW`, 3 `DETAIL_VIEW`, 4 `VALUES` (the ring, §4), 5 `WIDGETS` (a
-directory, §3.4), 6 `PAGE_GENS` (single-buffered, §3.5), 7 `PAGE_VIEWS` (a directory, §3.6). All
-seven are always present; a reader refuses a file without 6 and 7 (§1.5).
+directory, §3.4), 6 `PAGE_GENS` (single-buffered, §3.5), 7 `PAGE_VIEWS` (a directory, §3.6), 8
+`LANES` (single-buffered, §3.7). All eight are always present in the writer's files; a reader
+refuses a file without 6 and 7 (§1.5), and takes a file without 8 (written before it) as having
+no lanes information (§3.7.3).
 
 A reader **must** skip an id it doesn't know, **before** validating the entry's buffers (§2.4): a
 single-buffered section's buffer 1 offset is 0.
 
-Single-buffered sections (buffer 1's offset is 0): `VALUES` (4) and `PAGE_GENS` (6).
+Single-buffered sections (buffer 1's offset is 0): `VALUES` (4), `PAGE_GENS` (6) and `LANES`
+(8).
 
 The writer's table: `PAGES`, `VIEW`, `DETAIL_VIEW`, `VALUES`, `WIDGETS`, `PAGE_GENS`,
-`PAGE_VIEWS`, each with `index` 0.
+`PAGE_VIEWS`, `LANES`, each with `index` 0.
 
 Informative sizes of the writer (only the table is normative): header and table in the first
 4096 bytes; `PAGES` 2 x 64 KiB; `VIEW` and `DETAIL_VIEW` 2 x 256 KiB each; `VALUES` 512 x 128 bytes
 = 64 KiB; the `WIDGETS` directory 2 x 4 KiB and its entry states 4 KiB; the widget pool 13,303,808
-bytes (§3.4); `PAGE_GENS` 4 KiB; the `PAGE_VIEWS` directory and states (about 12 KiB) and its pool
+bytes (§3.4); `PAGE_GENS` 4 KiB; `LANES` 4 KiB; the `PAGE_VIEWS` directory and states (about 12 KiB) and its pool
 (8,912,896 bytes, §3.6.4). About 23.5 MB of virtual size, of which tmpfs allocates only the pages
 written.
 
@@ -659,6 +664,62 @@ def poll_pages(self):                                 # after the sections, in p
                                                       # values, rewind(values_at), layout_gen, stamp
 ```
 
+### 3.7 `LANES`: the modulation outputs
+
+anton.lv2 has four modulation outputs (`docs/lv2-plugin-plan.md` §4, §12): each a CV output port
+(`lane_1` .. `lane_4`, a value every frame) and an output control port (`lane_1_value` ..,
+the value at the block's last frame). Their ranges are fixed in the TTL (lanes 1-2 `-1..1`,
+3-4 `0..1`), so a host knows a port's bipolarity without this file. `LANES` adds what can
+change with the preset: whether the preset feeds a lane (its modulation target
+`{output = N}`: an unused lane is not offered as a source) and the name the target gave it.
+
+#### 3.7.1 The section
+Section id **8** `LANES`. **Single-buffered** (buffer 1's offset is 0, as `VALUES` and
+`PAGE_GENS`), capacity 4096; the content is the table below, its length `16 + n * size`
+(272). Its entries change together, so the table has a **seqlock** of its own.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | `u32` | `seq`: odd while the table is written, even after |
+| 4 | `u32` | `n`: number of lane entries (4) |
+| 8 | `u32` | `size`: an entry's size (64) |
+| 12 | `u32` | reserved (0) |
+| 16 | entry[n] | lane 1 (`lane_1`, `lane_1_value`), then 2, 3, 4 |
+
+An entry:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | `u32` | flags: bit 0 `ACTIVE` (the preset feeds the lane: its lane `outN` exists) |
+| 4 | `f32` | minimum (the port's: -1 for lanes 1-2, 0 for 3-4) |
+| 8 | `f32` | maximum (1) |
+| 12 | `u32` | reserved (0) |
+| 16 | `char[48]` | name: the target's `name` (UTF-8, NUL-terminated; its default the modulation's kind: `LFO`, `Envelope`, `Steps`), "" for a lane no target names (inactive, or fed by a script's `pipe.send`) |
+
+#### 3.7.2 Writer (normative)
+- The publisher thread writes `LANES` (§7.2). It is created with every lane inactive, the
+  ranges, empty names, and section `gen` 1.
+- A publish: `seq` odd (relaxed store, then a release fence), the entries, `seq` even
+  (release); then the section's `gen` (release) and `gen_any` (fetch_add, §2.3). Only when the
+  table changed. No buffer alternates, so §2.3's 20 ms rule does not apply.
+- What it says comes from `anton_lanes(slot)` (the lanes `out1` .. `out4` of the slot and their
+  `label`), asked after a load or restore ends, when the plugin's `run()` sees samples of a
+  lane the table says is inactive (at most every 100 ms), and otherwise once a second; never
+  while `LOADING`. So a lane appears at most about 100 ms after its first samples, and one
+  that goes (a load of a preset without it) within a second of the load's end.
+
+#### 3.7.3 Reader (normative)
+- Load the section's `gen` g; if it equals the last remembered, skip.
+- Load `seq` s (acquire); if it is odd, take the section at the next poll. Copy the table; an
+  acquire fence; load `seq` again: if it is not s, **drop the copy** (the next poll takes it).
+  Otherwise keep it and remember g.
+- Take `n` and `size` from the table (`n` at most `(capacity - 16) / size`, `size` at least 64;
+  fields past 64 are for later and ignored).
+- A file without section 8 (a writer from before it) has no lanes information: a reader shows
+  the four ports by the TTL and treats them as fed.
+- A reader that does not know id 8 skips it (§2.2), as any unknown id: protocol 1 readers built
+  before `LANES` keep working unchanged.
+
 ## 4. `VALUES`: the value event ring
 
 A ring of 512 records of 128 bytes; buffer 0 is the ring; the section's `gen` counts published
@@ -957,7 +1018,8 @@ which section.
      and its buffer may be reused (§2.3); then hand the page work to the worker (the served
      sets, the pages `VIEW` and `DETAIL_VIEW` show, the layout flags, `LOADING`; §7.2) and wake
      it. The publisher never calls `anton_page_view`;
-  6. publish new widget frames (`anton_widget_frame`) at the readers' rate;
+  6. publish new widget frames (`anton_widget_frame`) at the readers' rate; `LANES` when due
+     (§3.7.2);
   7. update `status`, `readers_present`, the error fields; increment `writer_beat` (at least every
      250 ms).
 
@@ -972,7 +1034,7 @@ worker before the publisher):
 
 | Thread | Writes | Calls into libanton |
 | --- | --- | --- |
-| **publisher** (§7.1) | the header fields, `PAGES`, `VALUES`, `PAGE_GENS`, `WIDGETS` and its entry states and pool; the `.cmd` file's `read_index` | the command calls (timeout 0), `anton_read_values`, `anton_read_view` (still their only caller), `anton_pages`, `anton_widget_*` |
+| **publisher** (§7.1) | the header fields, `PAGES`, `VALUES`, `PAGE_GENS`, `LANES`, `WIDGETS` and its entry states and pool; the `.cmd` file's `read_index` | the command calls (timeout 0), `anton_read_values`, `anton_read_view` (still their only caller), `anton_pages`, `anton_lanes` (§3.7.2), `anton_widget_*` |
 | **view worker** | `VIEW`, `DETAIL_VIEW`, `PAGE_VIEWS`: the directory, the entry states (`burst_done` included), the pool | `anton_page_view`: **every call of it** in the process |
 
 - **All `anton_page_view` calls are on the worker.** The publisher drains the event rings and the
@@ -1295,7 +1357,8 @@ switch with a stale kept entry (§5.4.3), a lapped `VALUES` cursor with a late h
 writer (`plugins/lv2/shm_writer.cpp` through its test C interface, `tests/shm_real_writer.py`).
 The plugin itself, in `build/lv2_harness`: `tests/lv2shm_test.py` (the header, the sections,
 `VIEW`, `VALUES`, commands, widgets, cleanup) and `tests/lv2shm_pages_test.py` (`PAGE_GENS`, the
-watch set, `PAGE_VIEWS`, the view worker, with its own test reader `tests/shm_pages_reader.py`).
+watch set, `PAGE_VIEWS`, the view worker, with its own test reader `tests/shm_pages_reader.py`);
+`tests/lv2cv_test.py` reads `LANES` (§3.7) from the harness (`--cv`).
 
 ## Appendix A. History
 
