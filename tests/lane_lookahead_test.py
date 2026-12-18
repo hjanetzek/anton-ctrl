@@ -483,9 +483,13 @@ def test_stall(an, log):
     poll_for([reading], 0.2)
     missed0 = an.stats()["modulation"]["missed"]
     log.clear()
-    command(an, 16)  # ~130 ms in one C call
-    poll_for([reading], 0.3)
-    line = log.wait("MOD stall")
+    command(an, 16)  # ~130 ms in one C call (more under a sanitizer)
+    line = None
+    deadline = time.time() + 10
+    while not line and time.time() < deadline:
+        poll_for([reading], 0.05)
+        line = log.wait("MOD stall", 0.01)
+    poll_for([reading], 0.2)
     missed = an.stats()["modulation"]["missed"] - missed0
     sine = lane_ids(an)["sine"]
     ss = [(t, s) for t, s in reading.got if s.lane_id == sine]
