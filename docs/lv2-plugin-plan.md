@@ -164,12 +164,37 @@ instance can't load another preset (its ports would change), the generic URI can
   to `anton_set_value` path, the symbols' stability across preset edits (a control's symbol from
   its name and id, kept stable by the generator).
 
+**Decisions after review (2026-12-18, electra-engine and plugin-widgets):**
+- **Stable identifiers.** URIs: `urn:anton:lv2:<bank>:<preset>` with both slugs fixed in the
+  generator's table (not derived from display names), never changed once shipped: snapshots store
+  the URI. Port symbols: `c<control id>` for a control's first value, `c<control id>_<value id>`
+  for its others (e.g. `c33`, `c201_attack`), with `_val` / `_min` / `_max` appended for the
+  followers; independent of names, so a renamed control keeps its bindings. `--check` fails when a
+  shipped URI or symbol disappears or changes meaning.
+- **CV ports:** named after their modulation, with **the range its values really have**, symmetric
+  for bipolar ones (zynmod maps source range to target range from the TTL). The generic URI keeps
+  its 4 lanes and `LANES`.
+- **Control ports:** zynthian's value-follower convention exactly (zyngine/zynthian_engine_jalv.py):
+  `<sym>` input, `<sym>_val` output, optional `<sym>_min`/`<sym>_max`, **no `<sym>_set`**. The
+  plugin applies a `<sym>` change on its **edge** (zynthian writes a different value first when
+  resending the same one), and always mirrors the engine's value to `<sym>_val`. Groups
+  (`pg:group`) per page in page order, `lv2:index`/`lv2:displayPriority` in the widget's page and
+  cell order (a test fails if widget and TTL order diverge, as eDrumSynth's); pages in groups of 4
+  where possible (zynthian's 8-at-once paging). Lists as scale points (>= 2 = a selector;
+  continuous values get at most 1); controls hidden in every page view left out; no `notOnGUI`
+  (jalv drops such ports); `pprops:notAutomatic` for edit/selection ports.
+- **Classes and categories:** lv2 classes set so zynthian files them as MIDI tools (a generator /
+  MIDI plugin class), listed under "Anton Automation" / "Anton Sequencer".
+- **The widget:** one UI declared once in the bundle's manifest, linked by every URI (`ui:ui`; one
+  UI URI, avoiding lilv's duplicate-UI trap). For controls that exist as ports the widget binds to
+  zynthian's real controller by port symbol (one value for knobs, MIDI learn, snapshots and the
+  widget); `zw.Virtual` only for values without a port. plugin-widgets adapts it.
+- **Banks** with `lv2:appliesTo` and `rdfs:label`, for every URI.
+
 **Constraints and open points:**
 - Which controls become ports (all of a page's, or only those a preset marks, e.g. a
   `"port": true` field in the generator's source)? Draft: the generator's choice per preset, with a
   cap of ~64 per URI.
-- Symbols must stay stable across preset revisions, or zynthian's saved bindings break: derive them
-  from the control's name plus id, and have `--check` fail on a renamed symbol.
 - A user preset based on a shipped one runs on the generic URI (no per-preset ports).
 - zynthian lists each URI as its own plugin (a category per bank: "Anton Automation", "Anton
   Sequencer").
