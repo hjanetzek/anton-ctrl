@@ -31,7 +31,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+/* the counter wraps glibc's __libc_malloc and friends: not under a
+ * sanitizer's allocator, and not on musl (Alpine), which has no such entry
+ * points; the glibc builds (arch, the host) check it */
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__) || !defined(__GLIBC__)
 #define COUNT_ALLOCATIONS 0
 #else
 #define COUNT_ALLOCATIONS 1
@@ -313,7 +316,7 @@ int main(int argc, char **argv)
     check(atomic_load(&allocationsInside) == allocBefore, line);
 #else
     (void)allocBefore;
-    printf("skip the allocation count (a sanitizer's allocator)\n");
+    printf("skip the allocation count (a sanitizer's allocator, or not glibc)\n");
 #endif
     snprintf(line, sizeof line,
              "%lu samples, %lu markers; none beyond the horizon (%lu), every lane's lane_seq "
