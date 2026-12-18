@@ -38,10 +38,11 @@ local function update()
     local key = cc and (param(CC_NUM) .. "/" .. param(CC_CH)) or "off"
     if key ~= made or not running(seq) then
         stopModulation(seq)
-        o.target = { { pipe = "Steps" } }
+        -- the lane and the plugin's output 3 (anton.lv2's CV out, unipolar)
+        o.target = { { pipe = "Steps" }, { output = 3, name = "Steps" } }
         if cc then
             setCcRoute(CC_OUT, CC_DEVICE, param(CC_NUM), param(CC_CH))
-            o.target[2] = { control = CC_OUT, mode = "set" }
+            o.target[3] = { control = CC_OUT, mode = "set" }
         end
         seq = modulation.steps(o)
         made = key

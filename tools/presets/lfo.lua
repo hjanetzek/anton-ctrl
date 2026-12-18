@@ -1,6 +1,7 @@
 -- An LFO of the bank (Basic LFO, Dual LFO, Random): its controls by id
--- (cfg.ids; a missing one takes the default), its lane (cfg.lane), its
--- colour, the hidden control and device of its MIDI CC output.
+-- (cfg.ids; a missing one takes the default), its lane (cfg.lane), the
+-- plugin's output it feeds too (cfg.output: anton.lv2's CV out, 1-2
+-- bipolar), its colour, the hidden control and device of its MIDI CC output.
 
 local SHAPES = { "sine", "triangle", "saw", "ramp", "square", "random", "smooth" }
 
@@ -58,7 +59,12 @@ local function lfoUpdate(l)
         stopModulation(l.twin)
         l.twin = nil
         local start = schedule.now()
-        l.main = modulation.lfo(with(o, { start = start, target = { pipe = l.cfg.lane } }))
+        -- the lane, and the plugin's output (anton.lv2's CV out) when it has one
+        local target = { { pipe = l.cfg.lane } }
+        if l.cfg.output then
+            target[2] = { output = l.cfg.output, name = l.cfg.name }
+        end
+        l.main = modulation.lfo(with(o, { start = start, target = target }))
         if cc then
             setCcRoute(l.cfg.ccControl, l.cfg.ccDevice, param(ids.ccNum), param(ids.ccCh))
             l.twin = modulation.lfo(with(unipolarTwin(o), {

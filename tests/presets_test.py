@@ -7,7 +7,8 @@
   groups, the scope a Custom control with a paint callback, the hidden CC
   controls hidden), its lanes with their names and declared ranges (-1..1:
   "LFO", "LFO 1", "LFO 2", "Random"; 0..1: "Env", "Steps"), reported from
-  the start;
+  the start, and the lanes of its anton.lv2 outputs ({output = N}: "out1",
+  "out2" -1..1, "out3" 0..1);
 - the lanes' samples within their ranges and moving (the LFOs and Random
   free-running, Steps synced: running on at the transport's last tempo with
   none rolling); a control turned changes the modulation (Basic LFO's Shape
@@ -110,19 +111,19 @@ failures = []
 
 # slot, file, lanes and their ranges, groups, some controls by name
 EXPECT = [
-    (0, "Basic_LFO", {"LFO": "-1..1"}, ["LFO", "Level", "Shape", "MIDI CC", "Scope"],
+    (0, "Basic_LFO", {"LFO": "-1..1", "out1": "-1..1"}, ["LFO", "Level", "Shape", "MIDI CC", "Scope"],
      ["Shape", "Rate", "Sync", "Division", "Depth", "Offset", "Phase", "Width", "Retrig",
       "Send CC", "CC Num", "CC Ch"]),
-    (1, "Dual_LFO", {"LFO 1": "-1..1", "LFO 2": "-1..1"},
+    (1, "Dual_LFO", {"LFO 1": "-1..1", "LFO 2": "-1..1", "out1": "-1..1", "out2": "-1..1"},
      ["LFO 1", "Level", "Shape", "MIDI CC", "LFO 2", "Scope"],
      ["Shape", "Rate", "Sync", "Division", "Depth", "Offset", "Phase", "Width", "Retrig",
       "Send CC", "CC Num", "CC Ch"]),
-    (2, "Envelope", {"Env": "0..1"}, ["ADSR", "Notes", "Manual", "MIDI CC", "Scope"],
+    (2, "Envelope", {"Env": "0..1", "out3": "0..1"}, ["ADSR", "Notes", "Manual", "MIDI CC", "Scope"],
      ["Attack", "Decay", "Sustain", "Release", "Velocity", "Channel", "Trigger", "Legato",
       "Send CC"]),
-    (3, "Steps", {"Steps": "0..1"}, ["Steps", "Pattern", "MIDI CC", "Scope"],
+    (3, "Steps", {"Steps": "0..1", "out3": "0..1"}, ["Steps", "Pattern", "MIDI CC", "Scope"],
      [str(i) for i in range(1, 17)] + ["Length", "Division", "Glide", "Send CC"]),
-    (4, "Random", {"Random": "-1..1"}, ["Random", "Level", "Sequence", "MIDI CC", "Scope"],
+    (4, "Random", {"Random": "-1..1", "out1": "-1..1"}, ["Random", "Level", "Sequence", "MIDI CC", "Scope"],
      ["Rate", "Sync", "Division", "Smooth", "Depth", "Offset", "Seed", "Retrig", "Send CC"]),
 ]
 RANGES = {"-1..1": (-1.0, 1.0), "0..1": (0.0, 1.0)}
@@ -216,7 +217,7 @@ def test_running(an):
             values = seen.get((slot, name), [])
             lo, hi = RANGES[declared]
             inside = all(lo - 1e-6 <= v <= hi + 1e-6 for v in values)
-            if name == "Env":
+            if key == "Envelope":  # ("Env" and its output "out3")
                 check(len(values) > 50 and inside and max(values) == 0,
                       "%s: \"%s\" at 0 without a note (%d samples)" % (key, name, len(values)))
                 continue
@@ -470,7 +471,8 @@ def test_replaced(an, work):
         else:
             an.state_set(slot, str(work / "replaced-lfo.json"), timeout_ms=60000)
         seen = collect(an, 0.5)
-        names = sorted(name for (s, name) in seen if s == slot)
+        # (the preset's anton.lv2 output, "out1", is a lane of its own)
+        names = sorted(name for (s, name) in seen if s == slot and not name.startswith("out"))
         check(names == [new],
               "after a %s: only the new preset's lane \"%s\" (%s)" % (how, new, names))
     an.source_unload(slot, timeout_ms=30000)
@@ -1702,7 +1704,7 @@ def test_automation_mini(an, jack, log):
             values = seen.get((slot, name), [])
             lo, hi = RANGES[declared]
             inside = all(lo - 1e-6 <= v <= hi + 1e-6 for v in values)
-            moving = (max(values) == 0 if name == "Env"
+            moving = (max(values) == 0 if key == "Envelope"
                       else values and max(values) - min(values) > 0.3)
             check(len(values) > 50 and inside and moving,
                   "%s (Mini): \"%s\" runs as the mk2's (%d samples)" % (key, name, len(values)))
