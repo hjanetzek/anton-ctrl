@@ -96,5 +96,32 @@ function command(valueObject, value)
         local t = schedule.now()
         s:find(".-b")
         print(string.format("MOD stall n=%d ms=%.1f", n, schedule.now() - t))
+    elseif value == 18 then
+        -- four knobs turned: :set{} on four sines every 10 ms (100 a second each)
+        for i = 1, 4 do
+            make("k" .. i, modulation.lfo, { shape = "sine", rate = 2, bipolar = false })
+        end
+        local turns = 0
+        timer.setPeriod(10)
+        timer.onTick = function()
+            turns = turns + 1
+            for i = 1, 4 do
+                m["k" .. i]:set{ rate = 2 + (turns % 2) * 0.5 }
+            end
+        end
+        timer.enable()
+        print("MOD knobs on")
+    elseif value == 19 then
+        timer.disable()
+        print("MOD knobs off")
+    elseif value == 20 then
+        make("mix", modulation.lfo, { shape = "sine", rate = 1 })
+        print("MOD made mix")
+    elseif value == 21 then
+        -- a script's sample on the modulation's pipe (mixed senders)
+        local p = pipe.acquire("mix")
+        pipe.send(p, 0.5)
+        pipe.send(p, 0.25)
+        print("MOD mix sent")
     end
 end

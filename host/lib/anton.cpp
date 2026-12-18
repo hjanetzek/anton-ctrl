@@ -288,6 +288,8 @@ struct LaneEntry {
     uint64_t records = 0;
     uint32_t rev = 0;
     bool valueSeen = false;
+    /* its records' senders: the engine, pipe.send (both: logged once) */
+    bool fromEngine = false, fromSend = false, mixLogged = false;
 };
 const int maxLanes = 64;
 /* API next: the most a lane reader's horizon (and the engine's lookahead) */
@@ -332,6 +334,11 @@ struct ReaderLane {
     uint64_t nextGridUs = 0;
     uint64_t lastTimeUs = 0;
     uint64_t lastIntervalUs = 0;
+    /* the decimation across a marker: the last sample handed out, and
+     * whether a marker came since (its grid starts again, but never
+     * closer than the rule's period to that sample) */
+    uint64_t lastHandedUs = 0;
+    bool afterMarker = false;
 };
 
 /* a record held by a reader until its time comes into the reader's
@@ -754,6 +761,7 @@ void recordTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, ui
     const uint64_t timeUs = rt->laneClock.monotonicOf(stampUs);
     uint32_t id = 0, rev = 0;
     uint64_t laneSeq = 0;
+    bool mixed = false;
     {
         std::lock_guard<std::mutex> guard(rt->lanesLock);
         const int l = laneIndexOf(rt, bank, bankSlot, name, nowUs, stampUs);
@@ -761,6 +769,17 @@ void recordTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, ui
             LaneEntry &lane = rt->lanes[l];
             id = lane.id;
             laneSeq = lane.records++;
+            if (kind == HOST_PIPE_SENT) {
+                lane.fromSend = true;
+            } else {
+                lane.fromEngine = true;
+            }
+            /* (logged from pipe.send's record, on the main loop: never from
+             * the engine's interrupt) */
+            if (kind == HOST_PIPE_SENT && lane.fromEngine && !lane.mixLogged) {
+                lane.mixLogged = true;
+                mixed = true;
+            }
             if (kind == HOST_PIPE_MARKER) {
                 lane.rev++;
             }
@@ -770,6 +789,11 @@ void recordTap(uint8_t bank, uint8_t bankSlot, const char *name, float value, ui
     if (!id) {
         rt->samplesNoLane.fetch_add(1, std::memory_order_relaxed);
         return;
+    }
+    if (mixed) {
+        hostLogf("host: lane %u (slot %d, \"%s\"): pipe.send and a native modulation both send "
+                 "on it: its records are in the order they were sent, not by time (once per lane)",
+                 id, (bank - 1) * 12 + (bankSlot - 1), name);
     }
     const uint32_t flags = kind == HOST_PIPE_MARKER ? ANTON_LANE_MARKER
                            : timeUs > nowUs         ? ANTON_LANE_AHEAD
@@ -2798,6 +2822,20 @@ bool keepOnGrid(ReaderLane &lane, uint64_t t, float maxRateHz)
     }
     lane.lastTimeUs = t;
     const uint64_t period = std::max<uint64_t>(1, (uint64_t)llround(1e6 / (double)maxRateHz));
+    if (lane.afterMarker) {
+        /* the first sample of a revision: at once when the last one handed
+         * out is a period back or more, else from the grid point at or after
+         * a period past it (a revision a tick never raises the rate) */
+        lane.afterMarker = false;
+        if (lane.lastHandedUs == 0 || t >= lane.lastHandedUs + period) {
+            /* (the grid on from a period past it: the next no closer) */
+            lane.gridKnown = true;
+            lane.nextGridUs = (t + period + period - 1) / period * period;
+            return true;
+        }
+        lane.gridKnown = true;
+        lane.nextGridUs = (lane.lastHandedUs + period + period - 1) / period * period;
+    }
     if (!lane.gridKnown) {
         /* the lane's first sample under the rule: the grid point at or after it */
         lane.gridKnown = true;
@@ -2881,7 +2919,8 @@ bool readerTakes(anton_lane_reader *reader, ReaderLane &lane)
         lane.ruleGen = reader->rulesGen;
         lane.rule = laneRuleOf(reader, lane);
         lane.gridKnown = false;
-        lane.lastTimeUs = lane.lastIntervalUs = 0;
+        lane.afterMarker = false;
+        lane.lastTimeUs = lane.lastIntervalUs = lane.lastHandedUs = 0;
     }
     return lane.rule >= 0;
 }
@@ -2893,11 +2932,13 @@ void handOut(anton_lane_reader *reader, Sample *samples, int &n, const LaneRingS
 {
     ReaderLane &lane = reader->lanes[l];
     if (in.flags & ANTON_LANE_MARKER) {
-        lane.gridKnown = false;
+        lane.afterMarker = true;
         lane.lastTimeUs = lane.lastIntervalUs = 0;
-    } else if (lane.rule < reader->ruleCount && reader->rules[lane.rule].max_rate_hz > 0
-               && !keepOnGrid(lane, in.timeUs, reader->rules[lane.rule].max_rate_hz)) {
-        return;
+    } else if (lane.rule < reader->ruleCount && reader->rules[lane.rule].max_rate_hz > 0) {
+        if (!keepOnGrid(lane, in.timeUs, reader->rules[lane.rule].max_rate_hz)) {
+            return;
+        }
+        lane.lastHandedUs = in.timeUs;
     }
     fillSample(samples[n++], in, lane, (int)in.flags | (lane.lostPending ? ANTON_LANE_LOST : 0));
     lane.lostPending = false;
@@ -3359,6 +3400,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
             uint64_t samples;
             float min, max;
             LaneEntry::Timing timing;
+            uint32_t rev;
         };
         std::vector<Seen> seen;
         {
@@ -3369,7 +3411,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                 const int laneSlot = (lane.bank - 1) * 12 + (lane.bankSlot - 1);
                 if (lane.used && (slot < 0 || laneSlot == slot)) {
                     seen.push_back({ lane.id, lane.bank, lane.bankSlot, lane.name, lane.samples, lane.min,
-                                     lane.max, lane.timing });
+                                     lane.max, lane.timing, lane.rev });
                     lane.timing = LaneEntry::Timing();
                 }
             }
@@ -3405,7 +3447,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                 }
             }
             uint64_t samples = 0;
-            uint32_t id = 0;
+            uint32_t id = 0, rev = 0;
             float min = 0, max = 0;
             LaneEntry::Timing timing;
             for (const Seen &lane : seen) {
@@ -3416,6 +3458,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                     min = lane.min;
                     max = lane.max;
                     timing = lane.timing;
+                    rev = lane.rev;
                 }
             }
             std::string timingJson = "null";
@@ -3445,6 +3488,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
                    + ",\"bankSlot\":" + std::to_string(bankSlot) + ",\"name\":" + jsonText(name)
                    + ",\"id\":" + (id ? std::to_string(id) : std::string("null"))
                    + ",\"samples\":" + std::to_string(samples)
+                   + ",\"rev\":" + std::to_string(rev)
                    + ",\"min\":" + (samples ? jsonNumber(min) : "null")
                    + ",\"max\":" + (samples ? jsonNumber(max) : "null") + ",\"range\":\""
                    + range + "\",\"declared\":"

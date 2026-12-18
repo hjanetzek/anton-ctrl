@@ -25,7 +25,10 @@
  * anton_lane_horizon, anton_lane_reader_horizon); each sample's revision
  * (rev, in the structs' former reserved field) and ANTON_LANE_AHEAD,
  * ANTON_LANE_LIVE; anton_lane_reader_try_read, real-time safe (a JACK
- * process callback). See "Lane lookahead" below.
+ * process callback). See "Lane lookahead" below. Wrappers: a ctypes (or
+ * other) mirror of anton_lane_slim or anton_lane_stamped that names the
+ * last int field "reserved" names it rev now (uint32; the layout is
+ * unchanged).
  *
  * API 19 (this version): anton_abi_version() and the rule above.
  *
@@ -1010,8 +1013,9 @@ int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, 
  * Horizons. Each reader has its own: it is handed a sample once the
  * sample's time_us is at most its horizon ahead of now (CLOCK_MONOTONIC at
  * the read), never earlier; the records further ahead wait in the reader
- * (up to 4096; more are lost: ANTON_LANE_LOST, *overflow) and come at a
- * later read. The default reader starts with anton_options
+ * (up to 4096 a reader: lanes x (its lag behind the engine's horizon, ms)
+ * <= ~4096, so about 40 lanes at 100 ms; more are lost: ANTON_LANE_LOST,
+ * *overflow) and come at a later read. The default reader starts with anton_options
  * .lane_lookahead_us (anton_lane_horizon changes it), an opened one with 0
  * (anton_lane_reader_horizon). The engine computes ahead to the largest
  * horizon of the open readers (at most 100 ms; while every open reader's
@@ -1053,6 +1057,28 @@ int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, 
  * is behind (or whose horizon took samples further ahead than the event's
  * time) may have rendered past t0 already: for it the marker means "from
  * now".
+ *   At most one revision per lane per engine tick (1 ms): the events of a
+ * tick are taken together, from the earliest's time. Its cost in the ring:
+ * the marker and the whole window again (the horizon's samples: 8 at 8 ms,
+ * 100 at the 100 ms cap), so a lane turned at 100 events a second at 100 ms
+ * puts 10000 more records a second into the ring of 8192: four such lanes
+ * are about 44000 a second, which a reader must read at least every ~180
+ * ms (tests: every 20 ms, none lost). anton_stats "modulation"
+ * "revisions" and "revisedRecords" (the samples made again); anton_lanes
+ * "rev" each lane's revision.
+ *   A MIDI clock that stops without a Stop: a synced lane on it (not on the
+ * host's transport) is lost when no pulse arrived for two pulses' length
+ * plus 10 ms after the last one's arrival (52 ms at 120 BPM; a pulse
+ * arrives up to a period after its frame): a marker then, no samples after
+ * it (the lane holds, as after Stop) until a pulse comes again (the
+ * samples from then on, the same revision). So a renderer plays at most
+ * that long of a dead clock's prediction. anton_stats "modulation"
+ * "clockLosses".
+ *   Mixed senders: two modulations on one pipe, or a modulation and a
+ * script's pipe.send on it, put their records into the lane in the order
+ * they are published, not by time (and share its revisions): not
+ * supported for rendering. The library logs it once per lane (at the
+ * first pipe.send on a lane the engine publishes on).
  *   A marker always precedes its revision's samples (one ring, one
  * producer). The reader's rule: keep per lane the highest rev seen. A
  * marker of a higher rev: drop the lane's held samples with time >= its
@@ -1064,8 +1090,11 @@ int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, 
  * suspended source): the lane holds its last value from there (a host
  * holds or releases its target as it chooses).
  *   Rules and decimation never drop a marker of a lane the reader takes;
- * a decimated lane's grid starts again at the marker (its revised samples
- * on the same grid points). lane_seq counts every record of the lane,
+ * a decimated lane's grid starts again at the marker, never above the
+ * rule's rate: its first sample after the marker is handed out at once
+ * when the lane's last one handed out is at least 1 / max_rate_hz earlier,
+ * else at the grid point at or after that (a knob turned at 100 Hz does
+ * not raise a 50 Hz reader's rate). lane_seq counts every record of the lane,
  * markers too: a gap in it is records lost (samples or markers), and
  * ANTON_LANE_LOST on the next record handed out (a marker lost: restart
  * the lane, as for samples). The library's held records of a lane

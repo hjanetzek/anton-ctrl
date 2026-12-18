@@ -461,7 +461,7 @@ makes it again at its load. Design and figures: docs/modulation.md in the host b
 | `steps(options)` | a step sequence: `values` (1-256), one a step, `glide` into each |
 | `stopAll()` | ends every modulation of the preset; answers how many |
 | `position()` | the preset's transport: beats (quarter notes), rolling, tempo (BPM) |
-| `stats()` | `rate`, `active` (the preset's), `allActive`, `samples`, `missed`, `sent`, `coalesced`, `dropped`, `errors`; on the host also `ahead` (samples published ahead of their time: the lane lookahead, anton.h) and `revisions` (its revision markers) |
+| `stats()` | `rate`, `active` (the preset's), `allActive`, `samples`, `missed`, `sent`, `coalesced`, `dropped`, `errors`; on the host also `ahead` (samples published ahead of their time: the lane lookahead, anton.h) , `revisions` (its revision markers) and `revisedRecords` (the samples they made again) |
 | `RATE` | 1000, samples a second |
 
 Options (each optional):

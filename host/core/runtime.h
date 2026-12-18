@@ -73,8 +73,9 @@ void runtimeAddPipeTap(PipeTap tap);
  * changes from timeUs on": HOST_PIPE_MARKER, value unused). On the firmware
  * thread (the engine's from its timer interrupt): nothing allocated. One
  * tap (the library's ring). */
-#define HOST_PIPE_SAMPLE 0
+#define HOST_PIPE_SAMPLE 0 /* the modulation engine's */
 #define HOST_PIPE_MARKER 1
+#define HOST_PIPE_SENT 2   /* a script's pipe.send */
 typedef void (*PipeRecordTap)(uint8_t bank, uint8_t slot, const char *name, float value,
                               uint32_t timeUs, int kind);
 void runtimeSetPipeRecordTap(PipeRecordTap tap);

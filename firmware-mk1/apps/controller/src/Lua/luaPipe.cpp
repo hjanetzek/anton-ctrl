@@ -308,7 +308,7 @@ namespace
         publish(bankOf(owner), slotOf(owner), pipe->name, value, now);
 #ifdef ANTON_HOST
         hostPipeOut(bankOf(owner), slotOf(owner), pipe->name, value, now);
-        hostPipeRecord(bankOf(owner), slotOf(owner), pipe->name, value, now, 0);
+        hostPipeRecord(bankOf(owner), slotOf(owner), pipe->name, value, now, 2);
 #endif
         lua_pushboolean(L, 1);
         return (1);

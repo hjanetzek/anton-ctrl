@@ -110,6 +110,10 @@ namespace
     /* and how far the prediction may move (a tempo change, a clock's
      * drift) before what was published is revised */
     constexpr double DriftUs = 500;
+    /* a MIDI clock is lost when no pulse came for two pulses' length and
+     * this much more (the main loop takes the pulses in: its own delays
+     * under a preset's load) */
+    constexpr double ClockLostSlackUs = 10000;
 
     enum class Kind : uint8_t { lfo, envelope, steps };
     enum class Shape : uint8_t {
@@ -191,6 +195,7 @@ namespace
         uint32_t key = 0;
         uint64_t eventUs = 0;
         uint64_t holdUntilUs = UINT64_MAX; /* rolling: made up to here */
+        uint64_t lostAfterUs = 0; /* a MIDI clock rolling: lost after this, no pulse came (0: n/a) */
 
         double beatsAt(uint64_t us) const
         {
@@ -243,6 +248,7 @@ namespace
         volatile uint64_t reviseFromUs = 0;
         bool lineKnown = false;
         SyncLine line;
+        bool clockLost = false;
         Target targets[MaxTargets];
         uint8_t targetCount = 0;
     };
@@ -259,6 +265,10 @@ namespace
     /* the lookahead's: samples published ahead, revisions (markers) */
     volatile uint64_t aheadSamples = 0;
     volatile uint64_t revisions = 0;
+    /* the samples published again by revisions (the ring's cost of them) */
+    volatile uint64_t revisedRecords = 0;
+    /* synced lanes held for a MIDI clock that stopped without a Stop */
+    volatile uint64_t clockLosses = 0;
     uint32_t reviseGenSeen = 0;
     uint64_t callbacksRun = 0;
     uint64_t callbackErrors = 0;
@@ -669,6 +679,7 @@ namespace
                 l.usPerBeat = 24.0 * (double)p.pulseLengthUs;
                 l.holdUntilUs = p.pulseUs
                                 + (uint64_t)std::max(HoldPulses * (double)p.pulseLengthUs, 20000.0);
+                l.lostAfterUs = p.pulseUs + (uint64_t)(2.0 * (double)p.pulseLengthUs + ClockLostSlackUs);
                 return (l);
             }
         }
@@ -722,6 +733,28 @@ namespace
         }
         if (synced) {
             line = lineOf(*m.owner);
+            if ((line.lostAfterUs != 0) && (tick > line.lostAfterUs)) {
+                /* the MIDI clock stopped without a Stop: what was predicted
+                 * past now is revoked (a marker, nothing after it: the lane
+                 * holds, as after Stop) and nothing is made until a pulse
+                 * comes again */
+                if (!m.clockLost) {
+                    m.clockLost = true;
+                    clockLosses = clockLosses + 1;
+                    if (m.publishedUs >= tick) {
+                        markLanes(m, tick);
+                    }
+                    m.publishedUs = tick;
+                }
+                m.reviseFromUs = 0;
+                return;
+            }
+            if (m.clockLost) {
+                /* pulses again: from the tick on, on the line they give */
+                m.clockLost = false;
+                m.line = line;
+                m.lineKnown = true;
+            }
             if (m.lineKnown) {
                 if (line.key != m.line.key) {
                     /* a start, stop or relocation: from when it came */
@@ -743,6 +776,9 @@ namespace
         } else {
             m.lineKnown = false;
         }
+        /* (at most one revision a tick: every event since the last tick
+         * is in this one, from the earliest of their times) */
+        const uint64_t prior = m.publishedUs;
         if ((from != 0) && (m.publishedUs >= from)) {
             markLanes(m, from);
             m.publishedUs = from - TickUs;
@@ -758,6 +794,9 @@ namespace
             recordLanes(m, value, t);
             if (t > now) {
                 aheadSamples = aheadSamples + 1;
+            }
+            if (t <= prior) {
+                revisedRecords = revisedRecords + 1;
             }
             m.publishedUs = t;
         }
@@ -1537,6 +1576,8 @@ namespace
         lua_setfield(L, -2, "ahead");
         lua_pushinteger(L, (lua_Integer)revisions);
         lua_setfield(L, -2, "revisions");
+        lua_pushinteger(L, (lua_Integer)revisedRecords);
+        lua_setfield(L, -2, "revisedRecords");
         pattern_stats(L);
         /* stats(true): the patterns' lateUs (the most late a note went)
          * starts again from here */
@@ -2012,7 +2053,8 @@ size_t modulation_describe(char *buffer, size_t size)
                            size,
                            "{\"rate\":%lu,\"active\":%d,\"samples\":%llu,\"missed\":%llu,"
                            "\"sent\":%llu,\"coalesced\":%llu,\"dropped\":%llu,\"callbacks\":%llu,"
-                           "\"errors\":%llu,\"lookaheadUs\":%lu,\"ahead\":%llu,\"revisions\":%llu,%s}",
+                           "\"errors\":%llu,\"lookaheadUs\":%lu,\"ahead\":%llu,\"revisions\":%llu,"
+                           "\"revisedRecords\":%llu,\"clockLosses\":%llu,%s}",
                            (unsigned long)(1000000 / TickUs),
                            active,
                            (unsigned long long)totalSamples,
@@ -2025,6 +2067,8 @@ size_t modulation_describe(char *buffer, size_t size)
                            (unsigned long)lookaheadUs(),
                            (unsigned long long)aheadSamples,
                            (unsigned long long)revisions,
+                           (unsigned long long)revisedRecords,
+                           (unsigned long long)clockLosses,
                            patternFigures);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

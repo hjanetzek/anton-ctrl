@@ -130,7 +130,11 @@ published (from the tick), the library's request after a jump of its JACK frame 
 lane, from the tick). A revision is a marker (`ANTON_LANE_MARKER`, the lane's revision one
 higher, from its time) and the samples again from there, in that order on one ring. A stall
 longer than the horizon leaves the times it passed unpublished (as missed ticks always did);
-the next tick publishes from itself to its horizon at once. Without a horizon the samples go at
+the next tick publishes from itself to its horizon at once. At most one revision a lane a tick
+(it republishes the whole window: 100 samples at 100 ms; `revisedRecords`). A synced lane on a
+MIDI clock that stops without a Stop (no pulse for two pulses plus 10 ms) gets a marker and no
+samples until the pulses come again (`clockLosses`). A pipe with a modulation should not also get
+`pipe.send` (the records mix by publication; the library logs it once). Without a horizon the samples go at
 their tick (`ANTON_LANE_LIVE`), as before. The firmware's own counts: `modulation.stats()` and
 anton_stats "modulation" `ahead` (samples made ahead), `revisions` (markers), `lookaheadUs`.
 

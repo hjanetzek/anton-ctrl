@@ -476,6 +476,72 @@ def test_horizons(an, log):
     command(an, 11)
 
 
+def test_knobs(an, log):
+    print("-- knobs: :set{} 100 times a second on four lanes")
+    ids_before = lane_ids(an)
+    L = z.LaneRule
+    command(an, 18)
+    ids = lane_ids(an)
+    dec = an.lane_reader([L(lane_id=ids["k1"], max_rate_hz=50)], horizon_us=10000)
+    rd = Reading(dec.read)
+    poll_for([rd], 1.0)
+    command(an, 19)
+    marks = [s for _, s in rd.got if s.flags & MARKER]
+    kept = [s.time_us for _, s in rd.got if not s.flags & MARKER]
+    gaps = [b - a for a, b in zip(kept, kept[1:])]
+    span = (kept[-1] - kept[0]) / 1e6 if len(kept) > 1 else 1
+    check(len(marks) > 50 and gaps and min(gaps) >= 19500 and (len(kept) - 1) / span <= 50.5,
+          "a reader decimated to 50 a second: %d markers, its samples still at most 50 a second "
+          "(%.1f), never closer than its period (the closest %.1f ms)"
+          % (len(marks), (len(kept) - 1) / span, min(gaps or [0]) / 1000))
+    dec.close()
+
+    print("-- the ring's cost: the same at a 100 ms horizon, read every 20 ms")
+    an.lane_horizon(100000)
+    before = an.stats()["modulation"]
+    reading = Reading(an.read_lane_samples)
+    command(an, 18)
+    overflows = 0
+    t0 = time.time()
+    while time.time() < t0 + 1.0:
+        samples, over = an.read_lane_samples()
+        overflows += 1 if over else 0
+        reading.got += [(now_us(), s) for s in samples]
+        time.sleep(0.02)
+    command(an, 19)
+    after = an.stats()["modulation"]
+    span = time.time() - t0
+    ks = {lane_ids(an)["k%d" % i] for i in range(1, 5)}
+    records = [s for _, s in reading.got if s.lane_id in ks]
+    lost = [s for s in records if s.lost]
+    revs = after["revisions"] - before["revisions"]
+    again = after["revisedRecords"] - before["revisedRecords"]
+    per_lane = {}
+    for s in records:
+        if s.flags & MARKER:
+            per_lane[s.lane_id] = per_lane.get(s.lane_id, 0) + 1
+    check(not lost and not overflows and again > 30000,
+          "no record lost (%d records in %.1f s, %.0f a second; %d revisions, %d samples made "
+          "again: a revision republishes the window, 100 at 100 ms)"
+          % (len(records), span, len(records) / span, revs, again))
+    check(per_lane and max(per_lane.values()) <= span * 1000 / 10 + 20,
+          "at most one revision a lane per event tick (markers per lane: %s)"
+          % sorted(per_lane.values()))
+    an.lane_horizon(30000)
+    command(an, 11)
+
+    print("-- mixed senders: pipe.send on a modulation's pipe, logged once")
+    log.clear()
+    command(an, 20)
+    time.sleep(0.1)
+    command(an, 21)
+    command(an, 21)
+    time.sleep(0.1)
+    lines = [l for _, _, l in log.take() if "both send" in l]
+    check(len(lines) == 1, "one log line: %s" % lines)
+    command(an, 11)
+
+
 def test_stall(an, log):
     print("-- a stall of the firmware thread longer than the horizon (30 ms)")
     command(an, 1)
@@ -665,6 +731,95 @@ def test_synced(an, log, port):
         host.join()
 
 
+class ClockHost(threading.Thread):
+    """a host's audio thread feeding MIDI clock (24 a quarter at 120 BPM) into
+    DIN 1 at its frames, after a Start; clocking False: the clock stops
+    (no Stop), the cycles go on"""
+
+    def __init__(self, port):
+        super().__init__(daemon=True)
+        self.port = port
+        self.running = True
+        self.clocking = True
+        self.started = False
+        self.last_clock_us = 0
+
+    def run(self):
+        n = 256
+        per = RATE * 60.0 / 120.0 / 24.0  # frames a pulse
+        t0 = time.monotonic()
+        elapsed = 0
+        next_clock = float(n)
+        while self.running:
+            due = t0 + elapsed / RATE
+            delay = due - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            ins = []
+            if not self.started:
+                ins.append((0, z.ANTON_PORT_DIN1, bytes([0xFA])))
+                self.started = True
+            while next_clock < elapsed + n:
+                if self.clocking:
+                    ins.append((int(next_clock - elapsed), z.ANTON_PORT_DIN1, bytes([0xF8])))
+                    self.last_clock_us = now_us() + int((next_clock - elapsed) / RATE * 1e6)
+                next_clock += per
+            self.port.cycle(n, None, ins)
+            elapsed += n
+
+
+def test_clock_lost(an, log, port):
+    print("-- a MIDI clock that stops without a Stop: the synced lane held")
+    host = ClockHost(port)
+    host.start()
+    try:
+        time.sleep(1.0)
+        reading = Reading(an.read_lane_samples)
+        command(an, 7)
+        poll_for([reading], 1.0)
+        sync = lane_ids(an)["sync"]
+        ahead = [s for _, s in reading.got if s.lane_id == sync and not s.flags & MARKER]
+        check(len(ahead) > 500 and sum(1 for s in ahead if s.flags & AHEAD) > len(ahead) * 0.9
+              and abs(slope_per_ms(ahead) - 0.002) < 1e-4,
+              "on the clock: AHEAD, the ramp 2 beats a second (%.5f a ms)" % slope_per_ms(ahead))
+        mark = len(reading.got)
+        host.clocking = False
+        time.sleep(0.005)
+        poll_for([reading], 0.4)
+        last = host.last_clock_us
+        got = [s for _, s in reading.got[mark:] if s.lane_id == sync]
+        marks = [s for s in got if s.flags & MARKER]
+        rule = RuleReader()
+        for _, s in reading.got:
+            if s.lane_id == sync:
+                rule.take(s)
+        curve = rule.curve(sync)
+        detect = 2 * 20833 + 10000
+        # (from the last pulse's arrival: a host-I/O cycle hands its input over at the cycle's
+        # end, up to a period after the frame; and the tick's millisecond)
+        slack = 256 / RATE * 1e6 + 2000
+        after = [s for s in got[got.index(marks[0]) + 1:]] if marks else []
+        check(len(marks) == 1 and -2000 <= marks[0].time_us - (last + detect) <= slack
+              and not after,
+              "a marker %.1f ms after the last pulse (detection: 2 pulses + 10 ms = %.1f ms), "
+              "nothing after it" % (((marks[0].time_us - last) / 1000) if marks else -1,
+                                    detect / 1000))
+        check(curve and curve[-1][0] <= last + detect + slack,
+              "the rule's curve ends there: no prediction played past the dead clock for longer "
+              "than the detection (%.1f ms after the last pulse)" % ((curve[-1][0] - last) / 1000))
+        mark = len(reading.got)
+        host.clocking = True
+        poll_for([reading], 0.4)
+        again = [s for _, s in reading.got[mark:] if s.lane_id == sync and not s.flags & MARKER]
+        check(len(again) > 200, "the clock back: the samples again (%d)" % len(again))
+        stats = an.stats()["modulation"]
+        check(stats.get("clockLosses", 0) >= 1, "counted (anton_stats modulation clockLosses %s)"
+              % stats.get("clockLosses"))
+    finally:
+        host.running = False
+        host.join()
+
+
 def test_try_read(an, log):
     print("-- try_read: as read; EBUSY while another thread changes the reader's rules")
     command(an, 1)
@@ -764,10 +919,30 @@ def preload_sanitizer(lib):
     os.execve(sys.executable, [sys.executable] + sys.argv, env)
 
 
+def midi_clock_main(args):
+    """the MIDI clock part: a runtime of its own (one a process), ANTON_TRANSPORT_MIDI"""
+    an = z.anton(args.lib)
+    work = tempfile.mkdtemp(prefix="lane_lookahead_test.")
+    an.create(work, transport=z.ANTON_TRANSPORT_MIDI, lane_lookahead_us=30000)
+    log = Log(an)
+    try:
+        an.source_load(0, str(FIXTURE))
+        port = hostio.Port(an, 0, RATE)
+        time.sleep(0.2)
+        test_clock_lost(an, log, port)
+        port.close()
+    finally:
+        an.destroy()
+    return 1 if failures else 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--lib", default=str(REPO / "build" / "libanton.so"))
+    parser.add_argument("--midi-clock", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.midi_clock:
+        return midi_clock_main(args)
     preload_sanitizer(args.lib)
     an = z.anton(args.lib)
     if not hasattr(an.libanton, "anton_lane_reader_try_read"):
@@ -784,12 +959,19 @@ def main():
         test_revisions(an, log, ids, start)
         test_live(an, log)
         test_horizons(an, log)
+        test_knobs(an, log)
         test_stall(an, log)
         test_try_read(an, log)
         test_synced(an, log, port)
         port.close()
     finally:
         an.destroy()
+    child = subprocess.run([sys.executable, __file__, "--lib", args.lib, "--midi-clock"],
+                           capture_output=True, text=True)
+    sys.stdout.write(child.stdout)
+    if child.returncode != 0:
+        failures.append("the MIDI clock part (exit %d)%s" % (child.returncode,
+                        (": " + child.stderr[-400:]) if child.stderr else ""))
     if failures:
         print("%d FAILED" % len(failures))
         for f in failures:

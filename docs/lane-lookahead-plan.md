@@ -189,6 +189,27 @@ Also as built:
   interposed malloc counter), the stream's order. `tests/modulation_bench.py --lookahead US`:
   the delivery latency and margin.
 
+### Follow-up (anton-zynthian's review, before the merge as API 20)
+
+- **Decimation across a marker** never above the rule's rate: the first sample after a marker
+  at once only when the last one handed out is a period back, else at the grid point at or
+  after that (tested: :set{} at 100 Hz, a 50 Hz reader: at most 50 a second, none closer than
+  20 ms).
+- **The ring's cost of revisions:** at most one revision a lane a tick (the tick takes every
+  event since the last together); a revision republishes the window (8 samples at 8 ms, 100
+  at 100 ms). Counted: anton_stats "modulation" `revisedRecords`; each lane's `rev` in
+  anton_lanes. Tested: four lanes with :set{} 100 times a second at a 100 ms horizon, about
+  42000 records a second, read every 20 ms: none lost. The bound: a reader must read at least
+  every 8192 / (records a second): ~180 ms there.
+- **A MIDI clock stopping without Stop:** lost when no pulse arrived for two pulses plus 10 ms
+  (52 ms at 120 BPM, from the pulse's arrival, up to a period after its frame): a marker, no
+  samples until pulses come again (`clockLosses`). Tested through a host-I/O port's DIN 1 input
+  under ANTON_TRANSPORT_MIDI: the marker 57-58 ms after the last pulse's frame. The host's
+  transport (its anchor) has no such detection: a host that stops giving positions leaves the
+  prediction to its 250 ms hold.
+- **Mixed senders** on one pipe: by publication, not time; logged once per lane.
+- **Held records:** lanes x horizon (ms) <= ~4096 a reader (40 lanes at 100 ms).
+
 ### Measured (`tests/modulation_bench.py --lookahead`, 5 s windows, the engine's 1 kHz LFO)
 
 The delivery latency: a sample's availability to a reader polled every 0.5 ms (within that)
@@ -221,11 +242,8 @@ of a new lane's id refreshes the names through `anton_lanes`, which restarts its
 1. **A real-time priority for the firmware thread** (§7.2): the owner's call. With the
    lookahead, a stall shorter than the horizon costs nothing; a longer one (a heavy preset load,
    measured up to 8 ms on a desktop, more on a Pi) leaves a gap a host must hold over.
-2. **A clock that stops without a Stop** (a MIDI clock master gone): a synced lane's samples
-   go on to the prediction's hold (six pulses) on the old tempo, while the value at now holds a
-   pulse on; no revision is made for it (the next Start, Continue or Song Position revises).
-3. **One modulation per pipe.** Two modulations targeting one pipe interleave their samples
-   (as they did) and share the lane's revisions; not supported.
+2. (Done in the follow-up, see below.)
+3. (Documented in the follow-up, see below.)
 4. **The first sample of a revision is LIVE** (the event's tick, published at its time): the
    event's effect cannot be published before it happens; a renderer sees a revision at most a
    tick (1 ms) plus its read interval after the event.
