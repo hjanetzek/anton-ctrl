@@ -124,14 +124,55 @@ case), in two kinds of binding, both owned by the manager:
 electra-engine starts with control outputs (per block, read from jalv's output values), then CV
 via the renderer.
 
-## 5. Parameters as ports (for automation and generic hosts)
+## 5. P4: a plugin URI per shipped preset (plan, 2026-12-18)
 
-LV2 ports are fixed; a preset's controls aren't. As fm1player's per-firmware URI does with slots:
-- a fixed set of "cell" control ports for the current page's grid (6 x 6 = 36), their names and
-  ranges published in the shm UI state, followed by zynthian's dynamic-range value followers
-  (`<sym>` input and `<sym>_val` output);
-- or no ports for zynthian (the shm protocol does it all) and cells only for desktop hosts.
-Decide after phase 2.
+The owner's idea, modelled on zynthian-fm1player's per-firmware URIs (`urn:fm1player:felucca`:
+the same binary, the firmware fixed, its parameter map as ports; ZYNTHIAN-DEVELOPERS.md "A
+firmware's own URI"). It replaces the earlier "cell ports" idea (36 generic ports for the current
+page).
+
+**What:** besides the generic `urn:anton:lv2` (any preset, loaded at run time: the owner's own,
+community presets, which are never shipped), the bundle declares **one plugin URI per shipped
+preset** (presets/Automation, presets/Sequencer), e.g. `urn:anton:lv2:automation:basic-lfo`,
+`urn:anton:lv2:sequencer:step-seq`, named "Anton Basic LFO", "Anton Step Seq". The same binary:
+`instantiate()` looks the URI up in a generated table and loads that preset (and layout); the
+instance can't load another preset (its ports would change), the generic URI can.
+
+**Ports, exactly the preset's I/O** (generated from the preset by `tools/make_presets.py`, with
+`--check` in CI as for the presets):
+1. **CV outputs** named after their modulation (`LFO`, `Env`, ...), one per `{output = N}` target,
+   with **that modulation's own range** (no fixed bipolar/unipolar compromise; no unused ports).
+   The `LANES` shm section stays for the generic URI.
+2. **MIDI in / out** only where the preset uses them (Step Seq: out; an LFO-to-CV preset: none).
+3. **The preset's controls as control ports** (phase 2), as fm1player's slots: for each control
+   value a preset marks or the generator selects (every non-hidden control of the preset's pages,
+   with a cap), `<sym>` (input: its range; lists as `lv2:enumeration` scale points; `pg:group`
+   per page) and `<sym>_val` (output: the preset's value, from the value events), so zynthian's
+   **value followers** (the controller follows `<sym>_val`; its sends go to `<sym>`) keep
+   controller and preset in step when the preset changes a value itself (a script, the widget).
+   A `<sym>` change is applied with `anton_set_value` at its event time (via the plugin's worker,
+   never in `run()`); during a load it waits. zynthian can then MIDI-learn and automate them, and
+   desktop hosts automate them.
+   - **State:** the preset's own state (`#state`, the electra-state JSON) stays authoritative;
+     the port values are restored from it, not stored twice.
+4. The shm UI (protocol 1) and the widget work the same for every URI.
+
+**Phases:**
+- **P4a:** URIs per shipped preset with CV and MIDI ports only (items 1, 2, 4); the generator,
+  the manifest, the URI table, lv2lint, the harness and a jalv check per URI.
+- **P4b:** control ports with `_val` followers (item 3), value-event to `_val` mapping, the input
+  to `anton_set_value` path, the symbols' stability across preset edits (a control's symbol from
+  its name and id, kept stable by the generator).
+
+**Constraints and open points:**
+- Which controls become ports (all of a page's, or only those a preset marks, e.g. a
+  `"port": true` field in the generator's source)? Draft: the generator's choice per preset, with a
+  cap of ~64 per URI.
+- Symbols must stay stable across preset revisions, or zynthian's saved bindings break: derive them
+  from the control's name plus id, and have `--check` fail on a renamed symbol.
+- A user preset based on a shipped one runs on the generic URI (no per-preset ports).
+- zynthian lists each URI as its own plugin (a category per bank: "Anton Automation", "Anton
+  Sequencer").
 
 ## 6. Relationship to the in-process engine
 
@@ -159,7 +200,8 @@ dropped (the protocol's Appendix A.2).
 | P1 | libanton's host-I/O backend (rings in and out with times, no JACK client), slots per instance, transport from a position; anton.lv2: atom MIDI in/out with frame offsets, time:Position, LV2 state, presets and banks from presets/ | here | Step Seq and Euclid Drums play in jalv and Carla on the host's grid (onsets within one frame of their scheduled frame, given S2's core), state round trips, two instances in Carla run in one process |
 | P2 | the shm UI state (§3) and the command ring; a uniwidgets declaration drawing it (Grid layout, AntonWidget), its tests | here (plugin, widget) | the Sequencer presets play and edit from zynthian's widget in a chain, as with the in-process engine |
 | P3 | CV and control outputs for lanes (§4), the `{output=N}` target, MIDI 14-bit at frames | here | an LFO preset's CV output modulates a plugin's CV input in a zynthian chain, sample-accurate |
-| P4 | cell ports (§5) if decided; desktop-host polish (`patch:Set` input) | here | automation of cells in Ardour |
+| P4a | a plugin URI per shipped preset with exactly its CV and MIDI ports (§5) | here | each shipped preset loads as its own plugin in jalv and Carla, its CV ports named and ranged as its modulations; lv2lint clean |
+| P4b | the presets' controls as control ports with `_val` followers (§5 item 3) | here, zynthian (electra-engine: value followers) | a control MIDI-learned in zynthian follows the preset and moves it |
 | Z | zynthian: (1) anton.lv2 in the LV2 list and its widget (plugin-widgets); (2) the modulation manager taking CV/control outputs of any LV2 plugin as sources, routed and sampled (§4), control outputs first; (3) sampled CV via the native renderer in zynlibs, which also feeds the jalv automation ring | zynthian-ui (electra-engine, plugin-widgets) | a chain with anton.lv2 and a synth, modulated by it through a routed and a sampled binding |
 
 ## 8. Open points
