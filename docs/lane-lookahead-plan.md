@@ -189,6 +189,33 @@ Also as built:
   interposed malloc counter), the stream's order. `tests/modulation_bench.py --lookahead US`:
   the delivery latency and margin.
 
+### Measured (`tests/modulation_bench.py --lookahead`, 5 s windows, the engine's 1 kHz LFO)
+
+The delivery latency: a sample's availability to a reader polled every 0.5 ms (within that)
+minus its stamp; "load": presets loaded into a second slot over and over. The host: x86
+desktop, no JACK; the VM: Arch test VM `anton-dev` (4 vCPUs, KVM), a dummy jackd at 256 frames,
+48 kHz, with `--jack`.
+
+| | horizon | p50 | p99 | max | ahead: margin p50 / p1 / min |
+| --- | --- | --- | --- | --- | --- |
+| host, idle | 0 | +0.46 ms | +0.75 ms | +1.01 ms | - |
+| host, load | 0 | +0.41 ms | +0.93 ms | +1.88 ms | - |
+| host, idle | 8 ms | -7.49 ms | -7.19 ms | -7.11 ms | 7.49 / 7.19 / 7.11 ms |
+| host, load | 8 ms | -7.58 ms | -3.13 ms | +0.38 ms | 7.58 / 3.13 / -0.38 ms |
+| VM + JACK, idle | 0 | +0.32 ms | +0.61 ms | +0.87 ms | - |
+| VM + JACK, load | 0 | +0.44 ms | +0.89 ms | +1.56 ms | - |
+| VM + JACK, idle | 8 ms | -7.58 ms | -7.28 ms | -7.14 ms | 7.58 / 7.28 / 7.14 ms |
+| VM + JACK, load | 8 ms | -7.54 ms | -2.40 ms | +1.23 ms | 7.54 / 2.77 / -0.47 ms |
+
+Without a horizon a sample comes about half a tick after its stamp (the tick's own lateness);
+with 8 ms it is there 7.1-7.6 ms before its time, and under load (a preset's load holding the
+firmware thread up to 8 ms) at least 2.4-3.1 ms before it for 99%: one sample in 5000 came
+0.4-0.5 ms late (a stall over the horizon), 5 in 5000 of the VM's were published LIVE after a
+stall. The ring's completeness under load rose from 96.5-96.7% (missed ticks) to 100%: a stall
+shorter than the horizon loses no sample. A script's `pipe.send` (LIVE) is unchanged: +0.3 ms
+p50, +0.6-0.7 ms p99. (The bench's lane-table rate under load is low in both runs: a slim read
+of a new lane's id refreshes the names through `anton_lanes`, which restarts its "timing".)
+
 ### Open points (not decided here)
 
 1. **A real-time priority for the firmware thread** (§7.2): the owner's call. With the

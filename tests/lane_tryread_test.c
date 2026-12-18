@@ -121,6 +121,7 @@ int posix_memalign(void **out, size_t alignment, size_t n)
 
 static anton_lane_reader *reader;
 static atomic_int stop = 0;
+static atomic_int stopProcess = 0;
 static struct {
     unsigned long calls, busy, reads, errors, samples, markers, aheadOfHorizon, seqGaps,
         markerAfter, longestUs;
@@ -135,7 +136,7 @@ static void *process(void *arg)
     static anton_lane_slim buffer[ROOM];
     struct timespec next;
     clock_gettime(CLOCK_MONOTONIC, &next);
-    while (!atomic_load(&stop)) {
+    while (!atomic_load(&stopProcess)) {
         next.tv_nsec += 1000000;
         if (next.tv_nsec >= 1000000000) {
             next.tv_nsec -= 1000000000;
@@ -271,9 +272,30 @@ int main(int argc, char **argv)
         usleep(150000);
     }
     usleep(500000);
+    /* the process thread's cadence (1 kHz) meets the changes by chance
+     * (rarely in a VM): then back to back from here, the changes still
+     * running, until some meet them */
+    atomic_store(&stopProcess, 1);
+    pthread_join(p, NULL);
+    {
+        static anton_lane_slim buffer[ROOM];
+        const uint64_t until = nowUs() + 3000000;
+        unsigned long spins = 0, spinBusy = 0;
+        while (spinBusy < 10 && nowUs() < until) {
+            int overflow = 0;
+            const int n = anton_lane_reader_try_read(reader, buffer, ROOM, &overflow);
+            spins++;
+            if (n == ANTON_EBUSY) {
+                spinBusy++;
+            } else if (n < 0) {
+                proc.errors++;
+            }
+        }
+        proc.busy += spinBusy;
+        printf("(back to back: %lu calls, %lu ANTON_EBUSY)\n", spins, spinBusy);
+    }
     atomic_store(&stop, 1);
     pthread_join(c, NULL);
-    pthread_join(p, NULL);
 
     char line[512];
     snprintf(line, sizeof line,

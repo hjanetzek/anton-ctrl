@@ -507,7 +507,8 @@ def test_stall(an, log):
         resumed = [(t, s) for t, s in ss if s.time_us >= gaps[0][1]]
         check(resumed and resumed[0][1].time_us <= resumed[0][0]
               and resumed[0][1].flags & LIVE and any(s.flags & AHEAD for _, s in resumed[1:40])
-              and max(s.time_us for t, s in resumed if t == resumed[0][0]) - resumed[0][0] > 20000,
+              # (a read may catch the tick's samples half pushed: the next reads have the rest)
+              and max(s.time_us - t for t, s in resumed if t <= resumed[0][0] + 10000) > 20000,
               "resumed from the tick after it (LIVE), the horizon's samples at once (AHEAD)")
     command(an, 11)
 
