@@ -56,6 +56,8 @@ void hostPipeRecord(uint8_t bank,
                     float value,
                     uint32_t timeUs,
                     int kind);
+/* whether the slot has a host's own outputs (host/core/runtime.h) */
+bool hostSlotHasOutputs(uint8_t bank, uint8_t slot);
 #endif
 
 namespace
@@ -540,6 +542,16 @@ bool pipe_declareRange(PresetContext &context, int16_t index, lua_Integer handle
     }
     pipe->declared = range;
     return (true);
+}
+
+bool pipe_outputsAvailable(PresetContext &context)
+{
+#ifdef ANTON_HOST
+    return (hostSlotHasOutputs(bankOf(context), slotOf(context)));
+#else
+    (void)context;
+    return (false);
+#endif
 }
 
 bool pipe_declareLabel(PresetContext &context, int16_t index, lua_Integer handle,

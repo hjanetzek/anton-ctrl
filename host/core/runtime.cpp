@@ -90,6 +90,19 @@ uint32_t hostLaneReviseGen(void)
     return laneReviseGen.load(std::memory_order_relaxed);
 }
 
+static std::atomic<SlotOutputsQuery> slotOutputs{ nullptr };
+
+void runtimeSetSlotOutputs(SlotOutputsQuery query)
+{
+    slotOutputs.store(query);
+}
+
+bool hostSlotHasOutputs(uint8_t bank, uint8_t slot)
+{
+    SlotOutputsQuery query = slotOutputs.load(std::memory_order_acquire);
+    return query && query(bank, slot);
+}
+
 /* --- the firmware thread --- */
 
 static void firmwareIdle(void)

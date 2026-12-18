@@ -738,10 +738,12 @@ void activate(LV2_Handle handle)
         return;
     }
     attachShm(self, rt);
+    /* the port before the preset: its modulations' {output = N} targets
+     * feed the outputs only when the slot has one as they are made */
+    openPort(self, rt);
     if (!self->loaded) {
         loadPreset(self, rt, DEFAULT_PRESET);
     }
-    openPort(self, rt);
     openReader(self, rt);
 }
 
@@ -1059,6 +1061,8 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
         return LV2_STATE_ERR_UNKNOWN;
     }
     attachShm(self, rt);
+    /* the port before the preset (activate()'s reason) */
+    openPort(self, rt);
     {
         size_t size = 0;
         uint32_t type = 0, flags = 0;
@@ -1120,7 +1124,6 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
          * to do */
         return (json || preset) ? LV2_STATE_ERR_UNKNOWN : LV2_STATE_SUCCESS;
     }
-    openPort(self, rt);
     return LV2_STATE_SUCCESS;
 }
 

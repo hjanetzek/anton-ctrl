@@ -688,6 +688,36 @@ static int cv_mode(const char *path)
               lanes[o].max);
     }
 
+    /* a shipped preset's output (Basic LFO: output 1) fed in the plugin:
+     * lane_1 moves, lane_2 stays 0 */
+    {
+        Inst *y = make();
+        CHECK(y != NULL, "a second instance");
+        if (y) {
+            apply_preset(y, "Automation/Basic_LFO.eproj");
+            desc->activate(y->h);
+            float lo = 0, hi = 0, other = 0;
+            for (int k = 0; k < 400; k++) {
+                pace();
+                in_clear(y);
+                y->out.seq.atom.size = OUTSIZE - sizeof(LV2_Atom);
+                desc->run(y->h, 256);
+                elapsed += 256;
+                if (k > 100) {
+                    for (int i = 0; i < 256; i++) {
+                        lo = y->cv[0][i] < lo ? y->cv[0][i] : lo;
+                        hi = y->cv[0][i] > hi ? y->cv[0][i] : hi;
+                        other = fabsf(y->cv[1][i]) > other ? fabsf(y->cv[1][i]) : other;
+                    }
+                }
+            }
+            CHECK(hi - lo > 0.5 && other == 0,
+                  "Basic LFO (shipped) feeds lane_1 in the plugin (%.3f..%.3f), lane_2 0", lo, hi);
+            desc->deactivate(y->h);
+            destroy(y);
+        }
+    }
+
     /* the state: no port in it */
     Store saved = { .n = 0 };
     CHECK(state_if->save(x->h, put, &saved, 0, NULL) == LV2_STATE_SUCCESS, "state saved");

@@ -35,8 +35,11 @@
  * modulation's {output = N, name = ...} target gives its lane, null
  * without); anton_hostio_cycle_args' results start_us and us_per_frame (the
  * cycle's frame 0 and the frames' rate on CLOCK_MONOTONIC, anton_hostio.h).
- * The firmware's modulation target {output = N} (N 1-4): the lane "outN"
- * of its slot, its values in the output's range (LUA-API.md).
+ * The firmware's modulation target {output = N} (N 1-4): in a slot with a
+ * host-I/O port when the modulation is made (anton.lv2), the lane "outN" of
+ * its slot, its values in the output's range; elsewhere inert (no lane; a
+ * modulation with only output targets has one ordinary lane named after
+ * its output's name instead). LUA-API.md.
  *
  * API 19: anton_abi_version() and the rule above.
  *

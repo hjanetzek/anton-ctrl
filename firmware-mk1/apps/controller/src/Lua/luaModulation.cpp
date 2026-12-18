@@ -1179,7 +1179,11 @@ namespace
     }
 
     /* one target table at the top of the stack into @p t */
-    void readTarget(lua_State *L, PresetContext &context, Target &t, const char *defaultLabel)
+    /* @p outputs: whether the slot has a host's outputs ({output = N}
+     * feeds them; without, an output target stays inert, TargetKind::none,
+     * and its name goes to @p inertLabel when that is still empty) */
+    void readTarget(lua_State *L, PresetContext &context, Target &t, const char *defaultLabel,
+                    bool outputs, char *inertLabel)
     {
         const int index = lua_gettop(L);
         if (!lua_istable(L, index)) {
@@ -1200,10 +1204,20 @@ namespace
             if (label && ((length == 0) || (length > MaxPipeName))) {
                 luaL_error(L, "failed: an output's name must be 1-31 characters");
             }
+            t.output = (uint8_t)output;
+            if (!outputs) {
+                /* no outputs of a host's (not in anton.lv2): inert; its
+                 * name kept for a modulation that has no pipe of its own
+                 * (readTargets) */
+                if (inertLabel && !inertLabel[0]) {
+                    snprintf(inertLabel, MaxPipeName + 1, "%s", label ? label : defaultLabel);
+                }
+                lua_pop(L, 1);
+                return;
+            }
             char name[8];
             snprintf(name, sizeof(name), "out%d", (int)output);
             t.kind = TargetKind::pipe;
-            t.output = (uint8_t)output;
             t.pipeIndex = pipe_acquireFor(context, name, &t.pipeHandle);
             if (t.pipeIndex < 0) {
                 luaL_error(L, "failed: no free data pipe (16 in use)");
@@ -1367,6 +1381,10 @@ namespace
         if (n > MaxTargets) {
             luaL_error(L, "failed: at most %d targets", (int)MaxTargets);
         }
+        /* the outputs: anton.lv2's (the slot has a host-I/O port), asked
+         * once, when the modulation is made */
+        const bool outputs = pipe_outputsAvailable(context);
+        char inertLabel[MaxPipeName + 1] = "";
         for (lua_Integer i = 1; i <= n; i++) {
             if (array) {
                 lua_rawgeti(L, list, i);
@@ -1378,11 +1396,37 @@ namespace
                        m.targets[m.targetCount],
                        (m.kind == Kind::lfo)        ? "LFO"
                        : (m.kind == Kind::envelope) ? "Envelope"
-                                                    : "Steps");
+                                                    : "Steps",
+                       outputs,
+                       inertLabel);
             m.targetCount++;
             lua_pop(L, 1);
         }
         lua_pop(L, 1);
+        if (outputs || !inertLabel[0]) {
+            return;
+        }
+        /* outside the plugin a modulation that goes only to outputs (no
+         * pipe of its own) still has its signal as a lane: one ordinary
+         * pipe named after its (first) output's name */
+        Target *first = nullptr;
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            Target &t = m.targets[i];
+            if (t.kind == TargetKind::pipe) {
+                return;
+            }
+            if (!first && (t.kind == TargetKind::none) && (t.output != 0)) {
+                first = &t;
+            }
+        }
+        if (first) {
+            first->kind = TargetKind::pipe;
+            first->output = 0;
+            first->pipeIndex = pipe_acquireFor(context, inertLabel, &first->pipeHandle);
+            if (first->pipeIndex < 0) {
+                luaL_error(L, "failed: no free data pipe (16 in use)");
+            }
+        }
     }
 
     void freeModulation(lua_State *L, Modulation &m)

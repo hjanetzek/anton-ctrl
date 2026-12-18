@@ -1122,6 +1122,16 @@ bool timedTap(int tag)
            && (rt->slots[tag - 1].jack != nullptr || rt->slots[tag - 1].hostio != nullptr);
 }
 
+/* firmware thread: whether the preset in bank/slot has the outputs of a
+ * host-I/O port (anton.lv2's CV outputs: its {output = N} targets feed
+ * them; without, they are inert) */
+bool slotOutputs(uint8_t bank, uint8_t bankSlot)
+{
+    anton_runtime *rt = current;
+    const int slot = (bank - 1) * 12 + (bankSlot - 1);
+    return rt && bank >= 1 && bankSlot >= 1 && slot < 72 && rt->slots[slot].hostio != nullptr;
+}
+
 /* firmware thread: that client's period (the engine's patterns on MIDI
  * clock: midiSetTimedTap) */
 uint32_t timedPeriodTap(int tag)
@@ -2094,6 +2104,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     midiAddOutputTap(outputTap);
     midiSetTimedTap(timedTap, timedPeriodTap);
     runtimeAddPipeTap(pipeTap);
+    runtimeSetSlotOutputs(slotOutputs);
     runtimeSetPipeRecordTap(recordTap);
     hostLogf("host: anton %s: card %s, eeprom %s", anton_version(), rt->card.c_str(),
              rt->eeprom.c_str());

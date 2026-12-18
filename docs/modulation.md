@@ -103,7 +103,11 @@ clock), and jumps to the position at the next Start, Continue or Song Position.
   generator taking the output's polarity (`bipolar` as the output's), then `offset + depth`,
   held to the range (steps' values as they are); the range declared is the output's; `name`
   (default the kind: `LFO`, `Envelope`, `Steps`) is the pipe's label (`pipe_declareLabel`,
-  anton_lanes `label`). Outside the plugin an ordinary lane named `outN`.
+  anton_lanes `label`). Only where the slot has a host-I/O port when the modulation is made
+  (anton.lv2; `pipe_outputsAvailable`, the library's `hostSlotHasOutputs`); elsewhere inert:
+  no `outN` pipe, nothing for any reader; a modulation with no `{pipe = ...}` target of its own
+  then gets one ordinary pipe target named after its first output's name (its own values and
+  range), so its signal is still a lane.
 - `{control = id [, value = "value"]}` or `{device = d, type = PT_*, number = n}`: a preset
   parameter's MIDI out, as `parameterMap.modulate` (the mk2's: "the modulated value is sent, but
   it is not saved in the Parameter Map or processed by Lua callbacks or value formatters"):

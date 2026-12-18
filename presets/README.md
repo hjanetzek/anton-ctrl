@@ -45,8 +45,8 @@ control values are the preset's own and are saved with zynthian's state. On a un
 
 Each preset also feeds an output of the LV2 plugin (anton.lv2's CV and control outputs, the
 modulation target `{output = N}`: lanes 1-2 bipolar, 3-4 unipolar; docs/lv2-plugin-plan.md
-§12), named after its lane; outside the plugin that is a second lane, `out1` (and `out2`) or
-`out3`, with the same values.
+§12), named after its lane. Outside the plugin (zynthian's in-process engine, the standalone
+host) the output target is inert: the presets list only their own lanes above.
 
 Notes:
 

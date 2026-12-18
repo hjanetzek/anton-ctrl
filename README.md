@@ -777,6 +777,8 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
   safe), places each sample at its frame on the host-I/O cycle's clock and interpolates
   linearly: within 2e-5 of an LFO's formula at every frame in `build/lv2_harness`. The shipped
   Automation presets feed them (Basic LFO, Random: 1; Dual LFO: 1, 2; Envelope, Steps: 3).
+  Outside the plugin (no host-I/O port on the slot) an output target is inert: no `outN` lane
+  in-process (a modulation with only output targets gets one lane named after its output).
   Which lanes a preset feeds and their names: the shared memory's `LANES` section. The ports
   are never in a preset or the state. At most four instances in a process get a lane reader
   (the library's four opened readers); the others' outputs stay 0.
@@ -847,6 +849,8 @@ ANTON_WIDGET_REAL=harness tests/anton_widget_test.py RealPlugin  # the widget on
 tests/lv2cv_test.py                 # the modulation outputs: build/lv2_harness --cv (a test preset),
                                     # every frame against the LFOs' formulas, :set{} and :stop(),
                                     # the control outputs, LANES, the state
+tests/output_targets_test.py        # {output = N} with a host-I/O port (the lanes outN) and
+                                    # without (inert; an output-only modulation's own lane)
 tests/lv2cv_test.py --jack          # jalv with Basic LFO, the CV ports recorded from JACK
                                     # (tests/tools/jackcv.c): signal-type CV, the sine
 tests/lv2bundle_test.py             # cmake --install into a temporary prefix: the files, the

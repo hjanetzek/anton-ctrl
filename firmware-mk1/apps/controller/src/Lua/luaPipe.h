@@ -81,6 +81,10 @@ enum class PipeRange : uint8_t { none, unipolar /* 0..1 */, bipolar /* -1..1 */ 
  *  pipe is no longer the one acquired. Main loop. */
 bool pipe_declareRange(PresetContext &context, int16_t index, lua_Integer handle,
                        PipeRange range);
+/** Whether the context's slot has a host's own outputs (anton.lv2's: a
+ *  host-I/O port), which a modulation's {output = N} targets feed. Main
+ *  loop. */
+bool pipe_outputsAvailable(PresetContext &context);
 /** Declares a name for people on that pipe (an output target's name: the
  *  host's lanes list it as the lane's label; "" none). Main loop. */
 bool pipe_declareLabel(PresetContext &context, int16_t index, lua_Integer handle,

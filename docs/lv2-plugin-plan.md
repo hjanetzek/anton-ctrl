@@ -466,10 +466,25 @@ are), then `offset + depth`, held to the output's range. Its declared range is t
 `name` (default `LFO`, `Envelope` or `Steps`) is the pipe's label (`pipe_declareLabel`, the
 lanes list's `label L`, anton_lanes `"label"`, API 20). Chosen because the lanes are already
 the engine's way out, made ahead and revised with markers: nothing new in the engine's timing,
-and a script's `pipe.send` on `outN` reaches the output too (LIVE, held). **Outside the plugin**
-(the standalone host, zynthian's in-process engine) it is an ordinary lane named `outN` with the
-values in the output's range, not a no-op: a host that lists lanes sees it (zynthian's in-process
-engine may hide lanes named `out1`-`out4`, or show them by their `label`).
+and a script's `pipe.send` on `outN` reaches the output too (LIVE, held).
+
+**Outside the plugin** (electra-engine's request: their modulation picker lists every lane of an
+in-process source, and `out1` beside `LFO` would be the same signal twice): an output target is
+**inert** where the slot has no host-I/O port when the modulation is made (the standalone host,
+zynthian's in-process engine): no `outN` pipe, nothing in anton_lanes or any reader. One
+exception: a modulation whose targets include no `{pipe = ...}` of its own (only outputs, and
+perhaps parameters or callbacks) gets one ordinary pipe target named after its first output's
+`name` (default `LFO`, `Envelope`, `Steps`), its values and declared range the modulation's own
+(not the output's), so its signal is still a lane in-process. The firmware asks the library
+(`hostSlotHasOutputs`, `host/core/runtime.h`: the slot's host-I/O port) when the modulation is
+made, so the plugin opens its port **before** it loads a preset (at `activate()` and at a state
+restore); a port opened later changes nothing until the preset makes its modulations again (a
+reload). The shipped Automation presets have a pipe of their own beside their output: in-process
+they list only their own lanes (`LFO`, ...), as before P3. Tested: `tests/output_targets_test.py`
+(ctest; a slot with a host-I/O port: `out1` .. `out3` with their labels and the outputs' ranges;
+one without: no `outN`, the pipe of its own only, `Solo` and `Envelope` for the output-only
+modulations, and Basic LFO's `LFO` only), `tests/presets_test.py` (every Automation preset: its
+own lanes only), `build/lv2_harness --cv` (Basic LFO feeds `lane_1` in the plugin).
 
 **The reader in `run()`** (`anton_lv2.cpp`, `Renderer`):
 - each instance opens its own lane reader at `activate()` (rules: slot = its slot, names `out1`
