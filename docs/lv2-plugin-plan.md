@@ -105,6 +105,10 @@ Instead of lanes as an engine-specific channel:
   (`lv2:name`, `lv2:minimum`/`lv2:maximum`, so bipolarity is known without shm); the dynamic part
   in the shm state per lane: `active` (the preset feeds it: an unused lane is not offered as a
   source), its name and its range.
+- **CV ports stay out of presets and LV2 state** (electra-engine, zynmod phase 0, 2026-12-18): jalv
+  warns once per port at start for presets that store CV ports as controls (AMS's do); the values
+  come from the engine every sample anyway. zynthian detects CV ports by the JACK metadata
+  `signal-type=CV` (jalv sets it when built with metadata) and doesn't route them as audio.
 
 **The owner's position (2026-12-17, with electra-engine): LV2 CV is supported by zynthian's
 modulation, it doesn't replace it.** The ModulationManager stays: bindings per ZS3/snapshot, base
