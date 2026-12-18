@@ -746,7 +746,7 @@ unversioned `malloc` references too): checked with Alpine 3.22 in a container.
 
 ## The LV2 plugin (anton.lv2)
 
-Anton's presets as an LV2 plugin (docs/lv2-plugin-plan.md, P1 built, P2's writer built): libanton in the host's
+Anton's presets as an LV2 plugin (docs/lv2-plugin-plan.md, P1 built, P2's writer built, P3's outputs built): libanton in the host's
 process, an instance a source slot, its MIDI through the library's host-I/O backend
 (`include/anton_hostio.h`) instead of a JACK client. Built with the rest when the LV2 headers
 are there (`lv2`; `-DLV2=OFF` leaves it out) into `build/anton.lv2/`: `anton.so`, its own
@@ -765,9 +765,23 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
 - **Plugin** `urn:anton:lv2` ("Anton", a MIDI plugin): port 0 `midi_in` (atom MIDI, and
   `time:Position`, which jalv writes into it at each transport change), port 1 `midi_out`
   (atom MIDI), port 2 `latency` (reports 0: the steps are made ahead, in the engine), port 3
-  `shm_slot` (an output: the slot of the instance's UI state files, -1 until they are ready).
-  No audio, no control ports for a preset's controls (they are not ports: the UI goes through
-  shared memory).
+  `shm_slot` (an output: the slot of the instance's UI state files, -1 until they are ready),
+  ports 4-7 `lane_1` .. `lane_4` (CV outputs) and 8-11 `lane_1_value` .. `lane_4_value`
+  (output control ports): the modulation outputs below. No audio, no control ports for a
+  preset's controls (they are not ports: the UI goes through shared memory).
+- **Modulation outputs** (P3, docs/lv2-plugin-plan.md §12): a preset's modulation target
+  `{output = N}` (firmware-mk1/LUA-API.md) feeds lane N: its CV output every frame, its
+  control output the value at the block's last frame (hosts without CV). Lanes 1-2 are
+  bipolar (-1..1), 3-4 unipolar (0..1), fixed in the TTL. The plugin reads the lanes made
+  ahead by the engine (the lane lookahead) with its own lane reader in `run()` (real-time
+  safe), places each sample at its frame on the host-I/O cycle's clock and interpolates
+  linearly: within 2e-5 of an LFO's formula at every frame in `build/lv2_harness`. The shipped
+  Automation presets feed them (Basic LFO, Random: 1; Dual LFO: 1, 2; Envelope, Steps: 3).
+  Outside the plugin (no host-I/O port on the slot) an output target is inert: no `outN` lane
+  in-process (a modulation with only output targets gets one lane named after its output).
+  Which lanes a preset feeds and their names: the shared memory's `LANES` section. The ports
+  are never in a preset or the state. At most four instances in a process get a lane reader
+  (the library's four opened readers); the others' outputs stay 0.
 - **Presets and banks:** `urn:anton:bank:automation` and `urn:anton:bank:sequencer`, a preset
   per shipped preset (`urn:anton:preset:sequencer:step_seq`, ...), as fm1player's. A preset's
   state is only `<urn:anton:lv2#preset>`, its path in the bundle's `presets/`. A new instance
@@ -792,7 +806,8 @@ a directory with only the bundle in it), e.g. `jalv -n anton urn:anton:lv2` and 
   `/tmp/anton-UID-PID`), removed at exit; nothing an instance keeps lives there. Each instance
   takes a free slot (up to 16, the firmware's limit) and gives it back at cleanup: Carla or
   Ardour run several in one process, jalv (zynthian) one per process.
-- **Real time:** `run()` calls only `anton_hostio_cycle` (lock-free rings, no allocation);
+- **Real time:** `run()` calls only `anton_hostio_cycle` (lock-free rings, no allocation),
+  `anton_lane_reader_try_read` and `anton_lane_info` (lock-free, no allocation);
   loads and state go through `activate()`, the state interface and `cleanup()`.
 - **Live only, no freewheel:** the firmware runs on wall-clock time, so an offline export or a
   freewheeling host (cycles faster than real time) does not play right (`lv2:isLive`).
@@ -831,6 +846,13 @@ tests/shm_reader_test.py --writer real  # the reader's tests on the plugin's wri
                                     # (build/libanton_shm_writer.so)
 ANTON_WIDGET_REAL=harness tests/anton_widget_test.py RealPlugin  # the widget on the plugin
                                     # (uniwidgets 0.8 on PYTHONPATH; or a jalv's pid)
+tests/lv2cv_test.py                 # the modulation outputs: build/lv2_harness --cv (a test preset),
+                                    # every frame against the LFOs' formulas, :set{} and :stop(),
+                                    # the control outputs, LANES, the state
+tests/output_targets_test.py        # {output = N} with a host-I/O port (the lanes outN) and
+                                    # without (inert; an output-only modulation's own lane)
+tests/lv2cv_test.py --jack          # jalv with Basic LFO, the CV ports recorded from JACK
+                                    # (tests/tools/jackcv.c): signal-type CV, the sine
 tests/lv2bundle_test.py             # cmake --install into a temporary prefix: the files, the
                                     # widget, RPATH $ORIGIN (the bundle's libanton mapped), the
                                     # bank labels by lilv from the manifests alone, the harness

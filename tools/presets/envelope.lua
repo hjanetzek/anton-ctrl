@@ -35,10 +35,11 @@ local function update()
         end
         made_.note = true
         made_.channel = channel > 0 and channel or nil
-        made_.target = { { pipe = "Env" } }
+        -- the lane and the plugin's output 3 (anton.lv2's CV out, unipolar)
+        made_.target = { { pipe = "Env" }, { output = 3, name = "Envelope" } }
         if cc then
             setCcRoute(CC_OUT, CC_DEVICE, param(CC_NUM), param(CC_CH))
-            made_.target[2] = { control = CC_OUT, mode = "set" }
+            made_.target[3] = { control = CC_OUT, mode = "set" }
         end
         env = modulation.envelope(made_)
         made = key

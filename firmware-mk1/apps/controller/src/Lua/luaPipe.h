@@ -81,6 +81,14 @@ enum class PipeRange : uint8_t { none, unipolar /* 0..1 */, bipolar /* -1..1 */ 
  *  pipe is no longer the one acquired. Main loop. */
 bool pipe_declareRange(PresetContext &context, int16_t index, lua_Integer handle,
                        PipeRange range);
+/** Whether the context's slot has a host's own outputs (anton.lv2's: a
+ *  host-I/O port), which a modulation's {output = N} targets feed. Main
+ *  loop. */
+bool pipe_outputsAvailable(PresetContext &context);
+/** Declares a name for people on that pipe (an output target's name: the
+ *  host's lanes list it as the lane's label; "" none). Main loop. */
+bool pipe_declareLabel(PresetContext &context, int16_t index, lua_Integer handle,
+                       const char *label);
 /** One sample on that pipe to the firmware's own listeners: the
  *  subscribed functions' queues (they run from pipe_run) and the
  *  performances' dataPipe references. false when the pipe is no longer
@@ -121,7 +129,8 @@ void pipe_fromOutside(uint8_t bank,
 /** What there is, as text (the host's "pipe list"): one line each. */
 size_t pipe_describe(char *buffer, size_t size);
 /** Every pipe a preset in memory (any context, not only the one on screen)
- *  has acquired, a line each: "lane BANK SLOT NAME sent N [declared R]"
- *  (NAME with %XX for a space, a control character or %; R 0..1 or -1..1,
- *  pipe_declareRange); the host's "lanes list". */
+ *  has acquired, a line each: "lane BANK SLOT NAME sent N [label L]
+ *  [declared R]" (NAME and L with %XX for a space, a control character or
+ *  %; L pipe_declareLabel's; R 0..1 or -1..1, pipe_declareRange); the
+ *  host's "lanes list". */
 size_t pipe_describeAll(char *buffer, size_t size);

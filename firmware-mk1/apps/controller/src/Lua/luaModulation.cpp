@@ -84,6 +84,8 @@ namespace
     constexpr uint8_t MaxTargets = 4;
     constexpr uint16_t MaxPoints = 256;
     constexpr size_t MaxPipeName = 31;
+    /* the output targets ({output = N}): anton.lv2's four CV outputs */
+    constexpr uint8_t MaxOutputs = 4;
     /* a parameter's MIDI out, at most this often by default: JACK and USB
      * take it; on the unit the DIN ports share 31,250 baud */
 #ifdef ANTON_HOST
@@ -133,6 +135,9 @@ namespace
         /* pipe */
         int16_t pipeIndex = -1;
         lua_Integer pipeHandle = 0;
+        /* an output target ({output = N}): N 1-4 (its pipe "outN"), 0 a
+         * plain pipe; outputs 1-2 bipolar (-1..1), 3-4 unipolar (0..1) */
+        uint8_t output = 0;
         uint32_t localSamples = 0;
         uint32_t localMs = 0;
         /* parameter: the message, the device's route, the range */
@@ -235,8 +240,10 @@ namespace
         /* a table shape's or the steps' values */
         float *points = nullptr;
         uint16_t count = 0;
-        /* the latest sample (the interrupt's) */
+        /* the latest sample (the interrupt's) and its generator's value
+         * (an output target's is made from it) */
         volatile float value = 0;
+        volatile float generated = 0;
         volatile uint64_t valueUs = 0;
         volatile uint32_t samples = 0;
         /* the lookahead (ANTON_HOST): the last time on the grid published
@@ -417,8 +424,9 @@ namespace
         return (level);
     }
 
-    /* the modulation's output at @p us: offset + depth * the generator */
-    float evaluate(const Modulation &m, uint64_t us, bool inInterrupt, const SyncLine *line = nullptr)
+    /* the generator's value at @p us (an LFO's and an envelope's by
+     * bipolar, the steps' values) */
+    float generate(const Modulation &m, uint64_t us, bool inInterrupt, const SyncLine *line = nullptr)
     {
         float g = 0;
         switch (m.kind) {
@@ -438,7 +446,37 @@ namespace
                 g = stepsValue(m, cyclesAt(m, us, inInterrupt, line));
                 break;
         }
-        return (m.p.offset + m.p.depth * g);
+        return (g);
+    }
+
+    /* the modulation's output at @p us: offset + depth * the generator */
+    float evaluate(const Modulation &m, uint64_t us, bool inInterrupt, const SyncLine *line = nullptr)
+    {
+        return (m.p.offset + m.p.depth * generate(m, us, inInterrupt, line));
+    }
+
+    bool outputBipolar(uint8_t output)
+    {
+        return (output <= 2);
+    }
+
+    /* what a pipe target gets of the generator's value @p g: a plain pipe
+     * the output (offset + depth * g); an output target the same with the
+     * output's polarity for bipolar (an LFO's or an envelope's generator
+     * mapped from 0..1 to -1..1 or back; the steps' values as they are),
+     * held to the output's range */
+    float targetValue(const Modulation &m, const Target &t, float g)
+    {
+        if (t.output == 0) {
+            return (m.p.offset + m.p.depth * g);
+        }
+        const bool bipolar = outputBipolar(t.output);
+        if ((m.kind != Kind::steps) && (m.p.bipolar != bipolar)) {
+            g = bipolar ? 2.0f * g - 1.0f : (g + 1.0f) * 0.5f;
+        }
+        const float v = m.p.offset + m.p.depth * g;
+        const float lo = bipolar ? -1.0f : 0.0f;
+        return ((v < lo) ? lo : (v > 1.0f) ? 1.0f : v);
     }
 
     /* --- the targets, from the interrupt --- */
@@ -690,13 +728,15 @@ namespace
         return (l);
     }
 
-    /* one sample of each pipe target to the lanes' ring */
-    void recordLanes(Modulation &m, float value, uint64_t us)
+    /* one sample of each pipe target to the lanes' ring (@p g the
+     * generator's value) */
+    void recordLanes(Modulation &m, float g, uint64_t us)
     {
         for (uint8_t i = 0; i < m.targetCount; i++) {
             const Target &t = m.targets[i];
             if (t.kind == TargetKind::pipe) {
-                pipe_recordOut(*m.owner, t.pipeIndex, t.pipeHandle, value, (uint32_t)us, false);
+                pipe_recordOut(*m.owner, t.pipeIndex, t.pipeHandle, targetValue(m, t, g),
+                               (uint32_t)us, false);
             }
         }
     }
@@ -704,7 +744,7 @@ namespace
     /* the interrupt's: the modulation's lane samples up to the tick plus
      * the lookahead, revised first where an event asked for it */
     void publishLanes(Modulation &m, uint64_t tick, uint64_t now, uint32_t ahead, bool reviseAll,
-                      float valueAtTick)
+                      float generatedAtTick)
     {
         if (ahead == 0) {
             /* no lookahead: the tick's sample, as before (unless one was
@@ -712,7 +752,7 @@ namespace
             m.reviseFromUs = 0;
             m.lineKnown = false;
             if (tick > m.publishedUs) {
-                recordLanes(m, valueAtTick, tick);
+                recordLanes(m, generatedAtTick, tick);
                 m.publishedUs = tick;
             }
             return;
@@ -790,8 +830,7 @@ namespace
         }
         const uint64_t start = std::max(m.publishedUs + TickUs, tick);
         for (uint64_t t = start; t <= end; t += TickUs) {
-            const float value = evaluate(m, t, true, synced ? &line : nullptr);
-            recordLanes(m, value, t);
+            recordLanes(m, generate(m, t, true, synced ? &line : nullptr), t);
             if (t > now) {
                 aheadSamples = aheadSamples + 1;
             }
@@ -1123,7 +1162,10 @@ namespace
         for (uint8_t i = 0; i < m.targetCount; i++) {
             const Target &t = m.targets[i];
             if (t.kind == TargetKind::pipe) {
-                pipe_declareRange(*m.owner, t.pipeIndex, t.pipeHandle, range);
+                pipe_declareRange(*m.owner, t.pipeIndex, t.pipeHandle,
+                                  (t.output == 0)              ? range
+                                  : outputBipolar(t.output) ? PipeRange::bipolar
+                                                               : PipeRange::unipolar);
             }
         }
     }
@@ -1137,14 +1179,54 @@ namespace
     }
 
     /* one target table at the top of the stack into @p t */
-    void readTarget(lua_State *L, PresetContext &context, Target &t)
+    /* @p outputs: whether the slot has a host's outputs ({output = N}
+     * feeds them; without, an output target stays inert, TargetKind::none,
+     * and its name goes to @p inertLabel when that is still empty) */
+    void readTarget(lua_State *L, PresetContext &context, Target &t, const char *defaultLabel,
+                    bool outputs, char *inertLabel)
     {
         const int index = lua_gettop(L);
         if (!lua_istable(L, index)) {
-            luaL_error(L, "failed: a target is a table: {pipe=}, {control=}, {device=, type=, "
-                          "number=} or {fn=}");
+            luaL_error(L, "failed: a target is a table: {pipe=}, {output=}, {control=}, "
+                          "{device=, type=, number=} or {fn=}");
         }
         double v;
+        lua_getfield(L, index, "output");
+        if (!lua_isnil(L, -1)) {
+            const lua_Integer output = luaL_checkinteger(L, -1);
+            if ((output < 1) || (output > (lua_Integer)MaxOutputs)) {
+                luaL_error(L, "failed: output must be 1-%d", (int)MaxOutputs);
+            }
+            lua_pop(L, 1);
+            lua_getfield(L, index, "name");
+            size_t length = 0;
+            const char *label = lua_isnil(L, -1) ? nullptr : luaL_checklstring(L, -1, &length);
+            if (label && ((length == 0) || (length > MaxPipeName))) {
+                luaL_error(L, "failed: an output's name must be 1-31 characters");
+            }
+            t.output = (uint8_t)output;
+            if (!outputs) {
+                /* no outputs of a host's (not in anton.lv2): inert; its
+                 * name kept for a modulation that has no pipe of its own
+                 * (readTargets) */
+                if (inertLabel && !inertLabel[0]) {
+                    snprintf(inertLabel, MaxPipeName + 1, "%s", label ? label : defaultLabel);
+                }
+                lua_pop(L, 1);
+                return;
+            }
+            char name[8];
+            snprintf(name, sizeof(name), "out%d", (int)output);
+            t.kind = TargetKind::pipe;
+            t.pipeIndex = pipe_acquireFor(context, name, &t.pipeHandle);
+            if (t.pipeIndex < 0) {
+                luaL_error(L, "failed: no free data pipe (16 in use)");
+            }
+            pipe_declareLabel(context, t.pipeIndex, t.pipeHandle, label ? label : defaultLabel);
+            lua_pop(L, 1);
+            return;
+        }
+        lua_pop(L, 1);
         lua_getfield(L, index, "pipe");
         if (!lua_isnil(L, -1)) {
             size_t length = 0;
@@ -1203,8 +1285,8 @@ namespace
             const bool byMessage = !lua_isnil(L, -1);
             lua_pop(L, 1);
             if (!byMessage) {
-                luaL_error(L, "failed: a target is {pipe=}, {control=}, {device=, type=, "
-                              "number=} or {fn=}");
+                luaL_error(L, "failed: a target is {pipe=}, {output=}, {control=}, {device=, "
+                              "type=, number=} or {fn=}");
             }
             lua_getfield(L, index, "device");
             const int deviceId = luaLE_checkDeviceId(L, lua_gettop(L));
@@ -1299,17 +1381,52 @@ namespace
         if (n > MaxTargets) {
             luaL_error(L, "failed: at most %d targets", (int)MaxTargets);
         }
+        /* the outputs: anton.lv2's (the slot has a host-I/O port), asked
+         * once, when the modulation is made */
+        const bool outputs = pipe_outputsAvailable(context);
+        char inertLabel[MaxPipeName + 1] = "";
         for (lua_Integer i = 1; i <= n; i++) {
             if (array) {
                 lua_rawgeti(L, list, i);
             } else {
                 lua_pushvalue(L, list);
             }
-            readTarget(L, context, m.targets[m.targetCount]);
+            readTarget(L,
+                       context,
+                       m.targets[m.targetCount],
+                       (m.kind == Kind::lfo)        ? "LFO"
+                       : (m.kind == Kind::envelope) ? "Envelope"
+                                                    : "Steps",
+                       outputs,
+                       inertLabel);
             m.targetCount++;
             lua_pop(L, 1);
         }
         lua_pop(L, 1);
+        if (outputs || !inertLabel[0]) {
+            return;
+        }
+        /* outside the plugin a modulation that goes only to outputs (no
+         * pipe of its own) still has its signal as a lane: one ordinary
+         * pipe named after its (first) output's name */
+        Target *first = nullptr;
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            Target &t = m.targets[i];
+            if (t.kind == TargetKind::pipe) {
+                return;
+            }
+            if (!first && (t.kind == TargetKind::none) && (t.output != 0)) {
+                first = &t;
+            }
+        }
+        if (first) {
+            first->kind = TargetKind::pipe;
+            first->output = 0;
+            first->pipeIndex = pipe_acquireFor(context, inertLabel, &first->pipeHandle);
+            if (first->pipeIndex < 0) {
+                luaL_error(L, "failed: no free data pipe (16 in use)");
+            }
+        }
     }
 
     void freeModulation(lua_State *L, Modulation &m)
@@ -1490,7 +1607,8 @@ namespace
         scratch.id = ++lastId;
         scratch.anchorUs = started ? usFromMs(startMs) : now;
         scratch.anchorPhase = 0;
-        scratch.value = evaluate(scratch, now, false);
+        scratch.generated = generate(scratch, now, false);
+        scratch.value = scratch.p.offset + scratch.p.depth * scratch.generated;
         scratch.valueUs = now;
         scratch.samples = 0;
         scratch.used = true;
@@ -1857,21 +1975,24 @@ void modulation_tick(void)
             }
             continue;
         }
-        const float value = evaluate(m, tick, true);
+        const float generated = generate(m, tick, true);
+        const float value = m.p.offset + m.p.depth * generated;
         m.value = value;
+        m.generated = generated;
         m.valueUs = tick;
         m.samples = m.samples + 1;
         totalSamples = totalSamples + 1;
         for (uint8_t i = 0; i < m.targetCount; i++) {
             Target &t = m.targets[i];
             if (t.kind == TargetKind::pipe) {
-                pipe_sampleOut(*m.owner, t.pipeIndex, t.pipeHandle, value, (uint32_t)tick);
+                pipe_sampleOut(*m.owner, t.pipeIndex, t.pipeHandle, targetValue(m, t, generated),
+                               (uint32_t)tick);
             } else if (t.kind == TargetKind::parameter) {
                 driveParameter(m, t, value, tick);
             }
         }
         if (hasPipe(m)) {
-            publishLanes(m, tick, now, ahead, reviseAll, value);
+            publishLanes(m, tick, now, ahead, reviseAll, generated);
         }
     }
 }
@@ -1904,10 +2025,11 @@ void modulation_run(void)
             } else if (t.kind == TargetKind::pipe) {
                 if ((m.samples != t.localSamples) && ((nowMs - t.localMs) >= LocalPipeIntervalMs)) {
                     __disable_irq();
-                    const float value = m.value;
+                    const float generated = m.generated;
                     const uint32_t at = (uint32_t)m.valueUs;
                     const uint32_t samples = m.samples;
                     __enable_irq();
+                    const float value = targetValue(m, t, generated);
                     t.localSamples = samples;
                     t.localMs = nowMs;
                     pipe_sampleLocal(*m.owner, t.pipeIndex, t.pipeHandle, value, at);

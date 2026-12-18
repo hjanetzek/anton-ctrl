@@ -3,7 +3,8 @@
 Status: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2's
 writer built (2026-12-16, branch `wip/lv2-p2`; §10), its page views (2026-12-17, branch
 `wip/lv2-shm11`; §11; since 2026-12-17 one shm protocol 1, no 1.0/1.1 distinction), its widget
-and the reader plugin-widgets'; P3, P4 and Z open. Asked by the owner after the question "could we make an
+and the reader plugin-widgets'; P3's CV and control outputs built (2026-12-18, branch `wip/lv2-p3`;
+§12; its MIDI 14-bit at frames open); P4 and Z open. Asked by the owner after the question "could we make an
 LV2 plugin based on libanton, with the UI state and draw commands sent to the host, as
 zynthian-fm1player does?". zynthian stays the main target; desktop LV2 hosts come for free where
 the standard mechanisms reach.
@@ -124,6 +125,14 @@ case), in two kinds of binding, both owned by the manager:
 electra-engine starts with control outputs (per block, read from jalv's output values), then CV
 via the renderer.
 
+**As built (2026-12-18, §12):** the four CV ports `lane_1` .. `lane_4` and the output control
+ports `lane_1_value` .. `lane_4_value`; ranges fixed in the TTL, lanes 1-2 bipolar (-1..1), 3-4
+unipolar (0..1); rendered per frame in `run()` from the samples the engine makes ahead (the lane
+lookahead), not by evaluating the engine's function there (the engine's state is the firmware
+thread's): linear interpolation between its 1 kHz samples, within 2e-5 of a 2 Hz sine's formula.
+The target `{output = N}`, the shm section `LANES` (8). The CV ports are outputs only, in no
+preset and no state. MIDI 14-bit at frames: not in this step (TODO).
+
 ## 5. P4: a plugin URI per shipped preset (plan, 2026-12-18)
 
 The owner's idea, modelled on zynthian-fm1player's per-firmware URIs (`urn:fm1player:felucca`:
@@ -224,7 +233,7 @@ dropped (the protocol's Appendix A.2).
 | --- | --- | --- | --- |
 | P1 | libanton's host-I/O backend (rings in and out with times, no JACK client), slots per instance, transport from a position; anton.lv2: atom MIDI in/out with frame offsets, time:Position, LV2 state, presets and banks from presets/ | here | Step Seq and Euclid Drums play in jalv and Carla on the host's grid (onsets within one frame of their scheduled frame, given S2's core), state round trips, two instances in Carla run in one process |
 | P2 | the shm UI state (§3) and the command ring; a uniwidgets declaration drawing it (Grid layout, AntonWidget), its tests | here (plugin, widget) | the Sequencer presets play and edit from zynthian's widget in a chain, as with the in-process engine |
-| P3 | CV and control outputs for lanes (§4), the `{output=N}` target, MIDI 14-bit at frames | here | an LFO preset's CV output modulates a plugin's CV input in a zynthian chain, sample-accurate |
+| P3 | CV and control outputs for lanes (§4), the `{output=N}` target, MIDI 14-bit at frames | here | an LFO preset's CV output modulates a plugin's CV input in a zynthian chain, sample-accurate (outputs built, §12; the chain is Z's) |
 | P4a | a plugin URI per shipped preset with exactly its CV and MIDI ports (§5) | here | each shipped preset loads as its own plugin in jalv and Carla, its CV ports named and ranged as its modulations; lv2lint clean |
 | P4b | the presets' controls as control ports with `_val` followers (§5 item 3) | here, zynthian (electra-engine: value followers) | a control MIDI-learned in zynthian follows the preset and moves it |
 | Z | zynthian: (1) anton.lv2 in the LV2 list and its widget (plugin-widgets); (2) the modulation manager taking CV/control outputs of any LV2 plugin as sources, routed and sampled (§4), control outputs first; (3) sampled CV via the native renderer in zynlibs, which also feeds the jalv automation ring | zynthian-ui (electra-engine, plugin-widgets) | a chain with anton.lv2 and a synth, modulated by it through a routed and a sampled binding |
@@ -501,3 +510,115 @@ pages).
   views made); the fallback (every served page once a second) ran only for the values before
   the first views. A Duet measurement is not planned (the owner, 2026-12-18; testing is in VMs).
 
+## 12. P3's outputs as built (2026-12-18)
+
+Branch `wip/lv2-p3` (from master at API 20 with the lane lookahead). The design was agreed with
+electra-engine, whose `zynmod` in zynthian consumes it.
+
+**The ports** (`plugins/lv2/anton.ttl`, `lanes.h`): 4-7 `lane_1` .. `lane_4`, `lv2:CVPort`
+outputs; 8-11 `lane_1_value` .. `lane_4_value`, `lv2:ControlPort` outputs (the value at the
+block's last frame, for hosts without CV). `lv2:minimum`/`lv2:maximum` fixed: **lanes 1-2
+-1..1, lanes 3-4 0..1.** Why two of each rather than four bipolar: a CV consumer at rest wants
+0, and an envelope (or a unipolar LFO, a step sequence of 0..1) on a bipolar port would rest at
+-1 once scaled to its range; with both kinds a preset picks the output by what it sends, and a
+host reads the bipolarity from the TTL alone. The ports are outputs only, never stored: LV2 state
+is the slot's electra-state, `#preset` and `#jack_out` (checked), and the LV2 presets carry only
+`#preset`.
+
+**The target** (firmware `luaModulation.cpp`; LUA-API.md): `{output = N [, name = "..."]}`, N 1-4,
+is a pipe target on the context's pipe `outN` with its own value per sample: the generator (an
+LFO's or an envelope's) taken with the output's polarity (as `bipolar` = the output's: a
+unipolar LFO on output 1 swings -1..1, a bipolar one on output 3 0..1; the steps' values as they
+are), then `offset + depth`, held to the output's range. Its declared range is the output's;
+`name` (default `LFO`, `Envelope` or `Steps`) is the pipe's label (`pipe_declareLabel`, the
+lanes list's `label L`, anton_lanes `"label"`, API 20). Chosen because the lanes are already
+the engine's way out, made ahead and revised with markers: nothing new in the engine's timing,
+and a script's `pipe.send` on `outN` reaches the output too (LIVE, held).
+
+**Outside the plugin** (electra-engine's request: their modulation picker lists every lane of an
+in-process source, and `out1` beside `LFO` would be the same signal twice): an output target is
+**inert** where the slot has no host-I/O port when the modulation is made (the standalone host,
+zynthian's in-process engine): no `outN` pipe, nothing in anton_lanes or any reader. One
+exception: a modulation whose targets include no `{pipe = ...}` of its own (only outputs, and
+perhaps parameters or callbacks) gets one ordinary pipe target named after its first output's
+`name` (default `LFO`, `Envelope`, `Steps`), its values and declared range the modulation's own
+(not the output's), so its signal is still a lane in-process. The firmware asks the library
+(`hostSlotHasOutputs`, `host/core/runtime.h`: the slot's host-I/O port) when the modulation is
+made, so the plugin opens its port **before** it loads a preset (at `activate()` and at a state
+restore); a port opened later changes nothing until the preset makes its modulations again (a
+reload). The shipped Automation presets have a pipe of their own beside their output: in-process
+they list only their own lanes (`LFO`, ...), as before P3. Tested: `tests/output_targets_test.py`
+(ctest; a slot with a host-I/O port: `out1` .. `out3` with their labels and the outputs' ranges;
+one without: no `outN`, the pipe of its own only, `Solo` and `Envelope` for the output-only
+modulations, and Basic LFO's `LFO` only), `tests/presets_test.py` (every Automation preset: its
+own lanes only), `build/lv2_harness --cv` (Basic LFO feeds `lane_1` in the plugin).
+
+**The reader in `run()`** (`anton_lv2.cpp`, `Renderer`):
+- each instance opens its own lane reader at `activate()` (rules: slot = its slot, names `out1`
+  .. `out4`; horizon the host's `maxBlockLength` in µs plus 2 ms, at most 100 ms: 87 ms at 4096
+  frames and 48 kHz) and closes it at cleanup. The library has four opened readers, so at most
+  four instances in a process have outputs (a fifth logs a warning, its outputs stay 0);
+- `run()` reads it with `anton_lane_reader_try_read` (up to 16 x 256 records; `ANTON_EBUSY`:
+  renders from what is held), maps each record's lane id to its output by
+  `anton_lane_info` (new, real-time safe: the lane table's lock-free directory; a few ids
+  remembered; another id on an output is a new lane: the held samples go, the value holds);
+- per output the samples are held by time (512 at most) under the reader's rule: a marker of a
+  newer revision drops the held samples at or after its time; a marker before the render
+  position (the end of what was rendered) means "from now": the samples from its time go and
+  the value rendered last is held at the render position until the revision's samples, which
+  replace it (a `:stop()`: it holds); a sample of an older revision is stale; one of a newer
+  revision without its marker, or `ANTON_LANE_LOST`, cuts as a marker at its time. A LIVE sample
+  is taken at its time, which is at most now: it acts from the render position on (held, never
+  interpolated into the past);
+- the times: each frame's time is the host-I/O cycle's (`anton_hostio_cycle_args` gains the
+  results `start_us` and `us_per_frame`: frame 0's time and the frames' rate on CLOCK_MONOTONIC
+  from the library's delay-locked loop, the clock the MIDI output's frames are on). Not JACK's:
+  in a plugin the runtime has no JACK client, so the samples carry no `jack_frames`; in jalv the
+  loop follows the JACK cycles' calls. A frame's value is the linear interpolation of the held
+  samples around its time; before the first sample the last value (0 at the start) holds; after
+  the last one it holds;
+- each control output is its CV's value at the block's last frame. `run()` sets a bit per output
+  that got samples (`Link::lanesFed`) for the publisher.
+
+**`LANES`** (`docs/lv2-shm-protocol.md` §3.7; `shm_writer.cpp`, `shm_publisher.cpp`): section 8,
+single-buffered, a seqlock'd table of four entries (flags `ACTIVE`, minimum, maximum, a 48-byte
+name), written by the publisher thread from `anton_lanes(slot)`: after a load's end, when `run()`
+saw samples of a lane the table says is inactive (at most every 100 ms) and once a second. A
+lane is active while the slot's preset has the pipe `outN` (whatever feeds it); its name is the
+target's `name`. (anton_lanes resets each lane's "timing" figures it lists: the plugin's runtime
+has no other reader of them.)
+
+**The presets:** the Automation bank feeds the outputs (`tools/presets/*.lua`, made by
+`tools/make_presets.py`): Basic LFO and Random output 1, Dual LFO 1 and 2, Envelope and Steps 3,
+each named after its lane.
+
+**Tests and measurements:**
+
+| Test | What | Result |
+| --- | --- | --- |
+| `tests/lv2cv_test.py` (ctest; `build/lv2_harness --cv`, a test bundle with `Test/cvtest.epr`: a 2 Hz sine on outputs 1 and 3, a 0.1 Hz saw on 4 as the clock) | every frame against the formula at its time (the saw's value) at blocks of 256, 64, 1000 and varying 32-1024 | worst 2e-5 (bipolar), 1e-5 (unipolar); output 2 exactly 0 |
+| | the frames' times | within a block each frame 20.833 µs after the last (worst 0.6 µs off), at block boundaries worst 3-4 µs (the loop's corrections); frame 0 within 65 µs of the `run()` calls (sd 10 µs) |
+| | `:set{ rate = 5 }` (MIDI CC into the preset) at 256 and at varying blocks | the switch at a block's frame 0 (the marker in the rendered past), no blended frame, every frame before on 2 Hz and after on 5 Hz (worst 1.2e-4, the interpolation's), none stale; 10.7 ms after the command's frame at 256 (MIDI in a cycle later, the tick, the next block), 20.8 ms at varying |
+| | `:stop()` | held from the switch, no jump (2.6e-4) |
+| | the control outputs; `LANES`; the state | each the CV's last frame; lanes 1, 3, 4 active with their names, 2 inactive, the ranges; the state only `#state`, `#preset`, `#jack_out` |
+| the same on `build-tsan` | | passes, no TSan report |
+| `tests/lv2cv_test.py --jack` in `anton-dev` (jackd2 dummy, 48 kHz; jalv 1.10 with Basic LFO; `tests/tools/jackcv.c` records the CV ports) | the ports' JACK metadata, the signal | `signal-type` `CV` on all four (jalv sets it); lane_1 a sine of 0.9978 Hz (the preset's 0.99792 Hz in the server's frames), worst residual 1-2e-4 at 128, 256, 512 and 1024 frames; lanes 2-4 exactly 0 |
+| lv2lint | | no FAIL; the one warning as before (no maintainer e-mail) |
+
+Found on the way: the host-I/O loop learns the server's rate over its first seconds (its rate
+gain is per cycle): at 1024 frames (47 cycles a second) the CV's phase in frames was off by up
+to ~0.5 ms during the first ~4 s (the jalv test waits 5 s). The pattern notes are placed on the
+transport and are not affected; MIDI not timed by the transport and the CV are. (TODO.)
+
+**For electra-engine (zynmod):** the CV ports are JACK audio ports with `signal-type` `CV`
+(jalv 1.10 sets it); their range from the TTL (`lv2:minimum`/`maximum`), their use from `LANES`
+(the shm file the widget finds: `/dev/shm/anton_<jalv pid>_<slot>`): an inactive lane is not a
+source; its name for the sources list. A routed binding connects `lane_N` to a CV input; a
+sampled one reads it per frame. The control outputs (`lane_N_value`) are the per-block values for
+the first, control-only phase. The values already include the preset's depth and offset; a
+lane's rest value is 0 on all four.
+
+**For plugin-widgets (the reader):** nothing breaks (section 8 is skipped by a reader that
+doesn't know it). To show the lanes: take section 8 at attach, poll its `gen`, copy the table
+under its seqlock (§3.7.3), `n` and `size` from the table; absent in an older file means no
+lanes information.

@@ -35,13 +35,18 @@ showing the lane live (its last cycles, the envelope over its shape, the step pl
 control values are the preset's own and are saved with zynthian's state. On a unit (no
 `modulation` module) a preset shows "Needs Anton" and does nothing else.
 
-| Preset | Lane (range) | Controls |
+| Preset | Lane (range), anton.lv2's output | Controls |
 | --- | --- | --- |
-| Basic LFO | `LFO` (-1..1) | Shape (Sine, Triangle, Saw, Ramp, Square, Random, Smooth), Rate (0.02-20 Hz), Sync and Division (4 bars to 1/16, dotted and triplets), Depth, Offset; Phase, Width (square's pulse, triangle's peak), Retrig (Free, Note); Send CC, CC Num, CC Ch |
-| Dual LFO | `LFO 1`, `LFO 2` (-1..1) | the controls of Basic LFO twice (LFO 1 in rows 1-2, LFO 2 in rows 3-4), each with its own CC output; the scope draws both |
-| Envelope | `Env` (0..1) | Attack, Decay, Release (1 ms - 10 s), Sustain, Velocity (how much a note's velocity scales the peak), Channel (Any, 1-16); Trigger (held: attack to sustain, let go: release), Legato (on: no new attack while a note is held); Send CC, CC Num, CC Ch |
-| Steps | `Steps` (0..1) | sixteen step values (rows 1-3), Length (1-16), Division (1/32 to 1 bar, dotted and triplets), Glide; Send CC, CC Num, CC Ch |
-| Random | `Random` (-1..1) | Rate, Sync, Division, Smooth (sample and hold eased into each new value over that part of a step), Depth, Offset; Seed (the same seed, the same sequence), Retrig (Free, Note); Send CC, CC Num, CC Ch |
+| Basic LFO | `LFO` (-1..1), output 1 | Shape (Sine, Triangle, Saw, Ramp, Square, Random, Smooth), Rate (0.02-20 Hz), Sync and Division (4 bars to 1/16, dotted and triplets), Depth, Offset; Phase, Width (square's pulse, triangle's peak), Retrig (Free, Note); Send CC, CC Num, CC Ch |
+| Dual LFO | `LFO 1`, `LFO 2` (-1..1), outputs 1, 2 | the controls of Basic LFO twice (LFO 1 in rows 1-2, LFO 2 in rows 3-4), each with its own CC output; the scope draws both |
+| Envelope | `Env` (0..1), output 3 | Attack, Decay, Release (1 ms - 10 s), Sustain, Velocity (how much a note's velocity scales the peak), Channel (Any, 1-16); Trigger (held: attack to sustain, let go: release), Legato (on: no new attack while a note is held); Send CC, CC Num, CC Ch |
+| Steps | `Steps` (0..1), output 3 | sixteen step values (rows 1-3), Length (1-16), Division (1/32 to 1 bar, dotted and triplets), Glide; Send CC, CC Num, CC Ch |
+| Random | `Random` (-1..1), output 1 | Rate, Sync, Division, Smooth (sample and hold eased into each new value over that part of a step), Depth, Offset; Seed (the same seed, the same sequence), Retrig (Free, Note); Send CC, CC Num, CC Ch |
+
+Each preset also feeds an output of the LV2 plugin (anton.lv2's CV and control outputs, the
+modulation target `{output = N}`: lanes 1-2 bipolar, 3-4 unipolar; docs/lv2-plugin-plan.md
+§12), named after its lane. Outside the plugin (zynthian's in-process engine, the standalone
+host) the output target is inert: the presets list only their own lanes above.
 
 Notes:
 

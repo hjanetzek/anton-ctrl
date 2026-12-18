@@ -7,7 +7,8 @@
   groups, the scope a Custom control with a paint callback, the hidden CC
   controls hidden), its lanes with their names and declared ranges (-1..1:
   "LFO", "LFO 1", "LFO 2", "Random"; 0..1: "Env", "Steps"), reported from
-  the start;
+  the start, and no other (their anton.lv2 outputs, {output = N}, inert
+  outside the plugin);
 - the lanes' samples within their ranges and moving (the LFOs and Random
   free-running, Steps synced: running on at the transport's last tempo with
   none rolling); a control turned changes the modulation (Basic LFO's Shape
@@ -187,6 +188,10 @@ def test_pages_and_lanes(an, jack):
                   and entry["range"] == declared,
                   "%s: lane \"%s\" declared %s at once (samples %s)"
                   % (key, name, declared, entry and entry["samples"]))
+        # the anton.lv2 outputs ({output = N}) inert outside the plugin: no
+        # lane but the preset's own
+        names_ = sorted(l["name"] for l in an.lanes(slot))
+        check(names_ == sorted(lanes), "%s: its lanes only, no output's (%s)" % (key, names_))
         view = an.page_view(slot)
         controls = {c["name"]: c for c in view["controls"]}
         visible = [c for c in view["controls"] if c["visible"]]

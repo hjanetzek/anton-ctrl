@@ -37,6 +37,8 @@ struct Link {
     std::atomic<bool> loaded{ false };   /* a source in the slot (else NO_PRESET) */
     std::atomic<uint32_t> loads{ 0 };    /* loads and restores ended (a short one the
                                             thread's pass didn't see still counts) */
+    std::atomic<uint32_t> lanesFed{ 0 }; /* run(): bit o, output o got samples (the
+                                            publisher looks at the lanes then) */
 };
 
 /* a log line from the thread or the calls (level: 0 error, 1 warning,

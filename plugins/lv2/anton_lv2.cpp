@@ -36,9 +36,24 @@
  *     its cleanup; stale ones of processes gone are swept at instantiate.
  *     The output port shm_slot says the slot once its files are ready (-1
  *     before), for UIs of hosts with several instances in a process.
+ *   - Modulation outputs (P3, docs/lv2-plugin-plan.md §12): four lanes, a
+ *     CV output each (lane_1 .. lane_4, every frame) and an output control
+ *     port each (lane_1_value ..: the value at the block's last frame),
+ *     fed by the preset's modulation targets {output = N} (the lanes
+ *     "out1" .. "out4" of the slot). The instance's own lane reader (opened
+ *     at activate, its horizon a block plus 2 ms) is read in run() with
+ *     anton_lane_reader_try_read; each lane's samples are held, revised by
+ *     the reader's rule (Renderer below) and placed at the frames by the
+ *     host-I/O cycle's clock (anton_hostio_cycle_args' start_us and
+ *     us_per_frame: the library's delay-locked loop, the clock the MIDI
+ *     output's frames are on), interpolated linearly. The ports are
+ *     outputs only: no part of the presets or the LV2 state. The lanes'
+ *     names and whether the preset feeds them: the LANES section of the
+ *     shared memory (the publisher, from anton_lanes).
  */
 #include "anton.h"
 #include "anton_hostio.h"
+#include "lanes.h"
 #include "shm_publisher.h"
 
 #include <lv2/atom/atom.h>
@@ -63,6 +78,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <thread>
+#include <time.h>
 #include <unistd.h>
 
 #define ANTON_URI "urn:anton:lv2"
@@ -169,6 +185,180 @@ std::string lastError(void)
     return why;
 }
 
+/* --- the modulation outputs (lanes.h) --- */
+
+using antonlanes::OUTPUTS;
+
+/* one lane's samples for run(): held by time (the reader's rule of
+ * include/anton.h "Lane lookahead"), rendered at frames. Real-time safe:
+ * fixed arrays, no allocation. */
+class Renderer
+{
+  public:
+    /* a record of lane o (0-3) */
+    void take(int o, const anton_lane_slim &r)
+    {
+        Lane &l = lanes[o];
+        const double t = (double)r.time_us;
+        if (r.flags & ANTON_LANE_MARKER) {
+            /* a revision from t on (an old or repeated one: nothing) */
+            if (l.revKnown && (int32_t)(r.rev - l.rev) <= 0) {
+                return;
+            }
+            cut(l, t);
+            l.rev = r.rev;
+            l.revKnown = true;
+            return;
+        }
+        if (l.revKnown && (int32_t)(r.rev - l.rev) < 0) {
+            return; /* stale: of a revision a marker replaced */
+        }
+        if ((l.revKnown && r.rev != l.rev) || (r.flags & ANTON_LANE_LOST)) {
+            /* a newer revision whose marker was lost, or samples lost
+             * before this one: the lane from here */
+            cut(l, t);
+        }
+        l.rev = r.rev;
+        l.revKnown = true;
+        /* a real sample at or before a synthetic hold point (a revision
+         * into the rendered past) gives the new curve there: the hold
+         * goes */
+        for (int i = l.count - 1; i >= 0; i--) {
+            if (l.held[i].synthetic && t <= l.held[i].t) {
+                remove(l, i);
+            }
+        }
+        insert(l, t, r.value, false);
+    }
+
+    /* a new lane (another id) on output o: what was held goes, the value
+     * holds until its samples come */
+    void restart(int o)
+    {
+        Lane &l = lanes[o];
+        l.count = 0;
+        l.revKnown = false;
+    }
+
+    /* the block of n frames from startUs, usPerFrame apart, into out[o]
+     * (NULL: not connected), each clamped to its port's range; last[o] the
+     * value at its last frame */
+    void render(double startUs, double usPerFrame, uint32_t n, float *const out[OUTPUTS],
+                float last[OUTPUTS])
+    {
+        for (int o = 0; o < OUTPUTS; o++) {
+            Lane &l = lanes[o];
+            const float lo = antonlanes::minimum(o), hi = antonlanes::maximum(o);
+            int a = 0;
+            float v = l.last;
+            const uint32_t from = out[o] ? 0 : n - 1;
+            for (uint32_t i = from; i < n; i++) {
+                const double t = startUs + i * usPerFrame;
+                while (a + 1 < l.count && l.held[a + 1].t <= t) {
+                    a++;
+                }
+                if (l.count == 0 || l.held[a].t > t) {
+                    v = l.last; /* no sample yet: the last value holds */
+                } else if (a + 1 < l.count) {
+                    const Held &p = l.held[a], &q = l.held[a + 1];
+                    v = (float)(p.v + (q.v - p.v) * (t - p.t) / (q.t - p.t));
+                } else {
+                    v = l.held[a].v;
+                }
+                v = v < lo ? lo : v > hi ? hi : v;
+                if (out[o]) {
+                    out[o][i] = v;
+                }
+            }
+            l.last = v;
+            last[o] = v;
+        }
+        renderPos = startUs + n * usPerFrame;
+        /* what is before the render position but the last sample at or
+         * before it goes */
+        for (int o = 0; o < OUTPUTS; o++) {
+            Lane &l = lanes[o];
+            int keep = 0;
+            while (keep + 1 < l.count && l.held[keep + 1].t <= renderPos) {
+                keep++;
+            }
+            if (keep > 0) {
+                for (int i = keep; i < l.count; i++) {
+                    l.held[i - keep] = l.held[i];
+                }
+                l.count -= keep;
+            }
+        }
+    }
+
+    double position(void) const { return renderPos; }
+    float value(int o) const { return lanes[o].last; }
+
+  private:
+    struct Held {
+        double t;
+        float v;
+        bool synthetic; /* a hold point (a revision into the rendered past) */
+    };
+    /* a block's samples (up to 100 ms at 1 kHz) and some: more (a reader
+     * starved, then given a burst) drop the oldest */
+    static const int capacity = 512;
+    struct Lane {
+        Held held[capacity];
+        int count = 0;
+        uint32_t rev = 0;
+        bool revKnown = false;
+        float last = 0; /* the value at the last frame rendered */
+    };
+
+    void remove(Lane &l, int i)
+    {
+        for (int k = i + 1; k < l.count; k++) {
+            l.held[k - 1] = l.held[k];
+        }
+        l.count--;
+    }
+
+    void insert(Lane &l, double t, float v, bool synthetic)
+    {
+        if (l.count == capacity) {
+            remove(l, 0);
+        }
+        int i = l.count;
+        while (i > 0 && l.held[i - 1].t > t) {
+            i--;
+        }
+        if (i > 0 && l.held[i - 1].t == t) {
+            l.held[i - 1] = Held{ t, v, synthetic }; /* the same time: the newer */
+            return;
+        }
+        for (int k = l.count; k > i; k--) {
+            l.held[k] = l.held[k - 1];
+        }
+        l.held[i] = Held{ t, v, synthetic };
+        l.count++;
+    }
+
+    /* the lane changes from t on: what is held at or after it goes. A t in
+     * the rendered past (before the render position) means "from now":
+     * the curve rendered stays, its value at the render position held
+     * there until the revision's samples (a stop: none) say otherwise */
+    void cut(Lane &l, double t)
+    {
+        int keep = l.count;
+        while (keep > 0 && l.held[keep - 1].t >= t) {
+            keep--;
+        }
+        l.count = keep;
+        if (t < renderPos) {
+            insert(l, renderPos, l.last, true);
+        }
+    }
+
+    Lane lanes[OUTPUTS];
+    double renderPos = 0;
+};
+
 /* --- an instance --- */
 
 const int maxIn = 512;
@@ -181,6 +371,9 @@ struct Uris {
         timeBeatUnit, timeBeatsPerBar, timeBeatsPerMinute, state, preset, jackOut, maxBlock,
         nominalBlock;
 };
+
+/* lane records read in one try_read */
+const int laneBatch = 256;
 
 struct Anton {
     LV2_URID_Map *map = nullptr;
@@ -205,6 +398,21 @@ struct Anton {
     LV2_Atom_Sequence *out = nullptr;
     float *latency = nullptr;
     float *shmSlot = nullptr;
+    float *cv[OUTPUTS] = {};
+    float *control[OUTPUTS] = {};
+
+    /* the modulation outputs: the instance's lane reader (activate,
+     * cleanup) and run()'s */
+    anton_runtime *rt = nullptr;
+    anton_lane_reader *reader = nullptr;
+    Renderer renderer;
+    anton_lane_slim laneRecords[laneBatch];
+    struct LaneId {
+        uint32_t id = 0;
+        int output = -1; /* 0-3, -1 not one of ours */
+    } laneIds[8];
+    int laneIdNext = 0;
+    uint32_t laneOf[OUTPUTS] = {}; /* the lane id each output follows */
 
     /* run()'s */
     anton_hostio_event inEvents[maxIn];
@@ -472,9 +680,54 @@ void connectPort(LV2_Handle handle, uint32_t port, void *data)
         case 3:
             self->shmSlot = (float *)data;
             break;
+        case 4:
+        case 5:
+        case 6:
+        case 7:
+            self->cv[port - 4] = (float *)data;
+            break;
+        case 8:
+        case 9:
+        case 10:
+        case 11:
+            self->control[port - 8] = (float *)data;
+            break;
         default:
             break;
     }
+}
+
+/* the instance's lane reader, once: the lanes "out1" .. "out4" of its slot,
+ * its horizon a block (the host's longest) plus 2 ms, at most 100 ms (the
+ * engine makes its samples that far ahead: each is there before its
+ * frame) */
+void openReader(Anton *self, anton_runtime *rt)
+{
+    if (self->reader) {
+        return;
+    }
+    self->rt = rt;
+    anton_lane_reader *reader = anton_lane_reader_open(rt);
+    if (!reader) {
+        lv2_log_warning(&self->logger,
+                        "anton: slot %d: no lane reader (%s): the CV outputs stay 0\n",
+                        self->slot, lastError().c_str());
+        return;
+    }
+    anton_lane_rule rules[OUTPUTS];
+    memset(rules, 0, sizeof rules);
+    for (int o = 0; o < OUTPUTS; o++) {
+        rules[o].slot = self->slot;
+        snprintf(rules[o].name, sizeof rules[o].name, "out%d", o + 1);
+    }
+    const double blockUs = self->maxBlock * 1e6 / self->rate;
+    const int horizon = (int)std::min(100000.0, ceil(blockUs) + 2000);
+    if (anton_lane_reader_rules(reader, rules, OUTPUTS) != ANTON_OK
+        || anton_lane_reader_horizon(reader, horizon) != ANTON_OK) {
+        lv2_log_warning(&self->logger, "anton: slot %d: the lane reader: %s\n", self->slot,
+                        lastError().c_str());
+    }
+    self->reader = reader;
 }
 
 void activate(LV2_Handle handle)
@@ -485,10 +738,82 @@ void activate(LV2_Handle handle)
         return;
     }
     attachShm(self, rt);
+    /* the port before the preset: its modulations' {output = N} targets
+     * feed the outputs only when the slot has one as they are made */
+    openPort(self, rt);
     if (!self->loaded) {
         loadPreset(self, rt, DEFAULT_PRESET);
     }
-    openPort(self, rt);
+    openReader(self, rt);
+}
+
+/* the output (0-3) a lane id feeds, -1 none (run(): the lane directory,
+ * real-time safe; a few ids remembered) */
+int outputOf(Anton *self, uint32_t id)
+{
+    for (const Anton::LaneId &e : self->laneIds) {
+        if (e.id == id) {
+            return e.output;
+        }
+    }
+    char name[8] = "";
+    int32_t slot = -1;
+    const int result = anton_lane_info(self->rt, id, &slot, name, sizeof name);
+    if (result == ANTON_EBUSY) {
+        return -1; /* (being made: asked again at its next record) */
+    }
+    int output = -1;
+    if (result == ANTON_OK && slot == self->slot && !strncmp(name, "out", 3) && name[3] >= '1'
+        && name[3] < '1' + OUTPUTS && name[4] == 0) {
+        output = name[3] - '1';
+    }
+    Anton::LaneId &e = self->laneIds[self->laneIdNext];
+    self->laneIdNext = (self->laneIdNext + 1) % (int)(sizeof self->laneIds / sizeof self->laneIds[0]);
+    e.id = id;
+    e.output = output;
+    return output;
+}
+
+/* run()'s: the reader's records to the renderer, the block rendered */
+void renderLanes(Anton *self, uint32_t nframes, double startUs, double usPerFrame)
+{
+    if (self->reader) {
+        uint32_t fed = 0;
+        for (int round = 0; round < 16; round++) {
+            int overflow = 0;
+            const int n = anton_lane_reader_try_read(self->reader, self->laneRecords, laneBatch,
+                                                     &overflow);
+            if (n <= 0) {
+                break; /* none, or ANTON_EBUSY: what is held renders */
+            }
+            for (int i = 0; i < n; i++) {
+                const anton_lane_slim &r = self->laneRecords[i];
+                const int o = outputOf(self, r.lane_id);
+                if (o < 0) {
+                    continue;
+                }
+                if (self->laneOf[o] != r.lane_id) {
+                    self->renderer.restart(o);
+                    self->laneOf[o] = r.lane_id;
+                }
+                fed |= 1u << o;
+                self->renderer.take(o, r);
+            }
+            if (n < laneBatch) {
+                break;
+            }
+        }
+        if (fed & ~self->link.lanesFed.load(std::memory_order_relaxed)) {
+            self->link.lanesFed.fetch_or(fed, std::memory_order_relaxed);
+        }
+    }
+    float last[OUTPUTS];
+    self->renderer.render(startUs, usPerFrame, nframes, self->cv, last);
+    for (int o = 0; o < OUTPUTS; o++) {
+        if (self->control[o]) {
+            *self->control[o] = last[o];
+        }
+    }
 }
 
 void run(LV2_Handle handle, uint32_t nframes)
@@ -537,6 +862,18 @@ void run(LV2_Handle handle, uint32_t nframes)
         }
     }
     if (!self->io) {
+        /* (no port: no cycle clock) the lanes hold */
+        for (int o = 0; o < OUTPUTS; o++) {
+            const float v = self->renderer.value(o);
+            if (self->cv[o]) {
+                for (uint32_t i = 0; i < nframes; i++) {
+                    self->cv[o][i] = v;
+                }
+            }
+            if (self->control[o]) {
+                *self->control[o] = v;
+            }
+        }
         return;
     }
     /* what fits in the output: each event a header and its bytes padded */
@@ -558,7 +895,18 @@ void run(LV2_Handle handle, uint32_t nframes)
     args.out_max = out ? outMax : 0;
     args.out_bytes = self->outData;
     args.out_bytes_size = out ? bytes : 0;
-    if (anton_hostio_cycle(self->io, &args) != ANTON_OK || !out) {
+    const bool cycled = anton_hostio_cycle(self->io, &args) == ANTON_OK;
+    /* the lanes on the cycle's clock (the library's: the MIDI output's
+     * frames are on it too) */
+    double startUs = args.start_us, usPerFrame = args.us_per_frame;
+    if (!cycled || usPerFrame <= 0) {
+        timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        startUs = now.tv_sec * 1e6 + now.tv_nsec / 1e3;
+        usPerFrame = 1e6 / self->rate;
+    }
+    renderLanes(self, nframes, startUs, usPerFrame);
+    if (!cycled || !out) {
         return;
     }
     for (int i = 0; i < args.out_count; i++) {
@@ -608,6 +956,10 @@ void cleanup(LV2_Handle handle)
         rt = runtime;
     }
     writeStats(self, rt);
+    if (self->reader) {
+        anton_lane_reader_close(self->reader);
+        self->reader = nullptr;
+    }
     /* out of the publisher's list (its files removed) before the source goes */
     antonshm::detach(self->slot);
     if (self->io) {
@@ -709,6 +1061,8 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
         return LV2_STATE_ERR_UNKNOWN;
     }
     attachShm(self, rt);
+    /* the port before the preset (activate()'s reason) */
+    openPort(self, rt);
     {
         size_t size = 0;
         uint32_t type = 0, flags = 0;
@@ -770,7 +1124,6 @@ LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function retrieve
          * to do */
         return (json || preset) ? LV2_STATE_ERR_UNKNOWN : LV2_STATE_SUCCESS;
     }
-    openPort(self, rt);
     return LV2_STATE_SUCCESS;
 }
 

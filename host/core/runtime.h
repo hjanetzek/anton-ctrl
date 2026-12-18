@@ -87,3 +87,11 @@ void runtimeSetLaneLookahead(uint32_t us);
 void runtimeReviseLanes(void);
 uint32_t hostLaneLookaheadUs(void);
 uint32_t hostLaneReviseGen(void);
+/* whether the source in bank/slot has outputs of a host's own (anton.lv2:
+ * the slot has a host-I/O port), where a modulation's {output = N} targets
+ * go (the lanes "outN"); without, they are inert (luaModulation.cpp). The
+ * firmware asks when a modulation is made; the library answers (firmware
+ * thread). None set: false. */
+typedef bool (*SlotOutputsQuery)(uint8_t bank, uint8_t slot);
+void runtimeSetSlotOutputs(SlotOutputsQuery query);
+bool hostSlotHasOutputs(uint8_t bank, uint8_t slot);

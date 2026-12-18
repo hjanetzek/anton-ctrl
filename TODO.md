@@ -398,7 +398,7 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         `lane_rules()`. Readers of their own (`anton_lane_reader_open`, up to 4: their own
         position, rules and overflow; Python `LaneReader`) for zynthian's Python manager and
         its later native renderer into jalv. jack_frames' basis documented (anton.h).
-  - [x] **Lane lookahead** (API next, WP1 of the LV2 modulation work;
+  - [x] **Lane lookahead** (API 20, WP1 of the LV2 modulation work;
         docs/lane-lookahead-plan.md "As built", anton.h "Lane lookahead"): samples published
         ahead of their time up to the largest open reader's horizon (each reader its own,
         filtered at the read), revision markers before a revision's samples, `rev` and
@@ -789,7 +789,29 @@ DrivenByMoss. The emulator side:
   - [ ] jalv 1.10's console never shows the plugin's output ports (`monitors` keeps the
         default, `-p` prints nothing for them): `shm_slot` is checked in the harness only.
         zynthian reads the glob first (jalv hosts one instance).
-  - [ ] P3: CV and control outputs for lanes; P4: cell ports, `patch:Set`.
+  - [x] P3's outputs (2026-12-18, branch `wip/lv2-p3`; `docs/lv2-plugin-plan.md` §12): four
+        CV outputs `lane_1` .. `lane_4` rendered per frame in `run()` from the instance's own
+        lane reader (`try_read`, the markers' rule, the host-I/O cycle's clock, linear
+        interpolation), output control ports `lane_N_value`, the modulation target
+        `{output = N}` (lanes 1-2 bipolar, 3-4 unipolar), the shm section `LANES` (8), the
+        Automation presets feeding outputs; `tests/lv2cv_test.py` (TSan clean); API 20:
+        `anton_lane_info`, anton_lanes `label`, the host-I/O cycle's `start_us` and
+        `us_per_frame`.
+  - [ ] P3's MIDI out: a parameter target's 14-bit CC/NRPN at frame offsets in `run()` (the
+        notes' path), not in this step (TODO "Sample-accurate 14-bit MIDI out" below for the
+        JACK client).
+  - [ ] P3 in zynthian (Z): an LFO preset's CV output into a plugin's CV input in a chain
+        (routed), and sampled by zynmod; the plan's "done when".
+  - [ ] plugin-widgets' reader (`zynlibs/anton/anton_shm.py`): `LANES` (§3.7 of the protocol)
+        for the sources list, when the modulation UI wants it.
+  - [ ] The host-I/O clock's loop learns the server's rate slowly (its rate gain per cycle): at
+        1024 frames the CV's phase in frames (and MIDI not timed by the transport) was off by
+        up to ~0.5 ms during the first ~4 s in jalv (`docs/lv2-plugin-plan.md` §12). A gain
+        per second rather than per cycle, or a faster start.
+  - [ ] More than four plugin instances in one process with outputs (the library's four opened
+        lane readers; a fifth instance's outputs stay 0): one reader per process handing
+        records to the instances, if a host ever needs it.
+  - [ ] P4: cell ports, `patch:Set`.
 
 - [ ] **MIDI ports that mean something in zynthian** (`docs/port-map-plan.md`):
   - [x] P1 (2026-12-08, API 10): `anton_source_ports` - per source each output (`midi1`,

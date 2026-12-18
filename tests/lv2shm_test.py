@@ -183,8 +183,8 @@ class Plugin(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<HH", r._mm, 4), (1, 0), "protocol 1, minor 0")
         self.assertEqual(r._w[A.W_FEATURES], 0, "features: reserved, 0")
         ids = [struct.unpack_from("<HH", r._mm, r._w[A.W_SECTAB] + 32 * i) for i in range(r._w[A.W_NSEC])]
-        self.assertEqual(ids, [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0)],
-                         "the sections, PAGE_GENS (6) and PAGE_VIEWS (7) always")
+        self.assertEqual(ids, [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0)],
+                         "the sections, PAGE_GENS (6), PAGE_VIEWS (7) and LANES (8) always")
         self.assertIn((188, "value"), r.values)
 
     def test_02_present_and_heartbeat(self):

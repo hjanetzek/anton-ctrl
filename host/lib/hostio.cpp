@@ -348,6 +348,11 @@ int HostIo::cycle(anton_hostio_cycle_args *args)
         in.data = e.data;
         in.length = e.size;
     }
+    if ((size_t)args->struct_size
+        >= offsetof(anton_hostio_cycle_args, us_per_frame) + sizeof(double)) {
+        args->start_us = shared.cycleStart;
+        args->us_per_frame = shared.usPerFrame;
+    }
     out = args;
     outUsed = 0;
     core.cycle(times, true, queryTransport, &t, inputs, count, reserveOut, this);
