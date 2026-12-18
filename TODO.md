@@ -398,6 +398,17 @@ callbacks run from the 1 ms task and wait for the end of a paint.
         `lane_rules()`. Readers of their own (`anton_lane_reader_open`, up to 4: their own
         position, rules and overflow; Python `LaneReader`) for zynthian's Python manager and
         its later native renderer into jalv. jack_frames' basis documented (anton.h).
+  - [x] **Lane lookahead** (API next, WP1 of the LV2 modulation work;
+        docs/lane-lookahead-plan.md "As built", anton.h "Lane lookahead"): samples published
+        ahead of their time up to the largest open reader's horizon (each reader its own,
+        filtered at the read), revision markers before a revision's samples, `rev` and
+        AHEAD/LIVE per sample, `jack_frames` from the clients' cycle clock (a jump revises),
+        `anton_lane_reader_try_read` (real-time safe). Tests: `tests/lane_lookahead_test.py`,
+        `tests/lane_tryread_test.c`; `modulation_bench.py --lookahead`. Open: a real-time
+        priority for the firmware thread (the owner's call); a MIDI clock that stops without
+        Stop (synced lanes run on to the prediction's hold); the API number at the merge.
+  - [ ] **zynmod (WP2, electra-engine):** the native renderer reading a lane reader of its own
+        with `try_read` in its process callback, applying the markers' rule.
   - [ ] **Sample-accurate 14-bit MIDI out from the JACK callback:** a parameter target
         rendered into the source's JACK MIDI port in the process callback, at the frame of
         each sample's time (the engine's function of time evaluated there), 14 bit where the

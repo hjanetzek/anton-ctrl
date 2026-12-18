@@ -137,8 +137,18 @@ uint32_t jackMidiPeriodUs(void);
 
 /* --- the JACK frame time (libanton's timestamped lanes) --- */
 
-/* times on CLOCK_MONOTONIC (us) as JACK frame times (jack_time_to_frames
- * of a running client of the process's, the times moved onto JACK's clock
- * by the offset between the two now): false when no client runs. Any
- * thread but a JACK process thread (it takes the clients' list's lock). */
+/* times on CLOCK_MONOTONIC (us) as JACK frame times: the cycle clock the
+ * process callbacks publish (each cycle: its first frame, its start and the
+ * next cycle's start on CLOCK_MONOTONIC, JACK's DLL estimates
+ * jack_get_cycle_times gives, moved from JACK's clock by the offset of the
+ * two read then), mapped as jack_time_to_frames maps them (the frame at the
+ * cycle's start plus the time since at the cycle's frames per us). False
+ * when no client has run a cycle in the last second. Lock-free, no
+ * allocation, no system call but clock_gettime: real-time safe (API next:
+ * anton_lane_reader_try_read from a JACK process callback). */
 bool jackMidiFramesAt(const uint64_t *monotonicUs, uint32_t *frames, size_t count);
+/* jumps of the cycle clock: a cycle whose first frame was more than a
+ * millisecond away from where the last cycle's clock put it (an xrun's
+ * reset of JACK's DLL, a server restarted, freewheeling): the frames mapped
+ * before it are off by the jump. Counted; any thread. */
+uint64_t jackMidiFrameJumps(void);

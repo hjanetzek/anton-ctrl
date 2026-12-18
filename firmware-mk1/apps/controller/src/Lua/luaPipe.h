@@ -92,6 +92,14 @@ bool pipe_sampleLocal(PresetContext &context, int16_t index, lua_Integer handle,
  *  Safe from the timer interrupt: no allocation, no Lua. */
 bool pipe_sampleOut(PresetContext &context, int16_t index, lua_Integer handle, float value,
                     uint32_t timeUs);
+/** One record of that pipe's timestamped lane to the host (ANTON_HOST:
+ *  hostPipeRecord, the library's lane ring; nothing on the unit): a sample
+ *  at timeUs (the modulation engine's, made ahead of its time or at it),
+ *  or with @p marker a revision marker (the lane changes from timeUs on,
+ *  value unused). The latest-value table is pipe_sampleOut's. Safe from
+ *  the timer interrupt: no allocation, no Lua. */
+bool pipe_recordOut(PresetContext &context, int16_t index, lua_Integer handle, float value,
+                    uint32_t timeUs, bool marker);
 
 /** Runs the subscribed functions for what has been queued (scheduler task). */
 void pipe_run(void);

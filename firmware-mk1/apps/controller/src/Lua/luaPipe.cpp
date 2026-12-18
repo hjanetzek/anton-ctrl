@@ -48,6 +48,14 @@ void hostPipeOut(uint8_t bank,
                  const char *name,
                  float value,
                  uint32_t timeUs);
+/* the timestamped lanes' records (host/core/runtime.h: a sample, or a
+ * revision marker of the modulation engine's lookahead) */
+void hostPipeRecord(uint8_t bank,
+                    uint8_t slot,
+                    const char *name,
+                    float value,
+                    uint32_t timeUs,
+                    int kind);
 #endif
 
 namespace
@@ -300,6 +308,7 @@ namespace
         publish(bankOf(owner), slotOf(owner), pipe->name, value, now);
 #ifdef ANTON_HOST
         hostPipeOut(bankOf(owner), slotOf(owner), pipe->name, value, now);
+        hostPipeRecord(bankOf(owner), slotOf(owner), pipe->name, value, now, 0);
 #endif
         lua_pushboolean(L, 1);
         return (1);
@@ -492,6 +501,27 @@ bool pipe_sampleOut(PresetContext &context, int16_t index, lua_Integer handle, f
     (void)handle;
     (void)value;
     (void)timeUs;
+    return (false);
+#endif
+}
+
+bool pipe_recordOut(PresetContext &context, int16_t index, lua_Integer handle, float value,
+                    uint32_t timeUs, bool marker)
+{
+#ifdef ANTON_HOST
+    Pipe *pipe = pipeAt(context, index, handle);
+    if (!pipe) {
+        return (false);
+    }
+    hostPipeRecord(bankOf(context), slotOf(context), pipe->name, value, timeUs, marker ? 1 : 0);
+    return (true);
+#else
+    (void)context;
+    (void)index;
+    (void)handle;
+    (void)value;
+    (void)timeUs;
+    (void)marker;
     return (false);
 #endif
 }

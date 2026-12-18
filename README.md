@@ -574,6 +574,22 @@ an.source_unload(0); an.read_log(); an.destroy()
   mapped through the runtime's own clients with the offset of JACK's clock (CLOCK_MONOTONIC_RAW
   with jackd2, CLOCK_MONOTONIC with pipewire-jack) measured at each read (anton.h). Tested in
   `tests/modulation_test.py`.
+- **Lane lookahead (API next, `docs/lane-lookahead-plan.md`):** the modulation engine publishes
+  its lane samples ahead of their time, up to the largest horizon of the open readers (at most
+  100 ms): each reader its own (`anton_options.lane_lookahead_us` and `anton_lane_horizon` the
+  default reader's, `anton_lane_reader_horizon` an opened one's), handed a sample only once its
+  time is within it. An event that changes a lane's future (`:set{}`, `:trigger()`,
+  `:release()`, `:stop()`, a note, a synced lane's transport start, stop, relocation or tempo
+  change) is a revision: a marker (`ANTON_LANE_MARKER`, the lane's `rev` one higher, from its
+  time) before the samples again from there; every sample carries `rev` (the structs' former
+  `reserved`) and `ANTON_LANE_AHEAD` or `ANTON_LANE_LIVE` (`pipe.send`, a modulation's first).
+  `jack_frames` of a future time from a cycle clock the JACK clients publish (a jump of it, an
+  xrun's, revises every lane). `anton_lane_reader_try_read` for a JACK process callback: no
+  lock wait (`ANTON_EBUSY` while the reader's rules change), no allocation, no logging. Python:
+  `create(lane_lookahead_us=)`, `lane_horizon()`, `lane_reader(rules, horizon_us)`,
+  `LaneSample.rev`/`.flags`. Tested in `tests/lane_lookahead_test.py` and
+  `tests/lane_tryread_test.c` (ctest); `tests/modulation_bench.py --lookahead` measures the
+  delivery.
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a

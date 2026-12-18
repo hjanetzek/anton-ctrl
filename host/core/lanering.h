@@ -23,6 +23,11 @@
  * (anton_lane_rules) are each reader's, applied as it reads: the producer
  * does no more for them.
  *
+ * API next (lane lookahead, docs/lane-lookahead-plan.md): each record also
+ * carries its lane's revision and its kind (a sample made ahead of its
+ * time, one made at it, or a revision marker), given by the tap as the
+ * laneSeq is.
+ *
  * LaneClock: the firmware's stamps (micros(), 32 bits, counting from the
  * host's first look at CLOCK_MONOTONIC: host/bsp/hostcore.cpp) as
  * CLOCK_MONOTONIC microseconds. The offset is learnt from the pairs of
@@ -39,12 +44,17 @@
 
 extern "C" uint32_t micros(void);
 
+/* a record's kind (LaneRingSample.flags, API next): the anton_lane_slim
+ * flags ANTON_LANE_AHEAD, ANTON_LANE_LIVE and ANTON_LANE_MARKER as they are
+ * (include/anton.h) */
 struct LaneRingSample {
     uint64_t seq;    /* 0, 1, 2 ... over all lanes: the producer's count */
     uint64_t timeUs; /* CLOCK_MONOTONIC, us */
-    uint64_t laneSeq; /* 0, 1, 2 ... the lane's own count (API 14) */
+    uint64_t laneSeq; /* 0, 1, 2 ... the lane's own count (API 14; markers included) */
     uint32_t laneId;
     float value;
+    uint32_t rev;   /* the lane's revision (API next) */
+    uint32_t flags; /* AHEAD, LIVE or MARKER (API next) */
 };
 
 class LaneSampleRing
@@ -54,7 +64,8 @@ public:
     static const size_t Capacity = 8192;
 
     /* the producer (one thread) */
-    void push(uint32_t laneId, uint64_t laneSeq, float value, uint64_t timeUs)
+    void push(uint32_t laneId, uint64_t laneSeq, float value, uint64_t timeUs, uint32_t rev = 0,
+              uint32_t flags = 0)
     {
         const uint64_t n = written.load(std::memory_order_relaxed);
         Slot &slot = slots[n & (Capacity - 1)];
@@ -65,6 +76,7 @@ public:
         uint32_t bits;
         memcpy(&bits, &value, sizeof bits);
         slot.idValue.store(((uint64_t)laneId << 32) | bits, std::memory_order_relaxed);
+        slot.revFlags.store(((uint64_t)rev << 32) | flags, std::memory_order_relaxed);
         slot.stamp.store(n + 1, std::memory_order_release);
         written.store(n + 1, std::memory_order_release);
     }
@@ -104,6 +116,7 @@ public:
             const uint64_t timeUs = slot.timeUs.load(std::memory_order_relaxed);
             const uint64_t laneSeq = slot.laneSeq.load(std::memory_order_relaxed);
             const uint64_t idValue = slot.idValue.load(std::memory_order_relaxed);
+            const uint64_t revFlags = slot.revFlags.load(std::memory_order_relaxed);
             std::atomic_thread_fence(std::memory_order_acquire);
             const uint64_t after = slot.stamp.load(std::memory_order_relaxed);
             if (before != readPos + 1 || after != before) {
@@ -119,6 +132,8 @@ public:
             sample.laneId = (uint32_t)(idValue >> 32);
             const uint32_t bits = (uint32_t)idValue;
             memcpy(&sample.value, &bits, sizeof bits);
+            sample.rev = (uint32_t)(revFlags >> 32);
+            sample.flags = (uint32_t)revFlags;
             readPos++;
         }
         cursor.lostTotal += skipped;
@@ -145,6 +160,7 @@ private:
         std::atomic<uint64_t> timeUs{ 0 };
         std::atomic<uint64_t> laneSeq{ 0 };
         std::atomic<uint64_t> idValue{ 0 }; /* the lane id << 32 | the float's bits */
+        std::atomic<uint64_t> revFlags{ 0 }; /* the revision << 32 | the flags */
     };
     Slot slots[Capacity];
     std::atomic<uint64_t> written{ 0 };

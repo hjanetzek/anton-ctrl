@@ -17,6 +17,14 @@ For each LFO preset, each condition, a window of --seconds:
   difference of a value from the LFO's 1 Hz sine at its stamp (the phase
   fitted) as a time error (us; a script's sine is of schedule.now(), whole
   milliseconds, its stamp the time of pipe.send);
+- the delivery latency (API next, lane lookahead): a reader of its own,
+  of horizon --lookahead (us; 0: none, the default), polled every 0.5 ms
+  from a thread: each sample's availability (when a read handed it out,
+  within the poll's half millisecond) minus its stamp, p50, p99 and max
+  (positive: after its time; negative: ahead of it, by up to the horizon),
+  and for the samples made ahead (ANTON_LANE_AHEAD) the margin (stamp minus
+  availability: p1, p50, min); the runtime's lane_lookahead_us the same
+  (the engine computes ahead to the largest horizon);
 - with --jack, the 14-bit CC 1 on the source's midi_out, recorded by
   build/jacktest with JACK frame times: messages a second, the interval
   (mean, sd, 99th percentile, max) and the step in 14-bit units (mean, max).
@@ -31,7 +39,7 @@ slot 1 again and again: each load holds the firmware thread a few ms);
 
     tests/modulation_bench.py [--lib build/libanton.so] [--jack] [--seconds 5]
                               [--presets lua,engine,sendlfo] [--conditions idle,load,screen]
-                              [--json FILE]
+                              [--json FILE] [--lookahead US]
 """
 import argparse
 import json
@@ -143,6 +151,39 @@ class Disturbance(threading.Thread):
                 time.sleep(0.1)
 
 
+class DeliveryReader(threading.Thread):
+    """a reader of its own of slot's lane, of a horizon, polled every 0.5 ms:
+    each sample's availability against its stamp"""
+
+    def __init__(self, an, slot, horizon_us):
+        super().__init__(daemon=True)
+        self.an, self.slot = an, slot
+        self.reader = an.lane_reader([z.LaneRule(slot=slot)], horizon_us=horizon_us)
+        self.stop = threading.Event()
+        self.late, self.margins, self.ahead, self.live = [], [], 0, 0
+
+    def run(self):
+        self.reader.read()
+        while not self.stop.wait(0.0005):
+            samples, _ = self.reader.read()
+            t = time.monotonic_ns() // 1000
+            for x in samples:
+                if x.name not in ("lfo", "output") or x.flags & z.ANTON_LANE_MARKER:
+                    continue
+                self.late.append(t - x.time_us)
+                if x.flags & z.ANTON_LANE_AHEAD:
+                    self.ahead += 1
+                    self.margins.append(x.time_us - t)
+                else:
+                    self.live += 1
+        self.reader.close()
+
+
+def percentiles(values, *ps):
+    values = sorted(values)
+    return [values[min(len(values) - 1, int(p / 100 * len(values)))] / 1000 for p in ps]
+
+
 class SampleReader(threading.Thread):
     """the timestamped samples of slot's lane, read every 100 ms"""
 
@@ -159,7 +200,8 @@ class SampleReader(threading.Thread):
             self.reads += 1
             self.overflows += 1 if overflowed else 0
             self.samples += [x for x in samples
-                             if x.slot == self.slot and x.name in ("lfo", "output")]
+                             if x.slot == self.slot and x.name in ("lfo", "output")
+                             and not x.flags & z.ANTON_LANE_MARKER]
 
 
 def sine_error_us(samples, rate):
@@ -211,7 +253,7 @@ def lane_timing(an, slot):
     return None
 
 
-def measure(an, preset_name, condition, seconds, jack):
+def measure(an, preset_name, condition, seconds, jack, lookahead=0):
     result = {"preset": preset_name, "condition": condition}
     if condition == "screen":
         an.source_load(1, EUCLIDEAN, timeout_ms=60000)
@@ -222,11 +264,22 @@ def measure(an, preset_name, condition, seconds, jack):
     recorder = record_midi(seconds + 1.0) if jack else None
     reader = SampleReader(an, 0)
     reader.start()
+    delivery = DeliveryReader(an, 0, lookahead)
+    delivery.start()
     time.sleep(seconds)
     lane = lane_timing(an, 0)
     reader.stop.set()
     reader.join(timeout=10)
+    delivery.stop.set()
+    delivery.join(timeout=10)
     result["ring"] = ring_figures(reader, seconds, preset_name)
+    if delivery.late:
+        p50, p99, worst = percentiles(delivery.late, 50, 99, 100)
+        result["delivery"] = {"horizonUs": lookahead, "p50Ms": p50, "p99Ms": p99, "maxMs": worst,
+                              "ahead": delivery.ahead, "live": delivery.live}
+        if delivery.margins:
+            m0, m1, m50 = percentiles(delivery.margins, 0, 1, 50)
+            result["delivery"].update({"marginMinMs": m0, "marginP1Ms": m1, "marginP50Ms": m50})
     disturbance.stop.set()
     disturbance.join(timeout=60)
     result["disturbances"] = disturbance.count
@@ -289,6 +342,13 @@ def report_line(r):
             " sine-at-stamp %.1f us" % ring["sineErrorUs"] if ring.get("sineErrorUs") is not None
             else "",
             " overflows %d%s" % (ring["overflows"], "" if ring["inOrder"] else " OUT OF ORDER"))
+    d = r.get("delivery")
+    if d:
+        text += "\n                  delivery (horizon %.1f ms) p50 %+6.2f p99 %+6.2f max %+6.2f ms" % (
+            d["horizonUs"] / 1000, d["p50Ms"], d["p99Ms"], d["maxMs"])
+        if "marginP50Ms" in d:
+            text += "; ahead %d (live %d) margin p50 %.2f p1 %.2f min %.2f ms" % (
+                d["ahead"], d["live"], d["marginP50Ms"], d["marginP1Ms"], d["marginMinMs"])
     midi = r.get("midi")
     if midi:
         text += " | CC14 %6.1f/s interval sd %5.2f p99 %6.2f max %6.2f ms step mean %5.1f max %4d" % (
@@ -305,6 +365,9 @@ def main():
     parser.add_argument("--presets", default="lua,engine,sendlfo")
     parser.add_argument("--conditions", default="idle,load,screen")
     parser.add_argument("--json", default=None)
+    parser.add_argument("--lookahead", type=int, default=0,
+                        help="the lane lookahead (us): the delivery reader's horizon and "
+                             "lane_lookahead_us")
     args = parser.parse_args()
     if args.jack and not build_jacktest():
         print("build/jacktest could not be built")
@@ -312,7 +375,8 @@ def main():
     an = z.anton(args.lib)
     work = Path(tempfile.mkdtemp(prefix="anton-modbench-"))
     an.create(str(work), lane_rate=2000,
-              transport=z.ANTON_TRANSPORT_JACK if args.jack else z.ANTON_TRANSPORT_MIDI)
+              transport=z.ANTON_TRANSPORT_JACK if args.jack else z.ANTON_TRANSPORT_MIDI,
+              lane_lookahead_us=args.lookahead)
     results = []
     for name in args.presets.split(","):
         path = PRESETS[name]
@@ -328,7 +392,7 @@ def main():
             if condition != "idle" and not EUCLIDEAN.exists():
                 print("SKIP %s %s (no Euclidean in data/)" % (name, condition))
                 continue
-            r = measure(an, name, condition, args.seconds, args.jack)
+            r = measure(an, name, condition, args.seconds, args.jack, args.lookahead)
             results.append(r)
             print(report_line(r), flush=True)
         an.source_unload(0)

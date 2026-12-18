@@ -111,6 +111,29 @@ clock), and jumps to the position at the next Start, Continue or Song Position.
   second, default 20), from the main loop, with the latest sample and its time on the
   `schedule.now()` clock; under the watchdog like every call into Lua.
 
+**Lane lookahead** (API next; `include/anton.h` "Lane lookahead", `docs/lane-lookahead-plan.md`).
+While a lane reader of the library asks for a horizon (`anton_options.lane_lookahead_us` for the
+default reader, `anton_lane_horizon`, `anton_lane_reader_horizon`), the engine publishes each pipe
+target's samples ahead of their time: at each tick the grid times up to the tick plus the largest
+open horizon (at most 100 ms) not published yet go to the lanes' ring (`pipe_recordOut` →
+`hostPipeRecord`, the library's record tap), each the generator's value at that time (`evaluate`
+with the time; a synced one's from the transport's predicted position: the host's anchor, S2, at
+most 250 ms past it, or the MIDI clock's lock, at most six pulses past the last). The
+latest-value table, the control port's lane tap and the firmware's own subscribers keep the
+value at the tick (`pipe_sampleOut`). An event that changes what was published is a
+**revision**: `:set{}`, `:trigger()`, `:release()`, a note's trigger or release (the main loop
+asks for one from the next grid time, `askRevision`; the interrupt does it at its next tick),
+`:stop()` and `stopAll` (a marker, nothing after it), a suspended context (the same at its
+tick), for a synced one the transport's start, stop, continue or relocation (from its time) and
+a tempo change or drift moving the prediction by more than 0.5 ms at the furthest sample
+published (from the tick), the library's request after a jump of its JACK frame mapping (every
+lane, from the tick). A revision is a marker (`ANTON_LANE_MARKER`, the lane's revision one
+higher, from its time) and the samples again from there, in that order on one ring. A stall
+longer than the horizon leaves the times it passed unpublished (as missed ticks always did);
+the next tick publishes from itself to its horizon at once. Without a horizon the samples go at
+their tick (`ANTON_LANE_LIVE`), as before. The firmware's own counts: `modulation.stats()` and
+anton_stats "modulation" `ahead` (samples made ahead), `revisions` (markers), `lookaheadUs`.
+
 **Envelopes from notes.** `note = true` (or a note number, `channel` 1-16) triggers an envelope
 from the context's MIDI in (`modulation_onMidi`, from `schedule_onMidiMessage` for the contexts the
 message reaches): a note on starts the attack from where the level is (velocity scaling the peak
@@ -195,7 +218,12 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
   while the engine samples on; with JACK, the MIDI out on its source's client only and at most at
   its rate, a synced square on the master's beats across a tempo change (within 1.5 ms), an
   envelope from notes.
-- `tests/modulation_bench.py`: the numbers above.
+- `tests/modulation_bench.py`: the numbers above; `--lookahead US` adds the delivery latency
+  (a sample's availability to a reader of that horizon against its stamp; the margin of those made
+  ahead).
+- `tests/lane_lookahead_test.py` (ctest; no JACK: the transport and the notes through a host-I/O
+  port) and `tests/lane_tryread_test.c` (ctest): the lane lookahead, see `docs/lane-lookahead-plan.md`
+  "As built".
 
 ## Next steps
 

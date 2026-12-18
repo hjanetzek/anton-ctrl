@@ -79,9 +79,74 @@ struct JackMidiClient::Impl {
 namespace
 {
 
-/* the running clients (jackMidiFramesAt) */
+/* the running clients */
 std::mutex registryLock;
 std::vector<JackMidiClient::Impl *> registry;
+
+/* the cycle clock (jackMidiFramesAt): the latest cycle of any client of
+ * the process's (they share one server: the same values), a seqlock of
+ * atomics; a writer that finds another writing skips its turn */
+struct CycleClock {
+    uint64_t startUs = 0;  /* the cycle's start, CLOCK_MONOTONIC */
+    uint64_t nextUs = 0;   /* the next one's (JACK's estimate) */
+    uint32_t frames = 0;   /* the frame at its start */
+    uint32_t nframes = 0;
+    uint64_t publishedUs = 0;
+};
+std::atomic<uint32_t> cycleClockVersion{ 0 };
+std::atomic<uint64_t> cycleClockStart{ 0 }, cycleClockNext{ 0 }, cycleClockPublished{ 0 };
+std::atomic<uint64_t> cycleClockFrames{ 0 }; /* frames << 32 | nframes */
+std::atomic<uint64_t> cycleClockJumps{ 0 };
+
+bool readCycleClock(CycleClock &c)
+{
+    for (int tries = 0; tries < 64; tries++) {
+        const uint32_t v1 = cycleClockVersion.load(std::memory_order_acquire);
+        if (v1 & 1) {
+            continue;
+        }
+        c.startUs = cycleClockStart.load(std::memory_order_relaxed);
+        c.nextUs = cycleClockNext.load(std::memory_order_relaxed);
+        const uint64_t f = cycleClockFrames.load(std::memory_order_relaxed);
+        c.publishedUs = cycleClockPublished.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (cycleClockVersion.load(std::memory_order_relaxed) == v1) {
+            c.frames = (uint32_t)(f >> 32);
+            c.nframes = (uint32_t)f;
+            return v1 != 0;
+        }
+    }
+    return false;
+}
+
+/* a process callback's cycle (its thread): published, a jump counted */
+void publishCycleClock(uint64_t startUs, uint64_t nextUs, uint32_t frames, uint32_t nframes,
+                       uint32_t rate, uint64_t now)
+{
+    CycleClock last;
+    /* (against a cycle a moment ago: one long past, a client started again
+     * after none ran, is extrapolated too far to tell) */
+    if (readCycleClock(last) && last.nextUs > last.startUs && startUs != last.startUs
+        && startUs - last.startUs < 1000000) {
+        const double perUs = (double)last.nframes / (double)(last.nextUs - last.startUs);
+        const int32_t expected =
+            (int32_t)(last.frames + (uint32_t)(int32_t)lrint((double)(int64_t)(startUs - last.startUs) * perUs));
+        const int32_t off = (int32_t)(frames - (uint32_t)expected);
+        if ((uint32_t)std::abs(off) > rate / 1000) {
+            cycleClockJumps.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    uint32_t v = cycleClockVersion.load(std::memory_order_relaxed);
+    if ((v & 1) || !cycleClockVersion.compare_exchange_strong(v, v + 1, std::memory_order_acquire)) {
+        return;
+    }
+    std::atomic_thread_fence(std::memory_order_release);
+    cycleClockStart.store(startUs, std::memory_order_relaxed);
+    cycleClockNext.store(nextUs, std::memory_order_relaxed);
+    cycleClockFrames.store(((uint64_t)frames << 32) | nframes, std::memory_order_relaxed);
+    cycleClockPublished.store(now, std::memory_order_relaxed);
+    cycleClockVersion.store(v + 2, std::memory_order_release);
+}
 
 /* the transport for the shared position (hostTransportCycle), from the
  * client's process thread */
@@ -133,9 +198,14 @@ int process(jack_nframes_t nframes, void *arg)
         == 0) {
         const int64_t offset = (int64_t)now - (int64_t)jack_get_time();
         cycleStart = (uint64_t)((int64_t)currentUsecs + offset);
+        publishCycleClock(cycleStart, (uint64_t)((int64_t)nextUsecs + offset), currentFrames, nframes,
+                          rate, now);
     } else {
         cycleStart = now - (uint64_t)jack_frames_since_cycle_start(self->client) * 1000000 / rate;
         currentFrames = jack_last_frame_time(self->client);
+        /* (no DLL estimate: the nominal period) */
+        publishCycleClock(cycleStart, cycleStart + (uint64_t)nframes * 1000000 / rate, currentFrames,
+                          nframes, rate, now);
     }
     MidiCycleTimes times;
     times.frameTime = currentFrames;
@@ -437,20 +507,21 @@ uint32_t jackMidiPeriodUs(void)
 
 bool jackMidiFramesAt(const uint64_t *monotonicUs, uint32_t *frames, size_t count)
 {
-    std::lock_guard<std::mutex> guard(registryLock);
-    for (JackMidiClient::Impl *self : registry) {
-        if (!self->client || self->core.stats().shutDown) {
-            continue;
-        }
-        /* jack_get_time is CLOCK_MONOTONIC with pipewire-jack but
-         * CLOCK_MONOTONIC_RAW with jackd2 (apart by NTP's slewing since the
-         * boot, a second in a VM): the offset, as process() takes it */
-        const int64_t offset = (int64_t)monotonicMicros() - (int64_t)jack_get_time();
-        for (size_t i = 0; i < count; i++) {
-            frames[i] = jack_time_to_frames(self->client,
-                                            (jack_time_t)((int64_t)monotonicUs[i] - offset));
-        }
-        return true;
+    CycleClock c;
+    if (!readCycleClock(c) || c.nextUs <= c.startUs) {
+        return false;
     }
-    return false;
+    if ((int64_t)(monotonicMicros() - c.publishedUs) > 1000000) {
+        return false;
+    }
+    const double perUs = (double)c.nframes / (double)(c.nextUs - c.startUs);
+    for (size_t i = 0; i < count; i++) {
+        frames[i] = c.frames + (uint32_t)(int32_t)lrint((double)(int64_t)(monotonicUs[i] - c.startUs) * perUs);
+    }
+    return true;
+}
+
+uint64_t jackMidiFrameJumps(void)
+{
+    return cycleClockJumps.load(std::memory_order_relaxed);
 }

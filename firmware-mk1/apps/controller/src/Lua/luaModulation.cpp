@@ -62,6 +62,14 @@
 #include "MidiOwner.h"
 #include "System.h"
 
+#ifdef ANTON_HOST
+/* the host's lane lookahead (host/core/runtime.h): how far ahead of its
+ * time each sample of a pipe target is published (us, 0: none), and a
+ * generation renewed to have every lane published ahead revised */
+uint32_t hostLaneLookaheadUs(void);
+uint32_t hostLaneReviseGen(void);
+#endif
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,6 +98,18 @@ namespace
     constexpr float DefaultCallbackHz = 20;
     constexpr float MaxCallbackHz = 100;
     constexpr const char *MetaName = "Modulation";
+    /* the lane lookahead (ANTON_HOST, docs/lane-lookahead-plan.md): at
+     * most this far ahead (the host's cap too) */
+    constexpr uint32_t MaxLookaheadUs = 100000;
+    /* a synced lane made ahead from the transport's predicted position:
+     * how far past the latest position given (the host's transport: as
+     * the patterns, luaPattern.cpp PredictUs) or the last clock pulse
+     * (HoldPulses, at least 20 ms) its samples are made */
+    constexpr uint32_t PredictUs = 250000;
+    constexpr double HoldPulses = 6;
+    /* and how far the prediction may move (a tempo change, a clock's
+     * drift) before what was published is revised */
+    constexpr double DriftUs = 500;
 
     enum class Kind : uint8_t { lfo, envelope, steps };
     enum class Shape : uint8_t {
@@ -160,6 +180,30 @@ namespace
         bool legato = false;
     };
 
+    /* the transport the context follows as a line (the lookahead's synced
+     * samples): at atUs it is at beats, usPerBeat on; key changes with
+     * every start, stop and relocation (eventUs: when) */
+    struct SyncLine {
+        bool rolling = false;
+        uint64_t atUs = 0;
+        double beats = 0;
+        double usPerBeat = 0; /* 0: holds at beats */
+        uint32_t key = 0;
+        uint64_t eventUs = 0;
+        uint64_t holdUntilUs = UINT64_MAX; /* rolling: made up to here */
+
+        double beatsAt(uint64_t us) const
+        {
+            if (usPerBeat <= 0) {
+                return (beats);
+            }
+            if (!rolling && (us < atUs)) {
+                return (beats);
+            }
+            return (beats + (double)(int64_t)(us - atUs) / usPerBeat);
+        }
+    };
+
     struct Modulation {
         bool used = false;
         PresetContext *owner = nullptr;
@@ -190,6 +234,15 @@ namespace
         volatile float value = 0;
         volatile uint64_t valueUs = 0;
         volatile uint32_t samples = 0;
+        /* the lookahead (ANTON_HOST): the last time on the grid published
+         * to the lanes' ring (0: none); a revision the main loop asked
+         * for (a parameter change, a trigger, a release: from that time on
+         * the grid, 0: none; written with interrupts masked); a synced
+         * one's line at its last revision */
+        uint64_t publishedUs = 0;
+        volatile uint64_t reviseFromUs = 0;
+        bool lineKnown = false;
+        SyncLine line;
         Target targets[MaxTargets];
         uint8_t targetCount = 0;
     };
@@ -203,6 +256,10 @@ namespace
     volatile uint64_t sentMessages = 0;
     volatile uint64_t coalescedSamples = 0;
     volatile uint64_t droppedMessages = 0;
+    /* the lookahead's: samples published ahead, revisions (markers) */
+    volatile uint64_t aheadSamples = 0;
+    volatile uint64_t revisions = 0;
+    uint32_t reviseGenSeen = 0;
     uint64_t callbacksRun = 0;
     uint64_t callbackErrors = 0;
 
@@ -224,11 +281,14 @@ namespace
 
     /* cycles (steps) since the phase's origin at @p us, the phase offset
      * included */
-    double cyclesAt(const Modulation &m, uint64_t us, bool inInterrupt)
+    double cyclesAt(const Modulation &m, uint64_t us, bool inInterrupt, const SyncLine *line = nullptr)
     {
         double cycles;
         if (m.p.syncBeats > 0) {
-            cycles = transport_beatsAt(*m.owner, us, nullptr, nullptr, inInterrupt) / m.p.syncBeats;
+            /* the lookahead's samples: from the predicted line */
+            const double beats = line ? line->beatsAt(us)
+                                      : transport_beatsAt(*m.owner, us, nullptr, nullptr, inInterrupt);
+            cycles = beats / m.p.syncBeats;
         } else {
             const double seconds = ((double)(int64_t)(us - m.anchorUs)) / 1000000.0;
             cycles = m.anchorPhase + m.p.rateHz * seconds;
@@ -348,12 +408,12 @@ namespace
     }
 
     /* the modulation's output at @p us: offset + depth * the generator */
-    float evaluate(const Modulation &m, uint64_t us, bool inInterrupt)
+    float evaluate(const Modulation &m, uint64_t us, bool inInterrupt, const SyncLine *line = nullptr)
     {
         float g = 0;
         switch (m.kind) {
             case Kind::lfo:
-                g = lfoShape(m, cyclesAt(m, us, inInterrupt));
+                g = lfoShape(m, cyclesAt(m, us, inInterrupt, line));
                 if (!m.p.bipolar) {
                     g = (g + 1.0f) * 0.5f;
                 }
@@ -365,7 +425,7 @@ namespace
                 }
                 break;
             case Kind::steps:
-                g = stepsValue(m, cyclesAt(m, us, inInterrupt));
+                g = stepsValue(m, cyclesAt(m, us, inInterrupt, line));
                 break;
         }
         return (m.p.offset + m.p.depth * g);
@@ -500,6 +560,207 @@ namespace
     bool running(const Modulation &m)
     {
         return (m.used && m.owner && !m.owner->suspended);
+    }
+
+    /* --- the lane lookahead (ANTON_HOST; docs/lane-lookahead-plan.md) ---
+     *
+     * While the host asks for a lookahead (hostLaneLookaheadUs), each
+     * running modulation's pipe targets get their samples ahead of their
+     * time: at each tick the grid times up to the tick plus the lookahead
+     * not published yet (at a modulation's start, or after a stall, from
+     * the tick: the past stays missing). The latest-value table and the
+     * firmware's own subscribers keep the value at the tick
+     * (pipe_sampleOut). An event that changes what was published (a
+     * parameter change, a trigger, a release, a stop, the transport of a
+     * synced one) is a revision: a marker from its time (the first grid
+     * time not reached), then the samples again from there. Without a
+     * lookahead the samples go at their tick, as before. */
+
+    uint64_t gridCeil(uint64_t us)
+    {
+        return ((us + TickUs - 1) / TickUs * TickUs);
+    }
+
+    bool hasPipe(const Modulation &m)
+    {
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            if (m.targets[i].kind == TargetKind::pipe) {
+                return (true);
+            }
+        }
+        return (false);
+    }
+
+    uint32_t lookaheadUs(void)
+    {
+#ifdef ANTON_HOST
+        return (std::min(hostLaneLookaheadUs(), MaxLookaheadUs));
+#else
+        return (0);
+#endif
+    }
+
+    /* a marker from @p fromUs on each pipe target (the lane changes there:
+     * new samples follow, or none: a stop) */
+    void markLanes(Modulation &m, uint64_t fromUs)
+    {
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            const Target &t = m.targets[i];
+            if (t.kind == TargetKind::pipe) {
+                pipe_recordOut(*m.owner, t.pipeIndex, t.pipeHandle, 0, (uint32_t)fromUs, true);
+            }
+        }
+        revisions = revisions + 1;
+    }
+
+    /* the main loop's events: what was published from the next grid time
+     * on is revised at the next tick (interrupts masked by the caller, or
+     * here) */
+    void askRevision(Modulation &m, uint64_t now, bool masked)
+    {
+        const uint64_t from = gridCeil(now);
+        if (!masked) {
+            __disable_irq();
+        }
+        if ((m.reviseFromUs == 0) || (from < m.reviseFromUs)) {
+            m.reviseFromUs = from;
+        }
+        if (!masked) {
+            __enable_irq();
+        }
+    }
+
+    /* the transport the context follows as a line, for the samples made
+     * ahead: the host's transport (its anchor: a position at a time and
+     * the tempo, ahead of the clock pulses), else the pulses counted (as
+     * the lock has the last one) at the clock's tempo; stopped, where it
+     * stopped run on at the last tempo (as transport_beatsAt) */
+    SyncLine lineOf(const PresetContext &context)
+    {
+        SyncLine l;
+        TransportPosition p;
+        transport_position(context, p, true);
+        HostTransportAnchor a;
+        if (transport_hostAnchor(context, a)) {
+            l.key = 0x80000000u | a.gen;
+            l.eventUs = a.genUs;
+            if (a.rolling) {
+                l.rolling = true;
+                l.atUs = a.atUs;
+                l.beats = a.beats;
+                l.usPerBeat = 1.0 / a.beatsPerUs;
+                l.holdUntilUs = a.atUs + PredictUs;
+                return (l);
+            }
+        } else {
+            l.key = p.epoch & 0x7FFFFFFFu;
+            l.eventUs = p.epochUs;
+            if (p.rolling) {
+                l.rolling = true;
+                l.beats = (double)p.pulses / 24.0;
+                if (p.awaitingClock || (p.pulseLengthUs <= 0)) {
+                    /* the position holds until the first clock */
+                    l.atUs = p.pulseUs;
+                    l.usPerBeat = 0;
+                    l.holdUntilUs = UINT64_MAX;
+                    return (l);
+                }
+                l.atUs = ((p.locked >= 2) ? p.lockedUs : p.pulseUs);
+                l.usPerBeat = 24.0 * (double)p.pulseLengthUs;
+                l.holdUntilUs = p.pulseUs
+                                + (uint64_t)std::max(HoldPulses * (double)p.pulseLengthUs, 20000.0);
+                return (l);
+            }
+        }
+        l.rolling = false;
+        l.atUs = p.stoppedUs;
+        l.beats = p.stoppedBeats;
+        l.usPerBeat = (p.pulseLengthUs > 0) ? 24.0 * (double)p.pulseLengthUs : 0;
+        return (l);
+    }
+
+    /* one sample of each pipe target to the lanes' ring */
+    void recordLanes(Modulation &m, float value, uint64_t us)
+    {
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            const Target &t = m.targets[i];
+            if (t.kind == TargetKind::pipe) {
+                pipe_recordOut(*m.owner, t.pipeIndex, t.pipeHandle, value, (uint32_t)us, false);
+            }
+        }
+    }
+
+    /* the interrupt's: the modulation's lane samples up to the tick plus
+     * the lookahead, revised first where an event asked for it */
+    void publishLanes(Modulation &m, uint64_t tick, uint64_t now, uint32_t ahead, bool reviseAll,
+                      float valueAtTick)
+    {
+        if (ahead == 0) {
+            /* no lookahead: the tick's sample, as before (unless one was
+             * published ahead for it while there was one) */
+            m.reviseFromUs = 0;
+            m.lineKnown = false;
+            if (tick > m.publishedUs) {
+                recordLanes(m, valueAtTick, tick);
+                m.publishedUs = tick;
+            }
+            return;
+        }
+        const bool synced = m.p.syncBeats > 0;
+        SyncLine line;
+        uint64_t from = 0;
+        auto reviseAt = [&](uint64_t us) {
+            us = std::max(us, tick);
+            from = (from == 0) ? us : std::min(from, us);
+        };
+        if (reviseAll) {
+            reviseAt(tick);
+        }
+        if (m.reviseFromUs != 0) {
+            reviseAt(m.reviseFromUs);
+            m.reviseFromUs = 0;
+        }
+        if (synced) {
+            line = lineOf(*m.owner);
+            if (m.lineKnown) {
+                if (line.key != m.line.key) {
+                    /* a start, stop or relocation: from when it came */
+                    reviseAt(gridCeil(line.eventUs));
+                } else if (m.publishedUs > tick) {
+                    /* a tempo change, the clock's drift: where the last
+                     * sample published is now against where it was made */
+                    const double drift = fabs(line.beatsAt(m.publishedUs) - m.line.beatsAt(m.publishedUs))
+                                         * std::max(line.usPerBeat, m.line.usPerBeat);
+                    if (drift > DriftUs) {
+                        reviseAt(tick);
+                    }
+                }
+            }
+            if ((from != 0) || !m.lineKnown) {
+                m.line = line;
+                m.lineKnown = true;
+            }
+        } else {
+            m.lineKnown = false;
+        }
+        if ((from != 0) && (m.publishedUs >= from)) {
+            markLanes(m, from);
+            m.publishedUs = from - TickUs;
+        }
+        uint64_t end = tick + (uint64_t)(ahead / TickUs) * TickUs;
+        if (synced && line.rolling && (line.holdUntilUs < end)) {
+            /* not far past the latest position: the rest when it comes */
+            end = line.holdUntilUs - (line.holdUntilUs % TickUs);
+        }
+        const uint64_t start = std::max(m.publishedUs + TickUs, tick);
+        for (uint64_t t = start; t <= end; t += TickUs) {
+            const float value = evaluate(m, t, true, synced ? &line : nullptr);
+            recordLanes(m, value, t);
+            if (t > now) {
+                aheadSamples = aheadSamples + 1;
+            }
+            m.publishedUs = t;
+        }
     }
 
     /* --- the Lua side --- */
@@ -1015,7 +1276,14 @@ namespace
     void freeModulation(lua_State *L, Modulation &m)
     {
         float *points = m.points;
+        const uint64_t now = transport_micros64();
         __disable_irq();
+        /* its lanes' samples published ahead end here: a marker from the
+         * next grid time, nothing after it */
+        if (m.owner && (m.publishedUs >= gridCeil(now))) {
+            markLanes(m, gridCeil(now));
+        }
+        m.publishedUs = 0;
         m.used = false;
         m.points = nullptr;
         m.count = 0;
@@ -1046,6 +1314,7 @@ namespace
         m.triggered = true;
         m.released = false;
         m.peak = 1.0f - m.p.velocity + m.p.velocity * velocity;
+        askRevision(m, now, true);
         __enable_irq();
     }
 
@@ -1068,6 +1337,7 @@ namespace
         m.releaseLevel = level;
         m.releaseUs = now;
         m.released = true;
+        askRevision(m, now, true);
         __enable_irq();
     }
 
@@ -1263,6 +1533,10 @@ namespace
         lua_setfield(L, -2, "dropped");
         lua_pushinteger(L, (lua_Integer)callbackErrors);
         lua_setfield(L, -2, "errors");
+        lua_pushinteger(L, (lua_Integer)aheadSamples);
+        lua_setfield(L, -2, "ahead");
+        lua_pushinteger(L, (lua_Integer)revisions);
+        lua_setfield(L, -2, "revisions");
         pattern_stats(L);
         /* stats(true): the patterns' lateUs (the most late a note went)
          * starts again from here */
@@ -1324,6 +1598,7 @@ namespace
             m->points = points;
             m->count = count;
         }
+        askRevision(*m, now, true);
         __enable_irq();
         free(old);
         declareRanges(*m);
@@ -1360,6 +1635,7 @@ namespace
             __disable_irq();
             m->anchorPhase = 0;
             m->anchorUs = now;
+            askRevision(*m, now, true);
             __enable_irq();
         }
         lua_pushboolean(L, 1);
@@ -1523,9 +1799,21 @@ void modulation_tick(void)
         missedTicks = missedTicks + (tick - nextTickUs) / TickUs;
     }
     nextTickUs = tick + TickUs;
+    const uint32_t ahead = lookaheadUs();
+    bool reviseAll = false;
+#ifdef ANTON_HOST
+    const uint32_t reviseGen = hostLaneReviseGen();
+    reviseAll = reviseGen != reviseGenSeen;
+    reviseGenSeen = reviseGen;
+#endif
 
     for (Modulation &m : modulations) {
         if (!running(m)) {
+            if (m.used && m.owner && (m.publishedUs >= tick)) {
+                /* suspended: not sampled, so what it published ahead ends */
+                markLanes(m, tick);
+                m.publishedUs = 0;
+            }
             continue;
         }
         const float value = evaluate(m, tick, true);
@@ -1540,6 +1828,9 @@ void modulation_tick(void)
             } else if (t.kind == TargetKind::parameter) {
                 driveParameter(m, t, value, tick);
             }
+        }
+        if (hasPipe(m)) {
+            publishLanes(m, tick, now, ahead, reviseAll, value);
         }
     }
 }
@@ -1721,7 +2012,7 @@ size_t modulation_describe(char *buffer, size_t size)
                            size,
                            "{\"rate\":%lu,\"active\":%d,\"samples\":%llu,\"missed\":%llu,"
                            "\"sent\":%llu,\"coalesced\":%llu,\"dropped\":%llu,\"callbacks\":%llu,"
-                           "\"errors\":%llu,%s}",
+                           "\"errors\":%llu,\"lookaheadUs\":%lu,\"ahead\":%llu,\"revisions\":%llu,%s}",
                            (unsigned long)(1000000 / TickUs),
                            active,
                            (unsigned long long)totalSamples,
@@ -1731,6 +2022,9 @@ size_t modulation_describe(char *buffer, size_t size)
                            (unsigned long long)droppedMessages,
                            (unsigned long long)callbacksRun,
                            (unsigned long long)callbackErrors,
+                           (unsigned long)lookaheadUs(),
+                           (unsigned long long)aheadSamples,
+                           (unsigned long long)revisions,
                            patternFigures);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

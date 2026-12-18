@@ -63,3 +63,26 @@ bool runtimeInMainLoop(void);
 typedef void (*PipeTap)(uint8_t bank, uint8_t slot, const char *name, float value,
                         uint32_t timeUs);
 void runtimeAddPipeTap(PipeTap tap);
+
+/* API next (lane lookahead, docs/lane-lookahead-plan.md): the records of
+ * the timestamped lanes, apart from the samples above (which feed the
+ * latest-value table and the control port's lane tap: the value at now).
+ * The firmware calls hostPipeRecord (luaPipe.cpp): pipe.send's sample as it
+ * is sent, the modulation engine's samples (ahead of their time while a
+ * lookahead is asked for, else at it) and its revision markers ("the lane
+ * changes from timeUs on": HOST_PIPE_MARKER, value unused). On the firmware
+ * thread (the engine's from its timer interrupt): nothing allocated. One
+ * tap (the library's ring). */
+#define HOST_PIPE_SAMPLE 0
+#define HOST_PIPE_MARKER 1
+typedef void (*PipeRecordTap)(uint8_t bank, uint8_t slot, const char *name, float value,
+                              uint32_t timeUs, int kind);
+void runtimeSetPipeRecordTap(PipeRecordTap tap);
+/* the lookahead the engine publishes its samples with (us, 0: none, at
+ * most 100000) and a generation the host renews to have every ahead lane
+ * revised from now (a jump in its time mapping); the engine reads both at
+ * each tick (hostLaneLookaheadUs, hostLaneReviseGen), any thread sets them */
+void runtimeSetLaneLookahead(uint32_t us);
+void runtimeReviseLanes(void);
+uint32_t hostLaneLookaheadUs(void);
+uint32_t hostLaneReviseGen(void);

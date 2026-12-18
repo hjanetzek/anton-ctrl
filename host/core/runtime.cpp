@@ -50,6 +50,46 @@ void hostPipeOut(uint8_t bank, uint8_t slot, const char *name, float value, uint
     }
 }
 
+/* --- the lane records (API next: lane lookahead) --- */
+
+static std::atomic<PipeRecordTap> pipeRecordTap{ nullptr };
+static std::atomic<uint32_t> laneLookaheadUs{ 0 };
+static std::atomic<uint32_t> laneReviseGen{ 0 };
+
+void runtimeSetPipeRecordTap(PipeRecordTap tap)
+{
+    pipeRecordTap.store(tap);
+}
+
+void runtimeSetLaneLookahead(uint32_t us)
+{
+    laneLookaheadUs.store(us > 100000 ? 100000 : us, std::memory_order_relaxed);
+}
+
+void runtimeReviseLanes(void)
+{
+    laneReviseGen.fetch_add(1, std::memory_order_relaxed);
+}
+
+/* the firmware's (luaPipe.cpp, luaModulation.cpp); firmware thread */
+void hostPipeRecord(uint8_t bank, uint8_t slot, const char *name, float value,
+                    uint32_t timeUs, int kind)
+{
+    if (PipeRecordTap tap = pipeRecordTap.load(std::memory_order_acquire)) {
+        tap(bank, slot, name, value, timeUs, kind);
+    }
+}
+
+uint32_t hostLaneLookaheadUs(void)
+{
+    return laneLookaheadUs.load(std::memory_order_relaxed);
+}
+
+uint32_t hostLaneReviseGen(void)
+{
+    return laneReviseGen.load(std::memory_order_relaxed);
+}
+
 /* --- the firmware thread --- */
 
 static void firmwareIdle(void)

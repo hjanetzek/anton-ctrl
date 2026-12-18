@@ -1,6 +1,8 @@
 # Plan: lane lookahead (samples published ahead of their time, revised when they change)
 
-Status: plan (2026-12-18), approved by the owner; nothing built. WP1 of the LV2 modulation work:
+Status: built on `wip/lane-lookahead` (2026-12-18), "API next" in include/anton.h (numbered at
+the merge, 20 if nothing else claims it), ABI 1; see "As built" at the end. Plan approved by the
+owner (2026-12-18). WP1 of the LV2 modulation work:
 zynthian-host builds it (a wip branch, the next API number), anton-zynthian reviews the header
 before the merge. WP2: electra-engine's native renderer `zynlibs/zynmod` consumes it. WP3:
 anton.lv2's P3 (CV lanes in `run()`) shares its "value at time t" evaluation.
@@ -97,3 +99,106 @@ every sample before its frame, with no added latency.
    ring is shared, so per runtime with readers ignoring `AHEAD` samples they don't want?).
 2. Whether the firmware thread should get a low real-time priority as well (the owner's call: a
    heavy script would then compete with audio threads; the watchdog caps a pass at 250 ms).
+
+## As built (wip/lane-lookahead)
+
+Three decisions of zynmod's (the consumer) changed the plan; they are in the header
+(include/anton.h "Lane lookahead"), which is the reference:
+
+1. **Explicit revision markers.** A revision is a record of its own in the stream, before its
+   samples: `ANTON_LANE_MARKER` in the slim record's flags, `time_us`/`jack_frames` the time the
+   lane changes from, `rev` the new revision, `value` 0 and meaningless. A reader drops its held
+   samples of the lane at or after the marker's time (clamped to its own render position: a
+   marker in a reader's past means "from now") even when no sample follows (`:stop()`, a
+   suspended source: the lane holds). Each sample keeps its `rev` (u32, in the structs' former
+   `reserved`). `lane_seq` counts markers too (a gap is records lost, `ANTON_LANE_LOST` on the
+   next one handed out); rules and decimation never drop a marker of a lane the reader takes (a
+   decimated lane's grid starts again at the marker).
+2. **The horizon per reader, filtered at the read.** Each reader has its own
+   (`anton_lane_reader_horizon`; the default reader's `anton_lane_horizon`, starting at
+   `anton_options.lane_lookahead_us`; an opened reader 0). The engine computes ahead to the
+   largest horizon of the open readers (at most 100 ms; `runtimeSetLaneLookahead`). A reader is
+   handed a record only once its time is within its horizon: the ones further ahead wait in the
+   reader (a fixed array of 4096 records per reader, allocated when it opens; more are lost with
+   `ANTON_LANE_LOST`) and come at a later read, in the order read. A marker read drops the
+   reader's held records it revises (an older revision at or after its time), as the rule
+   would: those are not lost (a gap in `lane_seq` ending at the marker). So a short-horizon
+   reader never holds far-future samples, and a 0-horizon reader gets every sample at its time.
+3. **Each sample's `time_us` and `jack_frames` for its own (future) time.** `time_us` is the
+   engine's grid time; `jack_frames` is mapped at the read, as before, but from a **cycle clock**
+   the runtime's JACK clients publish every process cycle (the cycle's first frame, its start
+   and the next cycle's start: JACK's DLL estimates from `jack_get_cycle_times`, moved to
+   CLOCK_MONOTONIC by the offset measured in that cycle), as `jack_time_to_frames` maps: a
+   future time is extrapolated at the cycle's rate (off by the DLL's rate error over the
+   distance: under a frame at 100 ms). The old mapping (a client's `jack_time_to_frames` under
+   the clients' list lock) was not real-time safe. **A jump of the mapping** (a cycle more than
+   1 ms from where the last cycle's clock put it: an xrun resetting the DLL, a server restart,
+   freewheeling) is counted (`anton_stats` "rings" "lanes" "samples" "frameJumps") and has the
+   engine revise every lane made ahead from its next tick (a marker and the samples again,
+   mapped anew): the frames handed out before it are off by the jump. The firmware clock's own
+   refinement (API 13: a later, better reading of the micros()-to-CLOCK_MONOTONIC offset moves
+   later stamps once, a few us, tens in a VM) is a stated tolerance, no marker.
+
+Also as built:
+
+- **Flags.** Every sample is `ANTON_LANE_AHEAD` (its time was in the future when the library
+  took it) or `ANTON_LANE_LIVE` (at or after its time: a script's `pipe.send`, the engine's
+  without a horizon, the first sample of a modulation or of a revision, which is the tick's
+  after the event, and the first after a stall). `ANTON_LANE_LOST` and `ANTON_LANE_JACK_FRAMES`
+  as before.
+- **The firmware → host interface.** `hostPipeRecord(bank, slot, name, value, timeUs, kind)`
+  (`host/core/runtime.h`; `pipe_recordOut` in luaPipe.cpp, interrupt-safe), apart from
+  `hostPipeOut` (the latest-value table and the control port's lane tap, at now). The library's
+  record tap gives each record its lane's id, `lane_seq` (its `records` count) and revision
+  (one more at each marker, per lane in the library: a new modulation on the same pipe keeps
+  the lane's numbering), and AHEAD or LIVE by its time against now. The engine reads
+  `hostLaneLookaheadUs()` and `hostLaneReviseGen()` at each tick.
+- **The engine** (luaModulation.cpp `publishLanes`): per modulation the last grid time published
+  (`publishedUs`), a revision asked for by the main loop (`reviseFromUs`, from the first grid
+  time at or after the event), a synced one's line at its last revision. At each tick: the
+  revision (a marker when something at or after its time was published, then from there), then
+  the grid times up to the tick plus the lookahead (a synced rolling lane not past the
+  prediction's hold). Its time from: `max(event's grid time, tick)`; a stall: from the tick.
+- **Synced lanes** take their samples from a line (`SyncLine`): the host's anchor
+  (`transport_hostAnchor`, as S2's patterns) while it rolls, else the counted pulses as the
+  clock's lock has the last one at its tempo; stopped, where it stopped run on at the last
+  tempo. The line's key (the anchor's generation, or the follower's epoch) changing is a
+  revision from the event's time; a drift of more than 0.5 ms at the furthest sample published
+  (a tempo change) one from the tick. The value at now (the table, a parameter target's MIDI,
+  `valueAt`) is still the counted pulses' (`transport_beatsAt`), as before: the two agree to
+  the clock's own jitter.
+- **The lock-free read.** The readers no longer take the lane table's lock: a directory of the
+  table's ids, slots and names (a seqlock of atomics per entry, written under the lock) gives
+  them; `anton_stats` reads the readers' figures from atomics, never a reader's lock.
+  `anton_lane_reader_try_read` try-locks the reader (`ANTON_EBUSY`, no samples, while
+  `_rules`, `_horizon` or `_close` of the same reader holds it), allocates nothing, logs
+  nothing, sets no error text, calls nothing but `clock_gettime`.
+- **Python** (zynlibs/anton/anton.py): `create(lane_lookahead_us=)`, `lane_horizon()`,
+  `lane_reader(rules, horizon_us)`, `LaneReader.horizon()`, `LaneReader.try_read()` (for the
+  tests: Python is no real-time caller), `LaneSample.rev` and `.flags`, the flag constants;
+  the new calls optional (absent in an API 19 library).
+- **Tests.** `tests/lane_lookahead_test.py` (ctest, no JACK; the transport and notes through a
+  host-I/O port): ahead for each kind with each value its formula at its stamp, revisions on
+  `:set{}`, `:stop()`, an envelope's trigger and release, LIVE for `pipe.send`, per-reader
+  horizons and the engine's lookahead following them, markers through decimation and not to a
+  reader without the lane, a stall longer than the horizon, try_read contended from Python,
+  a synced ramp across a tempo change, a relocation, a stop and a start, a note-triggered
+  envelope; the reader's rule applied by a test reader. `tests/lane_tryread_test.c` (ctest; TSan
+  build): try_read every millisecond from a "process" thread against a thread changing the
+  reader's rules and horizon: `ANTON_EBUSY` answers, no error, no allocation inside (an
+  interposed malloc counter), the stream's order. `tests/modulation_bench.py --lookahead US`:
+  the delivery latency and margin.
+
+### Open points (not decided here)
+
+1. **A real-time priority for the firmware thread** (§7.2): the owner's call. With the
+   lookahead, a stall shorter than the horizon costs nothing; a longer one (a heavy preset load,
+   measured up to 8 ms on a desktop, more on a Pi) leaves a gap a host must hold over.
+2. **A clock that stops without a Stop** (a MIDI clock master gone): a synced lane's samples
+   go on to the prediction's hold (six pulses) on the old tempo, while the value at now holds a
+   pulse on; no revision is made for it (the next Start, Continue or Song Position revises).
+3. **One modulation per pipe.** Two modulations targeting one pipe interleave their samples
+   (as they did) and share the lane's revisions; not supported.
+4. **The first sample of a revision is LIVE** (the event's tick, published at its time): the
+   event's effect cannot be published before it happens; a renderer sees a revision at most a
+   tick (1 ms) plus its read interval after the event.

@@ -14,6 +14,19 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
+ * API next (numbered at the merge; ANTON_API_VERSION stays 19 until then,
+ * ABI 1: additive only, the structs' sizes unchanged): lane lookahead
+ * (docs/lane-lookahead-plan.md). The modulation engine publishes its lane
+ * samples ahead of their time, up to the largest horizon of the open
+ * readers (at most 100 ms), and revises them when an event changes them: a
+ * revision marker (ANTON_LANE_MARKER) in the stream, then the samples
+ * again from its time. Each reader's horizon (anton_options
+ * .lane_lookahead_us the default reader's at the start;
+ * anton_lane_horizon, anton_lane_reader_horizon); each sample's revision
+ * (rev, in the structs' former reserved field) and ANTON_LANE_AHEAD,
+ * ANTON_LANE_LIVE; anton_lane_reader_try_read, real-time safe (a JACK
+ * process callback). See "Lane lookahead" below.
+ *
  * API 19 (this version): anton_abi_version() and the rule above.
  *
  * API 18: anton_hostio.h (the host-I/O backend):
@@ -407,6 +420,15 @@ typedef struct {
                               end of the window), default 5 (at most 200
                               ANTON_VIEW_CHANGED per page per second);
                               -1: none (every pass); 0: the default */
+    /* API next (lane lookahead; an older caller's struct_size leaves the
+     * default) */
+    int lane_lookahead_us; /* the default reader's horizon at the start
+                              (anton_lane_horizon changes it): its samples
+                              up to this far ahead of their time, 0-100000
+                              us, default 0 (none: API 19's behaviour). A
+                              host rendering at frames sets about one
+                              period plus 2 ms (8000 at 256 frames, 48
+                              kHz). See "Lane lookahead" */
 } anton_options;
 
 /* anton_options.paint_purity */
@@ -819,8 +841,11 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  *
  * lane_seq (anton_lane_slim): the sample's number in its lane, 0, 1, 2 ...
  * from the lane's first sample, given as it is sent (anton_lanes "samples"
- * counts them); consecutive per lane but where samples of the lane were
- * lost in the ring, or left out by a rule (below). ANTON_LANE_LOST in
+ * counts them; API next: lane_seq counts the lane's records in the ring,
+ * its markers too, and anton_lanes "samples" the latest-value table's,
+ * the same without a lookahead); consecutive per lane but where samples of
+ * the lane were lost in the ring, or left out by a rule (below), or (API
+ * next) held by the reader and revised by a marker (the gap ends at it). ANTON_LANE_LOST in
  * flags (both calls): samples of this lane were lost in the ring (an
  * overflow) since the lane's last sample handed out, not those a rule left
  * out: a reader restarts that lane only (its ramp from this sample). The
@@ -884,6 +909,19 @@ int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms);
  * grid point. max_rate_hz 0: every sample. */
 #define ANTON_LANE_JACK_FRAMES 1 /* anton_lane_stamped.flags: jack_frames is set */
 #define ANTON_LANE_LOST 2        /* API 14: samples of this lane lost in the ring before it */
+/* API next (lane lookahead, below): what the record is. A sample is AHEAD
+ * or LIVE; a MARKER is no sample */
+#define ANTON_LANE_AHEAD 4  /* a sample published before its time (time_us
+                               was in the future when it was made): a
+                               prediction that holds unless a marker of a
+                               later revision revises it */
+#define ANTON_LANE_LIVE 8   /* a sample published at or after its time: a
+                               script's pipe.send (its time the call's),
+                               the engine's without a lookahead, or one it
+                               made late (after a stall) */
+#define ANTON_LANE_MARKER 16 /* a revision marker: the lane's samples from
+                               time_us (jack_frames) on are revision rev's;
+                               value is 0 and means nothing */
 typedef struct {
     uint64_t seq;
     uint64_t time_us;     /* CLOCK_MONOTONIC, us */
@@ -892,7 +930,8 @@ typedef struct {
     float value;
     uint32_t jack_frames; /* with ANTON_LANE_JACK_FRAMES */
     int32_t flags;        /* ANTON_LANE_* */
-    int32_t reserved;
+    uint32_t rev;         /* API next: the lane's revision (API <= 19: the
+                             field "reserved", 0) */
     char name[64];
 } anton_lane_stamped;
 /* up to max samples, oldest first: the number read (0: none waiting) */
@@ -910,7 +949,8 @@ typedef struct {
     float value;
     uint32_t jack_frames; /* with ANTON_LANE_JACK_FRAMES */
     int32_t flags;        /* ANTON_LANE_* */
-    int32_t reserved;
+    uint32_t rev;         /* API next: the lane's revision (API <= 19: the
+                             field "reserved", 0) */
 } anton_lane_slim;
 /* as anton_read_lane_samples, the same ring and rules */
 int anton_read_lane_samples_slim(anton_runtime *rt, anton_lane_slim *samples, int max,
@@ -943,7 +983,9 @@ int anton_lane_rules(anton_runtime *rt, const anton_lane_rule *rules, int n);
  * readers go with the runtime (anton_destroy); a reader closed or of a
  * runtime gone is ANTON_EINVAL. anton_stats "rings" "lanes" "samples":
  * the default reader's "queued", "lost", "rules" and "readers", the opened
- * ones' [{"queued","lost","rules"}]. */
+ * ones' [{"queued","lost","rules"}]. API next: each reader's "horizonUs",
+ * "held" (records waiting for its horizon) and "busy" (try_read's
+ * ANTON_EBUSY answers); "lookaheadUs" (the engine's) and "frameJumps". */
 typedef struct anton_lane_reader anton_lane_reader;
 /* NULL when 4 are open (ANTON_EBUSY, anton_last_error) */
 anton_lane_reader *anton_lane_reader_open(anton_runtime *rt);
@@ -953,6 +995,124 @@ int anton_lane_reader_rules(anton_lane_reader *reader, const anton_lane_rule *ru
 /* as anton_read_lane_samples_slim, from the reader's own position */
 int anton_lane_reader_read(anton_lane_reader *reader, anton_lane_slim *samples, int max,
                            int *overflow);
+
+/* Lane lookahead (API next; docs/lane-lookahead-plan.md, docs/modulation.md)
+ *
+ * The native modulation engine's values are functions of their parameters
+ * and of time (or of the transport's position), so it publishes each pipe
+ * target's samples ahead of their time: a host that renders them at frames
+ * (a JACK process callback) has every sample before its frame and adds no
+ * latency. Revised when an event changes them. The latest-value table
+ * (anton_read_lanes) and anton_lanes keep the value at now. Markers and
+ * revisions are of the timestamped samples only (both read calls and the
+ * opened readers; anton_lane_stamped has rev and the flags too).
+ *
+ * Horizons. Each reader has its own: it is handed a sample once the
+ * sample's time_us is at most its horizon ahead of now (CLOCK_MONOTONIC at
+ * the read), never earlier; the records further ahead wait in the reader
+ * (up to 4096; more are lost: ANTON_LANE_LOST, *overflow) and come at a
+ * later read. The default reader starts with anton_options
+ * .lane_lookahead_us (anton_lane_horizon changes it), an opened one with 0
+ * (anton_lane_reader_horizon). The engine computes ahead to the largest
+ * horizon of the open readers (at most 100 ms; while every open reader's
+ * horizon is 0, each sample is published at its tick, as API 19 did,
+ * flagged LIVE). A reader
+ * of horizon 0 beside one of 8 ms gets each sample at its time (it was made
+ * ahead: AHEAD). Revisions within a reader's horizon reach it as they come.
+ * The first sample of a modulation, of a revision (the tick after the
+ * event) and after a stall is published at its time: LIVE. A stall of the
+ * firmware thread longer than the horizon leaves the times it passed
+ * without samples (as missed ticks did); the rest come when it ends.
+ *
+ * What is made ahead: LFOs (free and synced), the random shapes, tables,
+ * steps (with glide), an envelope's curve (an envelope not triggered is 0
+ * ahead; after its trigger its curve with the sustain held, until its
+ * release). Not ahead: a script's pipe.send (LIVE, its time the call's), an
+ * event (a trigger, a note) until it happens: a revision from then.
+ * Synced lanes follow the transport's predicted position: the host's
+ * transport (ANTON_TRANSPORT_JACK, a host-I/O port's: the position at a
+ * frame and the tempo, as S2's patterns, at most 250 ms past the latest
+ * position) or the MIDI clock's pulses as the clock's lock has them (at
+ * most six pulses, or 20 ms, past the last).
+ *
+ * Revisions. Each lane has a revision number, rev, 0 from its first
+ * record, one more at each marker; every sample carries its lane's rev. An
+ * event that changes a lane's future is a revision: the lane's marker
+ * (ANTON_LANE_MARKER, time_us and jack_frames its time t0), then, unless
+ * the lane ends there, its samples again from t0 with the new rev, in
+ * increasing time. The events: a modulation's :set{}, :trigger(),
+ * :release(), :stop() (and modulation.stopAll, its source's suspension:
+ * the marker with no samples after it), a note that triggers or releases an
+ * envelope; for synced lanes a transport start, stop, continue or
+ * relocation (t0 the event's time), a tempo change or the clock's drift
+ * moving the prediction by more than 0.5 ms at the furthest sample
+ * published (t0 the engine's tick: now); a jump in the JACK frame mapping
+ * (below; every lane made ahead, t0 now). t0 is the first time on the
+ * engine's 1 ms grid not reached at the event, or the event's time when
+ * that is later; it never reaches into the engine's past, but a reader that
+ * is behind (or whose horizon took samples further ahead than the event's
+ * time) may have rendered past t0 already: for it the marker means "from
+ * now".
+ *   A marker always precedes its revision's samples (one ring, one
+ * producer). The reader's rule: keep per lane the highest rev seen. A
+ * marker of a higher rev: drop the lane's held samples with time >= its
+ * time_us (clamped to the reader's own render position: what it rendered
+ * stays) and take the rev. A sample of a lower rev than the lane's: stale
+ * (the library drops those of its own held records already, so a reader
+ * sees none but those handed out before the marker). Samples before a
+ * marker's time stay valid. A marker with no samples after it (a stop, a
+ * suspended source): the lane holds its last value from there (a host
+ * holds or releases its target as it chooses).
+ *   Rules and decimation never drop a marker of a lane the reader takes;
+ * a decimated lane's grid starts again at the marker (its revised samples
+ * on the same grid points). lane_seq counts every record of the lane,
+ * markers too: a gap in it is records lost (samples or markers), and
+ * ANTON_LANE_LOST on the next record handed out (a marker lost: restart
+ * the lane, as for samples). The library's held records of a lane
+ * revised by a marker are dropped as the rule drops them (they are not
+ * counted as lost: the reader never needs them).
+ *
+ * Time and frames. time_us of a sample made ahead is its future time on
+ * CLOCK_MONOTONIC (the engine's grid, exact). jack_frames (with
+ * ANTON_LANE_JACK_FRAMES) is mapped at the read, as for every sample, from
+ * the JACK cycle clock the runtime's clients publish each process cycle
+ * (the cycle's first frame, its start and the next cycle's start, JACK's
+ * DLL estimates, moved to CLOCK_MONOTONIC by the offset of the two clocks
+ * read in that cycle): frame = the cycle's frame + (time_us - its start) x
+ * the cycle's frames per us, rounded, as jack_time_to_frames maps it. A
+ * future time is extrapolated from that cycle: off by the DLL's rate error
+ * over the distance (well under a frame at 100 ms). Two corrections:
+ *   - a jump of the mapping (a cycle whose first frame is more than 1 ms
+ *     from where the last cycle's clock put it: an xrun that reset JACK's
+ *     DLL, a server restarted, freewheeling): the frames handed out before
+ *     it are off by the jump. Counted (anton_stats "rings" "lanes"
+ *     "samples" "frameJumps") and every lane made ahead revised from now:
+ *     its marker and its samples again, mapped anew.
+ *   - the firmware clock's refinement (time_us's own mapping, API 13: a
+ *     better reading moves later stamps once, by a few us, tens in a VM):
+ *     a stated tolerance, no marker.
+ *
+ * anton_lane_reader_try_read: anton_lane_reader_read for a real-time
+ * thread (a JACK process callback). It takes the reader's lock with a
+ * try-lock: while another call holds it (anton_lane_reader_rules,
+ * _horizon or _close of the same reader at this moment) it answers
+ * ANTON_EBUSY at once, with no samples (*overflow 0); call again in the next
+ * cycle. Otherwise the same result as anton_lane_reader_read: no
+ * allocation, no wait, no logging, no system call but clock_gettime (the
+ * ring is lock-free, the lane table is read through a lock-free copy, the
+ * frames from the cycle clock); errors are only returned (anton_last_error
+ * unchanged). One thread per reader at a time (a reader read from a
+ * process callback is read nowhere else). anton_stats never holds a
+ * reader's lock. */
+/* the default reader's horizon (us, 0-100000): ANTON_EINVAL beyond */
+int anton_lane_horizon(anton_runtime *rt, int horizon_us);
+/* an opened reader's horizon (us, 0-100000; 0 when opened) */
+int anton_lane_reader_horizon(anton_lane_reader *reader, int horizon_us);
+/* real-time safe: up to max samples, the number read; ANTON_EBUSY (no
+ * samples) while the reader's lock is held elsewhere; ANTON_EINVAL (a
+ * reader not open, no room), ANTON_EDEAD as anton_lane_reader_read */
+int anton_lane_reader_try_read(anton_lane_reader *reader, anton_lane_slim *samples, int max,
+                               int *overflow);
 
 /* view events: what the page views of the source in slot show has
  * changed. Three sources, one set of hashes (none repeats another's event,

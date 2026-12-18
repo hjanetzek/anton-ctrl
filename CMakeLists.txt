@@ -518,6 +518,17 @@ if(LV2 AND TARGET libanton AND PkgConfig_FOUND)
 	endif()
 endif()
 
+# try_read from C (API next, lane lookahead): its own allocation counter, a
+# process thread and a contending one (tests/lane_tryread_test.c)
+if(TARGET libanton)
+	add_executable(lane_tryread_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/lane_tryread_test.c")
+	target_include_directories(lane_tryread_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(lane_tryread_test PRIVATE libanton Threads::Threads)
+	target_compile_options(lane_tryread_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(lane_tryread_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(lane_tryread_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
+
 # --- tests: ctest --test-dir build (no JACK, no VM: the --jack variants and the
 # .sim scripts of tests/run.sh are run by hand). Exit 77 is a skip.
 find_program(PYTHON3 python3)
@@ -527,9 +538,11 @@ if(PYTHON3)
 	add_test(NAME rename_gate COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/rename_gate.py")
 	add_test(NAME shm_reader_test COMMAND "${PYTHON3}" "${T}/shm_reader_test.py")
 	if(TARGET libanton)
-		foreach(t anton_test grid_fixtures_test hostio_test)
+		foreach(t anton_test grid_fixtures_test hostio_test lane_lookahead_test)
 			add_test(NAME ${t} COMMAND "${PYTHON3}" "${T}/${t}.py" --lib "$<TARGET_FILE_DIR:libanton>/libanton.so")
 		endforeach()
+		add_test(NAME lane_tryread_test COMMAND "$<TARGET_FILE:lane_tryread_test>"
+			--fixture "${T}/fixtures/modulation/lookahead.epr")
 	endif()
 	if(TARGET anton_lv2)
 		add_test(NAME shm_reader_test_real COMMAND "${PYTHON3}" "${T}/shm_reader_test.py"
