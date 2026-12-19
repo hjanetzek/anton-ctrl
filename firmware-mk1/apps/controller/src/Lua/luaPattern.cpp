@@ -1017,7 +1017,10 @@ namespace
         double n = 0;
         int d = 0;
         char rest[8] = "";
-        if ((sscanf(text, "%lf/%d%7s", &n, &d, rest) < 2) || (n <= 0) || (d <= 0)) {
+        /* (the number in the C locale, whatever the host's: luaconf.h) */
+        char *after = (char *)text;
+        n = anton_lua_str2number(text, &after, 0);
+        if ((after == text) || (sscanf(after, "/%d%7s", &d, rest) < 1) || (n <= 0) || (d <= 0)) {
             luaL_error(L, "failed: division: \"1/16\", \"1/8T\", \"1/4.\" or beats");
         }
         double beats = 4.0 * n / d;
@@ -1039,7 +1042,11 @@ namespace
         if (lua_type(L, index) == LUA_TSTRING) {
             double percent = 0;
             char sign = 0;
-            if ((sscanf(lua_tostring(L, index), "%lf%c", &percent, &sign) != 2) || (sign != '%')
+            const char *given = lua_tostring(L, index);
+            char *after = (char *)given;
+            percent = anton_lua_str2number(given, &after, 0); /* (C locale: luaconf.h) */
+            sign = *after;
+            if ((after == given) || (sign != '%')
                 || (percent < 50) || (percent > 87.5)) {
                 luaL_error(L, "failed: swing: 0 .. 0.75, or \"50%%\" .. \"87.5%%\"");
             }

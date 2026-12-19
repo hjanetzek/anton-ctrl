@@ -891,10 +891,14 @@ namespace
         int d = 0;
         char rest[16] = "";
         double beats = 0;
-        if (sscanf(text, "%lf/%d%15s", &n, &d, rest) >= 2) {
+        /* (the number in the C locale, whatever the host's: luaconf.h) */
+        char *after = (char *)text;
+        n = anton_lua_str2number(text, &after, 0);
+        const bool number = after != text;
+        if (number && sscanf(after, "/%d%15s", &d, rest) >= 1) {
             luaL_argcheck(L, n > 0 && d > 0, 1, "failed: sync: a division such as \"1/4\"");
             beats = 4.0 * n / d;
-        } else if (sscanf(text, "%lf %15s", &n, rest) == 2
+        } else if (number && sscanf(after, " %15s", rest) == 1
                    && (strncmp(rest, "bar", 3) == 0)) {
             luaL_argcheck(L, n > 0, 1, "failed: sync: a number of bars such as \"2 bars\"");
             beats = 4.0 * n;

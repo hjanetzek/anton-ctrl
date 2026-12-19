@@ -1269,7 +1269,11 @@ static int str_format (lua_State *L) {
         case 'e': case 'E': case 'g': case 'G': {
           lua_Number n = luaL_checknumber(L, arg);
           addlenmod(form, LUA_NUMBER_FRMLEN);
+#if defined(l_sprintffloat)  /* Anton: in the C locale (luaconf.h) */
+          nb = l_sprintffloat(buff, maxitem, form, n);
+#else
           nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)n);
+#endif
           break;
         }
         case 'p': {

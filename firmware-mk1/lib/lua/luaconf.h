@@ -654,6 +654,37 @@
 ** Change that if you do not want to use C locales. (Code using this
 ** macro must include the header 'locale.h'.)
 */
+#if defined(ANTON_HOST)
+/*
+** Anton: the Lua runs inside a host's process (libanton, anton.lv2), whose
+** locale may have a decimal comma (Qt's setlocale(LC_ALL, "") under
+** LC_NUMERIC=de_DE): numbers are written and read with a '.' whatever the
+** thread's locale (host/bsp/hostluanumber.cpp). tostring and .. through
+** std::to_chars; tonumber, the lexer's numerals and string.format's floats
+** through strtod and printf in the C locale for the one call.
+*/
+int anton_lua_number2str(char *s, size_t size, const char *format, double n);
+double anton_lua_str2number(const char *s, char **end, int single);
+int anton_lua_format_float(char *s, size_t size, const char *format, double n);
+
+#undef lua_number2str
+#define lua_number2str(s,sz,n) \
+	anton_lua_number2str((s), (sz), LUA_NUMBER_FMT, (double)(n))
+#undef lua_str2number
+#define lua_str2number(s,p) \
+	((lua_Number)anton_lua_str2number((s), (p), sizeof(lua_Number) == sizeof(float)))
+#undef lua_strx2number
+#define lua_strx2number(s,p)	lua_str2number(s,p)
+#undef lua_number2strx
+#define lua_number2strx(L,b,sz,f,n) \
+	((void)L, anton_lua_format_float((b), (sz), (f), (double)(n)))
+/* string.format's %e, %f, %g (lstrlib.c) */
+#define l_sprintffloat(s,sz,f,n)	anton_lua_format_float((s), (sz), (f), (double)(n))
+#define lua_getlocaledecpoint()		'.'
+/* string comparison (lvm.c): bytes, not the locale's collation */
+#define l_strcoll(a,b)			strcmp((a), (b))
+#endif
+
 #if !defined(lua_getlocaledecpoint)
 #define lua_getlocaledecpoint()		(localeconv()->decimal_point[0])
 #endif

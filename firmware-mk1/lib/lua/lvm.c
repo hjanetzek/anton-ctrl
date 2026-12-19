@@ -378,7 +378,11 @@ static int l_strcmp (const TString *ls, const TString *rs) {
   const char *r = getstr(rs);
   size_t lr = tsslen(rs);
   for (;;) {  /* for each segment */
+#if defined(l_strcoll)  /* Anton: not the locale's collation (luaconf.h) */
+    int temp = l_strcoll(l, r);
+#else
     int temp = strcoll(l, r);
+#endif
     if (temp != 0)  /* not equal? */
       return temp;  /* done */
     else {  /* strings are equal up to a '\0' */
