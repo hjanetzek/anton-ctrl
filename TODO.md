@@ -632,6 +632,13 @@ DrivenByMoss. The emulator side:
 
 ## Zynthian integration (`docs/zynthian-integration.md`)
 
+- [x] **Numbers in the C locale whatever the host's** (2026-12-19, branch `wip/c-locale`): under
+      zynthian's `LC_NUMERIC=de_DE.UTF-8` (Qt's `setlocale(LC_ALL, "")`) `anton_stats` wrote
+      `"load":0,123` (the engine's OUTPUTS options showed "Refused") and Lua `tostring(0.5)`
+      `0,5`. Our floats through `to_chars`/`from_chars` (`host/core/hostnumber.h`), the Lua's
+      in `luaconf.h`, every thread by `hostThread` in a C locale, the calls under
+      `HostCLocaleScope`; `tests/locale_test.py`. Open: drop zynthian's workaround once a
+      package has it.
 - [ ] **Step details: a detail overlay and the long press** (`docs/native-sequencer-plan.md` §8):
   - [x] S1b-1 (2026-12-14, branch `s1b`; API 15 at the
         merge): detail pages (`"detail": true`, `pages.showDetail`/`closeDetail`/`getDetail`,

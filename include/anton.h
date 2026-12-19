@@ -321,6 +321,14 @@
  * Strings are UTF-8 (the firmware's own texts are 7-bit). JSON results are
  * returned in buffers the caller frees with anton_free().
  *
+ * Numbers: the library formats and parses numbers in the C locale regardless
+ * of the host's. A host under LC_NUMERIC=de_DE (Qt's setlocale(LC_ALL, ""))
+ * still gets "0.5" in the JSON (anton_stats, the page views, the lanes, the
+ * state), the value texts, anton.lv2's shared memory and a preset's Lua
+ * (tostring, tonumber, string.format; string comparison by bytes). It never
+ * calls setlocale(): its threads, and the calls for their duration, run in
+ * a C locale object of their own (uselocale), the caller's put back.
+ *
  * Errors are negative ANTON_E* codes; anton_last_error() tells the calling
  * thread's last failure in words.
  *

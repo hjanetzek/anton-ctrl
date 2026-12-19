@@ -493,6 +493,15 @@ an.source_unload(0); an.read_log(); an.destroy()
   for stops the runtime (`ANTON_EDEAD`) instead of exec'ing the host process: `anton_alive` turns 0
   (lock-free, for the ticks), the rings hand out what is left and then answer `ANTON_EDEAD`,
   `anton_read_log` still reads (the cause), and `anton_destroy` closes its JACK clients.
+- **Numbers in the C locale, whatever the host's:** a host that sets its locale from the
+  environment (Qt's `setlocale(LC_ALL, "")` under `LC_NUMERIC=de_DE.UTF-8`) still gets `0.5`,
+  never `0,5`, in the JSON, the value texts, anton.lv2's shared memory and the presets' Lua. Our
+  own code formats and parses floats with `std::to_chars`/`std::from_chars`
+  (`host/core/hostnumber.h`), the Lua writes and reads them in the C locale
+  (`firmware-mk1/lib/lua/luaconf.h`, `host/bsp/hostluanumber.cpp`), and every thread of ours
+  starts in a C locale object (`hostThread`, `host/core/hostlocale.h`; the calls switch the
+  caller's thread for their duration and put its locale back). `setlocale()` is never called.
+  `tests/locale_test.py`.
 - **Threads:** named (`anton-fw` the firmware's, `anton-jackin` each JACK client's
   delivery thread; JACK's process threads are libjack's own).
 - **Threads:** the firmware runs on its own thread; every call is thread-safe and queues a
@@ -909,6 +918,7 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `grid_fixtures_test.py`,
   `hostio_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`,
   `lv2shm_pages_test.py` and `shm_reader_test.py --writer real` (the plugin's UI state),
+  `locale_test.py` (the library and the plugin under de_DE.UTF-8, generated in the job),
   `tools/rename_gate.py`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.

@@ -38,6 +38,8 @@
  *   roll 0|1            the transport stopped or rolling
  *   slot I              "done slot I S": its shm_slot output port
  *   free I              deactivated, cleaned up
+ *   locale              "done locale NAME TEXT": the process's LC_NUMERIC and
+ *                       0.5 as its printf writes it
  *   quit                every instance left cleaned up; exit 0
  *
  * --cv DUMP (tests/lv2cv_test.py, with a bundle that has the preset
@@ -49,9 +51,14 @@
  * the LFOs' formulas; here: the LANES section of its shared memory (§3.7:
  * lanes 1, 3, 4 active with their names, 2 not, the ranges) and the saved
  * state (no port in it).
+ *
+ * ANTON_HARNESS_LOCALE=de_DE.UTF-8 (tests/locale_test.py): the process's
+ * locale set to it first, as a host does (Qt: setlocale(LC_ALL, "")); exit 77
+ * when it is not installed. The library's numbers must not follow it.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <locale.h>
 #include <lv2/atom/atom.h>
 #include <lv2/atom/util.h>
 #include <lv2/buf-size/buf-size.h>
@@ -809,6 +816,8 @@ static int serve(void)
             destroy(served[i]);
             served[i] = NULL;
             printf("done free\n");
+        } else if (!strcmp(word, "locale")) {
+            printf("done locale %s %.1f\n", setlocale(LC_NUMERIC, NULL), 0.5);
         } else if (!strcmp(word, "quit")) {
             pthread_mutex_unlock(&serve_lock);
             break;
@@ -839,6 +848,11 @@ int main(int argc, char **argv)
     }
     const int quick = argc > 2 && !strcmp(argv[2], "--quick");
     const int serving_mode = argc > 2 && !strcmp(argv[2], "--serve");
+    const char *locale = getenv("ANTON_HARNESS_LOCALE");
+    if (locale && *locale && !setlocale(LC_ALL, locale)) {
+        fprintf(stderr, "SKIP: the locale %s is not installed\n", locale);
+        return 77;
+    }
     static char bundle[4096];
     snprintf(bundle, sizeof bundle, "%s/", argv[1]);
     setenv("BUNDLE", bundle, 1);

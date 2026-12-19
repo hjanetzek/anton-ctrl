@@ -543,6 +543,10 @@ if(PYTHON3)
 		endforeach()
 		add_test(NAME lane_tryread_test COMMAND "$<TARGET_FILE:lane_tryread_test>"
 			--fixture "${T}/fixtures/modulation/lookahead.epr")
+		# under a host locale with a decimal comma (de_DE.UTF-8; a skip without one);
+		# anton.lv2's part when it is built
+		add_test(NAME locale_test COMMAND "${PYTHON3}" "${T}/locale_test.py"
+			--lib "$<TARGET_FILE_DIR:libanton>/libanton.so" --build "${CMAKE_BINARY_DIR}")
 	endif()
 	if(TARGET anton_lv2)
 		add_test(NAME shm_reader_test_real COMMAND "${PYTHON3}" "${T}/shm_reader_test.py"
