@@ -50,6 +50,8 @@
  * largest new entry it takes, half of it), ANTON_SHM_VIEW_DELAY_MS (a
  * sleep after each page view: a firmware thread answering late).
  */
+#include "hostlocale.h"
+#include "hostnumber.h"
 #include "lanes.h"
 #include "shm_publisher.h"
 #include "shm_writer.h"
@@ -288,14 +290,15 @@ class Parser
             out.type = Json::NUL;
             return true;
         }
-        char *stop = nullptr;
-        const std::string number(p, std::min<size_t>(64, (size_t)(end - p)));
-        out.n = strtod(number.c_str(), &stop);
-        if (stop == number.c_str()) {
+        /* not strtod: a JSON number in any locale (strtod reads "0.5" as 0
+         * under a host's LC_NUMERIC=de_DE) */
+        const char *stop = p;
+        out.n = hostParseDouble(p, end, 0, &stop);
+        if (stop == p) {
             return false;
         }
         out.type = Json::NUM;
-        p += stop - number.c_str();
+        p = stop;
         return true;
     }
 };
@@ -1253,8 +1256,10 @@ void burstCheck(Worker &wk, Inst &x, const Handoff &h, uint32_t served, int view
     x.files.setBurstDone(ag);
     w.burstStored = ag;
     if (wk.stats) {
-        x.logf(2, "anton: slot %d: shm stats: burst %u done in %.1f ms: %u page views, "
-               "queue depth %d\n", x.slot, ag, (double)(now - w.burstStart) / 1e6, w.burstCalls,
+        /* (floats as text: the host's log formats in the host's locale) */
+        x.logf(2, "anton: slot %d: shm stats: burst %u done in %s ms: %u page views, "
+               "queue depth %d\n", x.slot, ag,
+               hostFixed((double)(now - w.burstStart) / 1e6, 1).c_str(), w.burstCalls,
                w.burstDepth);
     }
 }
@@ -1328,8 +1333,9 @@ Turn serveSlot(Worker &wk, Inst &x, Handoff &h, uint64_t now)
     }
     if (wk.stats && now - w.statsAt >= 1000 * MS) {
         if (w.calls) {
-            x.logf(2, "anton: slot %d: shm stats: %u page views in %.2f s (%u value refreshes), "
-                   "queue depth max %d\n", x.slot, w.calls, (double)(now - w.statsAt) / 1e9,
+            x.logf(2, "anton: slot %d: shm stats: %u page views in %s s (%u value refreshes), "
+                   "queue depth max %d\n", x.slot, w.calls,
+                   hostFixed((double)(now - w.statsAt) / 1e9, 2).c_str(),
                    w.valueCalls, w.depthMax);
         }
         w.calls = w.valueCalls = 0;
@@ -1725,14 +1731,14 @@ int attach(anton_runtime *rt, int slot, Link *link, LogFn log, void *ctx)
             std::lock_guard<std::mutex> lock(wk.mu);
             wk.stop = false;
         }
-        wk.thread = new std::thread(workerLoop);
+        wk.thread = new std::thread(hostThread(workerLoop));
     }
     if (!p.thread) {
         {
             std::lock_guard<std::mutex> sleep(p.sleepLock);
             p.stop = false;
         }
-        p.thread = new std::thread(loop);
+        p.thread = new std::thread(hostThread(loop));
     }
     return 0;
 }

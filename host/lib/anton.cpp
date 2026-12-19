@@ -55,6 +55,8 @@
 
 #include "hostapi.h"
 #include "hostio.h"
+#include "hostlocale.h"
+#include "hostnumber.h"
 #include "hosttransport.h"
 #include "lanering.h"
 #include "load.h"
@@ -1204,7 +1206,7 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
         anton_value_event event = {};
         event.slot = from - 1;
         event.control = atoi(jsonRaw(json, "controlId").c_str());
-        event.value = atof(jsonRaw(json, "value").c_str());
+        event.value = hostParseDouble(jsonRaw(json, "value"));
         std::string midi = jsonRaw(json, "midiValue");
         event.midi_value = (midi.empty() || midi == "null") ? -1 : atoi(midi.c_str());
         event.origin = originOf(jsonUnquote(jsonRaw(json, "origin")));
@@ -1963,6 +1965,9 @@ static void registerExitHook()
 
 ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
 {
+    /* (this and every call that handles text: the C locale on the caller's
+     * thread for the call, its own put back; a net, hostlocale.h) */
+    HostCLocaleScope cLocale;
     anton_options options;
     anton_options_init(&options);
     if (!given || given->struct_size < (int)(offsetof(anton_options, dir) + sizeof(char *))
@@ -2109,7 +2114,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     hostLogf("host: anton %s: card %s, eeprom %s", anton_version(), rt->card.c_str(),
              rt->eeprom.c_str());
 
-    rt->firmware = std::thread(firmwareThread, rt);
+    rt->firmware = hostThread(firmwareThread, rt);
 
     std::unique_lock<std::mutex> guard(rt->bootLock);
     bool up = rt->bootChanged.wait_for(guard, std::chrono::milliseconds(options.timeout_ms > 0
@@ -2138,6 +2143,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
 
 ANTON_EXPORT void anton_destroy(anton_runtime *rt)
 {
+    HostCLocaleScope cLocale;
     if (!rt || rt != current.load()) {
         return;
     }
@@ -2205,6 +2211,7 @@ ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_
                              const char *lua_path, const char *jackname, int jack_out,
                              int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
@@ -2341,6 +2348,7 @@ ANTON_EXPORT int anton_source_load(anton_runtime *rt, int slot, const char *epr_
 
 ANTON_EXPORT int anton_source_unload(anton_runtime *rt, int slot, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -2396,6 +2404,7 @@ ANTON_EXPORT int anton_source_unload(anton_runtime *rt, int slot, int timeout_ms
 
 ANTON_EXPORT int anton_source_foreground(anton_runtime *rt, int slot, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = slot == -1 ? checkRuntime(rt) : checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -2425,6 +2434,7 @@ ANTON_EXPORT int anton_source_foreground(anton_runtime *rt, int slot, int timeou
 
 ANTON_EXPORT int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -2453,6 +2463,7 @@ ANTON_EXPORT int anton_source_ports(anton_runtime *rt, int slot, const char *jso
 
 ANTON_EXPORT int anton_source_layout(anton_runtime *rt, int slot, const char *layout)
 {
+    HostCLocaleScope cLocale;
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
@@ -2478,6 +2489,7 @@ ANTON_EXPORT int anton_source_layout(anton_runtime *rt, int slot, const char *la
 
 ANTON_EXPORT int anton_page_view(anton_runtime *rt, int slot, int page, char **json, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -2500,6 +2512,7 @@ ANTON_EXPORT int anton_page_view(anton_runtime *rt, int slot, int page, char **j
 
 ANTON_EXPORT int anton_pages(anton_runtime *rt, int slot, char **json, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -2545,6 +2558,7 @@ static int valueChange(anton_runtime *rt, int slot, int control, const char *val
 ANTON_EXPORT int anton_set_value(anton_runtime *rt, int slot, int control, const char *value_id,
                            double display_value, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     if (!isfinite(display_value) || fabs(display_value) > 2e9) {
         return fail(ANTON_EINVAL, "display_value out of range");
     }
@@ -2554,12 +2568,14 @@ ANTON_EXPORT int anton_set_value(anton_runtime *rt, int slot, int control, const
 ANTON_EXPORT int anton_step_value(anton_runtime *rt, int slot, int control, const char *value_id,
                             int steps, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     return valueChange(rt, slot, control, value_id, 1, steps, timeout_ms);
 }
 
 ANTON_EXPORT int anton_reset_value(anton_runtime *rt, int slot, int control, const char *value_id,
                              int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     return valueChange(rt, slot, control, value_id, 2, 0, timeout_ms);
 }
 
@@ -2623,6 +2639,7 @@ ANTON_EXPORT int anton_switch_pot(anton_runtime *rt, int slot, int pot, int down
 ANTON_EXPORT int anton_switch_control(anton_runtime *rt, int slot, int control, int pot, int down,
                                      int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -2673,6 +2690,7 @@ ANTON_EXPORT int anton_detail_close(anton_runtime *rt, int slot, int timeout_ms)
 ANTON_EXPORT int anton_set_active_value(anton_runtime *rt, int slot, int control, const char *value_id,
                                   int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -2695,6 +2713,7 @@ ANTON_EXPORT int anton_set_active_value(anton_runtime *rt, int slot, int control
 ANTON_EXPORT int anton_step_active_value(anton_runtime *rt, int slot, int control, int direction,
                                    int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -3216,6 +3235,7 @@ ANTON_EXPORT int anton_lane_horizon(anton_runtime *rt, int horizon_us)
 
 ANTON_EXPORT anton_lane_reader *anton_lane_reader_open(anton_runtime *rt)
 {
+    HostCLocaleScope cLocale;
     if (!rt || rt != current.load()) {
         fail(ANTON_EINVAL, "anton_lane_reader_open: a runtime");
         return nullptr;
@@ -3269,6 +3289,7 @@ ANTON_EXPORT anton_lane_reader *anton_lane_reader_open(anton_runtime *rt)
 
 ANTON_EXPORT int anton_lane_reader_close(anton_lane_reader *reader)
 {
+    HostCLocaleScope cLocale;
     anton_lane_reader *r = openedReader(reader);
     if (!r) {
         return fail(ANTON_EINVAL, "anton_lane_reader_close: a reader of the runtime's");
@@ -3351,6 +3372,7 @@ ANTON_EXPORT int anton_lane_reader_try_read(anton_lane_reader *reader, anton_lan
 ANTON_EXPORT int anton_lane_info(anton_runtime *rt, uint32_t lane_id, int32_t *slot, char *name,
                                  int size)
 {
+    HostCLocaleScope cLocale;
     if (!rt || lane_id == 0 || (name && size < 1)) {
         return ANTON_EINVAL;
     }
@@ -3402,9 +3424,7 @@ std::string jsonText(const std::string &text)
 
 std::string jsonNumber(double value)
 {
-    char text[32];
-    snprintf(text, sizeof text, "%.9g", value);
-    return text;
+    return hostGeneral(value, 9);
 }
 
 std::string unescapeName(const std::string &in)
@@ -3426,6 +3446,7 @@ std::string unescapeName(const std::string &in)
 
 ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
@@ -3562,6 +3583,7 @@ ANTON_EXPORT int anton_lanes(anton_runtime *rt, int slot, char **json, int timeo
 
 ANTON_EXPORT int anton_state_get(anton_runtime *rt, int slot, const char *path, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -3606,6 +3628,7 @@ ANTON_EXPORT int anton_state_get(anton_runtime *rt, int slot, const char *path, 
 
 ANTON_EXPORT int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
@@ -3726,6 +3749,7 @@ ANTON_EXPORT int anton_state_set(anton_runtime *rt, int slot, const char *path, 
 
 ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
 {
+    HostCLocaleScope cLocale;
     int problem = checkRuntime(rt);
     if (problem) {
         return problem;
@@ -3736,11 +3760,13 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
         char text[512];
         snprintf(text, sizeof text,
                  ",\"firmware\":{\"running\":true,\"passes\":%llu,\"longestPassUs\":%u,"
-                 "\"load\":%.3f,\"shownSlot\":%d,\"longestStallMs\":%.1f,"
-                 "\"lastLoadBlockMs\":%.1f,\"longestLoadBlockMs\":%.1f,\"loadsMeasured\":%llu}",
-                 (unsigned long long)loopStats.passes, loopStats.longestPassUs, runtimeLoad(),
-                 hostShownSlot() - 1, hostLongestStallUs() / 1000.0,
-                 rt->lastLoadBlockUs / 1000.0, rt->longestLoadBlockUs / 1000.0,
+                 "\"load\":%s,\"shownSlot\":%d,\"longestStallMs\":%s,"
+                 "\"lastLoadBlockMs\":%s,\"longestLoadBlockMs\":%s,\"loadsMeasured\":%llu}",
+                 (unsigned long long)loopStats.passes, loopStats.longestPassUs,
+                 hostFixed(runtimeLoad(), 3).c_str(), hostShownSlot() - 1,
+                 hostFixed(hostLongestStallUs() / 1000.0, 1).c_str(),
+                 hostFixed(rt->lastLoadBlockUs / 1000.0, 1).c_str(),
+                 hostFixed(rt->longestLoadBlockUs / 1000.0, 1).c_str(),
                  (unsigned long long)rt->loadsMeasured);
         out += text;
         size_t queued;
@@ -3824,13 +3850,13 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
         }
         snprintf(text, sizeof text,
                  ",\"jack\":{\"running\":%s,\"clients\":%d,\"xruns\":%llu,\"following\":%s,"
-                 "\"bpm\":%.3f,\"rolling\":%s,\"quarter\":%.4f,\"pulses\":%llu,\"starts\":%llu,"
+                 "\"bpm\":%s,\"rolling\":%s,\"quarter\":%s,\"pulses\":%llu,\"starts\":%llu,"
                  "\"stops\":%llu,\"continues\":%llu,\"relocations\":%llu,\"joins\":%llu,"
                  "\"interpolatedCycles\":%llu,\"stalls\":%llu,\"placed\":%llu,"
                  "\"placedLate\":%llu,\"placeDropped\":%llu,\"client\":",
                  clients ? "true" : "false", clients, (unsigned long long)xruns,
-                 transport.following ? "true" : "false", (double)transport.bpm,
-                 transport.rolling ? "true" : "false", transport.quarter,
+                 transport.following ? "true" : "false", hostFixed(transport.bpm, 3).c_str(),
+                 transport.rolling ? "true" : "false", hostFixed(transport.quarter, 4).c_str(),
                  (unsigned long long)transport.pulses, (unsigned long long)transport.starts,
                  (unsigned long long)transport.stops, (unsigned long long)transport.continues,
                  (unsigned long long)transport.relocations, (unsigned long long)transport.joins,
@@ -3844,10 +3870,11 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
             const HostIoSharedStats shared = hostIoSharedStats();
             snprintf(text, sizeof text,
                      ",\"hostio\":{\"ports\":%d,\"cycles\":%llu,\"resets\":%llu,"
-                     "\"joined\":%llu,\"waits\":%llu,\"usPerFrame\":%.5f,\"meanFrames\":%.2f}",
+                     "\"joined\":%llu,\"waits\":%llu,\"usPerFrame\":%s,\"meanFrames\":%s}",
                      hostioPorts, (unsigned long long)shared.cycles,
                      (unsigned long long)shared.resets, (unsigned long long)shared.joined,
-                     (unsigned long long)shared.waits, shared.usPerFrame, shared.meanFrames);
+                     (unsigned long long)shared.waits, hostFixed(shared.usPerFrame, 5).c_str(),
+                     hostFixed(shared.meanFrames, 2).c_str());
             out += text;
         }
         int watched = 0;
@@ -3968,6 +3995,7 @@ ANTON_EXPORT void anton_hostio_options_init(anton_hostio_options *options)
 ANTON_EXPORT anton_hostio *anton_hostio_open(anton_runtime *rt, int slot,
                                              const anton_hostio_options *given, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkRuntime(rt);
     if (problem) {
         return nullptr;
@@ -4056,6 +4084,7 @@ ANTON_EXPORT anton_hostio *anton_hostio_open(anton_runtime *rt, int slot,
 
 ANTON_EXPORT int anton_hostio_close(anton_hostio *io, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     if (!io) {
         return fail(ANTON_EINVAL, "anton_hostio_close: no port");
     }
@@ -4095,6 +4124,7 @@ ANTON_EXPORT int anton_hostio_cycle(anton_hostio *io, anton_hostio_cycle_args *a
 
 ANTON_EXPORT int anton_request_paint(anton_runtime *rt, int slot, int control, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;
@@ -4112,6 +4142,7 @@ ANTON_EXPORT int anton_request_paint(anton_runtime *rt, int slot, int control, i
 
 ANTON_EXPORT int anton_widget_watch(anton_runtime *rt, int slot, int control, int on, int timeout_ms)
 {
+    HostCLocaleScope cLocale;
     int problem = checkSource(rt, slot);
     if (problem) {
         return problem;

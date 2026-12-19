@@ -30,6 +30,7 @@
  */
 #include "midicycle.h"
 #include "hostapi.h"
+#include "hostlocale.h"
 #include "hosttransport.h"
 #include "midi.h"
 
@@ -507,7 +508,7 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
         self->timedRings[p] = new Ring(1 << 14);
     }
     sem_init(&self->inReady, 0, 0);
-    self->deliverer = std::thread(deliverThread, self);
+    self->deliverer = hostThread(deliverThread, self);
     {
         std::lock_guard<std::mutex> guard(registryLock);
         registry.push_back(self);

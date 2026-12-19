@@ -37,6 +37,7 @@
 #include "qtfrontend.h"
 #include "hiresqt.h"
 #include "hostapi.h"
+#include "hostlocale.h"
 
 #include <QFont>
 #include <QGuiApplication>
@@ -945,7 +946,7 @@ bool hiresStart(int scale, int argc, char **argv)
         shadows[i].active = true;
     }
     rendering = true;
-    renderThread = std::thread(renderLoop);
+    renderThread = hostThread(renderLoop);
     hostHiResInstall(&sink);
     fprintf(stderr, "host: hi-res display at %dx (%dx%d), rendered on its own thread\n", s,
             screenWidth * s, screenHeight * s);

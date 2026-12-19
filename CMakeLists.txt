@@ -444,7 +444,7 @@ if(LV2 AND TARGET libanton AND PkgConfig_FOUND)
 			"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/shm_publisher.cpp"
 			"${CMAKE_CURRENT_SOURCE_DIR}/plugins/lv2/shm_writer.cpp")
 		target_include_directories(anton_lv2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
-			${LV2HEADERS_INCLUDE_DIRS})
+			"${HOST}/core" ${LV2HEADERS_INCLUDE_DIRS})
 		target_compile_options(anton_lv2 PRIVATE -Wall -Wno-unused-parameter ${SANITIZE_FLAGS})
 		# libanton.so.1 dynamically: every instance and plugin of a process
 		# shares its one runtime; never unloaded (the runtime's threads). The

@@ -5,6 +5,8 @@
  */
 #include "simtransport.h"
 #include "hosttransport.h"
+#include "hostlocale.h"
+#include "hostnumber.h"
 
 #include <atomic>
 #include <math.h>
@@ -78,11 +80,12 @@ std::string describe(const HostTransportPosition &p)
 {
     char text[256];
     snprintf(text, sizeof text,
-             "position %s change %u start %.4f beats %.4f origin %.4f gen %u genBeats %.4f "
-             "prevGen %u prevEnd %.4f",
+             "position %s change %u start %s beats %s origin %s gen %u genBeats %s "
+             "prevGen %u prevEnd %s",
              p.rolling ? "rolling" : p.starting ? "starting" : "stopped", (unsigned)p.change,
-             p.start, p.beats, p.origin, (unsigned)p.gen, p.genBeats, (unsigned)p.prevGen,
-             p.prevEnd);
+             hostFixed(p.start, 4).c_str(), hostFixed(p.beats, 4).c_str(),
+             hostFixed(p.origin, 4).c_str(), (unsigned)p.gen, hostFixed(p.genBeats, 4).c_str(),
+             (unsigned)p.prevGen, hostFixed(p.prevEnd, 4).c_str());
     return text;
 }
 
@@ -186,7 +189,7 @@ std::string simTransportCommand(const char *args)
         in.rolling = strcmp(a, "roll") == 0;
         in.starting = strcmp(a, "start") == 0;
         in.frame = (uint64_t)atoll(b);
-        const double bpm = atof(c);
+        const double bpm = hostParseDouble(c);
         const uint32_t nframes = n >= 5 ? (uint32_t)atoi(d) : 256;
         bbtOf(in.frame / (double)rate * bpm / 60.0, bpm, n >= 6 && strcmp(e, "int") == 0, in);
         std::lock_guard<std::mutex> guard(lock);
@@ -201,7 +204,7 @@ std::string simTransportCommand(const char *args)
                              : strcmp(b, "prev") == 0 ? p.prevGen
                                                       : (uint32_t)strtoul(b, nullptr, 10);
         bool late = false;
-        const int64_t at = hostTransportPlace(p, atof(a), gen, strcmp(c, "on") == 0, &late);
+        const int64_t at = hostTransportPlace(p, hostParseDouble(a), gen, strcmp(c, "on") == 0, &late);
         if (at == HostPlaceLater) {
             return "later";
         }
@@ -213,18 +216,18 @@ std::string simTransportCommand(const char *args)
     if (strcmp(what, "run") == 0 && n >= 2) {
         end();
         running = new Running;
-        running->bpm = atof(a);
+        running->bpm = hostParseDouble(a);
         running->nframes = n >= 3 ? (uint32_t)atoi(b) : 256;
         Running *r = running;
-        const double bpm = atof(a);
-        running->thread = std::thread([r, bpm] { run(r, bpm); });
+        const double bpm = hostParseDouble(a);
+        running->thread = hostThread([r, bpm] { run(r, bpm); });
         return "ok";
     }
     if (!running) {
         return "error: hosttransport: not running (hosttransport run BPM)";
     }
     if (strcmp(what, "tempo") == 0 && n >= 2) {
-        running->bpm = atof(a);
+        running->bpm = hostParseDouble(a);
     } else if (strcmp(what, "locate") == 0 && n >= 2) {
         running->locate = atoll(a);
     } else if (strcmp(what, "start") == 0) {

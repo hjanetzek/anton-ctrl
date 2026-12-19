@@ -103,6 +103,7 @@
 #include "control.h"
 #include "portmap.h"
 #include "hostapi.h"
+#include "hostnumber.h"
 #include "hosthires.h"
 #include "load.h"
 #include "midi.h"
@@ -256,8 +257,8 @@ static void lanesFlush(void)
         }
         lane.fresh = false;
         char text[192];
-        int n = snprintf(text, sizeof text, "lane %u %u %s %.9g", lane.bank, lane.slot, lane.name,
-                         (double)lane.value);
+        int n = snprintf(text, sizeof text, "lane %u %u %s %s", lane.bank, lane.slot, lane.name,
+                         hostGeneral(lane.value, 9).c_str());
         if (n > 0 && (size_t)n < sizeof text) {
             sendto(controlSocket, text, (size_t)n, 0, (sockaddr *)&lanesTarget,
                    sizeof lanesTarget);
@@ -359,8 +360,9 @@ static std::string withRanges(const std::string &lines)
                                        : (r.min >= -1 && r.max <= 1) ? "-1..1"
                                                                      : "raw";
                     char text[96];
-                    snprintf(text, sizeof text, " min %.6g max %.6g range %s", (double)r.min,
-                             (double)r.max, declared.empty() ? seen : declared.c_str());
+                    snprintf(text, sizeof text, " min %s max %s range %s",
+                             hostGeneral(r.min, 6).c_str(), hostGeneral(r.max, 6).c_str(),
+                             declared.empty() ? seen : declared.c_str());
                     extra = text;
                 }
             }
@@ -376,15 +378,25 @@ static std::string lanesCommand(const char *arguments, const sockaddr_in &sender
 {
     char verb[16] = "", target[96] = "";
     double rate = 200;
-    int got = sscanf(arguments, "%15s %95s %lf", verb, target, &rate);
+    int consumed = 0;
+    int got = sscanf(arguments, "%15s %95s %n", verb, target, &consumed);
+    if (got == 2 && consumed > 0) {
+        const char *from = arguments + consumed, *stop = from;
+        const double given = hostParseDouble(from, from + strlen(from), rate, &stop);
+        if (stop != from) {
+            rate = given;
+            got = 3;
+        }
+    }
     if (strcmp(verb, "list") == 0) {
         std::string text = withRanges(hostDescribeLanes());
         if (lanesOn) {
             char line[160];
             char host[INET_ADDRSTRLEN] = "";
             inet_ntop(AF_INET, &lanesTarget.sin_addr, host, sizeof host);
-            snprintf(line, sizeof line, "%ssubscriber %s:%u rate %g datagrams %llu",
-                     text.empty() ? "" : "\n", host, ntohs(lanesTarget.sin_port), lanesRate,
+            snprintf(line, sizeof line, "%ssubscriber %s:%u rate %s datagrams %llu",
+                     text.empty() ? "" : "\n", host, ntohs(lanesTarget.sin_port),
+                     hostGeneral(lanesRate, 6).c_str(),
                      (unsigned long long)lanesSent);
             text += line;
         }
@@ -406,8 +418,8 @@ static std::string lanesCommand(const char *arguments, const sockaddr_in &sender
         char reply[160];
         char host[INET_ADDRSTRLEN] = "";
         inet_ntop(AF_INET, &address.sin_addr, host, sizeof host);
-        snprintf(reply, sizeof reply, "ok lanes %s:%u rate %g", host, ntohs(address.sin_port),
-                 rate);
+        snprintf(reply, sizeof reply, "ok lanes %s:%u rate %s", host, ntohs(address.sin_port),
+                 hostGeneral(rate, 6).c_str());
         return reply;
     }
     if (strcmp(verb, "unsubscribe") == 0) {
@@ -439,8 +451,8 @@ static void controlPipeOut(uint8_t bank, uint8_t slot, const char *name, float v
      * instance on this machine */
     const uint64_t time = monotonicMicros() - (uint32_t)(micros() - timeUs);
     char text[192];
-    int n = snprintf(text, sizeof text, "pipe sample %u %u %s %.9g %llu", bank, slot, escaped,
-                     (double)value, (unsigned long long)time);
+    int n = snprintf(text, sizeof text, "pipe sample %u %u %s %s %llu", bank, slot, escaped,
+                     hostGeneral(value, 9).c_str(), (unsigned long long)time);
     if (n <= 0 || (size_t)n >= sizeof text) {
         return;
     }
@@ -486,7 +498,15 @@ static std::string pipeCommand(const char *arguments, const sockaddr_in &sender)
         char raw[128] = "", name[32];
         double value = 0;
         unsigned long long time = 0;
-        int got = sscanf(rest, "%u %u %127s %lf %llu", &bank, &slot, raw, &value, &time);
+        int at = 0;
+        int got = sscanf(rest, "%u %u %127s %n", &bank, &slot, raw, &at);
+        if (got == 3 && at > 0) {
+            const char *from = rest + at, *stop = from;
+            value = hostParseDouble(from, from + strlen(from), 0, &stop);
+            if (stop != from) {
+                got = 4 + (sscanf(stop, "%llu", &time) == 1 ? 1 : 0);
+            }
+        }
         if (got < 4 || bank < 1 || bank > 6 || slot < 1 || slot > 12
             || !unescapeName(raw, name, sizeof name)) {
             return quiet ? "" : "error: pipe send BANK(1-6) SLOT(1-12) NAME VALUE";
@@ -725,9 +745,9 @@ static std::string handle(const char *command, const sockaddr_in &sender)
         char reply[256];
         snprintf(reply,
                  sizeof reply,
-                 "uptime %.3f loops %llu timers %llu preempted %llu longest-pass-us %u heap %zu "
+                 "uptime %s loops %llu timers %llu preempted %llu longest-pass-us %u heap %zu "
                  "heap-peak %zu",
-                 uptimeSeconds(),
+                 hostFixed(uptimeSeconds(), 3).c_str(),
                  (unsigned long long)loopStats.passes,
                  (unsigned long long)stats.timerCalls,
                  (unsigned long long)stats.preemptRuns,

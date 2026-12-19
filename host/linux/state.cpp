@@ -41,6 +41,7 @@
  */
 #include "state.h"
 #include "hostapi.h"
+#include "hostnumber.h"
 #include "midi.h"
 #include "presetfiles.h"
 
@@ -232,7 +233,8 @@ std::string stageFiles(const std::string &file, const std::string &card, int int
     const double ms = (double)(now.tv_sec - started.tv_sec) * 1000
                       + (now.tv_nsec - started.tv_nsec) / 1e6;
     if (problem.empty()) {
-        hostLogf("host: state set: %s staged into %s (%.1f ms)", file.c_str(), card.c_str(), ms);
+        hostLogf("host: state set: %s staged into %s (%s ms)", file.c_str(), card.c_str(),
+                 hostFixed(ms, 1).c_str());
     } else {
         hostLogf("host: state set failed: %s", problem.c_str());
     }

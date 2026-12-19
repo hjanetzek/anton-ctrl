@@ -37,6 +37,7 @@
  */
 #include "alsamidi.h"
 #include "hostapi.h"
+#include "hostlocale.h"
 #include "midi.h"
 
 #include <algorithm>
@@ -579,8 +580,8 @@ bool alsaMidiStart(const char *usbHost, bool through, const char *clientName)
         std::lock_guard<std::mutex> guard(seqLock);
         scanUsbHost();
     }
-    std::thread(deliverThread).detach();
-    std::thread(inputThread).detach();
+    hostThread(deliverThread).detach();
+    hostThread(inputThread).detach();
     return true;
 }
 

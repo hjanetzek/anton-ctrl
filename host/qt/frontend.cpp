@@ -23,6 +23,7 @@
 #include "ScreenItem.h"
 #include "control.h"
 #include "hostapi.h"
+#include "hostlocale.h"
 #include "hosthires.h"
 
 #include <QGuiApplication>
@@ -202,7 +203,7 @@ bool qtFrontendRun(const QtFrontendOptions &options, void (*firmware)(void))
     });
     quitPoll.start(20);
 
-    std::thread thread(firmware);
+    std::thread thread = hostThread(firmware);
     QGuiApplication::exec();
     open = false;
     hiresSetPublishCallback(nullptr);

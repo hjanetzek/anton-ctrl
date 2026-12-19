@@ -18,6 +18,7 @@
  */
 #include "jackmidi.h"
 #include "hostapi.h"
+#include "hostnumber.h"
 #include "hosttransport.h"
 #include "midi.h"
 
@@ -438,13 +439,14 @@ std::string JackMidiClient::describe(void) const
     const MidiTransportStats transport = midiCycleTransportStats();
     char text[512];
     snprintf(text, sizeof text,
-             "jack client %s rate %u period %u transport %s %s bpm %.3f quarter %.4f bar %d "
+             "jack client %s rate %u period %u transport %s %s bpm %s quarter %s bar %d "
              "beat %d tick %d pulses %llu cycles %llu in %llu out %llu dropped-in %llu "
              "dropped-out %llu%s",
              self->core.name().c_str(), jack_get_sample_rate(self->client),
              jack_get_buffer_size(self->client),
              self->core.options().transport ? "followed" : "ignored",
-             stats.rolling ? "rolling" : "stopped", (double)stats.bpm, transport.quarter,
+             stats.rolling ? "rolling" : "stopped", hostFixed(stats.bpm, 3).c_str(),
+             hostFixed(transport.quarter, 4).c_str(),
              transport.bar, transport.beat, transport.tick, (unsigned long long)stats.pulses,
              (unsigned long long)stats.cycles, (unsigned long long)stats.eventsIn,
              (unsigned long long)stats.eventsOut, (unsigned long long)stats.droppedIn,
