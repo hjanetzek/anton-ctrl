@@ -216,7 +216,7 @@ jobs:
         run: tests/shm_reader_test.py --writer real
       - name: tests/presetfiles_test.sh
         run: tests/presetfiles_test.sh
-      - name: tests/locale_test.py (a skip: musl's printf is C-numeric in every locale)
+      - name: "tests/locale_test.py (a skip: musl's printf is C-numeric in every locale)"
         run: |
           status=0
           tests/locale_test.py || status=$?
