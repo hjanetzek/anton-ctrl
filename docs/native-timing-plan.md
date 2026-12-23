@@ -166,23 +166,31 @@ suspension and the end void what is ahead. After a revision the coalescing goes 
 send the revision kept (the last 8 kept per target). anton_stats "modulation" `aheadSent`,
 `aheadRevisions`; `modulation.stats()` the same.
 
-**T5, measured** (the Arch VM, jackd2 dummy driver, 256 frames at 48 kHz, 4 vCPUs,
-`tools/vm-test.sh --data timing`; `tests/timing_test.py --jack --compare`: build/jacktest reads the
-source's midi_out with each event's frame; each onset against its scheduled time's grid, the
-phase their median, so the constant latency of a period is left out; loads: data/'s presets and
-the fixtures loaded into another slot over and over, the firmware's longest stall 27 ms):
+**T5, measured** (the Arch VM, jackd2's dummy driver, 256 frames at 48 kHz, 4 vCPUs on a
+busy host, `tools/vm-test.sh --data timing`; `tests/timing_test.py --jack --compare`, pattern_test's
+method: build/jacktest reads the source's midi_out, each onset against its scheduled time's grid,
+its phase and step fitted, so the constant latency of a period is left out. Each onset is taken at
+its frame's time by the server's clock (`jacktest --times`, `jack_frames_to_time`: the mapping a
+client placing by time uses), not at frame / rate: a busy VM's dummy driver ran its frames up to
+0.4% off CLOCK_MONOTONIC in one run, which moved perfectly placed onsets by up to 4.6 ms against a
+nominal-rate grid. Loads: data/'s presets and the fixtures loaded into another slot over and over,
+the firmware thread held up to 29 ms by one):
 
 | | midi.at, idle | midi.at, loads | CC square edges, idle | CC square edges, loads |
 | --- | --- | --- | --- | --- |
-| API 21 (horizon: period + 2 ms) | 0.021 ms (240 notes) | 0.042 ms (320) | 0.042 ms (58) | 0.042 ms (79) |
-| output timer (`midi_horizon_us = -1`) | 0.771 ms, 193 of 240 over 0.1 ms | 1.708 ms (p99 0.854) | 0.521 ms | 0.646 ms |
+| API 21 (horizon: period + 2 ms) | 0.015 ms (239 notes) | 0.017 ms (320) | 0.012 ms (59) | 0.013 ms (79) |
+| output timer (`midi_horizon_us = -1`) | 0.848 ms, 182 of 239 over 0.1 ms | 1.296 ms (p99 0.904) | 0.602 ms | 0.556 ms |
 
-(largest offset from the grid; a frame is 0.021 ms; none missing, none late: `aheadLate` 0.)
-Through a host-I/O port (`build/timing_rt_test`, the same VM): midi.at within 0.008 ms idle and
-0.009 ms during 93 loads, the square's edges within 0.008 / 0.013 ms and across 20 revisions
-(3 messages dropped by them) 0.007 ms, the 14-bit pairs all at one frame; on the host
-(x86 desktop, data/'s presets loading): the output timer's 0.9 ms idle and 5.6 ms (midi.at) /
-7.4 ms (CC) during loads against 0.02 ms with the horizon.
+(largest offset from the grid; a frame is 0.021 ms; none missing; `aheadLate` 8 of 11660 messages,
+half a frame or more after their cycle.) Through a host-I/O port (`build/timing_rt_test`, the same
+VM): midi.at within 0.006 ms idle and 0.016 ms during 93 loads, the square's edges within 0.012 /
+0.008 ms and across 20 revisions 0.012 ms, the 14-bit pairs all at one frame, no allocation and no
+lock in 2400 cycles; on the host (x86 desktop, data/'s presets loading): the output timer's 0.9 ms
+idle and 5.6 ms (midi.at) / 7.4 ms (CC) during loads against 0.02 ms with the horizon. pattern_test
+--jack, modulation_test --jack, anton_test --jack and jack_test pass in the same VM. On CI's
+runners a load holds the firmware thread past the horizon and a period now and then (notes and
+edges late or skipped); the tests say so (the longest load block, the process thread's or the
+server's missed cycles) and then check most of the grid only.
 
 **Open.** pipewire's figures (only jackd2 measured); T3 (`schedule` ahead), T4 (transforms in
 the cycle); `midi.at{beat=}` (skipped: S1 patterns cover sequencing by the beat). A stall of the
