@@ -120,3 +120,73 @@ public:
 private:
     uint8_t saved;
 };
+
+/*
+ * Note ids and per-note expression (the host's, docs/mpe-plan.md A1, A2;
+ * zero and unused on the unit). midiSendNote: what is sent now is for that
+ * note (an output's note on or off; id 0: the host's table gives a note on
+ * one, a note off its key's oldest), with its parent and the record's
+ * flags (host/bsp/hostnotes.h). midiInNote*: the message being handled
+ * (processMidi): its note's id (0 none) and the expression it carries
+ * (kind 0: none; 1 pitch, 2 pressure, 3 timbre).
+ */
+struct MidiNoteMeta {
+    uint32_t id;
+    uint32_t parent;
+    uint8_t flags;
+};
+extern MidiNoteMeta midiSendNote;
+extern uint32_t midiInNoteId;
+extern uint8_t midiInExprKind;
+extern float midiInExprValue;
+/* the host's: a note on or off that leaves through the firmware's port
+ * buffers (not stamped) with midiSendNote.id set, for the host's output to
+ * know it again (host/bsp/hostmidi.cpp); interface as
+ * MidiInterface::Type, channel 1-16 */
+extern void (*midiNoteSentHook)(uint8_t tag, uint8_t interface, uint8_t port, uint8_t status,
+                                uint8_t channel, uint8_t key);
+
+class MidiSendNoteScope
+{
+public:
+    MidiSendNoteScope(uint32_t id, uint32_t parent, uint8_t flags) : saved(midiSendNote)
+    {
+        midiSendNote.id = id;
+        midiSendNote.parent = parent;
+        midiSendNote.flags = flags;
+    }
+    ~MidiSendNoteScope()
+    {
+        midiSendNote = saved;
+    }
+    MidiSendNoteScope(const MidiSendNoteScope &) = delete;
+    MidiSendNoteScope &operator=(const MidiSendNoteScope &) = delete;
+
+private:
+    MidiNoteMeta saved;
+};
+
+class MidiInNoteScope
+{
+public:
+    MidiInNoteScope(uint32_t id, uint8_t kind, float value)
+        : savedId(midiInNoteId), savedKind(midiInExprKind), savedValue(midiInExprValue)
+    {
+        midiInNoteId = id;
+        midiInExprKind = kind;
+        midiInExprValue = value;
+    }
+    ~MidiInNoteScope()
+    {
+        midiInNoteId = savedId;
+        midiInExprKind = savedKind;
+        midiInExprValue = savedValue;
+    }
+    MidiInNoteScope(const MidiInNoteScope &) = delete;
+    MidiInNoteScope &operator=(const MidiInNoteScope &) = delete;
+
+private:
+    uint32_t savedId;
+    uint8_t savedKind;
+    float savedValue;
+};

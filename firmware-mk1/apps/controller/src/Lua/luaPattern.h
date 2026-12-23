@@ -109,3 +109,13 @@ extern bool (*patternSendAt)(uint8_t tag,
                              uint64_t micros64,
                              double beats,
                              uint32_t gen);
+/* The host's note ids (docs/mpe-plan.md A2, A6; nullptr on the unit): a new
+ * id for a note a pattern plays, and an expression for that note (kind 1
+ * pitch in semitones, 2 pressure, 3 timbre 0..1; micros64 its time,
+ * stamped, 0 now) */
+extern uint32_t (*patternNewNoteId)(void);
+extern bool (*patternSendExpression)(uint8_t tag,
+                                     uint32_t id,
+                                     uint8_t kind,
+                                     float value,
+                                     uint64_t micros64);

@@ -81,4 +81,10 @@ public:
     /* the preset context (MidiOwner.h): out, the one it is sent for; in,
      * the only one it reaches. 0: none, every one */
     uint8_t tag = 0;
+    /* in, the host's (docs/mpe-plan.md A1): the note's id (0: none, or not
+     * given: the firmware's delivery gives one), the expression it carries
+     * (0: none; MidiOwner.h midiInNote*) */
+    uint32_t noteId = 0;
+    uint8_t exprKind = 0;
+    float exprValue = 0;
 };

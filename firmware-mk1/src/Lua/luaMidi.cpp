@@ -31,6 +31,7 @@
 #include <set>
 #include "luaPaint.h"
 #include "luaTransport.h"
+#include "MidiOwner.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -58,6 +59,13 @@
  * the note-offs for its notes after the last of them). The unit's ports,
  * and a host output without a time (ALSA), keep the timer.
  */
+#ifdef ANTON_HOST
+/* note ids and per-note expression (host/bsp/hostmidi.cpp; docs/mpe-plan.md
+ * A2, A3) */
+uint32_t hostNoteIdOut(void);
+bool hostNoteExpression(uint8_t tag, uint32_t id, uint8_t kind, float value, uint64_t micros64);
+#endif
+
 namespace
 {
     /* whose send is being held now (heldSend sets it) */
@@ -74,6 +82,12 @@ namespace
         uint8_t data2;
         /* the context that sent it: its end drops its held messages only */
         PresetContext *owner;
+        /* the note it is for (the host's: MidiOwner.h midiSendNote), and an
+         * expression instead of a message (exprKind not 0: midi.sendExpression
+         * held) */
+        MidiNoteMeta note;
+        uint8_t exprKind;
+        float exprValue;
     };
     /* In time order; the same time in the order they were sent. Added to on
      * the main loop with interrupts masked, taken from on the interrupt. */
@@ -153,7 +167,42 @@ namespace
                 at--;
             }
             held[at] = { holdOwner->midiHoldUntil, holdOwner->midiHoldUntilUs, interface, port,
-                         type, channel, data1, data2, holdOwner };
+                         type, channel, data1, data2, holdOwner, midiSendNote, 0, 0 };
+            heldCount = heldCount + 1;
+            taken = true;
+        }
+        __enable_irq();
+        return (taken);
+    }
+
+    /* midi.sendExpression under midi.at: held as a message is (true), or
+     * not (false: send it now) */
+    bool holdExpression(uint32_t id, uint8_t kind, float value)
+    {
+        bool taken = false;
+        if (!holdOwner || !holdOwner->midiHolding
+            || ((int32_t)(holdOwner->midiHoldUntil - millis()) <= 0)) {
+            return (false);
+        }
+        __disable_irq();
+        if (heldCount < maxHeld) {
+            size_t at = heldCount;
+            while ((at > 0) && (held[at - 1].dueUs > holdOwner->midiHoldUntilUs)) {
+                held[at] = held[at - 1];
+                at--;
+            }
+            held[at] = { holdOwner->midiHoldUntil,
+                         holdOwner->midiHoldUntilUs,
+                         MidiInterface::Type::MidiAll,
+                         0,
+                         MidiMessage::Type::InvalidType,
+                         0,
+                         0,
+                         0,
+                         holdOwner,
+                         { id, 0, 0 },
+                         kind,
+                         value };
             heldCount = heldCount + 1;
             taken = true;
         }
@@ -295,7 +344,8 @@ int luaopen_midi(lua_State *L)
     for (const luaL_Reg *function = midi_functions; function->name; function++) {
         if (!strcmp(function->name, "sendSysex") || !strcmp(function->name, "flush")
             || !strcmp(function->name, "at") || !strcmp(function->name, "getPending")
-            || !strcmp(function->name, "portName") || !strcmp(function->name, "portRoute")) {
+            || !strcmp(function->name, "portName") || !strcmp(function->name, "portRoute")
+            || !strcmp(function->name, "parent")) {
             continue;
         }
         lua_pushcfunction(L, function->func);
@@ -366,6 +416,83 @@ int midi_portRoute(lua_State *L)
             break;
     }
     return (1);
+}
+
+/*
+ * Note ids and per-note expression, Anton's (LUA-API.md "Anton
+ * extensions", docs/mpe-plan.md A3): midi.sendExpression(id, kind, value)
+ * for a note the script sent (its id from midi.sendNoteOn): kind "pitch"
+ * (semitones off its key, -96..96), "pressure" or "timbre" (0..1); held by
+ * midi.at as a message is. True when the note sounds (or is on its way),
+ * false when not. midi.parent(id [, {replay = true}]): the notes sent after
+ * it are made from note id (a received one's, or a sent one's) until
+ * midi.parent(); replay: they take its modulation from its start (an echo)
+ * rather than its present (an arpeggio's step).
+ */
+uint8_t midi_expressionKind(const char *name)
+{
+    if (!strcmp(name, "pitch") || !strcmp(name, "bend")) {
+        return (1);
+    }
+    if (!strcmp(name, "pressure")) {
+        return (2);
+    }
+    if (!strcmp(name, "timbre")) {
+        return (3);
+    }
+    return (0);
+}
+
+int midi_sendExpression(lua_State *L)
+{
+    LUA_PAINT_PURITY(L, "midi.sendExpression");
+    const lua_Integer id = luaL_checkinteger(L, 1);
+    const char *name = luaL_checkstring(L, 2);
+    lua_Number value = luaL_checknumber(L, 3);
+    const uint8_t kind = midi_expressionKind(name);
+    if (kind == 0) {
+        return (luaL_error(L, "midi.sendExpression: kind is \"pitch\", \"pressure\" or \"timbre\", not \"%s\"", name));
+    }
+    if ((id <= 0) || (id > 0x7FFFFFFF)) {
+        return (luaL_error(L, "midi.sendExpression: %d is not a note's id", (int)id));
+    }
+    if (kind == 1) {
+        value = (value < -96) ? -96 : (value > 96) ? 96 : value;
+    } else {
+        value = (value < 0) ? 0 : (value > 1) ? 1 : value;
+    }
+    PresetContext &context = ctx(L);
+    bool sent = true;
+    if (!holdExpression((uint32_t)id, kind, (float)value)) {
+        sent = hostNoteExpression(contextTag(context), (uint32_t)id, kind, (float)value, 0);
+    }
+    lua_pushboolean(L, sent);
+    return (1);
+}
+
+int midi_parent(lua_State *L)
+{
+    PresetContext &context = ctx(L);
+    if (lua_isnoneornil(L, 1)) {
+        context.midiParent = 0;
+        context.midiParentFlags = 0;
+        return (0);
+    }
+    const lua_Integer id = luaL_checkinteger(L, 1);
+    if ((id < 0) || (id > 0x7FFFFFFF)) {
+        return (luaL_error(L, "midi.parent: %d is not a note's id", (int)id));
+    }
+    bool replay = false;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_getfield(L, 2, "replay");
+        replay = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+    }
+    context.midiParent = (uint32_t)id;
+    /* (host/bsp/hostnotes.h hostNoteFlagReplay) */
+    context.midiParentFlags = (id != 0 && replay) ? 0x20 : 0;
+    return (0);
 }
 #endif
 
@@ -446,6 +573,37 @@ void midi_sendDue(uint32_t now)
         }
         const uint8_t tag = message.owner ? contextTag(*message.owner) : 0;
         bool gone = false;
+        /* the note it is for (the host's ids) */
+        MidiSendNoteScope note(message.note.id, message.note.parent, message.note.flags);
+#ifdef ANTON_HOST
+        if (message.exprKind != 0) {
+            /* a held midi.sendExpression: stamped within the horizon, else
+             * when due */
+            uint32_t horizon = 0;
+            if (ahead && (tag < maxTags)) {
+                if (!asked[tag]) {
+                    horizons[tag] = midiAheadHorizonUs(tag);
+                    asked[tag] = true;
+                }
+                horizon = horizons[tag];
+            }
+            if ((horizon > 0) && (message.dueUs <= nowUs + horizon)) {
+                hostNoteExpression(tag, message.note.id, message.exprKind, message.exprValue,
+                                   message.dueUs);
+                gone = true;
+            } else if (due) {
+                hostNoteExpression(tag, message.note.id, message.exprKind, message.exprValue, 0);
+                gone = true;
+            }
+            if (!gone) {
+                if (kept != i) {
+                    held[kept] = message;
+                }
+                kept++;
+            }
+            continue;
+        }
+#endif
         if (ahead && (tag < maxTags)) {
             if (!asked[tag]) {
                 horizons[tag] = midiAheadHorizonUs(tag);
@@ -565,8 +723,9 @@ void midi_resetPending(PresetContext &context)
         }
 
         const bool noteOff =
-            (message.type == MidiMessage::Type::NoteOff)
-            || ((message.type == MidiMessage::Type::NoteOn) && (message.data2 == 0));
+            (message.exprKind == 0)
+            && ((message.type == MidiMessage::Type::NoteOff)
+                || ((message.type == MidiMessage::Type::NoteOn) && (message.data2 == 0)));
         if (noteOff) {
             offs[offCount++] = message;
         }
@@ -579,6 +738,7 @@ void midi_resetPending(PresetContext &context)
      * for, a little. */
     for (size_t i = 0; i < offCount; i++) {
         const HeldMessage &message = offs[i];
+        MidiSendNoteScope note(message.note.id, message.note.parent, message.note.flags);
         for (uint8_t attempt = 0; attempt < 50; attempt++) {
             if (sendEndOff(context,
                            message.interface,
@@ -650,6 +810,16 @@ int midi_sendMessage(lua_State *L)
         int data1 = luaL_checkinteger(L, -2);
         int data2 = luaL_checkinteger(L, -1);
 
+#ifdef ANTON_HOST
+        if (data2 > 0) {
+            PresetContext &context = ctx(L);
+            const uint32_t id = hostNoteIdOut();
+            MidiSendNoteScope note(id, context.midiParent, context.midiParentFlags);
+            MidiOutput::sendNoteOn(interface, port, channel, data1, data2);
+            lua_pushinteger(L, (lua_Integer)id);
+            return (1);
+        }
+#endif
         MidiOutput::sendNoteOn(interface, port, channel, data1, data2);
     } else if (type == (uint8_t)MidiMessage::Type::NoteOff) {
         lua_getfield(L, tableIndex, "channel");
@@ -775,6 +945,22 @@ int midi_sendNoteOn(lua_State *L)
     check7bit(noteNumber, "noteNumber");
     check7bit(velocity, "velocity");
 
+#ifdef ANTON_HOST
+    /* the note's id, at once (an Anton extension): its note on carries it,
+     * and the parent midi.parent set */
+    if (velocity > 0) {
+        PresetContext &context = ctx(L);
+        const uint32_t id = hostNoteIdOut();
+        MidiSendNoteScope note(id, context.midiParent, context.midiParentFlags);
+        MidiOutput::sendNoteOn(static_cast<MidiInterface::Type>(interface),
+                               port,
+                               channel,
+                               noteNumber,
+                               velocity);
+        lua_pushinteger(L, (lua_Integer)id);
+        return (1);
+    }
+#endif
     MidiOutput::sendNoteOn(static_cast<MidiInterface::Type>(interface),
                            port,
                            channel,
@@ -1453,7 +1639,8 @@ void midi_onThreeBytesWithChannel(lua_State *L,
                                   MidiInput midiInput,
                                   uint8_t channel,
                                   uint8_t data1,
-                                  uint8_t data2)
+                                  uint8_t data2,
+                                  uint32_t id)
 {
     LuaStackGuard guard(L);
 
@@ -1467,11 +1654,37 @@ void midi_onThreeBytesWithChannel(lua_State *L,
         lua_pushnumber(L, channel);
         lua_pushnumber(L, data1);
         lua_pushnumber(L, data2);
+        /* the note's id, an Anton extension (a trailing argument: an mk2
+         * script's three ignore it) */
+        int count = 4;
+        if (id != 0) {
+            lua_pushinteger(L, (lua_Integer)id);
+            count = 5;
+        }
 
-        if (lua_pcall(L, 4, 0, 0) != 0) {
+        if (lua_pcall(L, count, 0, 0) != 0) {
             System::logger.write(LOG_LUA,
                                  "error running function '%s': %s",
                                  function,
+                                 lua_tostring(L, -1));
+        }
+    }
+}
+
+void midi_onNoteExpression(lua_State *L, uint32_t id, const char *kind, float value)
+{
+    LuaStackGuard guard(L);
+
+    luaLE_getModuleFunction(L, "midi", "onNoteExpression");
+
+    if (lua_isfunction(L, -1)) {
+        lua_pushinteger(L, (lua_Integer)id);
+        lua_pushstring(L, kind);
+        lua_pushnumber(L, value);
+
+        if (lua_pcall(L, 3, 0, 0) != 0) {
+            System::logger.write(LOG_LUA,
+                                 "error running function 'onNoteExpression': %s",
                                  lua_tostring(L, -1));
         }
     }

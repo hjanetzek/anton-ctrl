@@ -73,6 +73,11 @@ struct PresetContext {
     /* the same time in us (transport_micros64's clock, the fraction of the
      * ms kept): a timed output places the message at its frame */
     uint64_t midiHoldUntilUs = 0;
+    /* midi.parent(id [, {replay = true}]) (the host's, docs/mpe-plan.md
+     * A3): the notes it sends after it are made from that note (0: none),
+     * with the record's flags (REPLAY: from the parent's start) */
+    uint32_t midiParent = 0;
+    uint8_t midiParentFlags = 0;
 };
 
 /** @brief The context of a Lua state (a coroutine shares its main state's). */

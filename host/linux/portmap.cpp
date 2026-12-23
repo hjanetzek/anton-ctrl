@@ -125,9 +125,24 @@ PortMapResult parsePortMap(const char *json, PortMap *map, std::string *why)
                                + pyjson::repr(to);
                         return PortMapInvalid;
                     }
+                } else if (field.first == "encoding" && outputs) {
+                    const pyjson::Value &e = field.second;
+                    if (e.type == pyjson::Value::Null) {
+                        map->encoding[index] = 0;
+                    } else if (e.isString() && e.text == "plain") {
+                        map->encoding[index] = 1;
+                    } else if (e.isString() && e.text == "mpe") {
+                        map->encoding[index] = 2;
+                    } else if (e.isString() && e.text == "ids") {
+                        map->encoding[index] = 3;
+                    } else {
+                        *why = "outputs." + port.first + ".encoding: \"plain\", \"mpe\", "
+                               "\"ids\" or null, not " + pyjson::repr(e);
+                        return PortMapInvalid;
+                    }
                 } else {
                     *why = "unknown key " + key + "." + port.first + "." + field.first
-                           + (outputs ? " (label, to)" : " (label)");
+                           + (outputs ? " (label, to, encoding)" : " (label)");
                     return PortMapInvalid;
                 }
             }
@@ -178,6 +193,20 @@ void defaultPortRoutes(int jackOut, int devicePorts, int route[hostPortCount])
         route[family + ports - 1] = HostRouteChain;
     } else {
         route[jackOut] = HostRouteChain;
+    }
+}
+
+const char *portEncodingName(int encoding)
+{
+    switch (encoding) {
+        case 1:
+            return "plain";
+        case 2:
+            return "mpe";
+        case 3:
+            return "ids";
+        default:
+            return "default";
     }
 }
 

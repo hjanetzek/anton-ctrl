@@ -107,7 +107,11 @@ void midi_onThreeBytesWithChannel(lua_State *L,
                                   MidiInput midiInput,
                                   uint8_t channel,
                                   uint8_t data1,
-                                  uint8_t data2);
+                                  uint8_t data2,
+                                  uint32_t id = 0);
+/* midi.onNoteExpression(id, kind, value), an Anton extension (the host's
+ * input: docs/mpe-plan.md A3) */
+void midi_onNoteExpression(lua_State *L, uint32_t id, const char *kind, float value);
 void midi_onPitchBend(lua_State *L,
                       const char *module,
                       const char *function,
@@ -124,6 +128,11 @@ int midi_getPending(lua_State *L);
 /* Anton extensions (LUA-API.md): the host's port map */
 int midi_portName(lua_State *L);
 int midi_portRoute(lua_State *L);
+/* note ids and per-note expression (API 22) */
+int midi_sendExpression(lua_State *L);
+int midi_parent(lua_State *L);
+/* "pitch" ("bend"), "pressure", "timbre": 1, 2, 3; 0 none */
+uint8_t midi_expressionKind(const char *name);
 #endif
 /** Sends the held messages that are due (millis()), from the timer
  *  interrupt (SystemTasks::timerMidiClock). */
@@ -202,6 +211,9 @@ static const luaL_Reg midi_functions[] = {
     /* Anton's: what the host made of the unit's outputs (luaMidi.cpp) */
     { "portName", midi_portName },
     { "portRoute", midi_portRoute },
+    /* Anton's: note ids and per-note expression (luaMidi.cpp) */
+    { "sendExpression", midi_sendExpression },
+    { "parent", midi_parent },
 #endif
     { NULL, NULL }
 };

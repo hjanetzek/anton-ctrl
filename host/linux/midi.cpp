@@ -2,6 +2,8 @@
  * midi.cpp - the host side of the MIDI ports (see midi.h).
  */
 #include "midi.h"
+#include "hostnotes.h"
+#include "hostnumber.h"
 #include "hostapi.h"
 #ifdef HOST_WITH_ALSA
 #include "alsamidi.h"
@@ -11,6 +13,7 @@
 #endif
 
 #include <atomic>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -222,12 +225,26 @@ size_t messageLength(uint8_t status)
     }
 }
 
+/* the note id and expression the input stage gave the message being
+ * delivered (midiFromOutsideTagged's caller: a client's delivery thread) */
+struct DeliveredNote {
+    uint32_t id = 0;
+    uint8_t kind = 0;
+    float value = 0;
+};
+thread_local DeliveredNote deliveredNote;
+
 bool deliverTagged(int port, const uint8_t *bytes, size_t length, int tag,
                    uint64_t monotonicUs = 0)
 {
     const bool transport = isTransportMessage(bytes, length);
     if (midiDropClockIn && transport) {
         return true;
+    }
+    if (!transport && (deliveredNote.id != 0 || deliveredNote.kind != 0) && length >= 2
+        && bytes[0] >= 0x80 && bytes[0] < 0xF0) {
+        return hostMidiInTaggedNote(port, bytes, length, tag, 0, deliveredNote.id,
+                                    deliveredNote.kind, deliveredNote.value);
     }
     if (transport && monotonicUs != 0) {
         /* the clock's arrival, not when the firmware read it */
@@ -256,8 +273,21 @@ bool deliverSysex(SysexAssembly &a, int port, int tag)
 } // namespace
 
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
-                           const char *source, uint64_t monotonicUs)
+                           const char *source, uint64_t monotonicUs, uint32_t noteId,
+                           uint8_t exprKind, float exprValue)
 {
+    struct Note {
+        Note(uint32_t id, uint8_t kind, float value)
+        {
+            deliveredNote.id = id;
+            deliveredNote.kind = kind;
+            deliveredNote.value = value;
+        }
+        ~Note()
+        {
+            deliveredNote = DeliveredNote();
+        }
+    } note(noteId, exprKind, exprValue);
     if (length == 0 || tag < 0 || tag > 72 || port < 0 || port >= hostMidiPorts) {
         return true;
     }
@@ -359,12 +389,14 @@ void midiFromUsbHostDevice(int slot, int cable, const uint8_t *bytes, size_t len
 }
 
 static std::atomic<HostMidiSink> outputTaps[4];
+static std::atomic<HostExpressionSink> expressionTaps[4];
 
-void midiAddOutputTap(HostMidiSink tap)
+void midiAddOutputTap(HostMidiSink tap, HostExpressionSink expression)
 {
-    for (auto &entry : outputTaps) {
+    for (size_t i = 0; i < 4; i++) {
         HostMidiSink none = nullptr;
-        if (entry.compare_exchange_strong(none, tap)) {
+        if (outputTaps[i].compare_exchange_strong(none, tap)) {
+            expressionTaps[i] = expression;
             return;
         }
     }
@@ -413,6 +445,78 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
     }
 }
 
+/* an expression for a note (hostNoteExpression): to the outputs that take
+ * it as such (the JACK clients' cycles, which encode it per output: the
+ * plain encoding, the ring), and in the plain encoding (pressure as poly
+ * pressure, the others dropped: docs/mpe-plan.md A4) to those that take
+ * only bytes (ALSA, the control port's log) */
+static uint64_t expressionPlainDropped = 0;
+
+static void expressionSinkOf(int port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                             float value)
+{
+    if (midiTrace) {
+        hostLogf("midi expr %s: %s %s id %u ch %d key %d", hostMidiPortName(port),
+                 hostExprName(kind) ? hostExprName(kind) : "?", hostFixed(value, 3).c_str(),
+                 (unsigned)id, channel + 1, key);
+    }
+    uint8_t plain[3];
+    bool havePlain = false;
+    if (kind == HostExprPressure) {
+        int v = (int)lroundf(value * 127.0f);
+        plain[0] = (uint8_t)(0xA0 | (channel & 0x0F));
+        plain[1] = key & 0x7F;
+        plain[2] = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+        havePlain = true;
+    }
+    bool dropped = false;
+#ifdef HOST_WITH_ALSA
+    if (midiAlsa && port < hostMidiHostOut1) {
+        if (havePlain) {
+            if (port >= hostMidiHostPort1) {
+                alsaMidiSendUsbHost(port - hostMidiHostPort1, 0, plain, 3);
+            } else {
+                alsaMidiSend(port, plain, 3);
+            }
+        } else {
+            dropped = true;
+        }
+    }
+#endif
+#ifdef HOST_WITH_JACK
+    if (midiJack) {
+        const int jackPort = port < hostMidiHostPort1   ? port
+                             : port >= hostMidiHostOut1 ? hostMidiPorts + port - hostMidiHostOut1
+                                                        : -1;
+        if (jackPort >= 0) {
+            jackMidiSendExpression(jackPort, id, channel, key, kind, value,
+                                   hostMidiOutputTime(), hostMidiOutputAhead());
+        }
+    }
+#endif
+    for (size_t i = 0; i < 4; i++) {
+        HostMidiSink tap = outputTaps[i].load();
+        if (!tap) {
+            continue;
+        }
+        if (HostExpressionSink expression = expressionTaps[i].load()) {
+            expression(port, id, channel, key, kind, value);
+        } else if (havePlain) {
+            tap(port, 0, plain, 3);
+        } else {
+            dropped = true;
+        }
+    }
+    if (dropped) {
+        expressionPlainDropped++;
+    }
+}
+
+uint64_t midiExpressionPlainDropped(void)
+{
+    return expressionPlainDropped;
+}
+
 /* the timed output (hostMidiTimedCheck): the standalone's JACK client, or
  * the library's (midiSetTimedTap); never with ALSA, which sends at once */
 static std::atomic<bool (*)(int)> timedTap{ nullptr };
@@ -449,6 +553,7 @@ static struct TimedCheck {
     {
         hostMidiTimedCheck = timedCheck;
         hostMidiTimedPeriodUs = timedPeriod;
+        hostMidiSetExpressionSink(expressionSinkOf);
     }
 } timedCheckSet;
 

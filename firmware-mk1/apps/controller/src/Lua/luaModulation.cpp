@@ -80,6 +80,12 @@ uint32_t hostLaneReviseGen(void);
 #include <string.h>
 #include <algorithm>
 
+/* the host's (docs/mpe-plan.md A6; nullptr on the unit): an expression for
+ * every note the context with tag sounds, how many; the notes sent with an
+ * id so far (a new note gets the target's value) */
+int (*modulationSendExpressionAll)(uint8_t tag, uint8_t kind, float value, uint64_t micros64) = nullptr;
+uint64_t (*modulationNotesOut)(void) = nullptr;
+
 namespace
 {
     constexpr uint32_t TickUs = 1000; /* the rate: 1 kHz */
@@ -132,7 +138,7 @@ namespace
         smoothRandom,
         table
     };
-    enum class TargetKind : uint8_t { none, pipe, parameter, callback };
+    enum class TargetKind : uint8_t { none, pipe, parameter, callback, expression };
 
     struct Target {
         TargetKind kind = TargetKind::none;
@@ -171,6 +177,13 @@ namespace
         uint64_t sentUs[SentKept] = {};
         int32_t sentValue[SentKept] = {};
         uint8_t sentCount = 0;
+        /* expression ({expression = kind}, the host's: docs/mpe-plan.md A6):
+         * the kind (1 pitch, 2 pressure, 3 timbre), pitch's range in
+         * semitones, the value last sent and the notes out then */
+        uint8_t exprKind = 0;
+        float exprRange = 2;
+        float exprLast = -1000;
+        uint64_t exprNotes = 0;
         /* callback */
         int ref = LUA_NOREF;
         uint32_t intervalMs = 50;
@@ -582,6 +595,44 @@ namespace
                 break;
         }
         return (true);
+    }
+
+    /* an expression target: the generator's value @p g as the kind has it
+     * (pitch: -1..1 times the range in semitones; pressure, timbre: 0..1,
+     * a bipolar generator mapped there), to the context's sounding notes
+     * when it changed (at most every interval) or a note came */
+    void driveExpression(const Modulation &m, Target &t, float g, uint64_t us)
+    {
+        if (!modulationSendExpressionAll) {
+            return;
+        }
+        float v;
+        if (t.exprKind == 1) {
+            if ((m.kind != Kind::steps) && !m.p.bipolar) {
+                g = 2.0f * g - 1.0f;
+            }
+            v = (m.p.offset + m.p.depth * g) * t.exprRange;
+            v = std::max(-96.0f, std::min(96.0f, v));
+        } else {
+            if ((m.kind != Kind::steps) && m.p.bipolar) {
+                g = (g + 1.0f) * 0.5f;
+            }
+            v = std::max(0.0f, std::min(1.0f, m.p.offset + m.p.depth * g));
+        }
+        const uint64_t notes = modulationNotesOut ? modulationNotesOut() : 0;
+        const float step = (t.exprKind == 1) ? 0.005f : (1.0f / 254.0f);
+        const bool changed = fabsf(v - t.exprLast) >= step;
+        if (!changed && (notes == t.exprNotes)) {
+            return;
+        }
+        if (changed && (t.exprLast > -1000) && ((us - t.lastSentUs) < t.intervalUs)
+            && (notes == t.exprNotes)) {
+            return;
+        }
+        modulationSendExpressionAll(contextTag(*m.owner), t.exprKind, v, 0);
+        t.exprLast = v;
+        t.exprNotes = notes;
+        t.lastSentUs = us;
     }
 
     void driveParameter(const Modulation &m, Target &t, float value, uint64_t us)
@@ -1489,6 +1540,31 @@ namespace
         }
         lua_pop(L, 1);
 
+        lua_getfield(L, index, "expression");
+        if (!lua_isnil(L, -1)) {
+            /* every note the preset plays (its patterns', its script's):
+             * that expression of each, from the modulation's value */
+            const char *name = luaL_checkstring(L, -1);
+            const uint8_t kind = (!strcmp(name, "pitch") || !strcmp(name, "bend")) ? 1
+                                 : !strcmp(name, "pressure")                       ? 2
+                                 : !strcmp(name, "timbre")                         ? 3
+                                                                                   : 0;
+            if (kind == 0) {
+                luaL_error(L, "failed: expression is \"pitch\", \"pressure\" or \"timbre\"");
+            }
+            lua_pop(L, 1);
+            double range = 2;
+            optNumber(L, index, "range", range, 0, 48);
+            double hz = DefaultOutputHz;
+            optNumber(L, index, "rate", hz, 0.1, MaxOutputHz);
+            t.kind = TargetKind::expression;
+            t.exprKind = kind;
+            t.exprRange = (float)range;
+            t.intervalUs = (uint32_t)lround(1000000.0 / hz);
+            return;
+        }
+        lua_pop(L, 1);
+
         lua_getfield(L, index, "fn");
         if (!lua_isnil(L, -1)) {
             luaL_checktype(L, -1, LUA_TFUNCTION);
@@ -2274,6 +2350,8 @@ void modulation_tick(void)
             if (t.kind == TargetKind::pipe) {
                 pipe_sampleOut(*m.owner, t.pipeIndex, t.pipeHandle, targetValue(m, t, generated),
                                (uint32_t)tick);
+            } else if (t.kind == TargetKind::expression) {
+                driveExpression(m, t, generated, tick);
             } else if (t.kind == TargetKind::parameter) {
                 if (horizon > 0) {
                     driveAhead(m, i, tick, horizon, paramFrom);

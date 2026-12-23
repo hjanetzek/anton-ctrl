@@ -30,6 +30,10 @@
 #include "MidiOwner.h"
 
 #ifdef ANTON_HOST
+/* the host's plain decoder for a message that came without a note id
+ * (host/bsp/hostmidi.cpp hostNoteIdsInput) */
+uint32_t hostNoteIdsInput(uint8_t interface, uint8_t port, const uint8_t *bytes, size_t length,
+                          uint8_t *kind, float *value);
 /* the host's tagged input (host/bsp/hostmiditag.cpp): the messages each
  * meant for one preset context, or for all, into incomingQueueL2 */
 void hostReadTaggedMidi(void);
@@ -272,6 +276,23 @@ void processMidi(void)
             /* when it arrived: its id is micros() at its reading */
             MidiInArrivalScope arrival(message.id);
             MidiOwnerScope owner(message.tag == midiTagTransport ? 0 : message.tag);
+#ifdef ANTON_HOST
+            /* its note's id: the host's input stage's, else the plain
+             * decoder's here (docs/mpe-plan.md A2) */
+            const uint8_t status = (uint8_t)message.getType();
+            if ((message.noteId == 0) && (status >= 0x80) && (status < 0xC0)) {
+                const uint8_t bytes[3] = { (uint8_t)(status | ((message.getChannel() - 1) & 0x0F)),
+                                           message.getData1(),
+                                           message.getData2() };
+                message.noteId = hostNoteIdsInput((uint8_t)message.getInterfaceType(),
+                                                  message.getPort(),
+                                                  bytes,
+                                                  3,
+                                                  &message.exprKind,
+                                                  &message.exprValue);
+            }
+#endif
+            MidiInNoteScope note(message.noteId, message.exprKind, message.exprValue);
             /* a Start or Continue tells where the transport is: to every
              * context (0), or to the one it is meant for (its join) */
             if ((message.getType() == MidiMessage::Type::Start)

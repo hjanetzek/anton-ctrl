@@ -97,6 +97,8 @@ public:
     JackMidiStats stats(void) const;
     /* for the control port's "jack" */
     std::string describe(void) const;
+    /* its cycle (API 22: expressions, encodings, the note rings) */
+    MidiCycle &core(void);
 
     struct Impl;
 
@@ -130,6 +132,9 @@ bool jackMidiStart(const JackMidiOptions &options);
 void jackMidiSend(int port, const uint8_t *message, size_t length);
 void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
                     double beats = -1, uint32_t gen = 0, uint64_t ahead = 0);
+/* an expression for a note (API 22: MidiCycle::sendExpression) */
+void jackMidiSendExpression(int port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                            float value, uint64_t monotonicUs = 0, uint64_t ahead = 0);
 std::string jackMidiClientName(void);
 std::string jackMidiDescribe(void);
 void jackMidiStop(void);
