@@ -1,6 +1,14 @@
 # Plan: Anton as an LV2 plugin (libanton in a host's process, the UI as shared state)
 
-Status: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2's
+**Paused (the owner, 2026-12-23): no further LV2 work; maybe later as a CLAP plugin.** What is
+merged stays and is kept building and tested (anton.lv2, the host-I/O backend `anton_hostio.h`, the
+shm protocol, the `{output = N}` target); P4, P4a and Z are not started. A CLAP plugin would reuse
+the host-I/O backend and the shm UI, and would carry what LV2 can't: note ids (`note_id` on every
+note event, docs/note-ids-plan.md), polyphonic modulation and note expressions; zynthian has a
+CLAP host (clapjack). The CV lane outputs have no CLAP equivalent (CLAP's modulation goes into a
+plugin, not out of it): lanes would stay with the in-process engine.
+
+Before the pause: P1 built (2026-12-16, branch `wip/lv2-p1`; §9: as built, the measurements); P2's
 writer built (2026-12-16, branch `wip/lv2-p2`; §10), its page views (2026-12-17, branch
 `wip/lv2-shm11`; §11; since 2026-12-17 one shm protocol 1, no 1.0/1.1 distinction), its widget
 and the reader plugin-widgets'; P3's CV and control outputs built (2026-12-18, branch `wip/lv2-p3`;
