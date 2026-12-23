@@ -387,14 +387,14 @@ struct HostMpeEncoder {
         return voiceEvents(events, k, now, out);
     }
 
-    /* an expression of a note (its id; its channel and key if the id is
-     * not known) into out */
+    /* an expression of a note (its id; without one its channel and key)
+     * into out */
     int expression(uint32_t id, uint8_t chan, uint8_t key, uint8_t kind, float value, mpe_msg *out)
     {
-        int v = id ? zm_alloc_voice_of_id(&alloc, id) : -1;
-        if (v < 0) {
-            v = zm_alloc_voice_of_key(&alloc, chan & 0x0F, key & 0x7F);
-        }
+        /* (by its key only without an id: an ended note's id must not
+         * move a newer note of its key) */
+        const int v = id ? zm_alloc_voice_of_id(&alloc, id)
+                         : zm_alloc_voice_of_key(&alloc, chan & 0x0F, key & 0x7F);
         if (v < 0 || v >= ZM_ALLOC_MAX_VOICES || kind == HostExprNone || kind >= hostExprKinds) {
             unmatched++;
             return 0;

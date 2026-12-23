@@ -19,6 +19,7 @@
  *     F0 7D ... F7 message of LENGTH bytes, byte k = k % 128 for k = 2 ..
  *     LENGTH - 2, sent in events of PIECE bytes, one a cycle),
  *     cc=NUMBER,VALUE (a control change on channel 1 into Port 1 in),
+ *     play (--play's stream from the next cycle on),
  *     clockstart and clockstop (with --clock BPM: a MIDI clock master into
  *     Port 1 in: Start and the first Clock at frame 0 of the next cycle,
  *     then a Clock every 1/24 beat at its frame, rounded to the nearest;
@@ -27,7 +28,13 @@
  *
  *   jacktest TARGET [--master BPM [--stall] [--bbt-offset] [--tempo-change FRAME:BPM]]
  *            [--seconds S] [--wait S] [--trace] [--times] [--from PORT] [--no-input] [--no-read]
- *            [--clock BPM] [T:ACTION ...]
+ *            [--clock BPM] [--play FILE] [T:ACTION ...]
+ *
+ * --play FILE: a stream into TARGET:Port 1 in, each line "MS HEX" (a
+ * message, 1-3 bytes, MS milliseconds after the play's start: the first
+ * cycle after the 0:play action), each at its frame (the play's first
+ * frame + MS * rate / 1000, rounded); printed as it is written: "pl
+ * ABSFRAME HEX" (tests/mpe_jack_test.py).
  *
  * --from PORT: read TARGET:PORT instead of TARGET:midi_out (the port map's
  * tests: "usbhost1", "Port 2 out").
@@ -97,6 +104,21 @@ static atomic_int noteOnToSend = -1, noteOffToSend = -1;
 static unsigned char longBytes[65536];
 static int longLength = 0, longPiece = 1;
 static atomic_int longAt = 0; /* < longLength: still to go */
+/* --play: the stream (frames from the play's start), how far it has gone */
+#define MAXPLAY 8192
+static struct {
+    double ms;
+    unsigned char bytes[3];
+    int size;
+    jack_nframes_t frame;
+} play[MAXPLAY];
+static int playCount = 0;
+static atomic_int playAsk = 0;  /* 1: start at the next cycle */
+static int playing = 0, playNext = 0;
+static jack_nframes_t playStart = 0;
+static atomic_uint playHead = 0, playTail = 0; /* the written ones, for main */
+static jack_nframes_t playWritten[MAXPLAY];
+static int playWrittenIndex[MAXPLAY];
 /* --tempo-change: bpm until changeFrame, changeBpm after */
 static double changeFrame = -1, changeBpm = 120;
 /* --bbt-offset */
@@ -241,6 +263,29 @@ static int process(jack_nframes_t nframes, void *arg)
     if (sysex > 0) {
         jack_midi_event_write(ob, 0, sysexBytes, (size_t)sysex);
     }
+    if (atomic_exchange(&playAsk, 0) && !playing) {
+        playing = 1;
+        playNext = 0;
+        playStart = base;
+    }
+    while (playing && playNext < playCount) {
+        const jack_nframes_t at =
+            playStart + (jack_nframes_t)floor(play[playNext].ms * jack_get_sample_rate(client) / 1000.0 + 0.5);
+        if ((int32_t)(at - (base + nframes)) >= 0) {
+            break;
+        }
+        const jack_nframes_t offset = (int32_t)(at - base) < 0 ? 0 : at - base;
+        if (jack_midi_event_write(ob, offset, play[playNext].bytes, (size_t)play[playNext].size) != 0) {
+            break; /* the rest next cycle */
+        }
+        unsigned head = atomic_load(&playHead);
+        if (head - atomic_load(&playTail) < MAXPLAY) {
+            playWritten[head % MAXPLAY] = base + offset;
+            playWrittenIndex[head % MAXPLAY] = playNext;
+            atomic_store(&playHead, head + 1);
+        }
+        playNext++;
+    }
     if (clockBpm > 0) {
         const double perPulse = 60.0 * jack_get_sample_rate(client) / (24.0 * clockBpm);
         int ask = atomic_exchange(&clockAsk, 0);
@@ -285,6 +330,16 @@ static void drain(void)
             printf("sx %u %u %u\n", ev->frame, ev->size, ev->sum);
         }
         atomic_fetch_add(&evTail, 1);
+    }
+    while (atomic_load(&playTail) != atomic_load(&playHead)) {
+        const unsigned k = atomic_load(&playTail) % MAXPLAY;
+        const int at = playWrittenIndex[k];
+        printf("pl %u", playWritten[k]);
+        for (int i = 0; i < play[at].size; i++) {
+            printf(" %02X", play[at].bytes[i]);
+        }
+        printf("\n");
+        atomic_fetch_add(&playTail, 1);
     }
     unsigned first = atomic_exchange(&clockFirst, 0);
     if (first) {
@@ -351,6 +406,33 @@ int main(int argc, char **argv)
             waitFor = atof(argv[++i]);
         } else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) {
             fromPort = argv[++i];
+        } else if (strcmp(argv[i], "--play") == 0 && i + 1 < argc) {
+            FILE *f = fopen(argv[++i], "r");
+            char line[256];
+            while (f && playCount < MAXPLAY && fgets(line, sizeof line, f)) {
+                char *hex = NULL;
+                const double ms = strtod(line, &hex);
+                int n = 0;
+                for (char *h = hex; *h && n < 3;) {
+                    while (*h == ' ' || *h == '\t') {
+                        h++;
+                    }
+                    if (!h[0] || !h[1] || h[0] == '\n') {
+                        break;
+                    }
+                    char pair[3] = { h[0], h[1], 0 };
+                    play[playCount].bytes[n++] = (unsigned char)strtol(pair, NULL, 16);
+                    h += 2;
+                }
+                if (n > 0) {
+                    play[playCount].ms = ms;
+                    play[playCount].size = n;
+                    playCount++;
+                }
+            }
+            if (f) {
+                fclose(f);
+            }
         } else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
             seconds = atof(argv[++i]);
         } else if (steps < 64 && strchr(argv[i], ':')) {
@@ -468,6 +550,8 @@ int main(int argc, char **argv)
                 atomic_store(&longAt, 0);
             } else if (strcmp(a, "clockstart") == 0) {
                 atomic_store(&clockAsk, 1);
+            } else if (strcmp(a, "play") == 0) {
+                atomic_store(&playAsk, 1);
             } else if (strcmp(a, "clockstop") == 0) {
                 atomic_store(&clockAsk, 2);
             } else if (strncmp(a, "cc=", 3) == 0 && strchr(a, ',')) {
