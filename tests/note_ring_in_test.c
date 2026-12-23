@@ -1,0 +1,818 @@
+/*
+ * note_ring_in_test.c - note ids into Anton from zynthian's router (docs/
+ * note-ids-plan.md N2), through a host-I/O port (anton_hostio_cycle: the
+ * same MidiCycle::cycle as a JACK client's; no JACK here). A fake zynthian
+ * side: the router's output ring of Anton's chain (a zynring v2 producer,
+ * the vendored third_party/zynring/zynring.h) and the same events on the
+ * chain's port (Port 1), written before each of Anton's cycles as the router
+ * runs before Anton; a fake reader on Anton's own note ring (N1).
+ * tests/fixtures/noteids (the preset) prints what Lua gets and makes notes
+ * from it (thru, the arp generator, a transposed pattern).
+ *
+ * - end to end: a note with the router's id on the ring and the port ->
+ *   midi.onNoteOn's id the router's -> the thru note's parent in Anton's
+ *   note ring the router's id; its poly pressure: midi.onAfterTouchPoly's
+ *   id and midi.onNoteExpression's; its off the same id;
+ * - the duplicate rule (zynmod's ring-input rule): a port event of the same
+ *   frame and bytes as a record is the record's copy (one note, the
+ *   record's id); a port event without a record a stand-in (another source
+ *   into the port); a record without a port event plays; two port copies
+ *   and one record: one with the id, one a stand-in; a record before its
+ *   cycle at frame 0 (counted stale);
+ * - two sources on one chain, the same key: each note its own id, the offs
+ *   by id (not the FIFO of the key);
+ * - the arp generator's notes made from the held notes they play, a
+ *   pattern transposed by a held note made from it while it sounds and
+ *   without a parent after;
+ * - the producer's watchdog evicting Anton's cursor while Anton's cycles
+ *   stall, zynring_resume taking it up again (anton_stats "ringIn"
+ *   "resumes"), the ids again after;
+ * - detached (anton_source_note_rings(..., NULL)): the cursor given back,
+ *   the port's events as before (stand-ins); attached again;
+ * - no allocation and no lock inside the cycle (tests/rt_inside.h; glibc
+ *   only, not under a sanitizer).
+ *
+ *   build/note_ring_in_test [--preset tests/fixtures/noteids/noteids.epr]
+ */
+#define _GNU_SOURCE
+#include "anton.h"
+#include "anton_hostio.h"
+#include "../third_party/zynring/zynring.h"
+
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "rt_inside.h"
+
+#define RATE 48000
+#define FRAMES 256
+#define CAPACITY 512
+#define MAX_KEPT 8192
+#define MAX_LINES 4096
+#define INPUT_BIT 0x08000000u
+
+static int failures = 0;
+
+static void check(int ok, const char *what)
+{
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    fflush(stdout);
+    if (!ok) {
+        failures++;
+    }
+}
+
+typedef struct {
+    zynring header;
+    zynring_midi records[CAPACITY];
+} Ring;
+
+/* the router's ring (zynthian writes, Anton reads) and Anton's own (Anton
+ * writes, the fake reader reads) */
+static Ring *inRing, *outRing;
+static int outCursor = -1;
+
+/* --- the router's events for the next cycle (the main thread's) --- */
+
+enum { TO_BOTH = 3, TO_RING = 1, TO_PORT = 2 };
+typedef struct {
+    uint8_t bytes[3];
+    uint8_t size;
+    uint32_t frame;  /* in the cycle */
+    int32_t ringOffset; /* the record's frame off the port event's (a stale one: < 0) */
+    uint32_t id;
+    uint8_t zmip;
+    int to;
+    int copies; /* port copies (1, 2) */
+} RouterEvent;
+
+#define MAX_PENDING 16
+static RouterEvent pending[MAX_PENDING];
+static int pendingCount = 0;
+static atomic_int pendingReady = 0;
+
+/* what came out: the port's events and Anton's ring's records, by cycle */
+typedef struct {
+    int cycle;
+    uint32_t frame;
+    uint8_t size;
+    uint8_t bytes[3];
+} Event;
+typedef struct {
+    int cycle;
+    zynring_midi r;
+} Record;
+static Event events[MAX_KEPT];
+static atomic_int eventCount = 0;
+static Record records[MAX_KEPT];
+static atomic_int recordCount = 0;
+
+static anton_runtime *rt;
+static anton_hostio *io;
+static atomic_int stopProcess = 0;
+static atomic_int antonCycles = 0;     /* Anton's cycles run */
+static atomic_int pauseAnton = 0;      /* the producer runs on, Anton's cycles not */
+static atomic_int clockOn = 0;         /* MIDI clock into Port 1 (port only) */
+static atomic_int clockStart = 0;      /* a Start before the next clock */
+static atomic_int clockStop = 0;
+/* the hostio's frame counter at Anton's cycle 0 (learnt from Anton's ring) */
+static atomic_uint frameBase = 0;
+static unsigned long cycleErrors = 0;
+
+static int cmpFrame(const void *a, const void *b)
+{
+    const anton_hostio_event *x = a, *y = b;
+    return (int)x->frame - (int)y->frame;
+}
+
+static void *process(void *arg)
+{
+    (void)arg;
+    static anton_hostio_event out[512];
+    static uint8_t outBytes[8192];
+    static anton_hostio_event in[64];
+    static uint8_t inBytes[64][3];
+    static const uint8_t clockByte[1] = { 0xF8 }, startByte[1] = { 0xFA }, stopByte[1] = { 0xFC };
+    struct timespec next;
+    clock_gettime(CLOCK_MONOTONIC, &next);
+    const long periodNs = (long)(1e9 * FRAMES / RATE);
+    int producerCycles = 0;
+    while (!atomic_load(&stopProcess)) {
+        next.tv_nsec += periodNs;
+        while (next.tv_nsec >= 1000000000) {
+            next.tv_nsec -= 1000000000;
+            next.tv_sec++;
+        }
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+        const int k = atomic_load(&antonCycles);
+        const uint32_t frameTime = atomic_load(&frameBase) + (uint32_t)k * FRAMES;
+        zynring *r = &inRing->header;
+        int inCount = 0;
+        /* the router: this cycle's records and port events */
+        if (atomic_load(&pauseAnton)) {
+            /* records Anton does not read meanwhile (its cursor stalls) */
+            const zynring_midi_meta meta = { frameTime, 0, 0, 0, 0, 0, 15, ZYNRING_MIDI_NONE };
+            const uint8_t cc[3] = { 0xBF, 1, (uint8_t)(producerCycles & 0x7F) };
+            zynring_midi_push(r, &meta, cc, 3);
+            zynring_watchdog(r);
+            producerCycles++;
+            continue;
+        }
+        if (atomic_load(&pendingReady)) {
+            for (int i = 0; i < pendingCount; i++) {
+                const RouterEvent *e = &pending[i];
+                if (e->to & TO_RING) {
+                    zynring_midi_meta meta;
+                    memset(&meta, 0, sizeof meta);
+                    meta.frame = frameTime + e->frame + (uint32_t)e->ringOffset;
+                    meta.id = e->id;
+                    meta.zmip = e->zmip;
+                    meta.zmop = 5;
+                    meta.flags = e->id ? 0 : ZYNRING_MIDI_STANDIN;
+                    meta.src_chan = e->bytes[0] & 0x0F;
+                    meta.src_key = e->bytes[1];
+                    zynring_midi_push(r, &meta, e->bytes, e->size);
+                }
+                if (e->to & TO_PORT) {
+                    for (int c = 0; c < e->copies && inCount < 60; c++) {
+                        memcpy(inBytes[inCount], e->bytes, e->size);
+                        in[inCount].frame = e->frame;
+                        in[inCount].port = ANTON_PORT_PORT1;
+                        in[inCount].size = e->size;
+                        in[inCount].data = inBytes[inCount];
+                        inCount++;
+                    }
+                }
+            }
+        }
+        if (atomic_exchange(&clockStart, 0) && inCount < 60) {
+            in[inCount].frame = 0;
+            in[inCount].port = ANTON_PORT_PORT1;
+            in[inCount].size = 1;
+            in[inCount].data = startByte;
+            inCount++;
+        }
+        if (atomic_load(&clockOn) && k % 4 == 0 && inCount < 60) {
+            in[inCount].frame = 1;
+            in[inCount].port = ANTON_PORT_PORT1;
+            in[inCount].size = 1;
+            in[inCount].data = clockByte;
+            inCount++;
+        }
+        if (atomic_exchange(&clockStop, 0) && inCount < 60) {
+            in[inCount].frame = 2;
+            in[inCount].port = ANTON_PORT_PORT1;
+            in[inCount].size = 1;
+            in[inCount].data = stopByte;
+            inCount++;
+        }
+        qsort(in, (size_t)inCount, sizeof in[0], cmpFrame);
+        zynring_watchdog(r);
+        producerCycles++;
+
+        anton_hostio_cycle_args args;
+        memset(&args, 0, sizeof args);
+        args.struct_size = sizeof args;
+        args.nframes = FRAMES;
+        args.in = in;
+        args.in_count = inCount;
+        args.out = out;
+        args.out_max = 512;
+        args.out_bytes = outBytes;
+        args.out_bytes_size = sizeof outBytes;
+        inside = 1;
+        const int result = anton_hostio_cycle(io, &args);
+        inside = 0;
+        atomic_store(&antonCycles, k + 1);
+        if (atomic_load(&pendingReady)) {
+            atomic_store(&pendingReady, 0);
+        }
+        if (result != ANTON_OK) {
+            cycleErrors++;
+            continue;
+        }
+        for (int i = 0; i < args.out_count; i++) {
+            const int n = atomic_load(&eventCount);
+            if (n >= MAX_KEPT || out[i].size > 3) {
+                continue;
+            }
+            events[n].cycle = k;
+            events[n].frame = out[i].frame;
+            events[n].size = (uint8_t)out[i].size;
+            memcpy(events[n].bytes, out[i].data, out[i].size);
+            atomic_store(&eventCount, n + 1);
+        }
+        /* the fake reader of Anton's ring */
+        if (outCursor >= 0) {
+            zynring *o = &outRing->header;
+            zynring_resume(o, outCursor);
+            const uint32_t end = zynring_written(o);
+            for (uint32_t at = zynring_read_index(o, outCursor); at != end; at++) {
+                const int n = atomic_load(&recordCount);
+                if (n < MAX_KEPT) {
+                    records[n].cycle = k;
+                    records[n].r = *(const zynring_midi *)zynring_at(o, at);
+                    atomic_store(&recordCount, n + 1);
+                }
+            }
+            zynring_release(o, outCursor, end);
+        }
+    }
+    return NULL;
+}
+
+/* the router's events for the next cycle, and that cycle run */
+static void route(const RouterEvent *list, int n)
+{
+    while (atomic_load(&pendingReady)) {
+        usleep(500);
+    }
+    memcpy(pending, list, sizeof(RouterEvent) * (size_t)n);
+    pendingCount = n;
+    atomic_store(&pendingReady, 1);
+    while (atomic_load(&pendingReady)) {
+        usleep(500);
+    }
+}
+
+static RouterEvent ev(uint8_t b0, uint8_t b1, uint8_t b2, uint32_t id, int to)
+{
+    RouterEvent e;
+    memset(&e, 0, sizeof e);
+    e.bytes[0] = b0;
+    e.bytes[1] = b1;
+    e.bytes[2] = b2;
+    e.size = 3;
+    e.frame = 40;
+    e.id = id;
+    e.to = to;
+    e.copies = 1;
+    return e;
+}
+
+static void route1(uint8_t b0, uint8_t b1, uint8_t b2, uint32_t id, int to)
+{
+    RouterEvent e = ev(b0, b1, b2, id, to);
+    route(&e, 1);
+}
+
+/* --- the log: Lua's "NID ..." lines --- */
+
+static char lines[MAX_LINES][160];
+static int lineCount = 0;
+
+static void collect(void)
+{
+    static anton_log_line got[256];
+    for (;;) {
+        int overflow = 0;
+        const int n = anton_read_log(rt, got, 256, &overflow);
+        for (int i = 0; i < n; i++) {
+            const char *nid = strstr(got[i].text, "NID ");
+            if (nid && lineCount < MAX_LINES) {
+                snprintf(lines[lineCount++], sizeof lines[0], "%s", nid);
+            }
+        }
+        if (n < 256) {
+            return;
+        }
+    }
+}
+
+/* the lines from `from` on that start with prefix, waiting up to ms for the
+ * count of them to reach want */
+static int linesLike(int from, const char *prefix, int want, int ms, int *first)
+{
+    int found = 0;
+    for (int waited = 0;; waited += 10) {
+        collect();
+        found = 0;
+        for (int i = from; i < lineCount; i++) {
+            if (strncmp(lines[i], prefix, strlen(prefix)) == 0) {
+                if (found == 0 && first) {
+                    *first = i;
+                }
+                found++;
+            }
+        }
+        if (found >= want || waited >= ms) {
+            return found;
+        }
+        usleep(10000);
+    }
+}
+
+/* the id at the end of a line "NID on ch key vel id" / "NID off ch key id" */
+static uint32_t lastNumber(const char *line)
+{
+    const char *sp = strrchr(line, ' ');
+    return sp ? (uint32_t)strtoul(sp + 1, NULL, 10) : 0;
+}
+
+static char *stats(void)
+{
+    char *json = NULL;
+    anton_stats(rt, &json);
+    return json;
+}
+
+static long long statIn(const char *key)
+{
+    char *json = stats();
+    long long v = -1;
+    const char *at = json ? strstr(json, "\"ringIn\":{") : NULL;
+    if (at) {
+        char pattern[64];
+        snprintf(pattern, sizeof pattern, "\"%s\":", key);
+        const char *p = strstr(at, pattern);
+        if (p) {
+            p += strlen(pattern);
+            v = strncmp(p, "true", 4) == 0 ? 1 : strncmp(p, "false", 5) == 0 ? 0 : atoll(p);
+        }
+    }
+    anton_free(json);
+    return v;
+}
+
+static uint32_t routerId(uint32_t counter)
+{
+    return zynring_id_make(ZYNRING_ID_ROUTER, counter);
+}
+
+static int isOn(const uint8_t *b, int size)
+{
+    return size == 3 && (b[0] & 0xF0) == 0x90 && b[2] > 0;
+}
+
+/* Anton's records from index `from`: the note ons of status s and key k
+ * (k < 0: any), their parents into parents[] */
+static int onRecords(int from, uint8_t status, int key, uint32_t *parents, int max)
+{
+    int n = 0;
+    const int to = atomic_load(&recordCount);
+    for (int i = from; i < to; i++) {
+        const zynring_midi *m = &records[i].r;
+        if (isOn(m->data, m->size) && m->data[0] == status && (key < 0 || m->data[1] == key)) {
+            if (n < max) {
+                parents[n] = m->parent;
+            }
+            n++;
+        }
+    }
+    return n;
+}
+
+static void waitCycles(int n)
+{
+    const int until = atomic_load(&antonCycles) + n;
+    for (int i = 0; i < 4000 && atomic_load(&antonCycles) < until; i++) {
+        usleep(1000);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    const char *preset = "tests/fixtures/noteids/noteids.epr";
+    for (int i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--preset") == 0) {
+            preset = argv[i + 1];
+        }
+    }
+    lookUpLocks();
+    char dir[] = "/tmp/note_ring_in_test.XXXXXX";
+    if (!mkdtemp(dir)) {
+        perror("mkdtemp");
+        return 1;
+    }
+    anton_options options;
+    anton_options_init(&options);
+    options.dir = dir;
+    options.transport = ANTON_TRANSPORT_MIDI;
+    rt = anton_create(&options);
+    if (!rt) {
+        fprintf(stderr, "anton_create failed\n");
+        return 1;
+    }
+    check(anton_api_version() >= 23, "API 23 or later");
+    if (anton_source_load(rt, 0, preset, NULL, NULL, ANTON_PORT_PORT1, 30000) != ANTON_OK) {
+        char text[256];
+        anton_last_error(rt, text, sizeof text);
+        fprintf(stderr, "anton_source_load %s: %s\n", preset, text);
+        anton_destroy(rt);
+        return 1;
+    }
+    check(linesLike(0, "NID ready", 1, 3000, NULL) == 1, "the preset ready");
+    anton_hostio_options ioOptions;
+    anton_hostio_options_init(&ioOptions);
+    ioOptions.rate = RATE;
+    ioOptions.max_block = FRAMES;
+    io = anton_hostio_open(rt, 0, &ioOptions, 10000);
+    check(io != NULL, "a host-I/O port on slot 0");
+    if (!io) {
+        anton_destroy(rt);
+        return 1;
+    }
+    check(anton_source_ports(rt, 0, "{\"outputs\": {\"usbdev1\": {\"to\": \"chain\"}}}", 2000)
+              == ANTON_OK,
+          "the port map: usbdev1 to the chain");
+
+    inRing = calloc(1, sizeof(Ring));
+    outRing = calloc(1, sizeof(Ring));
+    zynring_init(&inRing->header, CAPACITY, sizeof(zynring_midi));
+    zynring_init(&outRing->header, CAPACITY, sizeof(zynring_midi));
+    outCursor = zynring_claim(&outRing->header);
+    check(anton_source_note_rings(rt, 0, outRing, inRing) == ANTON_OK,
+          "Anton's note ring and the router's attached");
+
+    pthread_t p;
+    pthread_create(&p, NULL, process, NULL);
+    usleep(300000);
+    const unsigned long allocBefore = atomic_load(&allocationsInside);
+    const unsigned long locksBefore = atomic_load(&locksInside);
+    check(statIn("attached") == 1 && statIn("live") == 1
+              && __atomic_load_n(&inRing->header.claimed, __ATOMIC_ACQUIRE) == 1,
+          "anton_stats ringIn: attached, Anton's cursor claimed and live");
+
+    /* --- the frames: Anton's cycle k's frame counter (from its ring) --- */
+    int l0 = lineCount;
+    int r0 = atomic_load(&recordCount);
+    const int e0 = atomic_load(&eventCount);
+    route1(0x90, 50, 100, 0, TO_PORT);
+    int at = -1;
+    check(linesLike(l0, "NID on 1 50 100", 1, 2000, &at) == 1, "a port event alone: Lua has it");
+    const uint32_t standin = at >= 0 ? lastNumber(lines[at]) : 0;
+    check(zynring_id_origin(standin) == ZYNRING_ID_ANTON && (standin & INPUT_BIT),
+          "with a stand-in id of the input stage (another source into the port)");
+    usleep(100000);
+    {
+        uint32_t base = 0;
+        int found = 0;
+        const int rn = atomic_load(&recordCount), en = atomic_load(&eventCount);
+        for (int i = r0; i < rn && !found; i++) {
+            if (records[i].r.data[0] == 0x90 && records[i].r.data[1] == 62) {
+                for (int j = e0; j < en; j++) {
+                    if (events[j].cycle == records[i].cycle && events[j].bytes[0] == 0x90
+                        && events[j].bytes[1] == 62) {
+                        base = records[i].r.frame - events[j].frame
+                               - (uint32_t)events[j].cycle * FRAMES;
+                        check(records[i].r.parent == standin,
+                              "its thru note made from it (the stand-in its parent)");
+                        found = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        check(found, "the thru note on Anton's ring and port");
+        atomic_store(&frameBase, base);
+        printf("(the frame counter at Anton's cycle 0: %u)\n", base);
+    }
+    route1(0x80, 50, 0, 0, TO_PORT);
+    check(statIn("portOnly") >= 2, "anton_stats ringIn portOnly counts them");
+    usleep(50000);
+
+    /* --- end to end: the router's id in, Lua, the thru note's parent --- */
+    const uint32_t r1 = routerId(101);
+    l0 = lineCount;
+    r0 = atomic_load(&recordCount);
+    const long long dup0 = statIn("duplicates");
+    route1(0x90, 60, 100, r1, TO_BOTH);
+    int got = linesLike(l0, "NID on 1 60 100", 1, 2000, &at);
+    usleep(50000);
+    got = linesLike(l0, "NID on 1 60 100", 2, 0, &at);
+    check(got == 1 && lastNumber(lines[at]) == r1,
+          "a record and its port copy: one note, midi.onNoteOn's id the router's");
+    check(statIn("duplicates") == dup0 + 1, "anton_stats ringIn duplicates: the copy dropped");
+    {
+        uint32_t parents[4] = { 0 };
+        const int n = onRecords(r0, 0x90, 72, parents, 4);
+        check(n == 1 && parents[0] == r1,
+              "its thru note on Anton's ring made from it: the parent the router's id");
+    }
+    l0 = lineCount;
+    route1(0xA0, 60, 64, r1, TO_BOTH);
+    check(linesLike(l0, "NID poly 1 60 64", 1, 2000, &at) == 1 && lastNumber(lines[at]) == r1,
+          "its poly pressure: midi.onAfterTouchPoly's id the router's");
+    {
+        char want[64];
+        snprintf(want, sizeof want, "NID expr %u pressure 0.504", r1);
+        check(linesLike(l0, want, 1, 1000, NULL) == 1,
+              "and midi.onNoteExpression(id, \"pressure\", 0.504)");
+    }
+    l0 = lineCount;
+    route1(0x80, 60, 0, r1, TO_BOTH);
+    check(linesLike(l0, "NID off 1 60", 1, 2000, &at) == 1 && lastNumber(lines[at]) == r1,
+          "its off: the same id");
+
+    /* --- the duplicate rule --- */
+    const uint32_t r2 = routerId(102), r3 = routerId(103);
+    l0 = lineCount;
+    route1(0x90, 61, 90, r2, TO_RING);
+    check(linesLike(l0, "NID on 1 61 90", 1, 2000, &at) == 1 && lastNumber(lines[at]) == r2,
+          "a record without a port event plays (the ring is the event)");
+    route1(0x80, 61, 0, r2, TO_RING);
+    l0 = lineCount;
+    {
+        RouterEvent e = ev(0x90, 62, 80, r3, TO_BOTH);
+        e.copies = 2;
+        route(&e, 1);
+    }
+    got = linesLike(l0, "NID on 1 62 80", 2, 2000, NULL);
+    {
+        int withId = 0, standins = 0;
+        for (int i = l0; i < lineCount; i++) {
+            if (strncmp(lines[i], "NID on 1 62 80", 14) == 0) {
+                const uint32_t id = lastNumber(lines[i]);
+                withId += id == r3;
+                standins += zynring_id_origin(id) == ZYNRING_ID_ANTON && (id & INPUT_BIT);
+            }
+        }
+        check(got == 2 && withId == 1 && standins == 1,
+              "two port copies and one record: one note with the id, one a stand-in");
+    }
+    {
+        RouterEvent offs[2] = { ev(0x80, 62, 0, r3, TO_BOTH), ev(0x80, 62, 0, 0, TO_PORT) };
+        offs[1].frame = 60;
+        route(offs, 2);
+    }
+    const uint32_t r4 = routerId(104);
+    l0 = lineCount;
+    const long long stale0 = statIn("stale");
+    {
+        /* the record's frame before the cycle (the router's frame 30 frames
+         * back): at frame 0, its port copy there too */
+        RouterEvent e = ev(0x90, 63, 70, r4, TO_BOTH);
+        e.frame = 0;
+        e.ringOffset = -30;
+        route(&e, 1);
+    }
+    got = linesLike(l0, "NID on 1 63 70", 1, 2000, &at);
+    usleep(50000);
+    got = linesLike(l0, "NID on 1 63 70", 2, 0, &at);
+    check(got == 1 && lastNumber(lines[at]) == r4 && statIn("stale") == stale0 + 1,
+          "a record before its cycle: at frame 0, counted stale, its port copy dropped");
+    route1(0x80, 63, 0, r4, TO_BOTH);
+
+    /* --- two sources on one chain, the same key --- */
+    const uint32_t a = routerId(201), b = routerId(202);
+    l0 = lineCount;
+    r0 = atomic_load(&recordCount);
+    {
+        RouterEvent e = ev(0x90, 64, 100, a, TO_BOTH);
+        e.zmip = 0;
+        route(&e, 1);
+        e = ev(0x90, 64, 100, b, TO_BOTH);
+        e.zmip = 1;
+        route(&e, 1);
+    }
+    check(linesLike(l0, "NID on 1 64 100", 2, 2000, NULL) == 2, "two sources' notes on one key");
+    {
+        uint32_t ids[2] = { 0, 0 };
+        int n = 0;
+        for (int i = l0; i < lineCount && n < 2; i++) {
+            if (strncmp(lines[i], "NID on 1 64 100", 15) == 0) {
+                ids[n++] = lastNumber(lines[i]);
+            }
+        }
+        check(ids[0] == a && ids[1] == b, "each with its own id (zmip 0's, zmip 1's)");
+        usleep(50000);
+        uint32_t parents[4] = { 0 };
+        const int m = onRecords(r0, 0x90, 76, parents, 4);
+        check(m == 2 && parents[0] == a && parents[1] == b,
+              "their thru notes made from each (Anton's ring: parents a, b)");
+    }
+    l0 = lineCount;
+    {
+        /* the second source's note ends first: by id, not the key's oldest */
+        RouterEvent e = ev(0x80, 64, 0, b, TO_BOTH);
+        e.zmip = 1;
+        route(&e, 1);
+        e = ev(0x80, 64, 0, a, TO_BOTH);
+        e.zmip = 0;
+        route(&e, 1);
+    }
+    check(linesLike(l0, "NID off 1 64", 2, 2000, NULL) == 2, "both offs");
+    {
+        uint32_t ids[2] = { 0, 0 };
+        int n = 0;
+        for (int i = l0; i < lineCount && n < 2; i++) {
+            if (strncmp(lines[i], "NID off 1 64", 12) == 0) {
+                ids[n++] = lastNumber(lines[i]);
+            }
+        }
+        check(ids[0] == b && ids[1] == a, "the offs by id: b's first, then a's (not FIFO)");
+    }
+
+    /* --- the arp generator: each step made from the held note it plays --- */
+    const uint32_t p1 = routerId(301), p2 = routerId(302);
+    atomic_store(&clockStart, 1);
+    atomic_store(&clockOn, 1);
+    usleep(100000);
+    l0 = lineCount;
+    r0 = atomic_load(&recordCount);
+    route1(0x91, 48, 100, p1, TO_BOTH);
+    route1(0x91, 52, 100, p2, TO_BOTH);
+    {
+        char want[96];
+        snprintf(want, sizeof want, "NID arp 2 48<%u,52<%u", p1, p2);
+        check(linesLike(l0, want, 1, 2000, NULL) >= 1,
+              "modulation.arp's steps: parent = the held note's id (the router's)");
+    }
+    usleep(900000);
+    {
+        uint32_t parents[32] = { 0 };
+        const int n48 = onRecords(r0, 0x91, 48, parents, 32);
+        int ok48 = n48 > 0;
+        for (int i = 0; i < n48 && i < 32; i++) {
+            ok48 = ok48 && parents[i] == p1;
+        }
+        const int n52 = onRecords(r0, 0x91, 52, parents, 32);
+        int ok52 = n52 > 0;
+        for (int i = 0; i < n52 && i < 32; i++) {
+            ok52 = ok52 && parents[i] == p2;
+        }
+        char what[160];
+        snprintf(what, sizeof what,
+                 "the arp's notes on Anton's ring made from their held notes (%d of C3 <- p1, "
+                 "%d of E3 <- p2)",
+                 n48, n52);
+        check(ok48 && ok52, what);
+    }
+    l0 = lineCount;
+    route1(0x81, 48, 0, p1, TO_BOTH);
+    route1(0x81, 52, 0, p2, TO_BOTH);
+    check(linesLike(l0, "NID arp 0", 1, 2000, NULL) >= 1, "released: the arp empty");
+
+    /* --- a pattern transposed by a held note: its parent while it sounds --- */
+    const uint32_t t1 = routerId(401);
+    route1(0x92, 67, 100, t1, TO_BOTH);
+    usleep(100000);
+    r0 = atomic_load(&recordCount);
+    usleep(600000);
+    {
+        uint32_t parents[32] = { 0 };
+        const int n = onRecords(r0, 0x92, 67, parents, 32);
+        int ok = n > 0;
+        for (int i = 0; i < n && i < 32; i++) {
+            ok = ok && parents[i] == t1;
+        }
+        char what[160];
+        snprintf(what, sizeof what,
+                 "a pattern transposed by a held note (G4) made from it while it sounds (%d notes)",
+                 n);
+        check(ok, what);
+    }
+    l0 = lineCount;
+    route1(0x82, 67, 0, t1, TO_BOTH);
+    check(linesLike(l0, "NID tr parent 0", 1, 2000, NULL) >= 1,
+          "its note ended: the pattern's parent let go (p:get().parent nil)");
+    usleep(100000);
+    r0 = atomic_load(&recordCount);
+    usleep(600000);
+    {
+        uint32_t parents[32] = { 0 };
+        const int n = onRecords(r0, 0x92, 67, parents, 32);
+        int ok = n > 0;
+        for (int i = 0; i < n && i < 32; i++) {
+            ok = ok && parents[i] == 0;
+        }
+        check(ok, "the notes it plays on after carry no parent (during the parent's life only)");
+    }
+    atomic_store(&clockOn, 0);
+    atomic_store(&clockStop, 1);
+    usleep(100000);
+    {
+        char *json = stats();
+        const char *pat = json ? strstr(json, "\"parentsEnded\":") : NULL;
+        check(pat && atoll(pat + strlen("\"parentsEnded\":")) >= 3,
+              "anton_stats modulation parentsEnded (the arp's two steps, the pattern's)");
+        anton_free(json);
+    }
+
+    /* --- the watchdog: Anton stalls, its cursor evicted, resumed --- */
+    const long long resumes0 = statIn("resumes");
+    const unsigned evicted0 = __atomic_load_n(&inRing->header.evicted, __ATOMIC_RELAXED);
+    atomic_store(&pauseAnton, 1);
+    usleep(1800000); /* > 256 producer cycles of 5.3 ms */
+    check(__atomic_load_n(&inRing->header.evicted, __ATOMIC_RELAXED) > evicted0
+              && !zynring_cursor_live(&inRing->header, 0),
+          "Anton's cursor stalled: the producer's watchdog evicted it");
+    atomic_store(&pauseAnton, 0);
+    waitCycles(20);
+    check(statIn("resumes") == resumes0 + 1 && zynring_cursor_live(&inRing->header, 0),
+          "zynring_resume at Anton's next cycle: live again (anton_stats ringIn resumes)");
+    const uint32_t r5 = routerId(105);
+    l0 = lineCount;
+    route1(0x90, 65, 100, r5, TO_BOTH);
+    got = linesLike(l0, "NID on 1 65 100", 1, 2000, &at);
+    usleep(50000);
+    got = linesLike(l0, "NID on 1 65 100", 2, 0, &at);
+    check(got == 1 && lastNumber(lines[at]) == r5, "the ids again after the resume");
+    route1(0x80, 65, 0, r5, TO_BOTH);
+
+    /* --- detached: the cursor given back, the port as before --- */
+    check(anton_source_note_rings(rt, 0, outRing, NULL) == ANTON_OK, "the router's ring detached");
+    check(__atomic_load_n(&inRing->header.claimed, __ATOMIC_ACQUIRE) == 0
+              && __atomic_load_n(&inRing->header.live, __ATOMIC_ACQUIRE) == 0,
+          "Anton's cursor given back at once (the caller may free the ring)");
+    check(statIn("attached") == 0 && statIn("detaches") >= 1,
+          "anton_stats ringIn: not attached, detaches");
+    const uint32_t r6 = routerId(106);
+    l0 = lineCount;
+    route1(0x90, 66, 100, r6, TO_BOTH);
+    check(linesLike(l0, "NID on 1 66 100", 1, 2000, &at) == 1
+              && zynring_id_origin(lastNumber(lines[at])) == ZYNRING_ID_ANTON,
+          "the port's note with a stand-in again");
+    route1(0x80, 66, 0, r6, TO_BOTH);
+    check(anton_source_note_rings(rt, 0, outRing, inRing) == ANTON_OK, "attached again");
+    waitCycles(4);
+    check(__atomic_load_n(&inRing->header.claimed, __ATOMIC_ACQUIRE) == 1 && statIn("live") == 1,
+          "a cursor claimed again at the next cycle");
+    const uint32_t r7 = routerId(107);
+    l0 = lineCount;
+    route1(0x90, 67, 100, r7, TO_BOTH);
+    check(linesLike(l0, "NID on 1 67 100", 1, 2000, &at) == 1 && lastNumber(lines[at]) == r7,
+          "the router's ids again");
+    route1(0x80, 67, 0, r7, TO_BOTH);
+    usleep(100000);
+
+    atomic_store(&stopProcess, 1);
+    pthread_join(p, NULL);
+    {
+        char line[96];
+        snprintf(line, sizeof line, "%d cycles, %lu errors", atomic_load(&antonCycles), cycleErrors);
+        check(atomic_load(&antonCycles) > 500 && cycleErrors == 0, line);
+    }
+#if COUNT_INSIDE
+    {
+        char line[160];
+        snprintf(line, sizeof line, "no allocation (%lu) and no lock (%lu) inside the cycle",
+                 atomic_load(&allocationsInside) - allocBefore,
+                 atomic_load(&locksInside) - locksBefore);
+        check(atomic_load(&allocationsInside) == allocBefore
+                  && atomic_load(&locksInside) == locksBefore,
+              line);
+    }
+#else
+    (void)allocBefore;
+    (void)locksBefore;
+    printf("skip the allocation and lock counts (a sanitizer's allocator, or not glibc)\n");
+#endif
+    anton_source_note_rings(rt, 0, NULL, NULL);
+    zynring_unclaim(&outRing->header, outCursor);
+    anton_hostio_close(io, 10000);
+    anton_destroy(rt);
+    free(inRing);
+    free(outRing);
+    printf("%s (%d failures)\n", failures ? "FAILED" : "passed", failures);
+    return failures ? 1 : 0;
+}

@@ -2544,7 +2544,7 @@ ANTON_EXPORT int anton_source_ports(anton_runtime *rt, int slot, const char *jso
     return submit(rt, c, timeout_ms);
 }
 
-/* --- the note rings (API 22; docs/note-ids-plan.md N1) --- */
+/* --- the note rings (API 22; docs/note-ids-plan.md N1, N2) --- */
 
 /* a cycle's note figures as JSON members (a leading comma) */
 std::string noteCycleJson(const MidiCycleStats &stats)
@@ -2558,7 +2558,18 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              (unsigned long long)stats.expressionDropped, stats.ringAttached ? "true" : "false",
              (unsigned long long)stats.ringRecords, (unsigned long long)stats.ringDropped,
              (unsigned long long)stats.ringNoReader, (unsigned long long)stats.ringEvicted);
-    return text;
+    std::string out = text;
+    /* the ring read (N2) */
+    snprintf(text, sizeof text,
+             ",\"ringIn\":{\"attached\":%s,\"live\":%s,\"records\":%llu,\"stale\":%llu,"
+             "\"duplicates\":%llu,\"portOnly\":%llu,\"skipped\":%llu,\"resumes\":%llu,"
+             "\"refused\":%llu,\"detaches\":%llu}",
+             stats.ringInAttached ? "true" : "false", stats.ringInLive ? "true" : "false",
+             (unsigned long long)stats.ringInRecords, (unsigned long long)stats.ringInStale,
+             (unsigned long long)stats.ringInDuplicates, (unsigned long long)stats.ringInPortOnly,
+             (unsigned long long)stats.ringInSkipped, (unsigned long long)stats.ringInResumes,
+             (unsigned long long)stats.ringInRefused, (unsigned long long)stats.ringInDetaches);
+    return out + text;
 }
 
 ANTON_EXPORT int anton_source_note_rings(anton_runtime *rt, int slot, void *out_ring,
@@ -2584,7 +2595,7 @@ ANTON_EXPORT int anton_source_note_rings(anton_runtime *rt, int slot, void *out_
         state.noteInRing = in_ring;
         syncNotes(state);
         hostLogf("host: slot %d: note rings: out %s, in %s", slot, out_ring ? "attached" : "none",
-                 in_ring ? "attached (not read yet)" : "none");
+                 in_ring ? "attached" : "none");
         return ANTON_OK;
     });
     return submit(rt, c, 5000);

@@ -262,6 +262,9 @@ namespace
         int16_t note = -2; /* -2: no note trigger, -1: any note */
         uint8_t noteChannel = 0;
         int16_t heldNote = -1;
+        /* the id of the note that triggered it last (the host's, 0 none:
+         * docs/note-ids-plan.md N2): only that note's off releases it */
+        uint32_t heldNoteId = 0;
         /* the note numbers held that trigger it (its channel's, or any
          * channel's: a number counts once), a bit each */
         uint32_t heldNotes[4] = {};
@@ -2517,6 +2520,7 @@ void modulation_onMidi(PresetContext &context,
         if (on) {
             word |= bit;
             m.heldNote = data1;
+            m.heldNoteId = midiInNoteId;
             /* legato: a note while another is held goes on where the
              * envelope is (unless it was released: then a new attack) */
             if (m.p.legato && anyHeld && m.triggered && !m.released) {
@@ -2530,7 +2534,11 @@ void modulation_onMidi(PresetContext &context,
                     m.heldNote = -1;
                     releaseEnvelope(m, now);
                 }
-            } else if (m.heldNote == data1) {
+            } else if ((m.heldNote == data1)
+                       && ((midiInNoteId == 0) || (m.heldNoteId == 0)
+                           || (midiInNoteId == m.heldNoteId))) {
+                /* (with ids: the note that triggered it, not another of
+                 * its number from another source) */
                 m.heldNote = -1;
                 releaseEnvelope(m, now);
             }

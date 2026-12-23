@@ -18,6 +18,7 @@
 #   an.source_ports(1, {"outputs": {"midi1": {"label": "Chain", "to": "chain"}}})
 #   an.source_ports(1, {"outputs": {"midi1": {"to": "chain", "encoding": "ids"}}})  # API 22
 #   an.source_note_rings(1, ring_address)   # API 22: zynthian's zynring v2 note ring (N1)
+#   an.source_note_rings(1, out_ring, in_ring)  # API 23: and the router's ring read (N2)
 #   an.read_lanes()  -> [(slot, name, value, seq)]
 #   an.read_lane_samples() -> [LaneSample(slot, lane_id, name, time_us, jack_frames, value, seq,
 #                                          lane_seq, lost)]
@@ -45,7 +46,7 @@ import os
 import struct
 
 # additions only: a library of this API or newer works (anton.h "Versions")
-ANTON_API_VERSION = 22
+ANTON_API_VERSION = 23
 # breaking changes: required exactly (a library without anton_abi_version is ABI 1)
 ANTON_ABI_VERSION = 1
 
@@ -539,9 +540,11 @@ class anton:
 		anton_source_note_rings): out_ring the address (an int, or a ctypes
 		object or pointer) of a zynring v2 ring of zynring_midi records the
 		slot's audio thread writes with each note's id and parent; in_ring
-		one it is to read (N2: kept, not read yet); None for none. Returns
-		once no cycle uses an old ring. Raises AntonError (EINVAL) for
-		something that is not such a ring."""
+		one it reads (API 23, N2: the router's output ring of the source's
+		chain, its records Port 1's messages with zynthian's ids, their port
+		copies dropped); None for none. Returns once no cycle uses an old
+		ring (the in ring's cursor given back). Raises AntonError (EINVAL)
+		for something that is not such a ring."""
 		def address(ring):
 			if ring is None:
 				return None

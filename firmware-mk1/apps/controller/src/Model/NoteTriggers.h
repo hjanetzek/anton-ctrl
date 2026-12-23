@@ -66,6 +66,7 @@ public:
         uint8_t note;
         uint8_t velocity;
         uint32_t timeMs;
+        uint32_t id; /**< the note's id (the host's, the newest press), 0 none */
     };
 
     struct Pattern {

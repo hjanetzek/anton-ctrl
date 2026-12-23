@@ -1,0 +1,69 @@
+# Note ids into the engine (docs/note-ids-plan.md N2) in the sim: the
+# firmware's plain decoder gives what comes in its ids (a note on a new
+# one, its off the key's oldest), the preset tests/fixtures/noteids keeps
+# them (ids); the held notes keep each note's id (two of one key held both),
+# the arp generator's steps carry the held note's id as their parent, a
+# pattern's and a step's parent (an option and a step field, p:get,
+# p:render), a parent let go when its note ends, a note-triggered envelope
+# released only by the note that triggered it. Zynthian's ids through the
+# ring: build/note_ring_in_test.
+expect log App initialisation completed
+wait 300
+load tests/fixtures/noteids/noteids.epr 1
+expect log NID ready
+wait 300
+# --- the arp generator: each step made from the held note it plays ---
+send port1 91 30 64
+send port1 91 30 50
+send port1 91 34 64
+wait 100
+expect log NID arp 2
+lua 1 local s = modulation.arp{channel = 2} print("ARP1 " .. rawlen(s) .. " " .. tostring(rawlen(ids) == 3 and ids[1] ~= ids[2]) .. " " .. tostring(s[1].note == 48 and s[1].parent == ids[1]) .. " " .. tostring(s[2].note == 52 and s[2].parent == ids[3]) .. " " .. s[1].velocity)
+expect log lua: ARP1 2 true true true 100
+# the key's first note ends (its oldest: FIFO); its second, still held,
+# is the step's note now (its velocity, its id)
+send port1 81 30 00
+wait 100
+lua 1 local s = modulation.arp{channel = 2} print("ARP2 " .. rawlen(s) .. " " .. tostring(s[1].note == 48 and s[1].parent == ids[2]) .. " " .. s[1].velocity .. " " .. tostring(s[2].parent == ids[3]))
+expect log lua: ARP2 2 true 80 true
+# a pattern filled from it: the steps keep their parents (p:get, p:render)
+lua 1 local p = modulation.pattern{steps = modulation.arp{channel = 2}, playing = false} local r = p:render(0, 2) print("ARP3 " .. tostring(p:get(1).parent == ids[2]) .. " " .. tostring(r[1].parent == ids[2]) .. " " .. tostring(r[3].parent == ids[3]) .. " " .. tostring(r[2].parent)) p:remove()
+expect log lua: ARP3 true true true nil
+send port1 81 30 00
+send port1 81 34 00
+wait 100
+expect log NID arp 0
+# --- the parent option and the step field ---
+lua 1 local p = modulation.pattern{steps = {60}, parent = 5, playing = false} local a = p:get().parent p:set{parent = false} local b = p:get().parent p:set{step = 1, parent = 7} local r = p:render(0, 1) local ok, e = pcall(p.set, p, {parent = "x"}) local ok2, e2 = pcall(p.set, p, {parent = -1}) print("PARENT " .. tostring(a) .. " " .. tostring(b) .. " " .. tostring(p:get(1).parent) .. " " .. tostring(r[1].parent) .. " " .. tostring(ok) .. " " .. tostring(e):match("failed: [^,]*") .. " " .. tostring(ok2)) p:set{parent = 9} r = p:render(0, 1) print("PARENT2 " .. tostring(r[1].parent)) p:set{step = 1, parent = false} r = p:render(0, 1) print("PARENT3 " .. tostring(r[1].parent)) p:remove()
+expect log lua: PARENT 5 nil 7 7 false failed: parent is a note's id \(or false\) false
+expect log lua: PARENT2 7
+expect log lua: PARENT3 9
+# --- a pattern made from a held note: its parent ends with the note ---
+send port1 92 43 64
+wait 100
+lua 1 local tr = nidPatterns.tr print("TR " .. tostring(tr:get().parent == ids[rawlen(ids)]) .. " " .. tr:get().transpose)
+expect log lua: TR true 7
+send port1 82 43 00
+expect log NID tr parent 0
+lua 1 local s = modulation.stats() print("ENDED " .. tostring(s.parentsEnded >= 1))
+expect log lua: ENDED true
+# --- an envelope from notes: released by the note that triggered it ---
+lua 1 envId = modulation.envelope{note = true, channel = 4, attack = 0, decay = 0, sustain = 1, release = 0.05} print("ENV0 " .. string.format("%.2f", envId:value()))
+expect log lua: ENV0 0.00
+send port1 93 3C 64
+send port1 93 3C 64
+wait 100
+# the first note's off (the key's oldest): the second triggered it last
+send port1 83 3C 00
+wait 200
+lua 1 print("ENV1 " .. string.format("%.2f", envId:value()))
+expect log lua: ENV1 1.00
+send port1 83 3C 00
+wait 200
+lua 1 print("ENV2 " .. string.format("%.2f", envId:value()))
+expect log lua: ENV2 0.00
+# --- schedule.whenNotes: the held notes it hands over carry their ids ---
+lua 1 nidWhen = schedule.whenNotes({62}, function(device, held, match) print("WHEN " .. tostring(held[1].id == ids[rawlen(ids)]) .. " " .. tostring(match.notes[1].id == held[1].id)) end)
+send port1 90 3E 64
+expect log lua: WHEN true true
+send port1 80 3E 00

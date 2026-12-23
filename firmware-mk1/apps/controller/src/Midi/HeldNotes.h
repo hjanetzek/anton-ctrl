@@ -49,6 +49,14 @@
  * to 127), which the MIDI spec says imply All Notes Off. A System Reset
  * releases everything the input was holding. The sustain pedal does not:
  * these are the keys that are down.
+ *
+ * Note ids (the host's, docs/note-ids-plan.md N2; 0 on the unit): a note
+ * pressed with an id keeps it. Two notes of one key with different ids (two
+ * sources into one chain, or a sequencer's overlapping notes) are held both,
+ * each its own entry; a release with an id lets go of that note, one
+ * without an id (or with one no held note has) of the key's oldest (FIFO,
+ * zynthian's rule). Without ids a press of a key held already moves it to
+ * the end, as before.
  */
 class HeldNotes
 {
@@ -63,6 +71,7 @@ public:
         uint8_t note;
         uint8_t velocity;
         uint32_t timeMs; /**< when it was pressed, on millis() */
+        uint32_t id;     /**< the note's id (the host's), 0 none */
     };
 
     HeldNotes();
@@ -79,7 +88,11 @@ public:
                  uint8_t channel,
                  uint8_t data1,
                  uint8_t data2,
-                 uint32_t nowMs);
+                 uint32_t nowMs,
+                 uint32_t id = 0);
+
+    /** @brief Whether a note of that id is held (0: never). */
+    bool holds(uint32_t id) const;
 
     uint8_t size(void) const;
 
@@ -95,8 +108,11 @@ private:
                  uint8_t note) const;
     void removeAt(uint8_t index);
     bool press(const Note &note);
-    bool
-        release(uint8_t interface, uint8_t port, uint8_t channel, uint8_t note);
+    bool release(uint8_t interface,
+                 uint8_t port,
+                 uint8_t channel,
+                 uint8_t note,
+                 uint32_t id);
     bool releaseChannel(uint8_t interface, uint8_t port, uint8_t channel);
     bool releaseInput(uint8_t interface, uint8_t port);
 
