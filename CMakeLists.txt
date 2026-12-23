@@ -568,6 +568,12 @@ if(PYTHON3)
 	set(T "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 	add_test(NAME rename_gate COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/rename_gate.py")
 	add_test(NAME shm_reader_test COMMAND "${PYTHON3}" "${T}/shm_reader_test.py")
+	# the vendored headers byte for byte as zynthian-ui's (a skip without a
+	# zynthian-ui checkout: $ZYNTHIAN_UI, else ../zynthian-ui)
+	add_test(NAME vendored_test COMMAND "${PYTHON3}" "${T}/vendored_test.py")
+	# the MPE test streams (tests/fixtures/mpe) what tools/make_mpe_fixtures.py makes
+	add_test(NAME mpe_fixtures_test COMMAND "${PYTHON3}"
+		"${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mpe_fixtures.py" --check)
 	if(TARGET libanton)
 		foreach(t anton_test grid_fixtures_test hostio_test lane_lookahead_test output_targets_test)
 			add_test(NAME ${t} COMMAND "${PYTHON3}" "${T}/${t}.py" --lib "$<TARGET_FILE_DIR:libanton>/libanton.so")

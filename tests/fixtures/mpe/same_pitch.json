@@ -1,0 +1,129 @@
+{
+ "name": "same_pitch",
+ "description": "The same key (C4) on two member channels at once: two notes, each its own bend and pressure; the later one ends first, the earlier one's expression goes on",
+ "events": [
+  [
+   0,
+   "B0 65 00"
+  ],
+  [
+   0,
+   "B0 64 06"
+  ],
+  [
+   0,
+   "B0 06 0F"
+  ],
+  [
+   10,
+   "91 3C 64"
+  ],
+  [
+   20,
+   "92 3C 3C"
+  ],
+  [
+   30,
+   "E1 00 48"
+  ],
+  [
+   31,
+   "E2 00 38"
+  ],
+  [
+   40,
+   "D1 14"
+  ],
+  [
+   41,
+   "D2 78"
+  ],
+  [
+   100,
+   "82 3C 00"
+  ],
+  [
+   110,
+   "D1 40"
+  ],
+  [
+   150,
+   "81 3C 00"
+  ]
+ ],
+ "zones": [
+  {
+   "zone": "lower",
+   "master": 1,
+   "members": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+   ],
+   "memberRange": 48,
+   "masterRange": 2
+  }
+ ],
+ "notes": [
+  {
+   "n": 1,
+   "key": 60,
+   "channel": 2,
+   "zone": "lower",
+   "on": 10,
+   "off": 150,
+   "velocity": 100,
+   "expression": [
+    [
+     30,
+     "pitch",
+     6.0
+    ],
+    [
+     40,
+     "pressure",
+     0.1575
+    ],
+    [
+     110,
+     "pressure",
+     0.5039
+    ]
+   ]
+  },
+  {
+   "n": 2,
+   "key": 60,
+   "channel": 3,
+   "zone": "lower",
+   "on": 20,
+   "off": 100,
+   "velocity": 60,
+   "expression": [
+    [
+     31,
+     "pitch",
+     -6.0
+    ],
+    [
+     41,
+     "pressure",
+     0.9449
+    ]
+   ]
+  }
+ ],
+ "master": []
+}

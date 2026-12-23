@@ -133,6 +133,8 @@ jobs:
         run: tools/rename_gate.py
       - name: tools/make_ci_fixtures.py --check (the CI fixtures' layouts are what it makes)
         run: tools/make_ci_fixtures.py --check
+      - name: tools/make_mpe_fixtures.py --check (the MPE test streams are what it makes)
+        run: tools/make_mpe_fixtures.py --check
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@v6
