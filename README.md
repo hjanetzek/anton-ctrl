@@ -621,6 +621,15 @@ an.source_unload(0); an.read_log(); an.destroy()
   presets (`presets/MPE`). anton_stats "noteIds", a source's "ring". Python:
   `source_note_rings()`. Tested in `tests/mpe.sim`, `tests/note_ring_test.c` (ctest, CI) and
   `tests/vendored_test.py`; MPE streams for phase B in `tests/fixtures/mpe`.
+- **Received note ids and exact parents (API 23; `docs/note-ids-plan.md` N2):**
+  `anton_source_note_rings`' in ring is read: the audio thread claims a cursor on zynthian's
+  router output ring of the source's chain and takes its records as Port 1's messages with
+  zynthian's ids (their port copies dropped, the port's other events with stand-ins: zynmod's
+  ring-input rule). Lua's trailing ids, `midi.onNoteExpression`, the held notes (`whenNotes`'
+  `id`) and the note-triggered envelopes follow them; `modulation.arp`'s steps and a pattern's or
+  step's `parent` make the notes they play from the held note, during its life. anton_stats a
+  source's "ringIn", "modulation" `parents`, `parentsEnded`. Tested in
+  `tests/note_ring_in_test.c` (ctest, CI: a fake router) and `tests/noteids.sim`.
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a

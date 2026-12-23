@@ -406,7 +406,10 @@ its own, from its load on, of the messages that reach it: the anton
 library's sources each have their own MIDI input, and notes held on one source's
 input are not held for another. A Note Off, a Note On of velocity 0, All Sound Off,
 All Notes Off, the mode messages and a System Reset release notes; the sustain
-pedal does not.
+pedal does not. On the host each held note has its id (Anton's note ids, below): a
+held note's table has `id` (of a number held twice, the newest press's), and two
+notes of one key with different ids (two sources into one chain) are held both
+until each one's own note off.
 
 ### `helpers` — `apps/controller/src/Lua/luaHelpers.cpp`
 
@@ -495,7 +498,7 @@ Options (each optional):
 | `seed` | the random shapes' sequence (the same seed, the same values) | 1 |
 | `glide` | steps: the part of a step spent gliding from the previous value (0-1); the `"random"` LFO shape: the part of a cycle eased (a half cosine) from the value before, 0 sample and hold, 1 always moving | 0 |
 | `attack`, `decay`, `sustain`, `release` | envelope, seconds and a level 0-1; without `sustain` it is AD (back to 0 after the decay) | 0.01, 0.3, none, 0.3 |
-| `note`, `channel` | envelope: triggered by a note on of the preset's MIDI in (`true`: any note, or a number), released by its note off (of the note that last triggered it; a Note On of velocity 0 is one); `channel` 1-16 (any by default) | |
+| `note`, `channel` | envelope: triggered by a note on of the preset's MIDI in (`true`: any note, or a number), released by its note off (of the note that last triggered it; a Note On of velocity 0 is one; on the host that note's by its id, not another of its number from another source); `channel` 1-16 (any by default) | |
 | `legato` | envelope from notes: a note on while another of its notes is held does not start a new attack, the envelope goes on where it is (attack, decay or sustain); only the last held note's note off releases it. A note number counts once whatever its channel. `:trigger()` and `:release()` are unaffected | `false` |
 | `velocity` | envelope: the trigger's velocity scales the peak; a number 0-1 is how much (the peak `1 - v + v * velocity`; `true` is 1) | `false` |
 | `target` | one target table or a list of up to four (below) | none |
@@ -551,7 +554,7 @@ docs/patterns.md in the host build.
 | `pattern(options)` | a `Pattern` (16 a preset, 64 in all) |
 | `euclid{hits, steps, rotate, note, velocity, gate}` | steps: `hits` spread evenly over `steps` (Bjorklund: E(3, 8) is `x..x..x.`), rotated right; rests `false` |
 | `random{steps, density, seed, notes, velocity, gate}` | steps: each a hit with probability `density`, its note one of `notes` (or `note`), `velocity` a number or `{low, high}`; the same seed, the same steps |
-| `arp{mode, octaves, gate, velocity, seed, channel, notes}` | steps: the notes held on the preset's input (or `notes`), `mode` `"up"`, `"down"`, `"updown"`, `"downup"`, `"order"` (as pressed), `"random"` (by the seed), over 1-4 `octaves`; empty when nothing is held |
+| `arp{mode, octaves, gate, velocity, seed, channel, notes}` | steps: the notes held on the preset's input (or `notes`), `mode` `"up"`, `"down"`, `"updown"`, `"downup"`, `"order"` (as pressed), `"random"` (by the seed), over 1-4 `octaves`; empty when nothing is held. On the host each step from a held note has its id as `parent` (a number held twice: its first press, whose velocity it takes); its octaves' steps too |
 | `noteLog()` | the notes the preset's patterns sent since the last call: `{t, at, note, velocity, channel, step, timed}` (`t` when it went, `at` its time, ms on the `schedule.now()` clock; velocity 0 an off) |
 | `LOOKAHEAD` | how far ahead (ms) notes go out on a timed output |
 
@@ -572,12 +575,24 @@ Options of `pattern` and `set` (each optional):
 | `seed` | probability's draws | 1 |
 | `note`, `velocity`, `gate` | the defaults of a step that does not give them | 60, 100, 0.5 |
 | `onStep` | `function(step, bar)`, from the main loop, at most once a step while it plays | |
+| `parent` | the host's: a note's id (a held note's that triggered or transposed it); its notes are made from that note, during its life, unless their step has its own; `false` none. It ends with that note (below) | none |
 
 A step is a note number, `false` (a rest) or a table: `note` (0-127), `velocity` (`vel`, 1-127;
 0 a rest), `gate` (a part of the step, 0-1), `probability` (`prob`, 0-1, drawn each time it
 comes), `ratchet` (1-4 notes in the step), `offset` (micro timing, -0.5 .. 0.5 step), `tie` (its
 note holds into the next step: no new note on when that one plays the same note, else it ends
-just after that one's note on), `active` (`false`: a rest that keeps its data).
+just after that one's note on), `active` (`false`: a rest that keeps its data), and on the host
+`parent` (a note's id its notes are made from; `false` none: the pattern's).
+
+**Parents** (the host's; docs/note-ids-plan.md N2): each note on a pattern plays carries its
+step's `parent`, else the pattern's, as its parent (each ratchet's note and each pass; a tie's
+note keeps the one it began with), "during the parent's life" (the note takes its parent's
+modulation as it is meanwhile, as `midi.parent(id)` without `replay`). A parent is let go when its
+note ends on the preset's input: its note off (by its id), All Notes Off, All Sound Off or the mode
+messages on its channel, a System Reset; the pattern's and the steps' `parent` become none and the
+notes made and not yet sent carry none either (a script filling from `arp` again gets the notes
+still held). `p:get()` and `p:get(i)` give `parent`, `p:render` lists it on a note's on.
+`modulation.stats()` adds `parents` (note ons with one) and `parentsEnded`.
 
 Methods of a `Pattern`:
 
@@ -592,7 +607,7 @@ Methods of a `Pattern`:
 | `isPlaying()` | |
 | `position()` | the step the transport is at (1-based), the bar, the beats |
 | `get([i])` | the options, `sounding` and `data` (the steps); or step i |
-| `render(from, count [, bpm])` | the events of steps `from` .. (counted from the transport's beat 0) on a transport from beat 0 at `bpm` (120): `{beat, note, velocity, step}`, offs velocity 0 |
+| `render(from, count [, bpm])` | the events of steps `from` .. (counted from the transport's beat 0) on a transport from beat 0 at `bpm` (120): `{beat, note, velocity, step [, parent]}`, offs velocity 0 |
 
 Every note on gets its note off: at its gate's end, and at once when the pattern stops, is muted,
 removed or edited away from it, its channel or output changes, the transport stops, the preset
@@ -661,8 +676,11 @@ follows it. docs/mpe-plan.md and docs/note-ids-plan.md in the host build. Check 
 | `onNoteExpression(id, kind, value)` | an expression for the note `id`: poly pressure arrives as `"pressure"` (value / 127), after `onAfterTouchPoly`; pitch and timbre once the host decodes MPE |
 
 Ids: a note off ends its key's oldest sounding note (per port and channel), poly pressure belongs
-to the newest. The ids of notes that come in are the host's stand-ins until it reads zynthian's
-(their counter's bit 27 set); a preset's own notes get theirs at the send, its patterns' at each
+to the newest. The ids of notes that come in are zynthian's where the host reads its router's
+ring for the source (anton.h `anton_source_note_rings`, API 23: the router's own, its origin 2,
+zynseq's 1, ...), each note off and poly pressure the id of its own note (two sources' notes of
+one key stay apart); elsewhere, and for what reaches the port another way, the host's stand-ins
+(Anton's origin, the counter's bit 27 set); a preset's own notes get theirs at the send, its patterns' at each
 note on (each ratchet, each pass; a tie keeps the note). How the notes leave is the host's: the
 port map's encoding per output (include/anton.h `anton_source_ports`): plain MIDI (pressure as poly
 pressure, pitch and timbre dropped), zynthian's note ring with each note's id and parent, MPE

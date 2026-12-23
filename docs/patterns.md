@@ -78,7 +78,8 @@ changes.
 - `modulation.random{steps (16), density (0.5), seed (1), notes | note, velocity (n or {lo, hi}),
   gate}`: each step a hit with probability `density`, its note one of `notes`, all from the seed.
 - `modulation.arp{mode, octaves (1-4), gate (0.5), velocity, seed, channel, notes}`: over the notes
-  held on the preset's input (each number once; `notes = {...}` instead), `mode` `"up"`, `"down"`,
+  held on the preset's input (each number once; `notes = {...}` instead; on the host each step's
+  `parent` the held note's id, "Parents" below), `mode` `"up"`, `"down"`,
   `"updown"` (1 2 3 2), `"downup"`, `"order"` (as pressed), `"random"` (shuffled by the seed); a
   step each, at the velocity they were pressed with. Empty when nothing is held.
 
@@ -223,6 +224,23 @@ belongs to while that sounds (`patternSendExpression`: the host's `hostNoteExpre
 stamped on the timed output (the host keeps it apart from the patterns' time-ordered ring: the
 made-ahead staging, key 0, never revised), at once otherwise. `p:render` lists them;
 `modulation.stats()` `expressions` counts them.
+
+**Parents** (API 23, docs/note-ids-plan.md N2). A step's `parent` (`Step::parent`) and the
+pattern's (`Pattern::parent`): a note's id, set by a script (`parent = id`) or by
+`modulation.arp`, whose steps from the held notes get each held note's id (`HeldNotes::Note::id`:
+the context's held notes keep the id each note came with; a number held twice is one step, its
+first press's id and velocity, as the arp took its velocity before). A note on event takes the
+step's, else the pattern's (`Event::parent`, fixed when the step is made), and its send carries it
+(`MidiSendNoteScope(id, parent, 0)`: "during the parent's life", no REPLAY flag), so the timed
+output's record has it and the note ring gets it (N1). A parent ends with its note on the
+context's input (`pattern_parentEnded`, from `schedule_onMidiMessage` before the held notes take
+the message: a note off's id; All Sound Off, All Notes Off and the mode messages: the ids held on
+that channel of the input; a System Reset: the input's): the pattern's and the steps' parents of
+that id go to 0, and so do the events made from it and not sent; counted (`parentsEnded`;
+`parents` counts the note ons sent with one). Ambiguity: a step made from a number held by two
+notes (two sources, overlapping notes) is made from the first press; a pattern triggered by a
+chord gets the parent its script gives (`whenNotes`' held notes carry `id`: of a number held
+twice, the newest press's).
 
 **The main loop** (`pattern_run`, from `modulation_run`): the `onStep` callbacks, from the
 transport's position (at most one a step; a late main loop skips steps rather than calling twice).

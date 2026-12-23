@@ -182,7 +182,11 @@ first note's velocity) and only the last held note's note off releases it; a not
 let go, or after `:release()`, starts it again. `legato` can be changed with `set` while notes are
 held (they are kept either way). `:trigger()` and `:release()` ignore the notes. All Notes Off, All Sound
 Off and the mode messages (CC 120, 123-127) on the envelope's channel let its held notes go and
-release it.
+release it. With note ids (the host's, API 23, docs/note-ids-plan.md N2) an
+envelope keeps the id of the note that triggered it last (`Modulation::heldNoteId`): without
+legato only that note's off releases it, not another note of its number (another source's on one
+chain, or an overlapping note of the same key, whose off by FIFO is the older note's). Legato's
+held numbers stay one bit each.
 
 **Note patterns** (S1, docs/patterns.md): `modulation.pattern` and the generators `euclid`,
 `random`, `arp`: step sequences of notes the same interrupt plays, phase-locked to the
