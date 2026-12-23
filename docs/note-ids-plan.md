@@ -97,14 +97,17 @@ dropped heuristic parents for this reason (the owner, 2026-12-23). So Anton writ
 | N3 | per-note expression as id-addressed records, once zynthian has the record kind | both |
 | N4 | T4's transforms with parents (when T4 is built) | anton-ctrl |
 
-## 7. Open points (for zynthian)
+## 7. Delays (electra-engine's proposals, 2026-12-23; the owner decides when they're built)
 
-1. **What a child plays of its parent's lanes.** Phase 3 plays a derived note from the parent's
-   curve position at the child's own start: right for an arpeggiator (its notes fall inside the
-   held note). A **delay's** echo wants the parent's curve **replayed from its start**, offset by
-   the delay. A per-child mode in the record (continue / replay) or a per-chain option?
-2. **Live expression for replays:** a parent played live (MPE pressure, bend) has no stored curve;
-   replaying it after the delay needs the expander to keep each parent's expression for the
-   longest delay (a buffer per id, dropped when no child can refer to it).
-3. A parent that has ended: its id stays valid as a reference (ids don't come back for weeks), but
-   say how long zynthian keeps a parent's lanes after its note off.
+Recorded in the note-ids design doc, "Later: derived notes for delays":
+1. **Continue or replay, per record, set by the producer:** a flag `ZYNRING_MIDI_REPLAY` beside
+   DERIVED (no flag: continue). A replaying child reads the parent's curve from the parent's start
+   (at child time − (child start − parent start)). The chain's "follow" option stays the on/off
+   switch. Anton sets it where it knows: patterns and the arp generator continue; a delay or echo
+   (a T4 stage, or Lua: `midi.parent(id, { replay = true })`) replays.
+2. **Live parents:** the expander keeps a bounded expression history per voice (pitch, pressure,
+   timbre at its update step), preallocated for the chain's max delay (a setting, e.g. 4 s;
+   ~0.6 MB for 16 voices), RT-safe.
+3. **Parent lifetime:** a parent table keyed by id, an entry expiring at the parent's note off +
+   the chain's max delay, bounded (e.g. 64 parents); today the renderer keeps zynseq's last 16
+   note ons only. An echo later than the max delay plays rest values.
