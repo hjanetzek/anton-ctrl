@@ -1,9 +1,11 @@
 # tests/fixtures/mpe
 
 MPE test streams for the decoder of docs/mpe-plan.md phase B (B2: zynmpe's `mpe_decode` in the
-input stage), each with what a decoder should make of it. Made by `tools/make_mpe_fixtures.py`
+input stage, host/bsp/hostmpe.h), each with what a decoder should make of it. Made by `tools/make_mpe_fixtures.py`
 (edit that, not these; `--check` says whether they are up to date, ctest `mpe_fixtures_test`).
-Nothing reads them yet: phase A has no MPE decoder.
+Read by `tests/mpe_test.py` (through a host-I/O port: what Lua gets from the decoder, and the
+round trip out encoded MPE) and `tests/mpe_jack_test.py` (the same through a JACK client, in the
+VM).
 
 | Fixture | What |
 | --- | --- |

@@ -160,14 +160,16 @@ per-note expression"): every note has an id, its expressions (pitch in semitones
 timbre 0..1) go with it, and a note made from another names it as its parent. What leaves is the
 host's choice per output (the port map's `encoding`, include/anton.h): plain MIDI (a note's
 pressure as poly pressure; pitch and timbre dropped), zynthian's note ring (each note's id and
-parent; the default where zynthian attaches a ring), MPE once zynmpe is there (phase B; plain
-until then). The notes go out on Port 1 (the Notes device); each preset is one mk2 page, a Lua
+parent; the default where zynthian attaches a ring), MPE (API 24, phase B: each note on a
+member channel of a zone, its expressions as the channel's bend, pressure and CC 74; the
+port map's `"encoding": "mpe"`, the standalone's `--mpe-out port1`). An MPE device's member
+channels come in as each note's expressions (the zones from its MCM). The notes go out on Port 1 (the Notes device); each preset is one mk2 page, a Lua
 widget (the notes and their expressions) and its controls. On a unit, or an Anton before API 22,
 they say "Needs Anton (note ids)" and do nothing.
 
 | Preset | What | Controls |
 | --- | --- | --- |
-| MPE Monitor | the notes coming in on Port 1, each with its id, and the expressions reaching it (pressure from poly pressure; pitch and timbre once the host decodes MPE); Thru plays each on, made from it (its parent), its expressions after it | Thru, Bend range (the widget's pitch scale) |
+| MPE Monitor | the notes coming in on Port 1, each with its id, and the expressions reaching it (pressure from poly pressure; pitch, pressure and timbre from an MPE device's member channels); Thru plays each on, made from it (its parent), its expressions after it | Thru, Bend range (the widget's pitch scale) |
 | Expressive Steps | eight steps played by the engine on the transport (no Lua per step), each note with its own expression: a pressure swell over the note, a pitch glide of every second note, its timbre moved by an LFO (the modulation's `{expression = "timbre"}` target) | Root, Division, Channel; Swell, Glide (semitones), Wobble, Rate |
 | MPE Arp | the notes held on Port 1 arpeggiated; each arp note made from the held note it plays (**during the parent's life**: a host following parents gives it that note's modulation as it is now), the held note's pressure and pitch onto it while it sounds | Rate (steps a second), Gate, Mode (Up, Down, Order), Octaves, Channel |
 | Echo | each note at once and 1-4 echoes, Time ms apart, softer by Feedback; each echo made from the note **from the parent's start** (`replay`: the record flag REPLAY), the note's expressions replayed onto each echo at the same time after its start (`midi.at`: at their frames on a timed output) | Time (50-2000 ms), Repeats, Feedback, Channel |
@@ -178,8 +180,11 @@ Notes:
   parent's lanes and expression (during the parent's life, or replayed from its start). With
   plain MIDI the presets do it themselves: MPE Arp sends the held note's expression to its arp
   notes, Echo replays the note's onto its echoes.
-- **Ids that come in** are the host's stand-ins today (per port and channel, a note off the
-  key's oldest; zynthian's own ids once Anton reads its ring: docs/note-ids-plan.md N2).
+- **Ids that come in** are the host's stand-ins (per port and channel, a note off the key's
+  oldest), or zynthian's own where Anton reads its router's ring (docs/note-ids-plan.md N2).
+- **With MPE** (tests/mpe_test.py, tests/mpe_jack_test.py): Expressive Steps' glides, swells
+  and timbre LFO reach an MPE synth per note (each step on its own member channel); Echo's
+  echoes each get a voice and the note's replayed pressure on its channel.
 - The ids, parents and expressions of what went out: the library's anton_stats `noteIds`; the
   note ring's records (zynthian's, or `build/note_ring_test`'s reader).
 

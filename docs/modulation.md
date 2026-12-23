@@ -201,7 +201,10 @@ sounding notes by their ids, its patterns' and its script's alike), when it move
 1/254, 0.005 semitone) and the target's interval has passed (`rate`, as a parameter's), and at
 once when a note came (`modulationNotesOut`). Sent at the tick, not made ahead: a note's
 expression is per note, the made-ahead revisions are per target (open: making it ahead with
-the notes' own times).
+the notes' own times). Where they arrive depends on the output's encoding: plain MIDI only the
+pressure (poly pressure), MPE (API 24) all three as each note's member channel's bend, pressure
+and CC 74 (Expressive Steps' timbre LFO: one CC 74 per sounding note's channel, a value its
+channel has already not sent again).
 
 **Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
 `stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,

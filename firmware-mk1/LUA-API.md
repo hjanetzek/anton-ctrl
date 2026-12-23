@@ -673,7 +673,7 @@ follows it. docs/mpe-plan.md and docs/note-ids-plan.md in the host build. Check 
 | `onNoteOn(midiInput, channel, note, velocity, id)` | the mk2's, the id after (a script that takes four arguments is unchanged) |
 | `onNoteOff(midiInput, channel, note, velocity, id)` | the id of the note it ends: its key's oldest sounding (FIFO) |
 | `onAfterTouchPoly(midiInput, channel, note, pressure, id)` | the id of the newest note of the key |
-| `onNoteExpression(id, kind, value)` | an expression for the note `id`: poly pressure arrives as `"pressure"` (value / 127), after `onAfterTouchPoly`; pitch and timbre once the host decodes MPE |
+| `onNoteExpression(id, kind, value)` | an expression for the note `id`: poly pressure arrives as `"pressure"` (value / 127), after `onAfterTouchPoly`; an MPE member channel's pitch bend as `"pitch"` (semitones over the channel's bend range), channel pressure as `"pressure"`, CC 74 as `"timbre"` (value / 127), each for the newest note sounding on that channel, after `onPitchBend`, `onAfterTouchChannel`, `onControlChange` (which get the message as before) |
 
 Ids: a note off ends its key's oldest sounding note (per port and channel), poly pressure belongs
 to the newest. The ids of notes that come in are zynthian's where the host reads its router's
@@ -684,7 +684,17 @@ one key stay apart); elsewhere, and for what reaches the port another way, the h
 note on (each ratchet, each pass; a tie keeps the note). How the notes leave is the host's: the
 port map's encoding per output (include/anton.h `anton_source_ports`): plain MIDI (pressure as poly
 pressure, pitch and timbre dropped), zynthian's note ring with each note's id and parent, MPE
-(later; plain until then).
+(each note on a member channel of a zone, its pitch, pressure and timbre as that channel's bend,
+channel pressure and CC 74).
+
+MPE in (the host's, API 24): an MPE device's zones are learned from its MPE configuration
+message (MCM: RPN 6 on channel 1 for the lower zone, 16 for the upper), or set by the host (the
+port map's `"inputs"`, the standalone's `--mpe-in`). A note on a member channel is a note as any
+(its id, its off); the channel's pitch bend, channel pressure and CC 74 are that note's
+expressions (`onNoteExpression`; two notes on one channel: the newest's), the bend in semitones
+over the channel's range (48 by default; RPN 0 on a member sets it for the zone). The master
+channel's (1 or 16) are the zone's, no note's: they come as the messages they are. Without an MCM
+nothing changes.
 
 ```lua
 function midi.onNoteOn(midiInput, channel, note, velocity, id)

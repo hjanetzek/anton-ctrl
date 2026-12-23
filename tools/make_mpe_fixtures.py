@@ -2,7 +2,7 @@
 """make_mpe_fixtures.py - MPE test streams for the decoder of phase B
 (docs/mpe-plan.md A8, B2: zynmpe's mpe_decode in Anton's input stage), made
 here with what a decoder should make of them, so the decoder can be tested
-against them the day it comes. No decoder here.
+against them (tests/mpe_test.py, tests/mpe_jack_test.py). No decoder here.
 
 Each fixture (tests/fixtures/mpe/NAME.json) is
   {"name", "description",
