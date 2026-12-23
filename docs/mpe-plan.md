@@ -280,19 +280,27 @@ an Arch VM of the zynthian image (arch-zynthian-20261222, 4 vCPUs, jackd2's dumm
     its expressions; the thru's latency (in, the firmware thread, out) 16.4-18.9 ms, the
     firmware's, not the frame placing's;
   - Expressive Steps encoded mpe on the JACK transport (jacktest the timebase master, 120 BPM):
-    14 note ons after the first beat, each on the 1/16 grid, **worst 0.00 frames**; bends,
-    pressure and CC 74 on the notes' member channels; `unmatched` ~12 % of its expressions (the
-    timbre LFO's, sent at the tick to notes whose offs were placed ahead already: no voice, not
-    sent);
+    14-16 note ons after the first beat, each on the 1/16 grid: **worst 0.00 frames** in four of
+    five runs, 3.00 frames (62.5 us) in the one after the quick set's other suites (the master's
+    BBT in ticks of 12.5 frames; pattern_test.py's bounds, 1 ms and a median of 0.1 ms, are the
+    check); bends, pressure and CC 74 on the notes' member channels; `unmatched` ~12 % of its
+    expressions (the timbre LFO's, sent at the tick to every note the host counts as sounding,
+    which includes notes made ahead whose on or off is not at that frame: no voice there, not
+    sent; the plan's open point on making that target ahead);
   - Echo encoded mpe, an MPE note in: the note and its three echoes on member channels 2-5, the
-    note's pressure on each; the echoes' onsets **250.000 / 249.977 ms** apart on the server's
-    clock (12000 / 11999 frames; within 0.1 ms in three runs: 249.965-250.005);
+    note's pressure on each; the echoes' onsets **249.976 / 249.984 ms** apart on the server's
+    clock (11999 frames each; within 0.04 ms of 250 in five runs: 249.965-250.005);
+  - the standalone (`build/anton --midi jack --mpe-out port1`, mpethru): `lower_zone.json` in,
+    decoded at the firmware's delivery, out on member channels 2 and 3 with each note's
+    expressions;
   - **Surge XT** (the image's `surge-xt-lv2` 1.3.4 under zynthian's `jalv`, its audio recorded by
-    build/jackrec): mpethru's MPE out with a 24-semitone member range plays A4 (444 Hz measured,
-    the autocorrelation's step) and its member channel's bend of +12 semitones (input: +12 over
-    48) sounds an octave up (**12.00 semitones**): Surge XT takes the MCM and the RPN 0 the setup
+    build/jackrec): mpethru's MPE out with a 24-semitone member range plays A4 (**440.1 Hz**
+    measured) and its member channel's bend of +12 semitones (input: +12 over 48) sounds an
+    octave up (**879.7 Hz, 11.99 semitones**): Surge XT takes the MCM and the RPN 0 the setup
     sends (a plain synth would bend 1 semitone, one ignoring RPN 0 24); Expressive Steps and Echo
     sound each note on it (rms 0.079-0.082, silence before). No xrun, no MPE message without room.
+  - The quick set's other suites (anton, anton-jack, modulation, pattern, timing, presets,
+    widget, engine, jack, grid) pass in the same VM with this branch.
 
 ## Open (phase B)
 

@@ -11,12 +11,17 @@ time on the server's clock (--times):
   model: every note on a member channel, its expressions as they came in;
 - Expressive Steps encoded mpe on the JACK transport (jacktest the timebase
   master at 120 BPM): its note ons on member channels, each on the 1/16
-  grid of the transport (frames), the worst offset reported (T5's figure);
+  grid of the transport (frames; pattern_test.py's bounds: within 1 ms, the
+  median 0.1 ms), the worst offset reported (T5's figure);
   bends, pressure and CC 74 on the notes' member channels;
 - Echo encoded mpe, an MPE note in (member channel 2, its pressure): the
   note and its echoes on member channels, each with the pressure
   replayed; the echoes' onsets apart by the delay (250 ms) on the server's
   clock, the spread reported;
+- the standalone (build/anton --midi jack --mpe-out port1, mpethru loaded): an
+  MPE stream in (decoded at the firmware's delivery, no ids from the JACK
+  client), out encoded mpe: the notes on member channels with their
+  expressions;
 - with a real MPE synth when the VM has one (Surge XT's LV2 under jalv, the
   zynthian image's surge-xt-lv2 and zynthian-jalv): its audio recorded
   (build/jackrec): mpethru's MPE out plays it (a note held, then its own
@@ -187,9 +192,14 @@ def test_steps(an):
     offsets = [(e["tframe"] / grid - round(e["tframe"] / grid)) * grid for e in ons
                if e["tframe"] >= beat]
     worst = max((abs(o) for o in offsets), default=99)
-    check(len(offsets) >= 8 and worst <= 1.0,
-          "each onset on the transport's 1/16 grid: worst %.2f frames of %d (at most 1)"
-          % (worst, len(offsets)))
+    median = sorted(offsets)[len(offsets) // 2] if offsets else 99
+    # (pattern_test.py's bounds for the JACK transport: within 1 ms of the
+    # grid, the median within 0.1 ms; the master's BBT in ticks of 12.5
+    # frames at 120 BPM)
+    check(len(offsets) >= 8 and worst < 0.001 * run.rate and abs(median) <= 0.0001 * run.rate,
+          "each onset on the transport's 1/16 grid: worst %.2f frames (%.1f us), median %.2f, "
+          "of %d (within 1 ms, the median 0.1 ms: pattern_test's)"
+          % (worst, worst * 1e6 / run.rate, median, len(offsets)))
     chans = {e["data"][0] & 15 for e in ons}
     member = [e["data"] for e in run.events if e["data"] and e["data"][0] < 0xF0
               and (e["data"][0] & 15) in chans]
@@ -198,7 +208,7 @@ def test_steps(an):
     timbre = sum(1 for d in member if d[0] & 0xF0 == 0xB0 and d[1] == 74)
     check(bends and press and timbre, "bends %d, pressure %d, CC 74 %d on the notes' member "
           "channels" % (bends, press, timbre))
-    return {"ons": len(offsets), "worstFrames": worst}
+    return {"ons": len(offsets), "worstFrames": worst, "medianFrames": median}
 
 
 def test_echo(an, work):
@@ -224,6 +234,67 @@ def test_echo(an, work):
         print("   echo onsets apart: %s ms (server clock), %s frames" % (
             ["%.3f" % g for g in gaps], frames))
     return gaps
+
+
+# --- the standalone ---
+
+def test_standalone(work):
+    print("-- JACK, the standalone: --mpe-out port1, an MPE stream in")
+    anton = REPO / "build" / "anton"
+    if not anton.exists():
+        print("SKIP the standalone: no build/anton")
+        return
+    import select
+    import socket
+    port = 48000 + os.getpid() % 1000
+    log = open(os.path.join(work, "standalone.log"), "w")
+    process = subprocess.Popen([str(anton), "--instance", os.path.join(work, "sa"), "--port",
+                                str(port), "--midi", "jack", "--client-name", "anton-sa-mpe",
+                                "--load", str(mt.THRU), "--mpe-out", "port1"],
+                               stdout=subprocess.PIPE, stderr=log, text=True)
+    try:
+        ready = None
+        end = time.time() + 60
+        while time.time() < end and ready is None:
+            r, _, _ = select.select([process.stdout], [], [], 0.2)
+            if r:
+                line = process.stdout.readline()
+                if not line:
+                    break
+                ready = line if line.startswith("ready ") else None
+        if not check(ready is not None, "the standalone ready"):
+            return
+        time.sleep(1.0)
+        fx = json.loads((mt.FIXTURES / "lower_zone.json").read_text(encoding="utf-8"))
+        events = [(t, bytes.fromhex(h)) for t, h in fx["events"]]
+        path = os.path.join(work, "sa.play")
+        play_file(events, path)
+
+        class NoLog:
+            def read_log(self):
+                return [], False
+        run = Jack(NoLog(), "anton-sa-mpe", ["--times", "--play", path, "0.8:play"], 2.0)
+        music = [(e["frame"], e["data"]) for e in run.events if e["data"] and e["data"][0] < 0xF0]
+        _, back = mt.read_back(music)
+        want = fx["notes"]
+        check([(n["key"], n["velocity"]) for n in back] == [(n["key"], n["velocity"]) for n in want]
+              and all(2 <= n["channel"] <= 16 for n in back),
+              "standalone: the notes on member channels (%s)" % [(n["key"], n["channel"]) for n in back])
+        ok = all(mt.same_values(mt.changes([(k, v) for _, k, v in n["expression"]]),
+                                mt.changes([(k, v) for _, k, v in w["expression"]]), 0.006)
+                 for n, w in zip(back, want)) and len(back) == len(want)
+        check(ok, "standalone: each note's expressions (decoded at the firmware's delivery) out "
+              "on its member channel")
+    finally:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.sendto(b"quit", ("127.0.0.1", port))
+        s.close()
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+        log.close()
 
 
 # --- a real MPE synth ---
@@ -252,27 +323,25 @@ def find_surge():
 
 def pitch(samples, rate, start, length):
     """the fundamental (Hz) of samples[start:start + length] by
-    autocorrelation (decimated by 2), 0 when silent"""
-    x = samples[start:start + length:2]
-    r = rate / 2.0
-    if len(x) < 256 or max(abs(v) for v in x) < 1e-3:
+    autocorrelation (the first lag near the highest peak, not an octave
+    below; parabolic between lags), 0 when silent"""
+    x = samples[start:start + length]
+    if len(x) < 1024 or max(abs(v) for v in x) < 1e-3:
         return 0.0
     mean = sum(x) / len(x)
     x = [v - mean for v in x]
-    lo, hi = int(r / 2000), int(r / 60)
+    lo, hi = int(rate / 2000), int(rate / 60)
     n = len(x) - hi
-    lag = 0
-    corr = []
+    corr = {}
+    for k in range(lo - 1, hi + 1):
+        corr[k] = sum(x[i] * x[i + k] for i in range(n))
+    peak = max(corr[k] for k in range(lo, hi))
     for k in range(lo, hi):
-        c = sum(x[i] * x[i + k] for i in range(0, n, 2))
-        corr.append((k, c))
-    peak = max(c for _, c in corr)
-    # the first lag near the highest peak (not an octave below)
-    for k, c in corr:
-        if c >= 0.85 * peak:
-            lag = k
-            break
-    return r / lag if lag else 0.0
+        if corr[k] >= 0.85 * peak and corr[k] >= corr[k - 1] and corr[k] >= corr[k + 1]:
+            a, b, c = corr[k - 1], corr[k], corr[k + 1]
+            d = a - 2 * b + c
+            return rate / (k + (0.5 * (a - c) / d if d else 0.0))
+    return 0.0
 
 
 def energy_at(samples, rate, ms, width_ms=40):
@@ -349,16 +418,16 @@ def test_synth(an, work, surge):
             check(False, "the probe played (%s)" % run.error[-200:])
             return results
         rel = on - start
-        before = pitch(samples, rate, rel + int(0.35 * rate), 4096)
-        after = pitch(samples, rate, rel + int(1.05 * rate), 4096)
+        before = pitch(samples, rate, rel + int(0.35 * rate), 3072)
+        after = pitch(samples, rate, rel + int(1.05 * rate), 3072)
         results["pitch"] = (before, after)
         ratio = after / before if before else 0
         semis = 12 * math.log2(ratio) if ratio > 0 else 0
         print("   probe: %.1f Hz, then %.1f Hz after the member's bend (%.2f semitones)"
               % (before, after, semis))
-        check(before > 0 and abs(12 * math.log2(before / 440.0)) < 0.5,
+        check(before > 0 and abs(12 * math.log2(before / 440.0)) < 0.3,
               "Surge XT sounds the note (A4: %.1f Hz)" % before)
-        check(abs(semis - 12) < 0.5,
+        check(abs(semis - 12) < 0.3,
               "its member channel's bend +12 semitones over the 24 the setup's RPN 0 gave "
               "(MPE: %.2f semitones; a plain synth: 1)" % semis)
         # Expressive Steps and Echo into it (their setups again once connected: the
@@ -426,6 +495,7 @@ def main():
         test_fixtures(an, work, True)
         summary["steps"] = test_steps(an)
         summary["echo"] = test_echo(an, work)
+        test_standalone(work)
         surge = None if args.no_synth else find_surge()
         if surge:
             summary["synth"] = test_synth(an, work, surge)
