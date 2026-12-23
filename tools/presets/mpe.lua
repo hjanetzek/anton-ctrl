@@ -4,7 +4,7 @@
 -- timbre 0..1) go with the id (midi.onNoteExpression, midi.sendExpression),
 -- and a note made from another names it (midi.parent). How the notes leave
 -- is the host's: plain MIDI (pressure as poly pressure), zynthian's note
--- ring with the ids, MPE later (the port map's encoding).
+-- ring with the ids, MPE (member channels; the port map's encoding).
 
 local NOTES = DEV + 1 -- the device the notes go out on (port 1, its channel set by Channel)
 

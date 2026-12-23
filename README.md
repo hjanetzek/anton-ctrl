@@ -615,7 +615,7 @@ an.source_unload(0); an.read_log(); an.destroy()
   origin 4); Lua gets and gives them (`midi.sendNoteOn`'s answer, `midi.onNoteOn`'s trailing id,
   `midi.sendExpression`, `midi.onNoteExpression`, `midi.parent`), patterns carry per-step
   pitch, pressure and timbre (a value or a curve), the modulation has an `{expression = kind}`
-  target. Each output's `encoding` in the port map (plain, mpe: plain until zynmpe, ids);
+  target. Each output's `encoding` in the port map (plain, mpe: API 24, ids);
   `anton_source_note_rings`: zynthian's note ring (zynring v2) written by the audio thread with
   each note's id and parent (`third_party/zynring/zynring.h`, a byte-identical copy). The MPE
   presets (`presets/MPE`). anton_stats "noteIds", a source's "ring". Python:
@@ -630,6 +630,19 @@ an.source_unload(0); an.read_log(); an.destroy()
   step's `parent` make the notes they play from the held note, during its life. anton_stats a
   source's "ringIn", "modulation" `parents`, `parentsEnded`. Tested in
   `tests/note_ring_in_test.c` (ctest, CI: a fake router) and `tests/noteids.sim`.
+- **MPE in and out (API 24; `docs/mpe-plan.md` phase B):** on zynthian's zynmpe
+  (`third_party/zynmpe`, vendored byte for byte from zynthian-ui, `tests/vendored_test.py`). In:
+  each input port's zones learned from the device's MCM (or the port map's `"inputs".ID."mpe"`,
+  the standalone's `--mpe-in`); a member channel's bend, pressure and CC 74 are its newest note's
+  expressions (`midi.onNoteExpression`, the note's id: the router's or Anton's stand-in), the
+  master's the zone's. Out: `"encoding": "mpe"` puts each note on a member channel of a zone
+  (zynmpe's allocator: 15 voices, release tails, stealing; the MCM and RPN 0 first), its pitch,
+  pressure and timbre as the channel's bend, pressure and CC 74, at their frames;
+  `"outputs".ID."mpe"` sets the zone, members, bend ranges, choke and tail (the standalone:
+  `--mpe-out port1[:upper,members=7,...]`). anton_stats a source's "mpe". Tested in
+  `tests/mpe_test.py` (ctest, CI: `tests/fixtures/mpe` decoded and round-tripped, the settings,
+  Expressive Steps and Echo encoded mpe), `tests/note_ring_in_test.c`, `tests/mpe.sim` and
+  `tests/mpe_jack_test.py --jack` (the VM's `mpe` suite: JACK, and Surge XT as the MPE synth).
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a
@@ -947,14 +960,14 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   (the window's scripts on Qt's offscreen platform), `pipes.sh`, `engine_test.py`,
   `jack_test.py` and `anton_test.py --jack` against `jackd -d dummy`, `widget_test.py`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `grid_fixtures_test.py`,
-  `hostio_test.py`, `timing_rt_test`, `note_ring_test`, `note_ring_in_test`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`,
+  `hostio_test.py`, `timing_rt_test`, `note_ring_test`, `note_ring_in_test`, `mpe_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`,
   `lv2shm_pages_test.py` and `shm_reader_test.py --writer real` (the plugin's UI state),
   `locale_test.py` (the library and the plugin under de_DE.UTF-8, generated in the job),
   `tools/rename_gate.py`, `tools/make_mpe_fixtures.py --check`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.
 - **alpine** (musl, `-DHIRES=OFF`): the headless build, the library and the LV2 plugin;
-  `anton_test.py`, `grid_fixtures_test.py`, `hostio_test.py`, `timing_rt_test`, `note_ring_test`, `note_ring_in_test` (without the
+  `anton_test.py`, `grid_fixtures_test.py`, `hostio_test.py`, `timing_rt_test`, `note_ring_test`, `note_ring_in_test`, `mpe_test.py` (without the
   allocation and lock counts: glibc's), `lv2plugin_test.py` (no lv2lint),
   `lv2shm_test.py`, `lv2shm_pages_test.py`, `shm_reader_test.py --writer real`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
@@ -1114,7 +1127,9 @@ The VM is removed at the end, also on a failure or Ctrl-C, unless `--keep`.
 The suites (`-h` lists them): `run` (tests/run.sh), `anton`, `anton-jack`, `modulation`,
 `pattern`, `presets` (the last three with `--jack`), `timing` (build/timing_rt_test and
 tests/timing_test.py --jack --compare: midi.at and the modulation's CCs at their frames, against
-the output timer), `widget`, `presetfiles`, `fuzz`,
+the output timer), `mpe` (tests/mpe_jack_test.py --jack: MPE in and out through JACK clients, the
+presets' MPE on the frame grid, Surge XT's LV2 under jalv as the synth where the image has it),
+`widget`, `presetfiles`, `fuzz`,
 `engine`, `jack`, `grid`. The default is the quick set, all but `run`, `presetfiles` and `fuzz`
 (CI runs those on every push); `--all` runs every suite. With `--pkg`: `pkg-anton`,
 `pkg-anton-jack`, `pkg-modulation`, `pkg-pattern`, `pkg-presets`, `pkg-grid` with `--lib

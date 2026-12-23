@@ -121,6 +121,8 @@ jobs:
         run: build/note_ring_test --preset presets/MPE/Echo.eproj
       - name: "build/note_ring_in_test (zynthian's ids in: a fake router's ring and port, the duplicate rule, parents, the cursor; no allocation or lock)"
         run: build/note_ring_in_test --preset tests/fixtures/noteids/noteids.epr
+      - name: "tests/mpe_test.py (MPE in and out through a host-I/O port: tests/fixtures/mpe decoded, round trips, zones, the MPE presets encoded mpe)"
+        run: tests/mpe_test.py
       - name: tests/lv2plugin_test.py (anton.lv2 in build/lv2_harness, lv2lint)
         run: tests/lv2plugin_test.py
       - name: tests/lv2shm_test.py (anton.lv2's UI state in shared memory, the harness as the host)
@@ -220,6 +222,8 @@ jobs:
         run: build/note_ring_test --preset presets/MPE/Echo.eproj
       - name: "build/note_ring_in_test (zynthian's ids in: a fake router's ring and port, the duplicate rule, parents, the cursor; no allocation or lock)"
         run: build/note_ring_in_test --preset tests/fixtures/noteids/noteids.epr
+      - name: "tests/mpe_test.py (MPE in and out through a host-I/O port: tests/fixtures/mpe decoded, round trips, zones, the MPE presets encoded mpe)"
+        run: tests/mpe_test.py
       - name: tests/lv2plugin_test.py (anton.lv2 in build/lv2_harness, lv2lint)
         run: tests/lv2plugin_test.py
       - name: tests/lv2shm_test.py (anton.lv2's UI state in shared memory, the harness as the host)

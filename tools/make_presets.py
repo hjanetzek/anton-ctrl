@@ -663,9 +663,10 @@ def mpe_monitor():
         "name": "MPE Monitor", "page": "Monitor",
         "sources": ["mpe.lua", "mpe_monitor.lua"],
         "description": "The notes that come in on Port 1, each with its note id (Anton's), and "
-                       "the expressions that reach each one: pressure (from poly pressure), "
-                       "pitch and timbre (once the host decodes MPE). Thru plays them on to "
-                       "Port 1, each made from the note it plays, its expressions after it.",
+                       "the expressions that reach each one: pressure (from poly pressure or "
+                       "an MPE member channel), pitch and timbre (an MPE member channel's bend "
+                       "and CC 74). Thru plays them on to Port 1, each made from the note it "
+                       "plays, its expressions after it.",
         "devices": [("Controls", 1), ("Notes", 1)],
         "grid": grid, "labels": labels, "header": MPE_HEADER,
     }

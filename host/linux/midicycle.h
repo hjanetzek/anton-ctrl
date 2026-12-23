@@ -93,6 +93,17 @@ struct MidiCycleStats {
     bool ringInAttached = false, ringInLive = false;
     uint64_t ringInRecords = 0, ringInStale = 0, ringInDuplicates = 0, ringInPortOnly = 0,
              ringInSkipped = 0, ringInResumes = 0, ringInRefused = 0, ringInDetaches = 0;
+    /* MPE (API 24, docs/mpe-plan.md B2, B3): the input stage's decoding
+     * (expressions given notes, zone changes learned from MCM, each input
+     * port's zones now: lower | upper << 8), the outputs' encoding (notes
+     * on voices, of them steals, setups sent: MCM and RPN 0, expressions
+     * sent, those without a voice, ends: every note off at a change, voices
+     * freed after their tail, messages without room) */
+    uint64_t mpeExpressionsIn = 0, mpeZoneChanges = 0;
+    int mpeZones[5] = {};
+    uint64_t mpeNotes = 0, mpeSteals = 0, mpeSetups = 0, mpeExpressionsOut = 0,
+             mpeUnmatched = 0, mpeEnds = 0, mpeFreed = 0, mpeDropped = 0;
+    unsigned mpeActive = 0; /* bit p: output p (7 midi_out) encodes MPE */
     float bpm = 0;
     bool rolling = false;
 };
@@ -108,7 +119,9 @@ enum MidiCycleEncoding {
     MidiEncodingDefault = 0, /* ids where a note ring is attached, else plain */
     MidiEncodingPlain = 1,   /* notes as they are, pressure as poly pressure,
                                 the other expressions dropped (counted) */
-    MidiEncodingMpe = 2,     /* MPE (phase B, zynmpe): plain until then */
+    MidiEncodingMpe = 2,     /* MPE (B3, zynmpe): notes on the member channels
+                                of a zone (setMpeOut), expressions as their
+                                bend, pressure and CC 74 */
     MidiEncodingIds = 3,     /* plain, and on midi_out each message into the
                                 note ring with its id (N1); plain without one */
 };
@@ -203,6 +216,13 @@ public:
      * its own output and to midi_out), firmware thread */
     void setEncoding(int port, int encoding);
     int encoding(int port) const;
+    /* MPE (host/bsp/hostmpe.h), firmware thread: an output port's zone
+     * (0-6; HostMpeOutSettings::pack, 0 the defaults: the lower zone, 15
+     * members, 48 and 2 semitones, a 500 ms tail) and an input port's
+     * decoding (0-4; HostMpeInSettings::pack, 0 the defaults: learned from
+     * the MCM), applied at the next cycle */
+    void setMpeOut(int port, uint64_t settings);
+    void setMpeIn(int port, uint64_t settings);
     /* the source's note rings (zynring v2, records zynring_midi; NULL none):
      * the one written (the messages on midi_out of the outputs encoded
      * "ids"), the one read (N2: the router's output ring of the source's

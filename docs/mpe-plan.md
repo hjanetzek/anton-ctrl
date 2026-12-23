@@ -1,6 +1,6 @@
 # Plan: MPE and per-note expression in Anton
 
-Status: plan (2026-12-23), approved by the owner; phase A built (API 22, branch `wip/mpe-a`: "As built (phase A)" below). Related: docs/note-ids-plan.md (N1/N2), docs/native-timing-plan.md (T1/T2, the timed output this builds on); zynmpe is zynthian-ui `zynlibs/zynmpe`, extracted from zynmod by electra-engine.
+Status: plan (2026-12-23), approved by the owner; phase A built (API 22, branch `wip/mpe-a`: "As built (phase A)" below); phase B built (API 24, branch `wip/mpe-b`: "As built (phase B)" below). Related: docs/note-ids-plan.md (N1/N2), docs/native-timing-plan.md (T1/T2, the timed output this builds on); zynmpe is zynthian-ui `zynlibs/zynmpe`, extracted from zynmod by electra-engine.
 
 One note model for the standalone and zynthian. zynmpe (zones, decode, alloc, encode) is vendored when electra-engine has a first API; everything in phase A is built against interfaces and doesn't wait for it.
 
@@ -46,9 +46,10 @@ One note model for the standalone and zynthian. zynmpe (zones, decode, alloc, en
 - Expression records once zynthian has the kind; until then expression to zynthian as MPE into an expander set to "MPE controller input".
 
 ## Open
-- The API number for phase A (the next free one at merge; tell zynthian-host).
-- The standalone's default encoding for presets that send expression (mpe or plain).
-- The bend range per zone: from RPN 0 sent by the device, or a preset or route setting.
+- ~~The API number for phase A~~ (22).
+- The standalone's default encoding for presets that send expression (mpe or plain): **plain**
+  until the owner decides otherwise (phase B: `--mpe-out` turns MPE on per port).
+- ~~The bend range per zone~~: decided with phase B (below, "The bend ranges").
 - A per-voice envelope in Anton for the standalone (no zynmod there): in scope or not.
 
 ## As built (phase A, API 22; 2026-12-23)
@@ -147,3 +148,184 @@ there.
   timbre reach zynthian only through MPE (B3).
 - The standalone's input ids are given at the firmware's delivery (its JACK client hands bytes
   to the board's ports), the library's in the audio thread.
+
+## As built (phase B, API 24; 2026-12-23)
+
+**B1, zynmpe vendored.** `third_party/zynmpe/` holds zynthian-ui's `zynlibs/zynmpe/*.c|*.h` at
+commit 8e79c5ba3 (`git show`, byte for byte; never edited here), built into the board layer
+(CMakeLists.txt `ZYNMPE_SOURCES`, `-w`). `tests/vendored_test.py` compares them with that commit
+when the zynthian-ui checkout has it (else its working tree) and says so when the working tree has
+moved on. The glue is `host/bsp/hostmpe.h` (`HostMpeDecoder`, `HostMpeEncoder`, the settings
+packed in a word so that one atomic store hands them to the audio thread).
+
+**B2, decoding.** Each input port (the board's five) has an `mpe_decoder` (`MPE_DEC_NOTES`, no
+`MPE_DEC_STANDINS`: Anton gives the ids):
+
+- **Where:** the library's sources (JACK client, host-I/O port: the tagged input) in the audio
+  thread's input stage, in time order after the cycle's sort, so a router record and a port event
+  of one port decode in their order; the standalone (and ALSA, the control port's cables: bytes
+  without an id) at the firmware's delivery (`hostNoteIdsInput`, the firmware thread, one decoder
+  per interface and port; TaskReadMidi now hands it bend and channel pressure too).
+- **Ids:** every channel message goes in with the id the input stage gave it: a ring record's
+  (N2: zynthian's) or the plain decoder's stand-in (origin 4, the input bit, Anton's counters), so
+  zynmpe's note table keys the same ids Lua sees; **a record's id wins**, the decoder only adds the
+  expression. The plain decoder's FIFO table stays the one that gives ids (and poly pressure).
+- **Expression:** a member channel's pitch bend, channel pressure and CC 74 are an expression of
+  the **newest** note sounding on that channel (the fixtures' model: a sender that reuses a
+  channel without a note off has moved on to the new note), carried in the input record (`noteId`,
+  `exprKind`, `exprValue`) to `midi.onNoteExpression` after the message's own callback (unchanged:
+  `onPitchBend` etc. still get the bytes). Pitch is the bend in semitones over the channel's range;
+  pressure and timbre value / 127. A **master** channel's stay the zone's: no note's expression,
+  the message as it is (global per zone). Plain channels as before. A note's starting values (the
+  channel's values before its note on, zynmpe's `on` events) are not delivered: one expression per
+  input message (open, below).
+- **Zones:** learned from the MCM by default (`learn`), or set per input: the port map's
+  `"inputs".ID."mpe"`: `"learn"`, `"off"` (plain MIDI only), `"lower"` / `"upper"` (15 members),
+  `"both"` (7 + 7), or `{"lower": n, "upper": n, "learn": bool, "bendRange": st,
+  "masterBendRange": st}`; the standalone's `--mpe-in`. Without an MCM and with the default nothing
+  changes.
+- **Around zynmpe** (two readings Anton needs otherwise, done in the glue without editing it):
+  RPN 0 on a member channel sets the bend range of every member channel of its zone (MPE 1.0;
+  zynmpe sets that channel's only; `mcm_changes.json`'s case), and All Notes Off / All Sound Off end
+  their channel's notes (zynmpe forgets every channel's).
+- **Tests:** `tests/mpe_test.py` (ctest, CI arch and alpine) feeds each `tests/fixtures/mpe/*.json`
+  stream into Port 1 of `tests/fixtures/mpethru` through a host-I/O port, at its frames and at real
+  time, and compares what Lua gets with the fixture: the notes (key, channel, velocity) in order,
+  each its own stand-in id on and off, each note's expressions in order (within 0.0015), none
+  stray, none from a master or plain channel; the input settings ("off", "lower" without an MCM, a
+  24-semitone range, the refusals). `note_ring_in_test` (CI): a router record's note on a member
+  channel and the member's bend and pressure (records and port copies): the router's id with its
+  pitch and pressure, the master's bend no note's, a port-only note's stand-in with its CC 74.
+  `tests/mpe.sim`: the standalone's decoding at the firmware's delivery (MPE Monitor: an MCM, two
+  notes, their bend, pressure, timbre, the master's bend, RPN 0 on a member for the zone).
+
+**B3, encoding.** The port map's `"encoding": "mpe"` is built: an `HostMpeEncoder` per output (the
+board's five, the USB HOST ports, midi_out), in the audio thread **at placing**, so all of an
+output's messages stay in frame order:
+
+- **The zone:** `"outputs".ID."mpe"`: `{"zone": "lower"|"upper", "members": 1-15, "bendRange":
+  0-96, "masterBendRange": 0-96, "sendBendRange": bool, "choke": bool, "release": ms}`, defaults
+  lower, 15, 48, 2, true, false, 500; the standalone's `--mpe-out NAME[:SPEC]`. midi_out (the chain's)
+  takes the settings of the lowest port encoded mpe. The upper zone is zynmpe's lower-zone encoding
+  with its channels mirrored (1 <-> 16): `mpe_encode` has only the lower zone.
+- **The setup:** at the first cycle an output encodes mpe (the encoding turned on, a client
+  started) and after a change of zone, voices or bend ranges: the MCM and the null RPN, then RPN 0
+  (semitones, cents, null RPN) on the master and each member channel, at frame 0, before the
+  cycle's other messages (`mpe_encode_setup`, ~100 messages).
+- **Notes:** zynmpe's poly allocator (`zm_alloc_*`, `members` voices, keyed by the notes' ids: the
+  ids the sink gave each note, so two notes of one key stay two voices): a note on takes the oldest
+  free voice, else the oldest releasing one, else steals the oldest note (its note off first,
+  velocity 64; with `choke` CC 120 on the member channel before the new note, also for a voice
+  taken while releasing). A released voice stays "releasing" for its **tail** (`release`, 500 ms)
+  and is free after it (`zm_alloc_end` at the first cycle past it). The member channel is put at
+  rest before a new note (bend centred, pressure 0, CC 74 64 when it was moved). Note offs by id
+  (else the key's oldest). The sustain pedal (CC 64) holds the voices and goes to the master
+  channel; All Notes Off / All Sound Off from the preset release that channel's notes' voices.
+- **Expression, frame-accurate:** a note's pitch (semitones off its key) becomes its member
+  channel's bend over the members' range (14 bits), pressure channel pressure, timbre CC 74, at
+  the expression's frame (a pattern's stamped curve, a `midi.at` replay, the modulation's target);
+  a value the channel has already is not sent again (zynmod's `last_sent`); an expression for a
+  note without a voice (ended, stolen) is counted (`unmatched`). Poly pressure the preset sends is
+  its note's member channel's pressure.
+- **The rest:** other channel messages (CCs, program change, bend and pressure without a note) on
+  the zone's master channel (`mpe_pass_master`, re-channelled); system messages and SysEx as they
+  are. A message that finds no room in the cycle's buffer is dropped and counted (`dropped`): the
+  encoder's state has moved on, so it is not retried.
+- **A preset's end, suspend or reset:** the firmware sends its sounding notes' offs with their ids
+  (patterns at suspend and stop, `midi.at`'s held note offs at the end: phase A's rules), and each
+  releases its voice, free after its tail. The output leaving mpe (the port map), a new zone or
+  voice count, or a System Reset the preset sends: every sounding note off on its member channel
+  and every member's bend centred (`mpe_encode_end`), the allocator afresh, the setup again when
+  mpe resumes. A source's client stopped: nothing more is sent (no cycle); started again: afresh,
+  with the setup. A note a script started and never ends keeps its voice until it is stolen.
+- **Stats** (anton_stats, each source's "jack" and "hostio"): `"mpe": {"in": {"expressions",
+  "zoneChanges", "zones"}, "out": {"active", "notes", "steals", "setups", "expressions",
+  "unmatched", "ends", "freed", "dropped"}}`; the settings under "ports"; "noteIds"
+  `mpeExpressionsIn`, `mpeZoneChanges` (the firmware's decoding).
+
+**The bend ranges (the plan's open point, decided):** members 48 semitones, the master 2 (MPE's
+defaults) in and out. In: the device's RPN 0 overrides them (a member's for its zone, the
+master's for the master), and the route can set them (`"inputs".ID."mpe"."bendRange"`,
+`"masterBendRange"`). Out: the route's (`"outputs".ID."mpe"."bendRange"`, `"masterBendRange"`),
+sent to the synth as RPN 0 after the MCM (`"sendBendRange": false` leaves the synth's own). A
+preset does not set them.
+
+**B4, tests.**
+
+- **RT:** `note_ring_in_test`'s cycles now include MPE decoding (records and port events) and an
+  output encoded mpe; no allocation and no lock inside the cycle (tests/rt_inside.h; CI arch).
+  The decoder and encoder are fixed size (the events of one message on the stack, the encoder's
+  messages in the client's array).
+- **Round trips** (`tests/mpe_test.py`): each fixture's stream in, mpethru's thru out on an output
+  encoded mpe, read back with the fixtures' reference model: the notes (key, velocity) in order,
+  each on a member channel, each note's expressions as they came in (within 14-bit bend and 7-bit
+  quantisation, repeats of what the channel had left out); the setup first; the zone settings
+  (upper: MCM on 16, members 15 down, a 24-semitone range scaling the bends), steals (3 members,
+  the fourth note: the oldest's off, CC 120, the new note), the tail (a voice taken while
+  releasing chokes, after its tail not), the end (mpe -> plain: the notes off, the 15 bends
+  centred).
+- **The MPE presets encoded mpe** (`tests/mpe_test.py`, host-I/O, the host's transport): Expressive
+  Steps' notes on member channels, each on the 1/16 grid (worst 0.00 frames), its glides, swells
+  and timbre LFO as member bends, pressure and CC 74, no poly pressure, no member channel with two
+  notes; Echo with an MPE note in: the note and its echoes each on its own member channel with the
+  note's pressure replayed, the echoes 250 ms apart (12000 frames, within the script's cycle
+  jitter: 11997-12001).
+- **JACK, in the Arch VM** (`tests/mpe_jack_test.py --jack`, `tools/vm-test.sh mpe`):
+an Arch VM of the zynthian image (arch-zynthian-20261222, 4 vCPUs, jackd2's dummy driver at
+  48 kHz, 256 frames), the sources' own JACK clients, build/jacktest playing the streams into
+  `Port 1 in` at their frames (`--play`) and reading `midi_out` with each event's frame and its
+  time on the server's clock (`--times`), as T5:
+  - every fixture through mpethru's client: Lua's notes, ids and expressions as the fixture's;
+    out encoded mpe (the setup as the port map turns it on), every note on a member channel with
+    its expressions; the thru's latency (in, the firmware thread, out) 16.4-18.9 ms, the
+    firmware's, not the frame placing's;
+  - Expressive Steps encoded mpe on the JACK transport (jacktest the timebase master, 120 BPM):
+    14-16 note ons after the first beat, each on the 1/16 grid: **worst 0.00 frames** in four of
+    five runs, 3.00 frames (62.5 us) in the one after the quick set's other suites (the master's
+    BBT in ticks of 12.5 frames; pattern_test.py's bounds, 1 ms and a median of 0.1 ms, are the
+    check); bends, pressure and CC 74 on the notes' member channels; `unmatched` ~12 % of its
+    expressions (the timbre LFO's, sent at the tick to every note the host counts as sounding,
+    which includes notes made ahead whose on or off is not at that frame: no voice there, not
+    sent; the plan's open point on making that target ahead);
+  - Echo encoded mpe, an MPE note in: the note and its three echoes on member channels 2-5, the
+    note's pressure on each; the echoes' onsets **249.976 / 249.984 ms** apart on the server's
+    clock (11999 frames each; within 0.04 ms of 250 in five runs: 249.965-250.005);
+  - the standalone (`build/anton --midi jack --mpe-out port1`, mpethru): `lower_zone.json` in,
+    decoded at the firmware's delivery, out on member channels 2 and 3 with each note's
+    expressions;
+  - **Surge XT** (the image's `surge-xt-lv2` 1.3.4 under zynthian's `jalv`, its audio recorded by
+    build/jackrec): mpethru's MPE out with a 24-semitone member range plays A4 (**440.1 Hz**
+    measured) and its member channel's bend of +12 semitones (input: +12 over 48) sounds an
+    octave up (**879.7 Hz, 11.99 semitones**): Surge XT takes the MCM and the RPN 0 the setup
+    sends (a plain synth would bend 1 semitone, one ignoring RPN 0 24); Expressive Steps and Echo
+    sound each note on it (rms 0.079-0.082, silence before). No xrun, no MPE message without room.
+  - The quick set's other suites (anton, anton-jack, modulation, pattern, timing, presets,
+    widget, engine, jack, grid) pass in the same VM with this branch.
+
+## Open (phase B)
+
+- The standalone's default encoding for presets that send expression stays **plain** (the
+  owner's to decide); `--mpe-out` turns MPE on per port.
+- A note's starting expression (the member channel's bend, pressure and timbre sent before its
+  note on, zynmpe's `on` events) is not delivered to Lua: the input record carries one expression
+  per message. A sender that sends them after the note on (most do for pressure and timbre) is
+  unaffected; a bend sent before the note on reaches Lua as the channel's `onPitchBend` only.
+- The library's port map is per source; zynthian's chains reach Anton through Port 1 with the
+  router's own MPE handling (fixed zones in a chain return, docs/note-ids-plan.md §1): MPE into an
+  Anton chain decodes as above when the router passes the member channels unchanged.
+- midi_out with two ports encoded mpe shares one encoder (one allocator, the lowest port's zone):
+  two MPE streams merged onto one output.
+- Expressions over the note ring (N3) and MPE into zynthian's expander (phase C) unchanged.
+
+**For zynmpe (zynthian-ui `zynlibs/zynmpe`, to change there):**
+
+- `mpe_zones_cc`: RPN 0 on a member channel sets only that channel's range; MPE 1.0 (§2.4, "Pitch
+  Bend Sensitivity") applies a member's to every member channel of its zone. Anton sets the zone's
+  members after the call.
+- `mpe_decode` with `MPE_DEC_NOTES`: CC 120 / 123 on one channel forgets every channel's notes
+  (`n_notes = 0`); only that channel's (a master's: its zone's?) would match the MIDI spec. Anton
+  removes the channel's notes itself and does not feed it those two CCs.
+- `mpe_encode`: only the lower zone (MCM on channel 1, members 2..); an upper-zone option (or a
+  channel map) in `mpe_encode_init`. Anton mirrors the channels.
+- A "zones changed" result from `mpe_decode` (an MCM applied) would spare comparing
+  `mpe_zones_get` before and after.

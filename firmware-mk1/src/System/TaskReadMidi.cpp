@@ -278,9 +278,11 @@ void processMidi(void)
             MidiOwnerScope owner(message.tag == midiTagTransport ? 0 : message.tag);
 #ifdef ANTON_HOST
             /* its note's id: the host's input stage's, else the plain
-             * decoder's here (docs/mpe-plan.md A2) */
+             * decoder's and the MPE decoder's here (docs/mpe-plan.md A2,
+             * B2: a member channel's bend, pressure, CC 74 its note's) */
             const uint8_t status = (uint8_t)message.getType();
-            if ((message.noteId == 0) && (status >= 0x80) && (status < 0xC0)) {
+            if ((message.noteId == 0) && (message.exprKind == 0) && (status >= 0x80)
+                && (status < 0xF0) && (status != 0xC0)) {
                 const uint8_t bytes[3] = { (uint8_t)(status | ((message.getChannel() - 1) & 0x0F)),
                                            message.getData1(),
                                            message.getData2() };

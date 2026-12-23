@@ -1072,6 +1072,11 @@ void syncNotes(SlotState &state)
         }
         for (int i = 0; i < hostPortCount; i++) {
             core->setEncoding(i, state.map.given ? state.map.encoding[i] : 0);
+            /* MPE (API 24): the output's zone, the input's decoding */
+            core->setMpeOut(i, state.map.given ? state.map.mpeOut[i] : 0);
+            if (i < hostMidiPorts) {
+                core->setMpeIn(i, state.map.given ? state.map.mpeIn[i] : 0);
+            }
         }
         /* (returns at once when the ring written is the same) */
         core->setNoteRings(state.noteOutRing, state.noteInRing);
@@ -2549,7 +2554,7 @@ ANTON_EXPORT int anton_source_ports(anton_runtime *rt, int slot, const char *jso
 /* a cycle's note figures as JSON members (a leading comma) */
 std::string noteCycleJson(const MidiCycleStats &stats)
 {
-    char text[512];
+    char text[1024];
     snprintf(text, sizeof text,
              ",\"idsIn\":%llu,\"expressionPlaced\":%llu,\"expressionDropped\":%llu,"
              "\"ring\":{\"attached\":%s,\"records\":%llu,\"dropped\":%llu,\"noReader\":%llu,"
@@ -2569,6 +2574,20 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              (unsigned long long)stats.ringInDuplicates, (unsigned long long)stats.ringInPortOnly,
              (unsigned long long)stats.ringInSkipped, (unsigned long long)stats.ringInResumes,
              (unsigned long long)stats.ringInRefused, (unsigned long long)stats.ringInDetaches);
+    out += text;
+    /* MPE (API 24): the input stage's decoding, the outputs' encoding */
+    snprintf(text, sizeof text,
+             ",\"mpe\":{\"in\":{\"expressions\":%llu,\"zoneChanges\":%llu,"
+             "\"zones\":[%d,%d,%d,%d,%d]},\"out\":{\"active\":%u,\"notes\":%llu,\"steals\":%llu,"
+             "\"setups\":%llu,\"expressions\":%llu,\"unmatched\":%llu,\"ends\":%llu,"
+             "\"freed\":%llu,\"dropped\":%llu}}",
+             (unsigned long long)stats.mpeExpressionsIn, (unsigned long long)stats.mpeZoneChanges,
+             stats.mpeZones[0], stats.mpeZones[1], stats.mpeZones[2], stats.mpeZones[3],
+             stats.mpeZones[4], stats.mpeActive, (unsigned long long)stats.mpeNotes,
+             (unsigned long long)stats.mpeSteals, (unsigned long long)stats.mpeSetups,
+             (unsigned long long)stats.mpeExpressionsOut, (unsigned long long)stats.mpeUnmatched,
+             (unsigned long long)stats.mpeEnds, (unsigned long long)stats.mpeFreed,
+             (unsigned long long)stats.mpeDropped);
     return out + text;
 }
 
@@ -4038,13 +4057,14 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                      "\"pendingExpired\":%llu,\"idsIn\":%llu,\"expressionSent\":%llu,"
                      "\"expressionOut\":%llu,\"expressionLate\":%llu,"
                      "\"expressionUnmatched\":%llu,\"evicted\":%llu,\"sounding\":%zu,"
-                     "\"plainDropped\":%llu}",
+                     "\"plainDropped\":%llu,\"mpeExpressionsIn\":%llu,\"mpeZoneChanges\":%llu}",
                      (unsigned long long)n.idsOut, (unsigned long long)n.notesOut,
                      (unsigned long long)n.parents, (unsigned long long)n.pendingExpired,
                      (unsigned long long)n.idsIn, (unsigned long long)n.expressionSent,
                      (unsigned long long)n.expressionOut, (unsigned long long)n.expressionLate,
                      (unsigned long long)n.expressionUnmatched, (unsigned long long)n.evicted,
-                     n.sounding, (unsigned long long)midiExpressionPlainDropped());
+                     n.sounding, (unsigned long long)midiExpressionPlainDropped(),
+                     (unsigned long long)n.mpeExpressionsIn, (unsigned long long)n.mpeZoneChanges);
             out += text;
         }
         std::vector<Source> sources;
@@ -4086,7 +4106,9 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                                                           : jsonText(state.map.output[i]))
                            + ",\"encoding\":\""
                            + portEncodingName(state.map.given ? state.map.encoding[i] : 0)
-                           + "\"";
+                           + "\""
+                           /* (API 24) the zone it encodes MPE in */
+                           + ",\"mpe\":" + portMpeOutJson(state.map.given ? state.map.mpeOut[i] : 0);
 #ifdef HOST_WITH_JACK
                     out += ",\"jackPort\":"
                            + (client.empty() ? std::string("null")
@@ -4099,6 +4121,10 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                     out += std::string(i ? "," : "") + "\"" + hostPortId(i) + "\":{\"label\":"
                            + (state.map.input[i].empty() ? std::string("null")
                                                          : jsonText(state.map.input[i]))
+                           + (i < hostMidiPorts
+                                  ? ",\"mpe\":"
+                                        + portMpeInJson(state.map.given ? state.map.mpeIn[i] : 0)
+                                  : std::string())
                            + "}";
                 }
                 out += "}}";

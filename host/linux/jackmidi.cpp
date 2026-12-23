@@ -474,6 +474,12 @@ bool jackMidiStart(const JackMidiOptions &options)
     return standalone().start(options);
 }
 
+void jackMidiSetEncoding(int port, int encoding, uint64_t mpeOut)
+{
+    standalone().core().setEncoding(port, encoding);
+    standalone().core().setMpeOut(port, mpeOut);
+}
+
 void jackMidiSend(int port, const uint8_t *message, size_t length)
 {
     standalone().send(port, message, length);

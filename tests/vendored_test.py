@@ -3,8 +3,11 @@
 byte for byte as there (docs/mpe-plan.md A8, B1; docs/note-ids-plan.md §4):
 
 - third_party/zynring/zynring.h is zynthian-ui's zynlibs/zynring.h;
-- third_party/zynmpe/ (once filled: every file but README.md) is
-  zynthian-ui's zynlibs/zynmpe/, file by file.
+- third_party/zynmpe/ (every file but README.md) is zynthian-ui's
+  zynlibs/zynmpe/, file by file, at the commit its README names
+  ("commit **HASH**": git show HASH:zynlibs/zynmpe/FILE when the checkout
+  has it; else its working tree). A working tree that has moved on past
+  that commit is told (not a failure: a newer zynmpe to vendor).
 
 The zynthian-ui checkout: $ZYNTHIAN_UI, else ~/bastel/github/zynthian-ui,
 else zynthian-ui beside this repository (the main checkout's). Without one
@@ -14,6 +17,7 @@ the test is skipped (exit 77), as on CI.
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -65,11 +69,35 @@ def main():
         print("(third_party/zynmpe: not filled yet%s)"
               % ("; zynthian-ui has zynlibs/zynmpe" if theirs.is_dir() else ""))
     else:
-        check(theirs.is_dir(), "zynthian-ui has zynlibs/zynmpe")
+        readme = (REPO / "third_party" / "zynmpe" / "README.md").read_text(encoding="utf-8")
+        pinned = re.search(r"commit \*\*([0-9a-f]{7,40})\*\*", readme)
+        commit = pinned.group(1) if pinned else None
+
+        def at_commit(name):
+            if not commit:
+                return None
+            r = subprocess.run(["git", "-C", str(ui), "show", "%s:zynlibs/zynmpe/%s" % (commit, name)],
+                               capture_output=True)
+            return r.stdout if r.returncode == 0 else None
+
+        have_commit = commit is not None and at_commit(vendored[0].name) is not None
+        print("(zynmpe: %s)" % ("commit %s" % commit if have_commit else
+                                 "the working tree (commit %s not in the checkout)" % commit
+                                 if commit else "the working tree"))
+        check(have_commit or theirs.is_dir(), "zynthian-ui has zynlibs/zynmpe")
+        moved = []
         for p in vendored:
             other = theirs / p.name
-            check(other.is_file() and other.read_bytes() == p.read_bytes(),
-                  "third_party/zynmpe/%s is zynthian-ui's zynlibs/zynmpe/%s" % (p.name, p.name))
+            current = other.read_bytes() if other.is_file() else None
+            reference = at_commit(p.name) if have_commit else current
+            check(reference is not None and reference == p.read_bytes(),
+                  "third_party/zynmpe/%s is zynthian-ui's zynlibs/zynmpe/%s%s"
+                  % (p.name, p.name, " at %s" % commit if have_commit else ""))
+            if have_commit and current != p.read_bytes():
+                moved.append(p.name)
+        if moved:
+            print("(note: zynthian-ui's working tree has another %s: a newer zynmpe to vendor?)"
+                  % ", ".join(moved))
     if failures:
         print("%d failed" % len(failures))
         return 1

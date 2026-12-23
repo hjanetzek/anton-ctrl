@@ -223,7 +223,12 @@ own length: each ratchet's, a tie's step). At its time an expression event goes 
 belongs to while that sounds (`patternSendExpression`: the host's `hostNoteExpression`),
 stamped on the timed output (the host keeps it apart from the patterns' time-ordered ring: the
 made-ahead staging, key 0, never revised), at once otherwise. `p:render` lists them;
-`modulation.stats()` `expressions` counts them.
+`modulation.stats()` `expressions` counts them. On an output encoded MPE (API 24,
+docs/mpe-plan.md "As built (phase B)") the audio thread encodes them at their frames: each note on
+takes a voice (a member channel of the output's zone), its expressions become that channel's pitch
+bend (semitones over the members' bend range, 48 by default), channel pressure and CC 74, so a
+step's glide and swell reach an MPE synth per note, frame-accurate on the transport as the notes
+(`tests/mpe_test.py`, `tests/mpe_jack_test.py`: Expressive Steps).
 
 **Parents** (API 23, docs/note-ids-plan.md N2). A step's `parent` (`Step::parent`) and the
 pattern's (`Pattern::parent`): a note's id, set by a script (`parent = id`) or by

@@ -14,7 +14,38 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API 23 (this version; ABI 1: additive only): received note ids and
+ * API 24 (this version; ABI 1: additive only): MPE in and out
+ * (docs/mpe-plan.md phase B, "As built (phase B)"), on zynthian's zynmpe
+ * (third_party/zynmpe, vendored byte for byte). Decoding: a source's input
+ * stage (its JACK client's, its host-I/O port's audio thread) decodes each
+ * input port's MPE: its zones learned from the device's MCM (the default)
+ * or set by the port map's "inputs".ID."mpe" ("learn", "off", "lower",
+ * "upper", "both", or {"lower": n, "upper": n, "learn": bool, "bendRange":
+ * st, "masterBendRange": st}; the board's five inputs); a member
+ * channel's pitch bend, channel pressure and CC 74 are an expression of
+ * the newest note sounding on that channel (pitch in semitones over the
+ * channel's bend range: 48 by default, RPN 0 on a member for its zone;
+ * pressure, timbre 0..1), with the note's id (a router record's,
+ * else Anton's stand-in), for midi.onNoteExpression; a master channel's
+ * stay the zone's (no note's). Encoding: the port map's "encoding":
+ * "mpe" is built (below): the output's notes on the member channels of a
+ * zone (zynmpe's allocator: 15 voices, release tails, stealing), the MCM
+ * and RPN 0 first, each note's expressions as its member channel's bend,
+ * pressure and CC 74, at their frames; "outputs".ID."mpe" {"zone":
+ * "lower"|"upper", "members": 1-15, "bendRange": st, "masterBendRange":
+ * st, "sendBendRange": bool, "choke": bool, "release": ms}. anton_stats:
+ * each source's "jack" and "hostio" "mpe" {"in": {"expressions",
+ * "zoneChanges","zones": [5 ports: lower | upper << 8]}, "out": {"active"
+ * (bit per output, 128 midi_out),"notes","steals","setups","expressions",
+ * "unmatched","ends","freed","dropped"}}; "ports" "outputs"[ID]."mpe" and
+ * "inputs"[ID]."mpe" (the settings); "noteIds" "mpeExpressionsIn",
+ * "mpeZoneChanges" (the firmware's decoding of what came without an id:
+ * the standalone's). Behaviour: an MPE device's member-channel bend,
+ * pressure and CC 74 now reach midi.onNoteExpression after the message's
+ * own callback (which is unchanged); nothing changes for an output not
+ * encoded "mpe". Wrappers: anton.py's ANTON_API_VERSION.
+ *
+ * API 23 (ABI 1: additive only): received note ids and
  * exact parents (docs/note-ids-plan.md N2, "As built (N2)"). The in_ring
  * of anton_source_note_rings is read now: the slot's audio thread claims a
  * cursor on zynthian's router output ring of the source's chain and takes
@@ -358,9 +389,11 @@
  *   note's id to each output it sounds on, where the output's encoding
  *   (the port map's "encoding", anton_source_ports) makes them what it
  *   can: plain MIDI a note's pressure as poly pressure, its pitch and
- *   timbre dropped (counted); the note ring the same as records. What
- *   comes in: poly pressure is that note's pressure (the plain decoder;
- *   MPE's member channels once zynmpe decodes them, B2).
+ *   timbre dropped (counted); the note ring the same as records; MPE
+ *   (API 24) its member channel's bend, pressure and CC 74. What comes
+ *   in: poly pressure is that note's pressure (the plain decoder); an MPE
+ *   member channel's bend, pressure and CC 74 its newest note's (API 24,
+ *   the input's zones: the port map's "inputs".ID."mpe").
  *   The note ring (anton_source_note_rings): the audio thread writes a
  *   record for each message it places on midi_out (the chain's) from an
  *   output encoded "ids" (the default with a ring), at the message's frame
@@ -478,7 +511,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 23
+#define ANTON_API_VERSION 24
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -705,8 +738,24 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
  *   "plain"  the notes as they are; a note's pressure as poly pressure,
  *            its pitch and timbre dropped (counted: anton_stats
  *            "expressionDropped");
- *   "mpe"    MPE (member channels, MCM, RPN 0): not built yet (zynmpe,
- *            docs/mpe-plan.md B3), plain until then;
+ *   "mpe"    MPE (API 24, docs/mpe-plan.md B3, zynmpe): the notes on the
+ *            member channels of a zone (a voice each: zynmpe's allocator,
+ *            15 voices by default, a released voice's tail, stealing the
+ *            oldest), the MCM and RPN 0 (the bend ranges) before the
+ *            output's first message and after a change, each note's
+ *            pitch, pressure and timbre as its member channel's pitch
+ *            bend (semitones over the members' range), channel pressure
+ *            and CC 74 at their frames, the other channel messages on the
+ *            zone's master channel; leaving "mpe" (or a new zone): every
+ *            sounding note off, the bends centred. "outputs".ID."mpe" (API
+ *            24): {"zone": "lower" (master 1, members 2..) | "upper"
+ *            (master 16, members 15 down), "members": 1-15 (15),
+ *            "bendRange": 0-96 (48), "masterBendRange": 0-96 (2),
+ *            "sendBendRange": true (RPN 0 after the MCM), "choke": false
+ *            (CC 120 on a voice taken while it sounds or releases),
+ *            "release": 0-60000 ms (500: how long a released voice is
+ *            kept for its sound)}; true or null: the defaults. midi_out
+ *            takes the settings of the lowest output encoded "mpe";
  *   "ids"    plain, and what goes to the chain (midi_out) also into the
  *            source's note ring with each note's id and parent
  *            (anton_source_note_rings); plain without a ring;
@@ -1596,7 +1645,10 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * a cycle another port began), and a source's "hostio":{"cycles",
  * "eventsIn","eventsOut","droppedIn","droppedOut","positions",
  * "positionsKept"} its port's (API 21: and "aheadPlaced", "aheadLate",
- * "aheadDropped", as "jack"'s); "jack"'s transport fields are the host's
+ * "aheadDropped", as "jack"'s; API 24: "mpe" {"in": {"expressions",
+ * "zoneChanges","zones"}, "out": {"active","notes","steals","setups",
+ * "expressions","unmatched","ends","freed","dropped"}}, in "jack" too,
+ * and "ports" "outputs"[ID]."mpe", "inputs"[ID]."mpe": the settings); "jack"'s transport fields are the host's
  * transport's from either backend ("client" "hostio:SLOT" when a host-I/O
  * port runs the follower). "jack" is the runtime's: its
  * clients and the transport follower ("client" the one that runs it;

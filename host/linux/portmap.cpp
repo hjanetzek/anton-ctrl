@@ -2,8 +2,12 @@
  * portmap.cpp - the port map as the host gives it (see portmap.h).
  */
 #include "portmap.h"
+#include "hostmpe.h"
 #include "pyjson.h"
 
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace
@@ -19,7 +23,172 @@ int portIdIndex(const std::string &id)
     return -1;
 }
 
+bool isNumber(const pyjson::Value &v)
+{
+    return v.type == pyjson::Value::Int || v.type == pyjson::Value::Float;
+}
+
+double numberOf(const pyjson::Value &v)
+{
+    return v.type == pyjson::Value::Int ? strtod(v.text.c_str(), nullptr) : v.number;
+}
+
+/* a number in [low, high] into *out, else *why */
+bool numberIn(const pyjson::Value &v, double low, double high, const std::string &what,
+              double *out, std::string *why)
+{
+    if (!isNumber(v) || numberOf(v) < low || numberOf(v) > high) {
+        *why = what + " is a number " + pyjson::repr(pyjson::Value::integer((int64_t)low)) + ".."
+               + pyjson::repr(pyjson::Value::integer((int64_t)high)) + ", not " + pyjson::repr(v);
+        return false;
+    }
+    *out = numberOf(v);
+    return true;
+}
+
+/* "outputs".ID."mpe": true / {} the defaults, or {"zone", "members",
+ * "bendRange", "masterBendRange", "sendBendRange", "choke", "release"} */
+bool parseMpeOut(const pyjson::Value &v, const std::string &where, uint64_t *out, std::string *why)
+{
+    HostMpeOutSettings s;
+    if (v.type == pyjson::Value::Bool && v.boolean) {
+        *out = s.pack();
+        return true;
+    }
+    if (!v.isObject()) {
+        *why = where + " is true or an object: {\"zone\": \"lower\"|\"upper\", \"members\": 1-15, "
+               "\"bendRange\": 0-96, \"masterBendRange\": 0-96, \"sendBendRange\": true, "
+               "\"choke\": false, \"release\": ms}";
+        return false;
+    }
+    for (const pyjson::Member &m : v.members) {
+        const std::string what = where + "." + m.first;
+        double x = 0;
+        if (m.first == "zone") {
+            if (!m.second.isString() || (m.second.text != "lower" && m.second.text != "upper")) {
+                *why = what + ": \"lower\" or \"upper\", not " + pyjson::repr(m.second);
+                return false;
+            }
+            s.upper = m.second.text == "upper";
+        } else if (m.first == "members") {
+            if (!numberIn(m.second, 1, 15, what, &x, why)) {
+                return false;
+            }
+            s.members = (uint8_t)x;
+        } else if (m.first == "bendRange" || m.first == "masterBendRange") {
+            if (!numberIn(m.second, 0, 96, what, &x, why)) {
+                return false;
+            }
+            (m.first == "bendRange" ? s.memberCents : s.masterCents) = (uint16_t)lround(x * 100);
+        } else if (m.first == "release") {
+            if (!numberIn(m.second, 0, 60000, what, &x, why)) {
+                return false;
+            }
+            s.releaseMs = (uint16_t)x;
+        } else if (m.first == "sendBendRange" || m.first == "choke") {
+            if (m.second.type != pyjson::Value::Bool) {
+                *why = what + " is true or false";
+                return false;
+            }
+            (m.first == "choke" ? s.choke : s.sendBend) = m.second.boolean;
+        } else {
+            *why = "unknown key " + what
+                   + " (zone, members, bendRange, masterBendRange, sendBendRange, choke, release)";
+            return false;
+        }
+    }
+    *out = s.pack();
+    return true;
+}
+
+/* "inputs".ID."mpe": "learn" (the default), "off", "lower", "upper",
+ * "both", or {"lower": n, "upper": n, "learn": bool, "bendRange",
+ * "masterBendRange"} */
+bool parseMpeIn(const pyjson::Value &v, const std::string &where, uint64_t *out, std::string *why)
+{
+    HostMpeInSettings s;
+    if (v.isString()) {
+        if (v.text == "learn") {
+        } else if (v.text == "off") {
+            s.decode = false;
+            s.learn = false;
+        } else if (v.text == "lower") {
+            s.lower = 15;
+        } else if (v.text == "upper") {
+            s.upper = 15;
+        } else if (v.text == "both") {
+            s.lower = s.upper = 7;
+        } else {
+            *why = where + ": \"learn\", \"off\", \"lower\", \"upper\", \"both\" or an object, not "
+                   + pyjson::repr(v);
+            return false;
+        }
+        *out = s.pack();
+        return true;
+    }
+    if (!v.isObject()) {
+        *why = where + " is \"learn\", \"off\", \"lower\", \"upper\", \"both\" or an object: "
+               "{\"lower\": 0-15, \"upper\": 0-15, \"learn\": true, \"bendRange\": 0-96, "
+               "\"masterBendRange\": 0-96}";
+        return false;
+    }
+    for (const pyjson::Member &m : v.members) {
+        const std::string what = where + "." + m.first;
+        double x = 0;
+        if (m.first == "lower" || m.first == "upper") {
+            if (!numberIn(m.second, 0, 15, what, &x, why)) {
+                return false;
+            }
+            (m.first == "lower" ? s.lower : s.upper) = (uint8_t)x;
+        } else if (m.first == "bendRange" || m.first == "masterBendRange") {
+            if (!numberIn(m.second, 0, 96, what, &x, why)) {
+                return false;
+            }
+            (m.first == "bendRange" ? s.memberCents : s.masterCents) = (uint16_t)lround(x * 100);
+        } else if (m.first == "learn") {
+            if (m.second.type != pyjson::Value::Bool) {
+                *why = what + " is true or false";
+                return false;
+            }
+            s.learn = m.second.boolean;
+        } else {
+            *why = "unknown key " + what + " (lower, upper, learn, bendRange, masterBendRange)";
+            return false;
+        }
+    }
+    if (s.lower + s.upper > 15) {
+        *why = where + ": lower and upper have at most 15 member channels together";
+        return false;
+    }
+    *out = s.pack();
+    return true;
+}
+
 } // namespace
+
+std::string portMpeOutJson(uint64_t settings)
+{
+    const HostMpeOutSettings s = HostMpeOutSettings::unpack(settings);
+    char text[256];
+    snprintf(text, sizeof text,
+             "{\"zone\":\"%s\",\"members\":%d,\"bendRange\":%g,\"masterBendRange\":%g,"
+             "\"sendBendRange\":%s,\"choke\":%s,\"release\":%d}",
+             s.upper ? "upper" : "lower", s.members, s.memberCents / 100.0, s.masterCents / 100.0,
+             s.sendBend ? "true" : "false", s.choke ? "true" : "false", s.releaseMs);
+    return text;
+}
+
+std::string portMpeInJson(uint64_t settings)
+{
+    const HostMpeInSettings s = HostMpeInSettings::unpack(settings);
+    char text[192];
+    snprintf(text, sizeof text,
+             "{\"decode\":%s,\"learn\":%s,\"lower\":%d,\"upper\":%d,\"bendRange\":%g,"
+             "\"masterBendRange\":%g}",
+             s.decode ? "true" : "false", s.learn ? "true" : "false", s.lower, s.upper,
+             s.memberCents / 100.0, s.masterCents / 100.0);
+    return text;
+}
 
 std::string shortPortLabel(const std::string &text)
 {
@@ -140,9 +309,27 @@ PortMapResult parsePortMap(const char *json, PortMap *map, std::string *why)
                                "\"ids\" or null, not " + pyjson::repr(e);
                         return PortMapInvalid;
                     }
+                } else if (field.first == "mpe") {
+                    const std::string where = key + "." + port.first + ".mpe";
+                    if (field.second.type == pyjson::Value::Null) {
+                        (outputs ? map->mpeOut : map->mpeIn)[index] = 0;
+                    } else if (outputs) {
+                        if (!parseMpeOut(field.second, where, &map->mpeOut[index], why)) {
+                            return PortMapInvalid;
+                        }
+                    } else {
+                        if (index >= hostMidiPorts) {
+                            *why = where + ": MPE decoding on the board's inputs only (usbdev1, "
+                                           "usbdev2, ctrl, midi1, midi2)";
+                            return PortMapInvalid;
+                        }
+                        if (!parseMpeIn(field.second, where, &map->mpeIn[index], why)) {
+                            return PortMapInvalid;
+                        }
+                    }
                 } else {
                     *why = "unknown key " + key + "." + port.first + "." + field.first
-                           + (outputs ? " (label, to, encoding)" : " (label)");
+                           + (outputs ? " (label, to, encoding, mpe)" : " (label, mpe)");
                     return PortMapInvalid;
                 }
             }

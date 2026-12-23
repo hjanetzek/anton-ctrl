@@ -1,6 +1,6 @@
 -- MPE Monitor: the notes that come in, each with its id, and the
--- expressions that reach it (pressure from poly pressure today; pitch and
--- timbre too once the host decodes MPE). Thru: the notes go on to the
+-- expressions that reach it (pressure from poly pressure; an MPE device's
+-- member channels: pitch, pressure and timbre). Thru: the notes go on to the
 -- Notes device, each made from the note it plays (midi.parent: its id),
 -- its expressions after it.
 

@@ -8,6 +8,7 @@
  */
 #include "control.h"
 #include "hostapi.h"
+#include "hostmpe.h"
 #include "hosthires.h"
 #include "load.h"
 #include "midi.h"
@@ -69,6 +70,14 @@ static void usage(const char *program)
             "                             port2 ctrl din1 din2 (default din1: MIDI IO port 1)\n"
             "  --jack-out NAME            what the JACK port midi_out carries: port1 (default)\n"
             "                             port2 ctrl din1 din2, or merge (port1 port2 din1 din2)\n"
+            "  --mpe-out NAME[:SPEC]      the JACK output NAME (port1 port2 ctrl din1 din2) and\n"
+            "                             midi_out from it encoded MPE (docs/mpe-plan.md B3): SPEC\n"
+            "                             a comma list of lower|upper, members=N (1-15, 15),\n"
+            "                             bend=ST (48), master-bend=ST (2), release=MS (500),\n"
+            "                             choke, no-rpn (no RPN 0 after the MCM); repeatable\n"
+            "  --mpe-in learn|off|lower|upper|both\n"
+            "                             the inputs' MPE decoding (default learn: the zones from\n"
+            "                             the device's MCM; lower/upper: 15 members, both: 7 + 7)\n"
             "  --ram-model teensy|unlimited  the free RAM the firmware sees (default teensy)\n"
             "  --no-alsa                  --midi none\n"
             "  --midi-trace               every MIDI message in and out on stderr\n"
@@ -173,6 +182,9 @@ int main(int argc, char **argv)
     std::string transport;
     int clockPort = 3;
     int jackOut = 0;
+    /* --mpe-out's ports and zones, --mpe-in's decoding (0: learn) */
+    std::vector<std::pair<int, uint64_t>> mpeOut;
+    uint64_t mpeIn = 0;
     HostRamModel ramModel = HostRamModel::Teensy;
     bool headless = false;
     bool noAlsa = false;
@@ -237,6 +249,61 @@ int main(int argc, char **argv)
                 fprintf(stderr, "%s: --jack-out port1|port2|ctrl|din1|din2|merge\n", argv[0]);
                 return 2;
             }
+        } else if (option == "--mpe-out") {
+            std::string spec = value();
+            const size_t colon = spec.find(':');
+            const int port = midiPortByName(spec.substr(0, colon).c_str());
+            HostMpeOutSettings mpe;
+            bool ok = port >= 0 && port <= 4;
+            std::string rest = colon == std::string::npos ? "" : spec.substr(colon + 1);
+            while (ok && !rest.empty()) {
+                const size_t comma = rest.find(',');
+                const std::string word = rest.substr(0, comma);
+                rest = comma == std::string::npos ? "" : rest.substr(comma + 1);
+                const size_t eq = word.find('=');
+                const std::string key = word.substr(0, eq);
+                const double number = eq == std::string::npos ? -1 : atof(word.c_str() + eq + 1);
+                if (word == "lower" || word == "upper") {
+                    mpe.upper = word == "upper";
+                } else if (word == "choke") {
+                    mpe.choke = true;
+                } else if (word == "no-rpn") {
+                    mpe.sendBend = false;
+                } else if (key == "members" && number >= 1 && number <= 15) {
+                    mpe.members = (uint8_t)number;
+                } else if ((key == "bend" || key == "master-bend") && number >= 0 && number <= 96) {
+                    (key == "bend" ? mpe.memberCents : mpe.masterCents) =
+                        (uint16_t)(number * 100 + 0.5);
+                } else if (key == "release" && number >= 0 && number <= 60000) {
+                    mpe.releaseMs = (uint16_t)number;
+                } else {
+                    ok = false;
+                }
+            }
+            if (!ok) {
+                fprintf(stderr,
+                        "%s: --mpe-out port1|port2|ctrl|din1|din2[:lower|upper,members=N,bend=ST,"
+                        "master-bend=ST,release=MS,choke,no-rpn]\n",
+                        argv[0]);
+                return 2;
+            }
+            mpeOut.push_back({ port, mpe.pack() });
+        } else if (option == "--mpe-in") {
+            const std::string mode = value();
+            HostMpeInSettings mpe;
+            if (mode == "off") {
+                mpe.decode = mpe.learn = false;
+            } else if (mode == "lower") {
+                mpe.lower = 15;
+            } else if (mode == "upper") {
+                mpe.upper = 15;
+            } else if (mode == "both") {
+                mpe.lower = mpe.upper = 7;
+            } else if (mode != "learn") {
+                fprintf(stderr, "%s: --mpe-in learn|off|lower|upper|both\n", argv[0]);
+                return 2;
+            }
+            mpeIn = mpe.pack();
         } else if (option == "--instance") {
             instance = value();
         } else if (option == "--usb-host") {
@@ -485,6 +552,9 @@ int main(int argc, char **argv)
     fprintf(stderr, "host: card %s, eeprom %s\n", card.c_str(), eeprom.c_str());
 
     hostMidiStart();
+    /* the inputs' MPE decoding (the firmware thread's decoders, before it
+     * runs) */
+    hostNoteMpeInput(mpeIn);
     std::string actualClient;
     if (midi == "alsa") {
 #ifdef HOST_WITH_ALSA
@@ -510,6 +580,9 @@ int main(int argc, char **argv)
         midiJack = jackMidiStart(jack);
         if (!midiJack) {
             return 1;
+        }
+        for (const auto &out : mpeOut) {
+            jackMidiSetEncoding(out.first, MidiEncodingMpe, out.second);
         }
         actualClient = jackMidiClientName();
 #else

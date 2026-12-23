@@ -46,7 +46,7 @@ import os
 import struct
 
 # additions only: a library of this API or newer works (anton.h "Versions")
-ANTON_API_VERSION = 23
+ANTON_API_VERSION = 24
 # breaking changes: required exactly (a library without anton_abi_version is ABI 1)
 ANTON_ABI_VERSION = 1
 
@@ -527,7 +527,11 @@ class anton:
 		{"label": "Off", "to": None}, ...}, "inputs": {"midi1": {"label":
 		"Keys"}}, "merge": False}, ids midi1, midi2, usbdev1, usbdev2,
 		usbhost1, usbhost2, ctrl; "to" "chain", "port" or None; "encoding"
-		(API 22) "plain", "mpe", "ids" or None (the default). None: back
+		(API 22) "plain", "mpe", "ids" or None (the default); "mpe" (API 24)
+		an output's zone {"zone": "lower"|"upper", "members", "bendRange",
+		"masterBendRange", "sendBendRange", "choke", "release"} and an
+		input's decoding ("learn", "off", "lower", "upper", "both" or
+		{"lower", "upper", "learn", "bendRange", "masterBendRange"}). None: back
 		to the default. A refused map raises AntonError (EINVAL, EREFUSED for
 		two interfaces of one port to the chain without "merge"), its reason
 		in the message."""
