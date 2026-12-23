@@ -550,6 +550,14 @@ if(TARGET libanton)
 	target_compile_options(timing_rt_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(timing_rt_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(timing_rt_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# note ids out of the audio thread into zynthian's note ring, read by a
+	# fake reader (tests/note_ring_test.c; docs/mpe-plan.md A4, N1)
+	add_executable(note_ring_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/note_ring_test.c")
+	target_include_directories(note_ring_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(note_ring_test PRIVATE libanton Threads::Threads)
+	target_compile_options(note_ring_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(note_ring_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(note_ring_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
 # --- tests: ctest --test-dir build (no JACK, no VM: the --jack variants and the
@@ -568,6 +576,8 @@ if(PYTHON3)
 			--fixture "${T}/fixtures/modulation/lookahead.epr")
 		add_test(NAME timing_rt_test COMMAND "$<TARGET_FILE:timing_rt_test>"
 			--fixture "${T}/fixtures/timing/timing.epr")
+		add_test(NAME note_ring_test COMMAND "$<TARGET_FILE:note_ring_test>"
+			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
 		# under a host locale with a decimal comma (de_DE.UTF-8; a skip without one);
 		# anton.lv2's part when it is built
 		add_test(NAME locale_test COMMAND "${PYTHON3}" "${T}/locale_test.py"

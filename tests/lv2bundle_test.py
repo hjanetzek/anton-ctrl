@@ -136,7 +136,7 @@ for ui in w.find_nodes(plugin, w.new_uri(ns_ui + "ui"), None):
           % (bundle.parent, "" if out.returncode == 0 else ": " + out.stderr[-500:]))
     banks = {l.split()[1]: l.split("|", 1)[1].strip() for l in lines if l.startswith("bank ")}
     check(banks == {"urn:anton:bank:automation": "Automation",
-                    "urn:anton:bank:sequencer": "Sequencer"},
+                    "urn:anton:bank:sequencer": "Sequencer", "urn:anton:bank:mpe": "MPE"},
           "the banks with their labels from manifest.ttl (%s)" % banks)
     uis = [[f.strip() for f in l[3:].split("|")] for l in lines if l.startswith("ui ")]
     check(len(uis) == 1 and uis[0][1] == "http://zynthian.org/ns/lv2/zyngui#widget"

@@ -1,0 +1,148 @@
+# The MPE presets (presets/MPE, docs/mpe-plan.md A7) in the sim, the plain
+# encoding (a note's pressure as poly pressure, its pitch and timbre not
+# sent): note ids on what comes in (the firmware's plain decoder: a note on
+# a new id, its off and its poly pressure the same), on what goes out
+# (midi.sendNoteOn's answer, the notes a pattern plays), expressions to
+# their notes (midi.sendExpression, a pattern step's curve, the
+# modulation's {expression = kind} target), parents (midi.parent).
+expect log App initialisation completed
+wait 300
+# --- MPE Monitor: the ids and expressions of what comes in ---
+load presets/MPE/MPE_Monitor.eproj 1
+expect log preset loaded: name='MPE Monitor'
+wait 300
+send port1 90 3C 64
+send port1 90 3C 50
+send port1 A0 3C 40
+wait 200
+lua 1 print("MON1 " .. monitor.describe())
+expect log lua: MON1 on=2 off=0 expr=1 unknown=0 sounding=2 \[C4:48[0-9a-f]+:0.00:0.00:0.00 C4:48[0-9a-f]+:0.50:0.00:0.00\]
+send port1 80 3C 00
+wait 200
+lua 1 print("MON2 " .. monitor.describe())
+expect log lua: MON2 on=2 off=1 expr=1 unknown=0 sounding=1 \[C4:48[0-9a-f]+:0.50:0.00:0.00\]
+send port1 80 3C 00
+wait 200
+# Thru: each note on to Port 1 made from the one it plays (its parent),
+# its pressure after it (poly pressure, the plain encoding); a note sent
+# answers its id, its expression true while it sounds, false for no note
+lua 1 parameterMap.set(1, PT_VIRTUAL, 1, 1)
+wait 100
+send port1 90 40 64
+wait 100
+send port1 A0 40 7F
+wait 100
+expect port1 90 40 64
+expect port1 A0 40 7F
+lua 1 print("MON3 " .. monitor.describe())
+expect log lua: MON3 on=3 off=2 expr=2 unknown=0 sounding=1 \[E4:48[0-9a-f]+:1.00:0.00:0.00>40[0-9a-f]+\]
+send port1 80 40 00
+expect port1 80 40 00
+lua 1 local id = midi.sendNoteOn(PORT_1, 2, 62, 90) print("SEND " .. string.format("%x", id // 0x10000000) .. " " .. tostring(midi.sendExpression(id, "pressure", 0.25)) .. " " .. tostring(midi.sendExpression(id, "timbre", 0.5)) .. " " .. tostring(midi.sendExpression(id + 999, "pressure", 1))) midi.sendNoteOff(PORT_1, 2, 62, 0)
+expect log lua: SEND 4 true true false
+expect port1 91 3E 5A
+expect port1 A1 3E 20
+expect port1 81 3E 00
+# the kinds and ids midi.sendExpression takes
+lua 1 local ok, e = pcall(midi.sendExpression, 1, "brightness", 1) print("KIND " .. tostring(ok) .. " " .. tostring(e):match("kind is [^,]*"))
+expect log lua: KIND false kind is "pitch"
+# --- Expressive Steps: a pattern's per-step expression, its note's id ---
+load presets/MPE/Expressive_Steps.eproj 1
+expect log preset loaded: name='Expressive Steps'
+wait 300
+# p:render lists a step's expressions (a value at the note's start, a
+# curve sampled over the note, the last before its off); p:get gives them
+lua 1 local p = modulation.pattern{steps = {{note = 60, pressure = {0, 1}, pitch = 2}}, division = "1/4", playing = false} local out, n = {}, 0 for _, e in ipairs(p:render(0, 1)) do if e.expression == "pressure" then n = n + 1 end if rawlen(out) < 4 or e.velocity > 0 or not e.expression then out[rawlen(out) + 1] = e.expression and string.format("%s@%.3f=%.2f", e.expression, e.beat, e.value) or string.format("n%d@%.3f", e.velocity, e.beat) end end local s = p:get(1) p:remove() print("RENDER " .. table.concat(out, " ") .. " | " .. n .. " " .. s.pitch .. " " .. rawlen(s.pressure))
+expect log lua: RENDER n100@0.000 pitch@0.000=2.00 pressure@0.000=0.00 pressure@0.031=0.07 n0@0.500 \| 16 2.0 2
+lua 1 local ok, e = pcall(modulation.pattern, {steps = {{note = 60, pressure = 2}}}) print("RANGE " .. tostring(ok) .. " " .. tostring(e))
+expect log lua: RANGE false failed: pressure 2.0 is out of range 0.0 .. 1.0
+# the preset's steps on MIDI clock: its first note (C3) on channel 1 with
+# its swell's pressure after it
+send port1 FA
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 F8
+wait 10
+send port1 FC
+wait 100
+expect port1 90 30 64
+expect port1 A0 30 0D
+expect port1 A0 30 ..
+expect port1 80 30 00
+lua 1 local s = modulation.stats() print("STEPS " .. tostring(s.expressions > 2))
+expect log lua: STEPS true
+# --- MPE Arp: the arp's notes made from the held notes, their pressure ---
+load presets/MPE/MPE_Arp.eproj 1
+expect log preset loaded: name='MPE Arp'
+wait 300
+lua 1 parameterMap.set(1, PT_VIRTUAL, 2, 95)
+send port1 90 3C 64
+send port1 90 43 64
+wait 50
+send port1 A0 3C 50
+wait 400
+lua 1 print("ARP " .. arp.describe())
+expect log lua: ARP held=C4,G4 steps=[0-9]+ forwarded=[0-9]+ sounding=(C4|G4)<48[0-9a-f]+
+expect port1 90 3C 64
+expect port1 90 43 64
+expect port1 A0 3C 50
+send port1 80 3C 00
+send port1 80 43 00
+wait 300
+lua 1 print("ARPOFF " .. arp.describe())
+expect log lua: ARPOFF held= steps=[0-9]+ forwarded=[0-9]+ sounding=$
+# --- Echo: two echoes 100 ms apart, the note's pressure replayed onto each ---
+load presets/MPE/Echo.eproj 1
+expect log preset loaded: name='Echo'
+wait 300
+lua 1 parameterMap.set(1, PT_VIRTUAL, 1, 50) parameterMap.set(1, PT_VIRTUAL, 2, 1)
+wait 50
+send port1 90 3C 64
+wait 30
+send port1 A0 3C 40
+wait 100
+send port1 80 3C 00
+wait 500
+expect port1 90 3C 64
+expect port1 90 3C 46
+expect port1 90 3C 31
+expect port1 A0 3C 40
+expect port1 A0 3C 40
+expect port1 A0 3C 40
+expect port1 80 3C 00
+expect port1 80 3C 00
+expect port1 80 3C 00
+lua 1 print("ECHO " .. echoState.describe())
+expect log lua: ECHO notes=1 echoes=2 replayed=2 pending=0

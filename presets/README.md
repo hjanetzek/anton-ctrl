@@ -1,11 +1,11 @@
 # The presets shipped with Anton
 
 Presets for Anton's modulation engine (Automation: modulation sources; Sequencer: note
-patterns), installed with the library to
+patterns) and its note ids (MPE: per-note expression), installed with the library to
 `/usr/share/anton/presets` (`${CMAKE_INSTALL_DATADIR}/anton/presets`, a bank folder each),
 where zynthian's preset browser lists them for the Anton engine (shown with `_` as a space).
 Each is one editor project (`.eproj`) with its Lua inside, with an mk2 layout (6 x 6 a page)
-and an Electra One Mini layout (4 x 2 a page and four context
+and, but for the MPE bank, an Electra One Mini layout (4 x 2 a page and four context
 buttons, "The Mini layouts" below; `anton_source_layout(slot, "mini")` before the load picks
 it, the mk2's is the default).
 
@@ -15,8 +15,10 @@ here is not what they make. The tests: `tests/presets_test.py [--jack]` (through
 each layout), `tests/presets.sim` (`tests/run.sh`: the reference screens
 `tests/fixtures/screens/presets-*.png`, the Mini's `presets-*-mini*.png`) and
 `tests/grid_fixtures_test.py` (each layout's page views as recorded in
-`tests/fixtures/presets-pages`). The bank folders are named after zynthian's MIDI Tool
-categories (Automation, Sequencer).
+`tests/fixtures/presets-pages`); the MPE bank's `tests/mpe.sim` (in the sim, MIDI into Port 1
+and out of it) and `build/note_ring_test` (Echo through a host-I/O port into zynthian's note
+ring). The bank folders are named after zynthian's MIDI Tool categories (Automation,
+Sequencer), and MPE.
 
 Licence: GPL-3.0-only (the GNU General Public License, version 3), as the rest of Anton.
 
@@ -150,6 +152,36 @@ Notes:
   of 16 `x..x.x.x..x.x.x.`) and rotated to the right; probability per voice, drawn by the seed
   (the same seed plays the same at the same place). The rings: a voice each, its steps from the
   top clockwise, the hits in its colour (dark when muted), the step playing white.
+
+## MPE
+
+Presets for note ids and per-note expression (docs/mpe-plan.md A7; LUA-API.md "Note ids and
+per-note expression"): every note has an id, its expressions (pitch in semitones, pressure and
+timbre 0..1) go with it, and a note made from another names it as its parent. What leaves is the
+host's choice per output (the port map's `encoding`, include/anton.h): plain MIDI (a note's
+pressure as poly pressure; pitch and timbre dropped), zynthian's note ring (each note's id and
+parent; the default where zynthian attaches a ring), MPE once zynmpe is there (phase B; plain
+until then). The notes go out on Port 1 (the Notes device); each preset is one mk2 page, a Lua
+widget (the notes and their expressions) and its controls. On a unit, or an Anton before API 22,
+they say "Needs Anton (note ids)" and do nothing.
+
+| Preset | What | Controls |
+| --- | --- | --- |
+| MPE Monitor | the notes coming in on Port 1, each with its id, and the expressions reaching it (pressure from poly pressure; pitch and timbre once the host decodes MPE); Thru plays each on, made from it (its parent), its expressions after it | Thru, Bend range (the widget's pitch scale) |
+| Expressive Steps | eight steps played by the engine on the transport (no Lua per step), each note with its own expression: a pressure swell over the note, a pitch glide of every second note, its timbre moved by an LFO (the modulation's `{expression = "timbre"}` target) | Root, Division, Channel; Swell, Glide (semitones), Wobble, Rate |
+| MPE Arp | the notes held on Port 1 arpeggiated; each arp note made from the held note it plays (**during the parent's life**: a host following parents gives it that note's modulation as it is now), the held note's pressure and pitch onto it while it sounds | Rate (steps a second), Gate, Mode (Up, Down, Order), Octaves, Channel |
+| Echo | each note at once and 1-4 echoes, Time ms apart, softer by Feedback; each echo made from the note **from the parent's start** (`replay`: the record flag REPLAY), the note's expressions replayed onto each echo at the same time after its start (`midi.at`: at their frames on a timed output) | Time (50-2000 ms), Repeats, Feedback, Channel |
+
+Notes:
+
+- **Parents** are what the host can follow: zynthian's expander gives a derived note its
+  parent's lanes and expression (during the parent's life, or replayed from its start). With
+  plain MIDI the presets do it themselves: MPE Arp sends the held note's expression to its arp
+  notes, Echo replays the note's onto its echoes.
+- **Ids that come in** are the host's stand-ins today (per port and channel, a note off the
+  key's oldest; zynthian's own ids once Anton reads its ring: docs/note-ids-plan.md N2).
+- The ids, parents and expressions of what went out: the library's anton_stats `noteIds`; the
+  note ring's records (zynthian's, or `build/note_ring_test`'s reader).
 
 ## The Mini layouts
 
