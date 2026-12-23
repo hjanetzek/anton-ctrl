@@ -97,17 +97,19 @@ dropped heuristic parents for this reason (the owner, 2026-12-23). So Anton writ
 | N3 | per-note expression as id-addressed records, once zynthian has the record kind | both |
 | N4 | T4's transforms with parents (when T4 is built) | anton-ctrl |
 
-## 7. Delays (electra-engine's proposals, 2026-12-23; the owner decides when they're built)
+## 7. Delays (the owner's model, 2026-12-23, via electra-engine)
 
-Recorded in the note-ids design doc, "Later: derived notes for delays":
-1. **Continue or replay, per record, set by the producer:** a flag `ZYNRING_MIDI_REPLAY` beside
-   DERIVED (no flag: continue). A replaying child reads the parent's curve from the parent's start
-   (at child time − (child start − parent start)). The chain's "follow" option stays the on/off
-   switch. Anton sets it where it knows: patterns and the arp generator continue; a delay or echo
-   (a T4 stage, or Lua: `midi.parent(id, { replay = true })`) replays.
-2. **Live parents:** the expander keeps a bounded expression history per voice (pitch, pressure,
-   timbre at its update step), preallocated for the chain's max delay (a setting, e.g. 4 s;
-   ~0.6 MB for 16 voices), RT-safe.
-3. **Parent lifetime:** a parent table keyed by id, an entry expiring at the parent's note off +
-   the chain's max delay, bounded (e.g. 64 parents); today the renderer keeps zynseq's last 16
-   note ons only. An echo later than the max delay plays rest values.
+A derived note takes its parent's modulation in one of two ways, chosen by the producer per note
+(a record flag beside DERIVED; none: the first):
+1. **during the parent's life** (an arp step): the parent voice's current values. Works for live
+   (MPE) parents too, no history needed. Anton's patterns and arp generator.
+2. **from the parent's start** (a delay or echo): the parent's modulation replayed from its start,
+   shifted to the child's start. Anton's delay/echo stages (T4) and Lua's
+   `midi.parent(id, { replay = true })`.
+
+The chain's "follow" option stays the on/off switch. Open (zynthian's, the owner decides): for a
+**live** parent in mode 2, a short expression history in the expander (bounded by a max delay)
+or the parent's start values held constant. Anton's side is the same either way.
+
+zynthian's phase 3 (zynthian-ui 291ae38b3) already plays Anton's port notes in an instrument
+chain whose expander reads its ring (stand-in ids); exact ids and parents still need N1.
