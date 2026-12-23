@@ -27,6 +27,10 @@
  * - the producer's watchdog evicting Anton's cursor while Anton's cycles
  *   stall, zynring_resume taking it up again (anton_stats "ringIn"
  *   "resumes"), the ids again after;
+ * - MPE (API 24): a member channel's bend, pressure, CC 74 its note's
+ *   expression, the router's id or a stand-in; the master's no note's; the
+ *   chain's output encoded mpe: the setup, the notes on member channels,
+ *   nothing into the note ring;
  * - detached (anton_source_note_rings(..., NULL)): the cursor given back,
  *   the port's events as before (stand-ins); attached again;
  * - no allocation and no lock inside the cycle (tests/rt_inside.h; glibc
@@ -442,7 +446,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "anton_create failed\n");
         return 1;
     }
-    check(anton_api_version() >= 23, "API 23 or later");
+    check(anton_api_version() >= 24, "API 24 or later");
     if (anton_source_load(rt, 0, preset, NULL, NULL, ANTON_PORT_PORT1, 30000) != ANTON_OK) {
         char text[256];
         anton_last_error(rt, text, sizeof text);
@@ -784,6 +788,97 @@ int main(int argc, char **argv)
           "the router's ids again");
     route1(0x80, 67, 0, r7, TO_BOTH);
     usleep(100000);
+
+    /* --- MPE (API 24, mpe-plan B2, B3): a record's id wins, the decoder
+     * gives it the member channel's expression; out encoded mpe --- */
+    {
+        /* the zone from the device's MCM (the router's records and copies) */
+        const RouterEvent mcm[3] = { ev(0xB0, 101, 0, 0, TO_BOTH), ev(0xB0, 100, 6, 0, TO_BOTH),
+                                     ev(0xB0, 6, 15, 0, TO_BOTH) };
+        route(mcm, 3);
+        const uint32_t r8 = routerId(108);
+        l0 = lineCount;
+        route1(0x94, 70, 100, r8, TO_BOTH);
+        check(linesLike(l0, "NID on 5 70 100", 1, 2000, &at) == 1 && lastNumber(lines[at]) == r8,
+              "MPE: a member channel's note with the router's id");
+        route1(0xE4, 0x00, 0x48, 0, TO_BOTH); /* +6 semitones over 48 */
+        {
+            RouterEvent pressure = ev(0xD4, 0x40, 0, 0, TO_BOTH);
+            pressure.size = 2;
+            route(&pressure, 1);
+        }
+        char want[64];
+        snprintf(want, sizeof want, "NID expr %u pitch 6.000", r8);
+        check(linesLike(l0, want, 1, 2000, NULL) == 1,
+              "MPE: the member channel's bend the router's note's pitch (6 semitones)");
+        snprintf(want, sizeof want, "NID expr %u pressure 0.504", r8);
+        check(linesLike(l0, want, 1, 2000, NULL) == 1,
+              "MPE: its channel pressure the note's pressure");
+        /* the master's: the zone's, no note's */
+        const int l1 = lineCount;
+        route1(0xE0, 0x00, 0x60, 0, TO_BOTH);
+        usleep(100000);
+        check(linesLike(l1, "NID expr", 1, 0, NULL) == 0, "MPE: the master's bend no note's");
+        route1(0x84, 70, 0, r8, TO_BOTH);
+        /* a stand-in (another source into the port) gets its expression too */
+        l0 = lineCount;
+        route1(0x95, 71, 100, 0, TO_PORT);
+        check(linesLike(l0, "NID on 6 71 100", 1, 2000, &at) == 1, "MPE: a port-only note");
+        const uint32_t s8 = at >= 0 ? lastNumber(lines[at]) : 0;
+        route1(0xB5, 74, 127, 0, TO_PORT);
+        snprintf(want, sizeof want, "NID expr %u timbre 1.000", s8);
+        check(zynring_id_origin(s8) == ZYNRING_ID_ANTON && linesLike(l0, want, 1, 2000, NULL) == 1,
+              "MPE: its CC 74 the stand-in's timbre");
+        route1(0x85, 71, 0, 0, TO_PORT);
+        long long ex = -1;
+        {
+            char *json = stats();
+            const char *m = json ? strstr(json, "\"mpe\":{\"in\":{\"expressions\":") : NULL;
+            ex = m ? atoll(m + strlen("\"mpe\":{\"in\":{\"expressions\":")) : -1;
+            anton_free(json);
+        }
+        check(ex >= 3, "anton_stats hostio mpe in expressions");
+        /* out: the chain's output encoded mpe: the setup, the thru note on
+         * a member channel */
+        const int e1 = atomic_load(&eventCount);
+        check(anton_source_ports(rt, 0,
+                                 "{\"outputs\": {\"usbdev1\": {\"to\": \"chain\", "
+                                 "\"encoding\": \"mpe\"}}}",
+                                 2000) == ANTON_OK,
+              "the port map: usbdev1 to the chain, encoded mpe");
+        waitCycles(4);
+        const uint32_t r9 = routerId(109);
+        route1(0x90, 72, 100, r9, TO_BOTH); /* (channel 1: thru, an octave up) */
+        usleep(100000);
+        route1(0x80, 72, 0, r9, TO_BOTH);
+        usleep(100000);
+        int mcmAt = -1, onAt = -1, offAt = -1;
+        const int en = atomic_load(&eventCount);
+
+        for (int i = e1; i < en; i++) {
+            const uint8_t *b = events[i].bytes;
+            if (mcmAt < 0 && b[0] == 0xB0 && b[1] == 6 && b[2] == 15) {
+                mcmAt = i;
+            }
+            if (onAt < 0 && b[0] == 0x91 && b[1] == 84 && b[2] == 100) {
+                onAt = i;
+            }
+            if (offAt < 0 && b[0] == 0x81 && b[1] == 84) {
+                offAt = i;
+            }
+        }
+        check(mcmAt >= 0 && onAt > mcmAt && offAt > onAt,
+              "out: the MCM first, the thru note and its off on member channel 2");
+        int ringOut = 0;
+        for (int i = r0; i < atomic_load(&recordCount); i++) {
+            if (records[i].cycle >= events[e1 < en ? e1 : 0].cycle && records[i].r.data[1] == 84) {
+                ringOut++;
+            }
+        }
+        check(ringOut == 0, "out: encoded mpe, nothing into Anton's note ring");
+        anton_source_ports(rt, 0, "{\"outputs\": {\"usbdev1\": {\"to\": \"chain\"}}}", 2000);
+        usleep(50000);
+    }
 
     atomic_store(&stopProcess, 1);
     pthread_join(p, NULL);

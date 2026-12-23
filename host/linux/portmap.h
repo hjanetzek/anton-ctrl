@@ -22,6 +22,11 @@ struct PortMap {
     /* the outputs' encodings (API 22, "encoding": MidiCycleEncoding: 0 the
      * default, 1 plain, 2 mpe, 3 ids) */
     int encoding[hostPortCount] = { 0, 0, 0, 0, 0, 0, 0 };
+    /* MPE (API 24, docs/mpe-plan.md B2, B3; host/bsp/hostmpe.h's settings,
+     * packed; 0 the defaults): an output's zone ("outputs".ID."mpe"), an
+     * input's decoding ("inputs".ID."mpe", the board's five) */
+    uint64_t mpeOut[hostPortCount] = {};
+    uint64_t mpeIn[hostPortCount] = {};
 };
 
 enum PortMapResult {
@@ -45,6 +50,9 @@ std::string shortPortLabel(const std::string &text);
  * 2; < 0 none known) */
 void defaultPortRoutes(int jackOut, int devicePorts, int route[hostPortCount]);
 
+/* an output's or an input's MPE settings as anton_stats shows them (JSON) */
+std::string portMpeOutJson(uint64_t settings);
+std::string portMpeInJson(uint64_t settings);
 /* "plain", "mpe", "ids", or "default" (0) */
 const char *portEncodingName(int encoding);
 /* "chain", "port", "null" */

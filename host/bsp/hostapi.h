@@ -482,6 +482,10 @@ int hostNoteExpressionAll(uint8_t tag, uint8_t kind, float value, uint64_t micro
  * interface and port (hostnotes.h): its id, the expression it carries */
 uint32_t hostNoteIdsInput(uint8_t interface, uint8_t port, const uint8_t *bytes, size_t length,
                           uint8_t *kind, float *value);
+/* firmware thread: that input's MPE decoding (host/bsp/hostmpe.h,
+ * docs/mpe-plan.md B2) for every interface and port, HostMpeInSettings::pack
+ * (0: the defaults, zones learned from the MCM; the standalone's --mpe-in) */
+void hostNoteMpeInput(uint64_t settings);
 struct HostNoteStats {
     uint64_t idsOut = 0;              /* ids given to notes sent */
     uint64_t notesOut = 0;            /* note ons out with an id */
@@ -494,6 +498,9 @@ struct HostNoteStats {
     uint64_t expressionUnmatched = 0; /* for no note sounding */
     uint64_t evicted = 0;             /* sounding notes forgotten (the table full) */
     size_t sounding = 0;              /* sounding now */
+    /* the firmware's input MPE decoding (API 24): expressions given notes,
+     * zone changes learned */
+    uint64_t mpeExpressionsIn = 0, mpeZoneChanges = 0;
 };
 HostNoteStats hostNoteStats(void);
 /* the MIDI horizon (anton_options.midi_horizon_us, API 21): how far ahead

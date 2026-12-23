@@ -146,3 +146,43 @@ expect port1 80 3C 00
 expect port1 80 3C 00
 lua 1 print("ECHO " .. echoState.describe())
 expect log lua: ECHO notes=1 echoes=2 replayed=2 pending=0
+# --- MPE in (B2): the standalone's input decoded at the firmware's delivery
+# (zynmpe, the zones learned from the MCM): a member channel's bend,
+# pressure and CC 74 its note's expression; the master's no note's; RPN 0
+# on a member the zone's members' bend range ---
+load presets/MPE/MPE_Monitor.eproj 1
+expect log preset loaded: name='MPE Monitor'
+wait 300
+send port1 B0 65 00
+send port1 B0 64 06
+send port1 B0 06 0F
+send port1 91 3C 64
+send port1 92 40 64
+wait 50
+send port1 E1 00 44
+send port1 D1 40
+send port1 B1 4A 7F
+send port1 E2 00 38
+send port1 E0 00 60
+wait 200
+lua 1 print("MPE1 " .. monitor.describe())
+expect log lua: MPE1 on=2 off=0 expr=4 unknown=0 sounding=2 \[C4:48[0-9a-f]+:0.50:3.00:1.00 E4:48[0-9a-f]+:0.00:-6.00:0.00\]
+send port1 B2 65 00
+send port1 B2 64 00
+send port1 B2 06 18
+send port1 E3 7F 7F
+wait 200
+lua 1 print("MPE2 " .. monitor.describe())
+expect log lua: MPE2 on=2 off=0 expr=4 unknown=0 sounding=2
+send port1 93 43 64
+wait 50
+send port1 E3 00 60
+wait 200
+lua 1 print("MPE3 " .. monitor.describe())
+expect log lua: MPE3 on=3 off=0 expr=5 unknown=0 sounding=3 \[C4:48[0-9a-f]+:0.50:3.00:1.00 E4:48[0-9a-f]+:0.00:-6.00:0.00 G4:48[0-9a-f]+:0.00:12.00:0.00\]
+send port1 81 3C 00
+send port1 82 40 00
+send port1 83 43 00
+wait 200
+lua 1 print("MPE4 " .. monitor.describe())
+expect log lua: MPE4 on=3 off=3 expr=5 unknown=0 sounding=0

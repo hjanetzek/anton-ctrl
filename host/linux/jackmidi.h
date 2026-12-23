@@ -129,6 +129,9 @@ inline JackTransportStats jackTransportStats(void)
 /* --- the standalone's one client --- */
 
 bool jackMidiStart(const JackMidiOptions &options);
+/* the standalone's client: an output port's (0-6) encoding
+ * (MidiCycleEncoding) and MPE zone (HostMpeOutSettings::pack; --mpe-out) */
+void jackMidiSetEncoding(int port, int encoding, uint64_t mpeOut);
 void jackMidiSend(int port, const uint8_t *message, size_t length);
 void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
                     double beats = -1, uint32_t gen = 0, uint64_t ahead = 0);

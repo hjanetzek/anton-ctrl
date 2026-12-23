@@ -30,6 +30,7 @@
 #include "USBHost_t36.h"
 #include "hostapi.h"
 #include "hostnotes.h"
+#include "hostmpe.h"
 #include "MidiOwner.h"
 
 #include <string>
@@ -606,16 +607,43 @@ int hostNoteExpressionAll(uint8_t tag, uint8_t kind, float value, uint64_t micro
 namespace
 {
 HostNoteTable<512> inNotes;
+/* MPE per interface and port (interface * 4 + port), the firmware thread's */
+const int mpeInputs = 12;
+HostMpeDecoder inMpe[mpeInputs];
+uint64_t inMpeSettings = 0;
+}
+
+void hostNoteMpeInput(uint64_t settings)
+{
+    inMpeSettings = settings;
+    for (HostMpeDecoder &d : inMpe) {
+        d.configure(settings);
+    }
 }
 
 uint32_t hostNoteIdsInput(uint8_t interface, uint8_t port, const uint8_t *bytes, size_t length,
                           uint8_t *kind, float *value)
 {
-    const HostNoteDecoded d = hostNoteDecodePlain(inNotes, (uint16_t)(interface * 4 + port), bytes,
-                                                  length, [] {
-                                                      noteStats.idsIn++;
-                                                      return hostNoteIdIn();
-                                                  });
+    const uint16_t group = (uint16_t)(interface * 4 + port);
+    HostNoteDecoded d = hostNoteDecodePlain(inNotes, group, bytes, length, [] {
+        noteStats.idsIn++;
+        return hostNoteIdIn();
+    });
+    /* MPE (B2): a member channel's bend, pressure, CC 74 its newest note's */
+    if (group < mpeInputs) {
+        HostMpeDecoder &mpe = inMpe[group];
+        const uint64_t changes = mpe.zoneChanges;
+        uint32_t id = 0;
+        uint8_t k = 0;
+        float v = 0;
+        if (mpe.decode(bytes, length, d.id, &id, &k, &v) && d.kind == 0) {
+            d.id = id;
+            d.kind = k;
+            d.value = v;
+            noteStats.mpeExpressionsIn++;
+        }
+        noteStats.mpeZoneChanges += mpe.zoneChanges - changes;
+    }
     if (kind) {
         *kind = d.kind;
     }

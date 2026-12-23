@@ -33,6 +33,7 @@
 #include "hostlocale.h"
 #include "hosttransport.h"
 #include "hostnotes.h"
+#include "hostmpe.h"
 #include "midi.h"
 /* zynthian's ring (zynlibs/zynring.h, vendored byte for byte: the note
  * ring of N1, docs/note-ids-plan.md) */
@@ -270,6 +271,22 @@ struct MidiCycle::Impl {
 
     /* the outputs' encodings (MidiCycleEncoding; the firmware thread's) */
     std::atomic<uint8_t> encodings[outPorts] = {};
+    /* MPE (B2, B3; host/bsp/hostmpe.h): the inputs' decoding and the
+     * outputs' zones as asked (HostMpe*Settings::pack, the firmware
+     * thread's), the decoders and encoders (the audio thread's): an encoder
+     * per output, midi_out's with the settings of the lowest port encoded
+     * mpe */
+    std::atomic<uint64_t> mpeInAsked[boardPorts] = {};
+    std::atomic<uint64_t> mpeOutAsked[outPorts] = {};
+    HostMpeDecoder mpeIn[boardPorts];
+    HostMpeEncoder mpeOut[outPorts + 1];
+    mpe_msg mpeMessages[hostMpeMaxMessages];
+    uint64_t framesRun = 0; /* the frames of the cycles so far (the tails' clock) */
+    std::atomic<uint64_t> mpeExpressionsIn{ 0 }, mpeZoneChanges{ 0 }, mpeNotes{ 0 },
+        mpeSteals{ 0 }, mpeSetups{ 0 }, mpeExpressionsOut{ 0 }, mpeUnmatched{ 0 }, mpeEnds{ 0 },
+        mpeFreed{ 0 }, mpeDropped{ 0 };
+    std::atomic<int> mpeZones[boardPorts] = {};
+    std::atomic<uint8_t> mpeActive{ 0 }; /* bit p: output p encodes MPE now */
     /* the note rings: as asked (setNoteRings), and the one the cycle writes
      * (taken at its start); inCycle while a cycle runs, so that the asker
      * knows when the old one is let go */
@@ -384,6 +401,20 @@ struct MidiCycle::Impl {
     int placeExpression(int p, uint32_t offset, uint32_t frameTime, uint8_t port, uint32_t id,
                         uint8_t channel, uint8_t key, uint8_t kind, float value,
                         MidiCycleReserve reserve, void *reserveArg);
+    /* whether output p encodes port's messages as MPE now */
+    bool mpeEncodes(int p, uint8_t port) const
+    {
+        return mpeOut[p].active && encodingOf(port) == MidiEncodingMpe;
+    }
+    /* the encoder's n messages (mpeMessages) placed on output p at offset
+     * (one that finds no room dropped, counted): how many were placed */
+    int placeMpe(int p, int n, uint32_t offset, uint8_t port, MidiCycleReserve reserve,
+                 void *reserveArg);
+    /* output p's encoder at the cycle's start: its settings, on or off, the
+     * tails ended, the setup (at frame 0) */
+    void mpeCycle(int p, uint32_t rate, MidiCycleReserve reserve, void *reserveArg);
+    /* the encoders' counts into the stats' */
+    void mpeCount(void);
 
     /* a message of the transport's own (1-3 bytes), for tag's context or
      * all (0) */
@@ -834,8 +865,14 @@ int MidiCycle::Impl::placeExpression(int p, uint32_t offset, uint32_t frameTime,
                                      uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
                                      float value, MidiCycleReserve reserve, void *reserveArg)
 {
-    /* plain, mpe (until zynmpe), ids: pressure as poly pressure, the others
-     * dropped (the ring's expression records are N3's) */
+    /* mpe: the note's member channel's bend, pressure or CC 74 (none: its
+     * note has no voice, or the channel has the value already) */
+    if (mpeEncodes(p, port)) {
+        const int n = mpeOut[p].expression(id, channel, key, kind, value, mpeMessages);
+        return placeMpe(p, n, offset, port, reserve, reserveArg) > 0 ? 1 : -1;
+    }
+    /* plain, ids: pressure as poly pressure, the others dropped (the
+     * ring's expression records are N3's) */
     if (kind != HostExprPressure) {
         expressionDropped.fetch_add(1, std::memory_order_relaxed);
         return -1;
@@ -853,6 +890,88 @@ int MidiCycle::Impl::placeExpression(int p, uint32_t offset, uint32_t frameTime,
         ringRecord(frameTime + offset, room, 3, id, 0, 0);
     }
     return 1;
+}
+
+int MidiCycle::Impl::placeMpe(int p, int n, uint32_t offset, uint8_t port,
+                               MidiCycleReserve reserve, void *reserveArg)
+{
+    int placed = 0;
+    for (int i = 0; i < n; i++) {
+        const mpe_msg &m = mpeMessages[i];
+        if (m.size == 0) {
+            continue;
+        }
+        uint8_t *room = reserve(reserveArg, p, port, offset, m.size);
+        if (!room) {
+            droppedOut++;
+            mpeDropped.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        memcpy(room, m.data, m.size);
+        eventsOut++;
+        placed++;
+    }
+    return placed;
+}
+
+void MidiCycle::Impl::mpeCycle(int p, uint32_t rate, MidiCycleReserve reserve, void *reserveArg)
+{
+    HostMpeEncoder &enc = mpeOut[p];
+    /* on: the output's port encoded mpe (midi_out: any port; the lowest's
+     * settings) */
+    int port = -1;
+    if (p < outPorts) {
+        port = encodingOf((uint8_t)p) == MidiEncodingMpe ? p : -1;
+    } else {
+        for (int q = 0; q < outPorts && port < 0; q++) {
+            port = encodingOf((uint8_t)q) == MidiEncodingMpe ? q : -1;
+        }
+    }
+    const uint8_t sentOn = (uint8_t)(port < 0 ? (p < outPorts ? p : 0) : port);
+    int n = 0;
+    if (port >= 0) {
+        n += enc.configure(mpeOutAsked[port].load(std::memory_order_relaxed), mpeMessages + n);
+    }
+    n += enc.setActive(port >= 0, mpeMessages + n);
+    const uint8_t bit = (uint8_t)(1u << p);
+    if (enc.active) {
+        mpeActive.fetch_or(bit, std::memory_order_relaxed);
+        enc.tailFrames = (uint64_t)enc.s.releaseMs * rate / 1000;
+        enc.tails(framesRun);
+        n += enc.setup(mpeMessages + n);
+    } else {
+        mpeActive.fetch_and((uint8_t)~bit, std::memory_order_relaxed);
+    }
+    placeMpe(p, n, 0, sentOn, reserve, reserveArg);
+}
+
+void MidiCycle::Impl::mpeCount(void)
+{
+    uint64_t sums[7] = {};
+    for (const HostMpeEncoder &e : mpeOut) {
+        sums[0] += e.notes;
+        sums[1] += e.steals;
+        sums[2] += e.setups;
+        sums[3] += e.expressions;
+        sums[4] += e.unmatched;
+        sums[5] += e.ends;
+        sums[6] += e.freed;
+    }
+    mpeNotes.store(sums[0], std::memory_order_relaxed);
+    mpeSteals.store(sums[1], std::memory_order_relaxed);
+    mpeSetups.store(sums[2], std::memory_order_relaxed);
+    mpeExpressionsOut.store(sums[3], std::memory_order_relaxed);
+    mpeUnmatched.store(sums[4], std::memory_order_relaxed);
+    mpeEnds.store(sums[5], std::memory_order_relaxed);
+    mpeFreed.store(sums[6], std::memory_order_relaxed);
+    uint64_t expressions = 0, changes = 0;
+    for (int q = 0; q < boardPorts; q++) {
+        expressions += mpeIn[q].expressions;
+        changes += mpeIn[q].zoneChanges;
+        mpeZones[q].store(mpeIn[q].zones(), std::memory_order_relaxed);
+    }
+    mpeExpressionsIn.store(expressions, std::memory_order_relaxed);
+    mpeZoneChanges.store(changes, std::memory_order_relaxed);
 }
 
 MidiCycle::MidiCycle() : impl(new Impl)
@@ -885,10 +1004,21 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
                            &self->ringRecords, &self->ringDropped, &self->ringNoReader,
                            &self->ringEvicted, &self->ringInRecords, &self->ringInStale,
                            &self->ringInDuplicates, &self->ringInPortOnly, &self->ringInSkipped,
-                           &self->ringInResumes, &self->ringInRefused, &self->ringInDetaches }) {
+                           &self->ringInResumes, &self->ringInRefused, &self->ringInDetaches,
+                           &self->mpeDropped }) {
         *counter = 0;
     }
     self->inNotes.clear();
+    /* MPE afresh (the settings asked stay) */
+    for (int q = 0; q < boardPorts; q++) {
+        self->mpeIn[q] = HostMpeDecoder();
+    }
+    for (int p = 0; p <= outPorts; p++) {
+        self->mpeOut[p] = HostMpeEncoder();
+    }
+    self->framesRun = 0;
+    self->mpeActive = 0;
+    self->mpeCount();
     self->periodUs = 0;
     self->inRing = new Ring(1 << 20);
     for (int p = 0; p <= outPorts; p++) {
@@ -1035,6 +1165,9 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
      * they are, with stand-ins: zynmod's ring-input rule (x_ring_input).
      * The records first, so that at one frame the ring's come first */
     self->cycleCount = 0;
+    for (int q = 0; q < boardPorts; q++) {
+        self->mpeIn[q].configure(self->mpeInAsked[q].load(std::memory_order_relaxed));
+    }
     self->takeRingIn(times);
     const size_t ringCount = self->ringInCount;
     for (size_t i = 0; i < inCount && i < maxCycleEvents; i++) {
@@ -1107,6 +1240,20 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                 header.noteId = e.noteId;
                 header.exprKind = e.exprKind;
                 header.exprValue = e.exprValue;
+                /* MPE (B2), in time order: a member channel's bend, pressure
+                 * and CC 74 its newest note's expression; every channel
+                 * message fed (with its id: the ring's, else the stand-in) */
+                if (self->options.tagged && e.port < boardPorts && e.length <= 3) {
+                    uint32_t id = 0;
+                    uint8_t kind = 0;
+                    float value = 0;
+                    if (self->mpeIn[e.port].decode(e.data, e.length, e.noteId, &id, &kind, &value)
+                        && e.exprKind == 0) {
+                        header.noteId = id;
+                        header.exprKind = kind;
+                        header.exprValue = value;
+                    }
+                }
             }
             if (self->inRing->write(header, e.data ? e.data : e.own)) {
                 self->eventsIn++;
@@ -1126,6 +1273,9 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
             continue;
         }
         self->stage(p);
+        /* MPE (B3): the encoder's settings, the tails, the setup at frame 0 */
+        self->mpeCycle(p, rate, reserve, reserveArg);
+        HostMpeEncoder &mpe = self->mpeOut[p];
         Staged *const list = self->staged[p];
         size_t &listCount = self->stagedCount[p];
         size_t listNext = 0; /* the staged ones placed (or dropped) so far */
@@ -1213,6 +1363,20 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                     }
                     continue;
                 }
+                if (self->mpeEncodes(p, e.port) && e.length <= 3) {
+                    /* MPE: the encoder's messages for it, at its frame */
+                    const int n = mpe.message(e.data, e.length, e.noteId,
+                                              self->framesRun + offset, self->mpeMessages);
+                    self->placeMpe(p, n, offset, e.port, reserve, reserveArg);
+                    if (stagedFrame < 0) {
+                        self->aheadLate++;
+                    }
+                    listNext++;
+                    last = offset;
+                    written++;
+                    self->aheadPlaced++;
+                    continue;
+                }
                 uint8_t *room = reserve(reserveArg, p, e.port, offset, e.length);
                 if (!room) {
                     if (written == 0) {
@@ -1271,6 +1435,18 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                 }
                 continue;
             }
+            if (self->mpeEncodes(p, header.port) && header.length <= 3) {
+                /* MPE: the encoder's messages for it, at its frame */
+                uint8_t bytes[3];
+                ring.data(header, bytes);
+                ring.pop(header);
+                const int n = mpe.message(bytes, header.length, header.noteId,
+                                          self->framesRun + offset, self->mpeMessages);
+                self->placeMpe(p, n, offset, header.port, reserve, reserveArg);
+                last = offset;
+                written++;
+                continue;
+            }
             uint8_t *room = reserve(reserveArg, p, header.port, offset, header.length);
             if (!room) {
                 if (written == 0) {
@@ -1297,6 +1473,8 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
             listCount -= listNext;
         }
     }
+    self->framesRun += nframes;
+    self->mpeCount();
 }
 
 void MidiCycle::send(int port, const uint8_t *message, size_t length)
@@ -1397,6 +1575,20 @@ void MidiCycle::setEncoding(int port, int encoding)
 {
     if (port >= 0 && port < outPorts && encoding >= 0 && encoding <= MidiEncodingIds) {
         impl->encodings[port].store((uint8_t)encoding, std::memory_order_relaxed);
+    }
+}
+
+void MidiCycle::setMpeOut(int port, uint64_t settings)
+{
+    if (port >= 0 && port < outPorts) {
+        impl->mpeOutAsked[port].store(settings, std::memory_order_relaxed);
+    }
+}
+
+void MidiCycle::setMpeIn(int port, uint64_t settings)
+{
+    if (port >= 0 && port < boardPorts) {
+        impl->mpeInAsked[port].store(settings, std::memory_order_relaxed);
     }
 }
 
@@ -1506,6 +1698,20 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.ringInResumes = impl->ringInResumes;
     stats.ringInRefused = impl->ringInRefused;
     stats.ringInDetaches = impl->ringInDetaches;
+    stats.mpeExpressionsIn = impl->mpeExpressionsIn;
+    stats.mpeZoneChanges = impl->mpeZoneChanges;
+    for (int q = 0; q < boardPorts; q++) {
+        stats.mpeZones[q] = impl->mpeZones[q];
+    }
+    stats.mpeNotes = impl->mpeNotes;
+    stats.mpeSteals = impl->mpeSteals;
+    stats.mpeSetups = impl->mpeSetups;
+    stats.mpeExpressionsOut = impl->mpeExpressionsOut;
+    stats.mpeUnmatched = impl->mpeUnmatched;
+    stats.mpeEnds = impl->mpeEnds;
+    stats.mpeFreed = impl->mpeFreed;
+    stats.mpeDropped = impl->mpeDropped;
+    stats.mpeActive = impl->mpeActive;
     stats.pulses = pulses;
     stats.bpm = impl->options.transport ? transportBpm.load() : 0.0f;
     stats.rolling = impl->options.transport && transportRolling;

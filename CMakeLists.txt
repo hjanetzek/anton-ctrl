@@ -592,7 +592,7 @@ if(PYTHON3)
 	add_test(NAME mpe_fixtures_test COMMAND "${PYTHON3}"
 		"${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mpe_fixtures.py" --check)
 	if(TARGET libanton)
-		foreach(t anton_test grid_fixtures_test hostio_test lane_lookahead_test output_targets_test)
+		foreach(t anton_test grid_fixtures_test hostio_test lane_lookahead_test output_targets_test mpe_test)
 			add_test(NAME ${t} COMMAND "${PYTHON3}" "${T}/${t}.py" --lib "$<TARGET_FILE_DIR:libanton>/libanton.so")
 		endforeach()
 		add_test(NAME lane_tryread_test COMMAND "$<TARGET_FILE:lane_tryread_test>"

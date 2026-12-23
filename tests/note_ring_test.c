@@ -16,7 +16,8 @@
  *   id of the input stage, flags 0), each echo from it with REPLAY (0x20),
  *   every id Anton's (origin 4), each note's off its id, each poly pressure
  *   its note's id;
- * - the port map's "encoding": "plain" and "mpe" (plain until zynmpe)
+ * - the port map's "encoding": "plain" and "mpe" (MPE on member channels,
+ *   API 24; tests/mpe_test.py)
  *   write no records, "ids" does again; anton_stats sources[].ports.outputs
  *   .usbdev1.encoding says which;
  * - a ring detached (NULL): no record from then on; one that is not a
@@ -426,7 +427,9 @@ int main(int argc, char **argv)
         char what[160];
         snprintf(what, sizeof what, "encoding %s: %d messages out, %d records", encodings[k],
                  eb - ea, rb - ra);
-        check(eb - ea >= 9 && (k < 2 ? rb == ra : rb - ra == eb - ea), what);
+        /* (ids after mpe: the end of mpe's notes too, its centred bends,
+         * not into the ring: the note's nine messages are) */
+        check(eb - ea >= 9 && (k < 2 ? rb == ra : rb - ra == 9), what);
         json = stats();
         char expect[96];
         snprintf(expect, sizeof expect, "\"usbdev1\":{\"to\":\"chain\",\"label\":null,\"encoding\":\"%s\"",
