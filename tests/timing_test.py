@@ -57,25 +57,36 @@ def command(an, slot, value):
     time.sleep(0.03)
 
 
+RATES = []  # each grid's frames per scheduled second, against the nominal rate (ppm)
+
+
 def grid(frames, rate, step_ms):
-    """how far each frame is from a grid of step_ms through their median
-    phase: (count, largest ms, p99 ms, over MAX_SPREAD_MS, missing)"""
-    if len(frames) < 2:
+    """how far each frame is from a grid of step_ms: (count, largest ms,
+    p99 ms, over MAX_SPREAD_MS, missing). The grid is fitted (least squares
+    over the steps): its phase, and its step in frames, since the server's
+    frames need not run at the nominal rate against CLOCK_MONOTONIC (the
+    scheduled times' clock): a dummy driver in a VM wakes late by a little
+    every period, so its frames are longer than 1/rate s (RATES says by how
+    much); a card's differ by some ppm"""
+    if len(frames) < 3:
         return len(frames), 99.0, 99.0, len(frames), 0
     step = step_ms * rate / 1000.0
     base = frames[0]
-    phases = sorted(((f - base) % step + step / 2) % step - step / 2 for f in frames)
-    phase = phases[len(phases) // 2]
+    ks = [round((f - base) / step) for f in frames]
+    n = len(frames)
+    mk, mf = sum(ks) / n, sum(f - base for f in frames) / n
+    sxx = sum((k - mk) ** 2 for k in ks)
+    slope = sum((k - mk) * (f - base - mf) for k, f in zip(ks, frames)) / sxx if sxx else step
+    RATES.append((slope / step - 1.0) * 1e6)
     offs, missing, last = [], 0, None
-    for f in frames:
-        x = f - base - phase
-        k = round(x / step)
-        offs.append(abs(x - k * step) / rate * 1000.0)
+    for k, f in zip(ks, frames):
+        x = f - base - (mf + (k - mk) * slope)
+        offs.append(abs(x) / rate * 1000.0)
         if last is not None and k > last + 1:
             missing += k - last - 1
         last = k
     s = sorted(offs)
-    return len(frames), s[-1], s[min(len(s) - 1, len(s) * 99 // 100)], \
+    return n, s[-1], s[min(len(s) - 1, len(s) * 99 // 100)], \
         sum(1 for o in offs if o > MAX_SPREAD_MS), missing
 
 
@@ -176,6 +187,8 @@ def run(lib, horizon, timed_checks):
             {k: "%d onsets, largest %.3f ms, p99 %.3f ms, %d over %.1f, %d missing" % (
                 v[0], v[1], v[2], v[3], MAX_SPREAD_MS, v[4]) for k, v in figures.items()})),
         flush=True)
+    print("   the server's frames against the scheduled times: %s ppm" % ", ".join(
+        "%+.0f" % r for r in RATES[-4:]), flush=True)
     print("   jack: aheadPlaced %s aheadLate %s aheadDropped %s; midiAt %s; firmware "
           "longestStallMs %s" % (jack.get("aheadPlaced"), jack.get("aheadLate"),
                                  jack.get("aheadDropped"), stats.get("midiAt"),

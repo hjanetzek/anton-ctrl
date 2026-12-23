@@ -170,8 +170,9 @@ def test_library(lib, work):
         check(lanes is not None, "anton_lanes parses as JSON")
         lane = (lanes or [{}])[0]
         timing = lane.get("timing") or {}
-        check(isinstance(lane.get("max"), float) and 0 < lane["max"] <= 1
-              and isinstance(timing.get("meanMs"), float) and 15 < timing["meanMs"] < 25,
+        # (numbers, not strings: a mean of exactly 20 ms is written 20, an int)
+        check(isinstance(lane.get("max"), (int, float)) and 0 < lane["max"] <= 1
+              and isinstance(timing.get("meanMs"), (int, float)) and 15 < timing["meanMs"] < 25,
               "the LFO lane's max and its mean interval numbers (%s, %s ms)"
               % (lane.get("max"), timing.get("meanMs")))
         check(not COMMA.search(text), "no decimal comma in it")

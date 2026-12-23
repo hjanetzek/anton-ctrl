@@ -359,7 +359,7 @@ command_of() {
 		anton-jack) echo 'tests/anton_test.py --jack' ;;
 		modulation) echo 'tests/modulation_test.py --jack' ;;
 		pattern) echo 'tests/pattern_test.py --jack' ;;
-		timing) echo 'build/timing_rt_test --fixture tests/fixtures/timing/timing.epr && tests/timing_test.py --jack --compare' ;;
+		timing) echo 'build/timing_rt_test --fixture tests/fixtures/timing/timing.epr; a=$?; tests/timing_test.py --jack --compare; b=$?; [ $a = 0 ] && [ $b = 0 ]' ;;
 		presets) echo 'tests/presets_test.py --jack' ;;
 		widget) echo 'python3 -c "import PySide6.QtQuick" && test -d build/qml/AntonWidget || { echo "SKIP: no PySide6 or no build/qml/AntonWidget (Qt 6.12 Quick)"; exit 77; }; tests/widget_test.py' ;;
 		presetfiles) echo 'tests/presetfiles_test.sh' ;;
