@@ -1079,6 +1079,8 @@ tools/vm-test.sh --pkg                # the published anton-ctrl package (pacman
                                       # the library suites against /usr/lib/libanton.so.1
 tools/vm-test.sh --build --pkg        # both in one VM
 tools/vm-test.sh --pkg ./anton-ctrl-0.1.0.r...-1-x86_64.pkg.tar.zst   # a local package (pacman -U)
+tools/local-pkg.sh [REV]              # make such a package of a local commit (unreleased work,
+                                      # e.g. for zynthian tests; build/pkg/, generic CPU flags)
 tools/vm-test.sh --all                # every suite (default: the quick set, see below)
 tools/vm-test.sh --data               # data/ synced too (local runs only)
 tools/vm-test.sh --keep               # leave the VM for debugging (it says how to remove it)

@@ -1,9 +1,9 @@
 # Plan: note ids in Anton (zynthian's zynring v2, origin 4)
 
 Status: plan (2026-12-23); N1 built with docs/mpe-plan.md phase A (API 22: its "As built";
-the output ring, ids and parents, FIFO note offs, REPLAY as Anton's own flag 0x20 until
-zynring.h has it). N2 built (API 23, branch `wip/note-ids-n2`: "As built (N2)" below). N3, N4
-open. The zynthian side: zynthian-stuff
+the output ring, ids and parents, FIFO note offs, REPLAY, flag 0x20, in zynring.h since
+zynthian-ui dd089e48e). N2 built (API 23, branch `wip/note-ids-n2`: "As built (N2)" below). N3,
+N4 open. The zynthian side: zynthian-stuff
 `research/2026-12-22-note-ids-design.md` (its Q10: Anton, origin 4) and its phase 3 (branch
 `note-ids-phase3`, not on dev yet; zynthian-ui docs/architecture.md "Chain-to-chain MIDI" once it
 lands). Builds on docs/native-timing-plan.md T1/T2 (stamped messages placed at frames by the audio
