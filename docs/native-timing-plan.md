@@ -1,6 +1,7 @@
 # Plan: Lua off the timing path
 
-Status: plan (2026-12-20, the owner's request); nothing built. Related: docs/native-sequencer-plan.md
+Status: plan (2026-12-20, the owner's request); T0, T1, T2 built (2026-12-23, API 21, branch
+wip/native-timing: "As built" below), T3, T4 open. Related: docs/native-sequencer-plan.md
 §3 (S2, its open items), docs/lane-lookahead-plan.md (API 20), docs/modulation.md, LUA-API.md
 (`midi.at`, `schedule`).
 
@@ -101,3 +102,89 @@ API addition (stats counters at least) at its merge; LUA-API.md documents the Lu
    scripts, kept local) decides the first set.
 4. Whether the firmware thread gets a low real-time priority anyway (the owner's call): with T1-T4
    its jitter no longer reaches the output, which is the reason not to.
+
+## 6. As built (T0-T2, API 21; 2026-12-23)
+
+**T0, the guard.** `hostRealtimeThread` (host/bsp/hostapi.h, a thread_local): set by JACK's
+`process()` (jackmidi.cpp: the process thread is real time for good) and for the duration of
+`HostIo::cycle` (`HostRealtimeScope`: an LV2 `run()`'s thread may do other things between
+cycles). With `ANTON_RT_GUARD` (CMake `RT_GUARD`, on in every build type but Release and
+MinSizeRel, so in the default RelWithDebInfo and CI's builds) `ctx(L)` (luaContext.h: every Lua C
+function that touches its preset) and the library's `submit()` (every call that waits for the
+firmware thread) abort with a message on such a thread; anton_stats `"rtGuard"` says whether it
+is built in. The cycle itself is checked by `tests/timing_rt_test.c` (ctest; CI arch and
+alpine): a process thread drives a host-I/O port's `anton_hostio_cycle` (the same
+`MidiCycle::cycle` as a JACK client's) every 256 frames, with malloc, calloc, realloc, the
+aligned allocators, `pthread_mutex_lock`, the rwlocks, `pthread_cond_wait` and `sem_wait`
+interposed and counted while inside (glibc only, not under a sanitizer, as
+`lane_tryread_test`), idle, during other presets' loads into another slot, with midi.at and
+modulations running and revised: 0 allocations, 0 locks.
+
+**The horizon (open point 1): a MIDI horizon of its own, beside the lanes'.** `anton_options
+.midi_horizon_us` (API 21): 0 (the default) is per source the output's period and 2 ms (its
+JACK client's or host-I/O port's, `hostMidiTimedPeriodUs`), -1 turns it off (the output timer, API
+20's timing), 1000-100000 sets it. Not `lane_lookahead_us`: that one serves the slowest lane
+reader (up to 100 ms), is 0 (off) by default and is one for the process, while a MIDI message
+handed over is committed (a midi.at note cannot be called back once in the ring), so its horizon
+should be as short as the period allows, and per source.
+
+**The output side** (host/linux/midicycle.cpp). A third ring per output, `aheadRings`, for the
+messages made ahead (`hostMidiOutputAhead`: the sink's message carries its target's key and
+revision, `midiAheadWord`); they need not come in time order (a revision goes back in time,
+targets interleave), so the audio thread drains the ring into a fixed staging of its own (512
+messages per output, time-ordered by insertion, stable for equal times) and merges its head with
+the untimed ring's and the patterns' timed ring's by frame. A message stamped T goes at the frame
+of T + the period (the latency every firmware message has), one after its cycle at frame 0
+(`aheadLate`). Before staging and again before placing, `hostMidiAheadDropped(key, rev, time)`:
+per key (1-256: a modulation's slot x 4 + its target; 0 midi.at's, never revised) a revision
+number and, for the last 16 revisions, the time each voided from (host/bsp/hostmidi.cpp, atomics,
+one writer); a message of revision r is void when a later one exists and its time is at or after
+revision r + 1's start (16 or more revisions on: void anyway), counted in `aheadDropped`.
+
+**T1, midi.at** (firmware-mk1/src/Lua/luaMidi.cpp). `midi.at(time)` keeps the time in us too
+(`midiHoldUntilUs`: schedule.now()'s ms on the us clock, the fraction kept); the held list is
+ordered by it. `midi_sendDue` (the output timer, every 250 us) hands each held message whose
+time is within its context's horizon (`midiAheadHorizonUs(tag)`) to `midiAheadSend`, stamped
+with its time, on every interface its send named; what no timed output takes stays held for the
+timer, as before. Held, the mk2's semantics are kept (`midi_resetPending` drops it, its note offs
+go); handed over it is committed, and a preset's end sends its note offs (`resetPending`'s and
+`releaseSounding`'s) stamped at the latest time that context handed over (`lastAheadUs`) when that
+is still ahead, so they land after its notes (same frame at worst, after them). `getPending()`
+counts what is still held. The unit (no hooks) and ALSA keep the timer. anton_stats "midiAt".
+`midi.at{beat=}` was not built.
+
+**T2, parameter targets** (luaModulation.cpp `driveAhead`, docs/modulation.md "Parameter
+targets in frames"). With a horizon for the context, at each tick the grid times up to the tick
+plus the horizon not made yet are evaluated, coalesced as before (only a changed MIDI value; at
+most one group per the target's `rate` interval, on the stamps: the "per target per period"
+coalescing became per target per output interval, default 5 ms, so a large period does not make
+the curve coarser), and each group's messages go stamped with the grid time (a 14-bit pair, an
+NRPN or RPN: one stamp, one frame). Revisions: `askRevision`'s events (`:set`, triggers,
+releases, notes), the parameter's stored value moved (the base), a synced one's transport key
+changing (start, stop, relocation: from its time), the host's revise-all; `:stop`, `stopAll`,
+suspension and the end void what is ahead. After a revision the coalescing goes on from the last
+send the revision kept (the last 8 kept per target). anton_stats "modulation" `aheadSent`,
+`aheadRevisions`; `modulation.stats()` the same.
+
+**T5, measured** (the Arch VM, jackd2 dummy driver, 256 frames at 48 kHz, 4 vCPUs,
+`tools/vm-test.sh --data timing`; `tests/timing_test.py --jack --compare`: build/jacktest reads the
+source's midi_out with each event's frame; each onset against its scheduled time's grid, the
+phase their median, so the constant latency of a period is left out; loads: data/'s presets and
+the fixtures loaded into another slot over and over, the firmware's longest stall 27 ms):
+
+| | midi.at, idle | midi.at, loads | CC square edges, idle | CC square edges, loads |
+| --- | --- | --- | --- | --- |
+| API 21 (horizon: period + 2 ms) | 0.021 ms (240 notes) | 0.042 ms (320) | 0.042 ms (58) | 0.042 ms (79) |
+| output timer (`midi_horizon_us = -1`) | 0.771 ms, 193 of 240 over 0.1 ms | 1.708 ms (p99 0.854) | 0.521 ms | 0.646 ms |
+
+(largest offset from the grid; a frame is 0.021 ms; none missing, none late: `aheadLate` 0.)
+Through a host-I/O port (`build/timing_rt_test`, the same VM): midi.at within 0.008 ms idle and
+0.009 ms during 93 loads, the square's edges within 0.008 / 0.013 ms and across 20 revisions
+(3 messages dropped by them) 0.007 ms, the 14-bit pairs all at one frame; on the host
+(x86 desktop, data/'s presets loading): the output timer's 0.9 ms idle and 5.6 ms (midi.at) /
+7.4 ms (CC) during loads against 0.02 ms with the horizon.
+
+**Open.** pipewire's figures (only jackd2 measured); T3 (`schedule` ahead), T4 (transforms in
+the cycle); `midi.at{beat=}` (skipped: S1 patterns cover sequencing by the beat). A stall of the
+firmware thread longer than the horizon and a period still makes a message late (at frame 0,
+counted): the horizon is short by choice.

@@ -46,6 +46,17 @@ Left out, the interface defaults to all of them. The optional trailing flags -
 | `sendControlChange14Bit([interface,] port, channel, controllerNumber, value [, lsbFirst])` | |
 | `sendControlChange14(...)` | the mk2's name for the same function |
 | `flush()` | pushes the output queue out now |
+| `at([time])` | the mk2's: every message sent after it is held until `time` (the `schedule.now()` clock, ms; a fraction allowed), at most ten seconds ahead; `at()` sends at once again. SysEx is never held; at most 256 messages are |
+| `getPending()` | how many of the preset's messages `at` holds now |
+
+`midi.at` on the host (Anton): with a timed output (the source's JACK client or host-I/O
+port; not ALSA) a held message keeps its time to the microsecond and is handed to that output
+up to the MIDI horizon (the period and 2 ms, `anton_options.midi_horizon_us`) before its time,
+stamped; it goes out at its time's frame, a period later as everything the firmware sends,
+however busy the firmware is meanwhile (another preset's load, a repaint). Handed over, it no
+longer counts in `getPending()` and is no longer dropped when the preset is suspended or ends:
+the note offs of that end go after it. Without a timed output, and on the unit, the output timer
+sends it when due (1 ms grid), as on the mk2.
 
 Callbacks. Each is called only if the script defines it; the firmware looks for
 them once, when the preset loads. `midiInput` is a table of `interface` and
@@ -461,7 +472,7 @@ makes it again at its load. Design and figures: docs/modulation.md in the host b
 | `steps(options)` | a step sequence: `values` (1-256), one a step, `glide` into each |
 | `stopAll()` | ends every modulation of the preset; answers how many |
 | `position()` | the preset's transport: beats (quarter notes), rolling, tempo (BPM) |
-| `stats()` | `rate`, `active` (the preset's), `allActive`, `samples`, `missed`, `sent`, `coalesced`, `dropped`, `errors`; on the host also `ahead` (samples published ahead of their time: the lane lookahead, anton.h) , `revisions` (its revision markers) and `revisedRecords` (the samples they made again) |
+| `stats()` | `rate`, `active` (the preset's), `allActive`, `samples`, `missed`, `sent`, `coalesced`, `dropped`, `errors`; on the host also `ahead` (samples published ahead of their time: the lane lookahead, anton.h) , `revisions` (its revision markers), `revisedRecords` (the samples they made again), `aheadSent` (parameter messages made ahead for a timed output) and `aheadRevisions` (their revisions) |
 | `RATE` | 1000, samples a second |
 
 Options (each optional):
@@ -491,7 +502,7 @@ Targets:
 | --- | --- |
 | `{ pipe = name }` | a data pipe of the preset (as `pipe.acquire`): every sample to the host (the library's lanes), to the firmware's own subscribers at most 100 a second. The modulation declares its output's range on the pipe (the host's lanes report it from the start): `0..1` (an LFO with `bipolar = false`, an envelope, steps of values 0-1) or `-1..1`, as far as `offset + depth` keeps it within; none when it does not |
 | `{ output = N [, name = "..."] }` | output N (1-4) of the preset's slot: in the anton.lv2 plugin its CV output `lane_N` (every sample, at its frame) and its control output `lane_N_value`. Outputs 1 and 2 are bipolar (-1..1), 3 and 4 unipolar (0..1): an LFO's or an envelope's generator takes the output's polarity (as `bipolar = true` on 1-2, `false` on 3-4: a unipolar LFO on output 1 swings -1..1, a bipolar one on output 3 0..1, an envelope belongs on 3 or 4), then `offset + depth`, held to the output's range; steps' values as they are, held to it. `name` (1-31 characters; default `LFO`, `Envelope` or `Steps`) names the output for the host (the plugin's shared memory `LANES`, anton_lanes `label`). In the plugin it is the data pipe `outN` of the preset (as `{ pipe = "outN" }`, the values in the output's range; a script's own `pipe.send` on `outN` reaches the output too, held, not interpolated). Outside the plugin (the standalone host, zynthian's in-process engine: the slot has no host-I/O port when the modulation is made) it is inert: no lane `outN`. There a modulation with no `{ pipe = ... }` target of its own has one ordinary lane named after its (first) output's `name` instead, with its own values and range, so its signal is still there |
-| `{ control = id [, value = valueId] }` | the control value's parameter, as `parameterMap.modulate`: its MIDI out sends `base + value * (max - min)`, the base being its stored value, without storing it (no callbacks, no formatters); sent only when the MIDI value changes, at most `rate` times a second (default 200 on the host, 100 on the unit, up to 1000). `mode = "set"`: `min + value * (max - min)` |
+| `{ control = id [, value = valueId] }` | the control value's parameter, as `parameterMap.modulate`: its MIDI out sends `base + value * (max - min)`, the base being its stored value, without storing it (no callbacks, no formatters); sent only when the MIDI value changes, at most `rate` times a second (default 200 on the host, 100 on the unit, up to 1000). `mode = "set"`: `min + value * (max - min)`. On the host with a timed output (a JACK client, a host-I/O port) the messages are made ahead to the MIDI horizon, stamped with their grid times and placed at their frames (a 14-bit pair or an NRPN at one frame); an event that changes the curve revises what was made ahead |
 | `{ device = id, type = PT_*, number = n }` | the same, by parameter. CC 7/14 bit, NRPN, RPN, pitch bend and aftertouch only |
 | `{ fn = function(value, time) ... end [, rate = 20] }` | a Lua function with the latest sample and its time (`schedule.now()` clock), at most `rate` times a second (0.1-100), from the main loop |
 
