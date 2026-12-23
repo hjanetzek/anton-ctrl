@@ -57,17 +57,18 @@ def command(an, slot, value):
     time.sleep(0.03)
 
 
-RATES = []  # each grid's frames per scheduled second, against the nominal rate (ppm)
+RATES = []  # each grid's fitted step against the scheduled one (ppm)
 
 
 def grid(frames, rate, step_ms):
-    """how far each frame is from a grid of step_ms: (count, largest ms,
-    p99 ms, over MAX_SPREAD_MS, missing). The grid is fitted (least squares
-    over the steps): its phase, and its step in frames, since the server's
-    frames need not run at the nominal rate against CLOCK_MONOTONIC (the
-    scheduled times' clock): a dummy driver in a VM wakes late by a little
-    every period, so its frames are longer than 1/rate s (RATES says by how
-    much); a card's differ by some ppm"""
+    """how far each onset (its frame's time by the server's clock, us:
+    jack_frames_to_time, the mapping a client placing by time uses, so a
+    dummy driver's frames running off CLOCK_MONOTONIC in a busy VM do not
+    count) is from a grid of step_ms: (count, largest ms, p99 ms, over
+    MAX_SPREAD_MS, missing). The grid is fitted (least squares over the
+    steps): its phase, and its step (RATES: how far off the scheduled one)"""
+    frames = [f for f in frames if f is not None]
+    rate = 1e6  # (the times are us)
     if len(frames) < 3:
         return len(frames), 99.0, 99.0, len(frames), 0
     step = step_ms * rate / 1000.0
@@ -90,22 +91,23 @@ def grid(frames, rate, step_ms):
         sum(1 for o in offs if o > MAX_SPREAD_MS), missing
 
 
-def note_frames(events):
-    return [f for f, _, d, _ in events if len(d) == 3 and d[0] == 0x90 and d[2] > 0]
+def note_times(events):
+    """the note ons' times (us, the server's clock)"""
+    return [t for _, t, d in events if len(d) == 3 and d[0] == 0x90 and d[2] > 0]
 
 
-def edge_frames(events):
+def edge_times(events):
     out, last = [], None
-    for f, _, d, _ in events:
+    for _, t, d in events:
         if len(d) == 3 and d[0] == 0xB0 and d[1] == 74:
             if last is not None and d[2] != last:
-                out.append(f)
+                out.append(t)
             last = d[2]
     return out
 
 
 def pairs(events):
-    ccs = [(f, d) for f, _, d, _ in events if len(d) == 3 and d[0] == 0xB0 and d[1] in (1, 33)]
+    ccs = [(f, d) for f, _, d in events if len(d) == 3 and d[0] == 0xB0 and d[1] in (1, 33)]
     n = split = 0
     for i, (f, d) in enumerate(ccs):
         if d[1] == 1:
@@ -128,8 +130,35 @@ def disturbed(an, what):
     return yes
 
 
+def events_of(process):
+    """pattern_test's jack_events, each event with its frame's time by the
+    server's clock as well (jacktest --times): [(frame, usecs, bytes)]; the
+    rate, and pt.PERIOD and pt.XRUNS set"""
+    out, _ = process.communicate(timeout=120 * pt.SLOW)
+    rate, events, cycles = 48000, [], []
+    for line in out.splitlines():
+        parts = line.split()
+        if parts[:1] == ["rate"]:
+            rate = int(parts[1])
+            if parts[2:3] == ["period"]:
+                pt.PERIOD = int(parts[3])
+        elif parts[:1] == ["ev"]:
+            events.append([int(parts[1]), None, bytes(int(b, 16) for b in parts[4:])])
+        elif parts[:1] == ["et"] and events:
+            events[-1][1] = int(parts[1])
+        elif parts[:1] == ["tp"]:
+            cycles.append(int(parts[1]))
+    pt.XRUNS = [(a, (b - a) // pt.PERIOD - 1) for a, b in zip(cycles, cycles[1:])
+                if b - a > pt.PERIOD]
+    return rate, events
+
+
+def recorder(name, seconds):
+    return pt.jacktest(name, "--no-input", "--trace", "--times", seconds=seconds)
+
+
 def record(name, seconds):
-    return pt.jack_events(pt.jacktest(name, "--no-input", "--trace", seconds=seconds))
+    return events_of(recorder(name, seconds))
 
 
 def run(lib, horizon, timed_checks):
@@ -146,16 +175,16 @@ def run(lib, horizon, timed_checks):
     command(an, 3, 1)
     log.wait("TIM at on")
     time.sleep(0.4)
-    rate, events, _ = record(name, 3)
-    figures["midi.at idle"] = grid(note_frames(events), rate, STEP_MS)
+    rate, events = record(name, 3)
+    figures["midi.at idle"] = grid(note_times(events), rate, STEP_MS)
     loads = pt.Loads(an)
-    proc = pt.jacktest(name, "--no-input", "--trace", seconds=4)
+    proc = recorder(name, 4)
     time.sleep(0.5)
     loads.start()
-    rate, events, _ = pt.jack_events(proc)
+    rate, events = events_of(proc)
     loads.stop.set()
     loads.join(timeout=60)
-    figures["midi.at loads"] = grid(note_frames(events), rate, STEP_MS)
+    figures["midi.at loads"] = grid(note_times(events), rate, STEP_MS)
     rough = {"midi.at loads": disturbed(an, "midi.at during loads")}
     an.source_unload(1, timeout_ms=30000)
     command(an, 3, 2)
@@ -164,17 +193,17 @@ def run(lib, horizon, timed_checks):
     command(an, 3, 3)
     log.wait("TIM mod on")
     time.sleep(0.3)
-    rate, events, _ = record(name, 3)
-    figures["CC idle"] = grid(edge_frames(events), rate, EDGE_MS)
+    rate, events = record(name, 3)
+    figures["CC idle"] = grid(edge_times(events), rate, EDGE_MS)
     n, split = pairs(events)
     loads = pt.Loads(an)
-    proc = pt.jacktest(name, "--no-input", "--trace", seconds=4)
+    proc = recorder(name, 4)
     time.sleep(0.5)
     loads.start()
-    rate, events, _ = pt.jack_events(proc)
+    rate, events = events_of(proc)
     loads.stop.set()
     loads.join(timeout=60)
-    figures["CC loads"] = grid(edge_frames(events), rate, EDGE_MS)
+    figures["CC loads"] = grid(edge_times(events), rate, EDGE_MS)
     rough["CC loads"] = disturbed(an, "the square during loads")
     an.source_unload(1, timeout_ms=30000)
     command(an, 3, 5)
@@ -187,7 +216,7 @@ def run(lib, horizon, timed_checks):
             {k: "%d onsets, largest %.3f ms, p99 %.3f ms, %d over %.1f, %d missing" % (
                 v[0], v[1], v[2], v[3], MAX_SPREAD_MS, v[4]) for k, v in figures.items()})),
         flush=True)
-    print("   the server's frames against the scheduled times: %s ppm" % ", ".join(
+    print("   the onsets' fitted step against the scheduled one: %s ppm" % ", ".join(
         "%+.0f" % r for r in RATES[-4:]), flush=True)
     print("   jack: aheadPlaced %s aheadLate %s aheadDropped %s; midiAt %s; firmware "
           "longestStallMs %s" % (jack.get("aheadPlaced"), jack.get("aheadLate"),
