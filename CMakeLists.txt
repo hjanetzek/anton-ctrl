@@ -198,6 +198,15 @@ firmware_flags(firmware)
 set_source_files_properties(${FW_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 set_source_files_properties(${HOST_BOARD_SOURCES} PROPERTIES COMPILE_OPTIONS
 	"-Wall;-Wno-unused-parameter")
+# zynthian's zynmpe (third_party/zynmpe, vendored byte for byte; docs/mpe-plan.md
+# B1): the MPE decoder and encoder of host/bsp/hostmpe.h, in the board layer
+# (the standalone, the library, the fuzz harnesses)
+set(ZYNMPE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_zones.c"
+	"${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_decode.c"
+	"${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_alloc.c"
+	"${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_encode.c")
+target_sources(firmware PRIVATE ${ZYNMPE_SOURCES})
+set_source_files_properties(${ZYNMPE_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 
 # the standalone's heap: wrapped, zeroed unless ZERO_MALLOC is off
 add_library(hostmemory OBJECT "${HOST}/bsp/hostmemory.cpp")
