@@ -14,7 +14,27 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API 20 (this version; ABI 1: additive only, the structs' sizes unchanged): lane lookahead
+ * API 21 (this version; ABI 1: additive only): MIDI in frames
+ * (docs/native-timing-plan.md T0-T2). No Lua call decides when a message
+ * leaves: midi.at's held messages and the modulation engine's parameter
+ * targets (CC 7 and 14 bit, NRPN, RPN, pitch bend, aftertouch) go to a
+ * source's timed output (its JACK client, its host-I/O port) ahead of
+ * their time, stamped, and the audio thread places each at its time's
+ * frame (see "MIDI in frames" below). anton_options.midi_horizon_us (the
+ * struct appended to: an older caller's struct_size leaves the default);
+ * anton_stats "midiAt" {"held","ahead","aheadLate","byTimer",
+ * "horizonOption"}, "rtGuard", each source's "jack" and "hostio"
+ * "aheadPlaced", "aheadLate", "aheadDropped", "modulation" "aheadSent",
+ * "aheadRevisions". The real-time guard: in builds with it (every build
+ * but Release) Lua and the calls that wait for the firmware thread abort
+ * on a thread that runs a cycle (a JACK process callback, inside
+ * anton_hostio_cycle). Behaviour: with a timed output a held midi.at
+ * message leaves the hold (midi.getPending) up to the horizon before its
+ * time; a preset ending after that gets its note off after the note
+ * rather than the note dropped (LUA-API.md). Wrappers: a ctypes mirror of
+ * anton_options appends midi_horizon_us (int).
+ *
+ * API 20 (ABI 1: additive only, the structs' sizes unchanged): lane lookahead
  * (docs/lane-lookahead-plan.md). The modulation engine publishes its lane
  * samples ahead of their time, up to the largest horizon of the open
  * readers (at most 100 ms), and revises them when an event changes them: a
@@ -344,7 +364,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 20
+#define ANTON_API_VERSION 21
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -451,6 +471,17 @@ typedef struct {
                               host rendering at frames sets about one
                               period plus 2 ms (8000 at 256 frames, 48
                               kHz). See "Lane lookahead" */
+    /* API 21 (MIDI in frames; an older caller's struct_size leaves the
+     * default) */
+    int midi_horizon_us;   /* how far ahead of its time a message of
+                              midi.at, or of a modulation's parameter target
+                              (CC, NRPN...), goes to a source's timed output
+                              (its JACK client, its host-I/O port), stamped
+                              and placed at its time's frame: 0 (the
+                              default) the output's period and 2 ms, -1
+                              none (the firmware's output timer sends them
+                              when due, API 20's behaviour), else
+                              1000-100000 us. See "MIDI in frames" */
 } anton_options;
 
 /* anton_options.paint_purity */
@@ -1328,6 +1359,42 @@ typedef struct {
 } anton_log_line;
 int anton_read_log(anton_runtime *rt, anton_log_line *lines, int max, int *overflow);
 
+/* MIDI in frames (API 21; docs/native-timing-plan.md T1, T2)
+ *
+ * A source with a timed output (its JACK client, or a host-I/O port) gets
+ * two more kinds of MIDI placed at frames, as S2's pattern notes are:
+ *   - midi.at(time): a held message keeps its time in us (schedule.now()'s
+ *     ms, the fraction kept). Once the time is within the horizon, the
+ *     firmware's output timer hands it to the source's output, stamped;
+ *     the audio thread places it at the frame of time + the period (the
+ *     constant latency every message the firmware sends has), whatever the
+ *     firmware thread does meanwhile. One later than its cycle goes at
+ *     frame 0 (counted: "aheadLate"). Held, it is the mk2's (a preset
+ *     suspended or ended drops it, its note offs go at once); handed over,
+ *     it is committed, and the note offs of a preset's end go after the
+ *     last message it handed over.
+ *   - a modulation's parameter target: its messages are made ahead to the
+ *     horizon at the 1 kHz tick from the modulation's value at each grid
+ *     time (at most one group per its output interval, `rate`: 200 a
+ *     second by default), each group stamped with its time: a 14-bit pair,
+ *     an NRPN or RPN as messages of one stamp, so at one frame. An event
+ *     that changes the curve (:set, :trigger, :release, a note's trigger,
+ *     the parameter's stored value moved, a synced one's transport
+ *     starting, stopping or relocating, :stop, a suspension) revises the
+ *     target from its time: what was made for later is void, and the
+ *     audio thread drops it before placing it ("aheadDropped"; per target,
+ *     a revision number checked lock-free), the new messages follow.
+ * The horizon (anton_options.midi_horizon_us): by default the output's
+ * period and 2 ms, per source (a message stamped T goes out in the cycle
+ * after T + one period, so it has two periods and 2 ms of the firmware
+ * thread's lateness to spare); -1 turns it off (the output timer sends
+ * them when due, from the firmware thread: API 20's timing, ~1 ms of
+ * jitter and more under load); 1000-100000 sets it. Separate from the lane
+ * lookahead (lane_lookahead_us): the lanes' horizon serves the slowest
+ * reader (up to 100 ms) and is 0 by default, while MIDI committed that far
+ * ahead could not be cancelled. Without a timed output (the standalone on
+ * ALSA, the unit's own ports) the output timer stays. */
+
 /* --- state (the M3 electra-state JSON, README "Running as a zynthian
  * engine") --- */
 
@@ -1361,6 +1428,7 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "following","client","bpm","rolling","quarter","pulses","starts","stops",
  * "continues","relocations","joins","interpolatedCycles","stalls",
  * "placed","placedLate","placeDropped"},
+ * "midiAt":{"held","ahead","aheadLate","byTimer","horizonOption"},"rtGuard",
  * "widgets":{"watched","frames","bitmaps","largestOps","impure":{"mode",
  * "total","byApi":{API:N},"byControl":[{"slot","control","api","count",
  * "where"}]}} ("Paint purity" below),
@@ -1368,7 +1436,8 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "ports":{"given","merge","dropped","outputs":{ID:{"to","label",
  * "jackPort"}},"inputs":{ID:{"label"}}},
  * "jack":{"running","shutDown","client","xruns","cycles","eventsIn",
- * "eventsOut","droppedIn","droppedOut"}}]}. "ports" (API 10): the port
+ * "eventsOut","droppedIn","droppedOut","aheadPlaced","aheadLate",
+ * "aheadDropped"}}]}. "ports" (API 10): the port
  * map in force ("given": the host's, else the default), "to" "chain",
  * "port" or null, "dropped" the messages a null route dropped,
  * "jackPort" the output's JACK port (null without a client). API 18:
@@ -1377,7 +1446,8 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * the cycles begun, the delay-locked loop's restarts, the calls that joined
  * a cycle another port began), and a source's "hostio":{"cycles",
  * "eventsIn","eventsOut","droppedIn","droppedOut","positions",
- * "positionsKept"} its port's; "jack"'s transport fields are the host's
+ * "positionsKept"} its port's (API 21: and "aheadPlaced", "aheadLate",
+ * "aheadDropped", as "jack"'s); "jack"'s transport fields are the host's
  * transport's from either backend ("client" "hostio:SLOT" when a host-I/O
  * port runs the follower). "jack" is the runtime's: its
  * clients and the transport follower ("client" the one that runs it;
@@ -1402,7 +1472,17 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * firmware thread could not take),"sent" (parameter messages sent),
  * "coalesced" (changed samples held back by a parameter's output rate),
  * "dropped" (a full DIN line),"callbacks","errors" (of the Lua callback
- * targets)}. */
+ * targets); API 21: "aheadSent" (parameter messages, a group each, made
+ * ahead for a timed output), "aheadRevisions" (their targets' revisions)}.
+ * API 21: "midiAt" midi.at's messages: "held" now, "ahead" handed to a
+ * timed output before their time, "aheadLate" of them after it (the
+ * firmware thread late by more than the horizon), "byTimer" sent by the
+ * output timer when due (no timed output, or midi_horizon_us -1);
+ * "horizonOption" anton_options.midi_horizon_us. A source's "jack" (and
+ * "hostio") "aheadPlaced": the messages made ahead its audio thread placed,
+ * "aheadLate" those that came after their cycle (at frame 0),
+ * "aheadDropped" those a revision of their target voided before they were
+ * placed. "rtGuard": whether the real-time guard is built in. */
 int anton_stats(anton_runtime *rt, char **json);
 
 /* --- Lua widgets (L3; docs/display-list.md) ---

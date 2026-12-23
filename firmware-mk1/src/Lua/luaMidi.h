@@ -133,6 +133,41 @@ struct PresetContext;
 void midi_resetPending(PresetContext &context);
 /* note-offs for the notes the context's script left sounding (its end) */
 void midi_releaseSounding(PresetContext &context);
+/* the held messages' figures as JSON members (no braces) for anton_stats */
+size_t midi_describeHeld(char *buffer, size_t size);
+
+/*
+ * The host's output ahead (ANTON_HOST; nullptr on the unit, whose ports
+ * keep the output timer): docs/native-timing-plan.md T1, T2.
+ *   midiAheadHorizonUs(tag): how far ahead of its time a message of the
+ *     context with tag goes to the host, stamped (0: not at all, the
+ *     output timer sends it when due);
+ *   midiAheadSend: one message (1-3 bytes) stamped with its time (micros64,
+ *     transport_micros64's clock), its target's key (1-256: a modulation's
+ *     parameter target; 0 midi.at's) and the revision it was made in; false
+ *     when the interface and port have no such output;
+ *   midiAheadRevise(key, from): what was sent ahead for key from that time
+ *     on is void (the host drops it before it is placed); the new revision;
+ *   midiAheadRevision(key): the revision now.
+ */
+extern uint32_t (*midiAheadHorizonUs)(uint8_t tag);
+extern bool (*midiAheadSend)(uint8_t tag,
+                             MidiInterface::Type interface,
+                             uint8_t port,
+                             const uint8_t *bytes,
+                             uint8_t length,
+                             uint64_t micros64,
+                             uint16_t key,
+                             uint32_t rev);
+extern uint32_t (*midiAheadRevise)(uint16_t key, uint64_t fromMicros64);
+extern uint32_t (*midiAheadRevision)(uint16_t key);
+/* a channel or system message as bytes (the status from type and the
+ * channel, 1-16): its length, 0 for none (SysEx, an unknown type) */
+uint8_t midi_messageBytes(MidiMessage::Type type,
+                          uint8_t channel,
+                          uint8_t data1,
+                          uint8_t data2,
+                          uint8_t *out);
 
 static const luaL_Reg midi_functions[] = {
     { "sendMessage", midi_sendMessage },

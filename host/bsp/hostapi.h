@@ -219,6 +219,10 @@ std::string hostDescribeLanes(void);
  * modulation_describe): rate, active, samples, missed, sent, coalesced,
  * dropped, callbacks, errors. Firmware thread */
 std::string hostModulationJson(void);
+/* midi.at's held messages (API 21, luaMidi.cpp midi_describeHeld): held
+ * now, handed to a timed output ahead, of them after their time, sent by
+ * the output timer; the horizon option */
+std::string hostMidiAtJson(void);
 
 /* how many times the preset of a slot (1-72) has been loaded so far: a load
  * asked for is done when this has grown */
@@ -425,6 +429,57 @@ uint64_t hostMidiOutputTime(void);
  * transport's generation it was made in (0: none) and its beat (into
  * *beats): the host places it by them */
 uint32_t hostMidiOutputBeat(double *beats);
+/* and, a message made ahead to the MIDI horizon (midi.at's held messages,
+ * the modulation engine's parameter targets: docs/native-timing-plan.md T1,
+ * T2): its ahead word (midiAheadWord: the target's key and the revision it
+ * was made in), 0 for the others. The host keeps such messages apart from
+ * the patterns' (they need not come in time order) and places each at its
+ * time's frame, unless its target was revised from before that time
+ * (hostMidiAheadDropped) */
+uint64_t hostMidiOutputAhead(void);
+static inline uint64_t midiAheadWord(uint16_t key, uint32_t rev)
+{
+    return (1ull << 63) | ((uint64_t)key << 32) | rev;
+}
+/* the targets' revisions (key 1-256: a modulation's parameter target; 0:
+ * midi.at's, never revised): what was made ahead for key from fromUs
+ * (CLOCK_MONOTONIC) on is void, the new revision's number returned (the
+ * firmware thread's, one writer); and whether a message of key made in rev
+ * for timeUs is void now (any thread: the audio thread before it places
+ * one; no lock, nothing allocated) */
+static const int hostMidiAheadKeys = 257;
+uint32_t hostMidiAheadRevise(uint16_t key, uint64_t fromUs);
+uint32_t hostMidiAheadRevision(uint16_t key);
+bool hostMidiAheadDropped(uint16_t key, uint32_t rev, uint64_t timeUs);
+/* the MIDI horizon (anton_options.midi_horizon_us, API 21): how far ahead
+ * of its time a held midi.at message or a modulation's parameter message
+ * goes to a timed output: 0 the output's period and 2 ms, -1 none (the
+ * firmware's output timer, API 20's behaviour), else that many us */
+void hostSetMidiHorizon(int us);
+int hostMidiHorizonOption(void);
+/* the threads that run MidiCycle::cycle (JACK's process threads, a
+ * host-I/O caller's run()) are marked real time while they do: Lua (ctx(L))
+ * and the library's firmware entry points abort on such a thread when the
+ * guard is built in (ANTON_RT_GUARD: every build but Release;
+ * docs/native-timing-plan.md T0) */
+extern thread_local bool hostRealtimeThread;
+struct HostRealtimeScope {
+    bool was;
+    HostRealtimeScope() : was(hostRealtimeThread) { hostRealtimeThread = true; }
+    ~HostRealtimeScope() { hostRealtimeThread = was; }
+};
+[[noreturn]] void hostRealtimeViolation(const char *where);
+static inline void hostRealtimeGuard(const char *where)
+{
+#ifdef ANTON_RT_GUARD
+    if (hostRealtimeThread) {
+        hostRealtimeViolation(where);
+    }
+#else
+    (void)where;
+#endif
+}
+bool hostRealtimeGuardBuilt(void);
 /* whether the MIDI out of the context with tag (1-72) places messages at a
  * time ahead (the library's JACK client of that source, the standalone's
  * JACK client; not ALSA): set by the host's MIDI layer (midi.cpp), nullptr

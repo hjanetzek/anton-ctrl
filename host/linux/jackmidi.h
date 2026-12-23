@@ -77,7 +77,8 @@ public:
     /* the same as the library's port map says: to the port's own output
      * (own), to midi_out (chain), both or neither */
     void sendRouted(int port, const uint8_t *message, size_t length, bool own, bool chain,
-                    uint64_t monotonicUs = 0, double beats = -1, uint32_t gen = 0);
+                    uint64_t monotonicUs = 0, double beats = -1, uint32_t gen = 0,
+                    uint64_t ahead = 0);
     /* send() stamped with the time it is to go out at (CLOCK_MONOTONIC, us,
      * up to a few tens of ms ahead; in time order, after whatever was
      * stamped before): placed at that frame, a period later as the rest;
@@ -86,7 +87,7 @@ public:
      * transport reaches that beat, a note on made for a position since
      * left (a stop, a relocation) dropped */
     void sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
-                double beats = -1, uint32_t gen = 0);
+                double beats = -1, uint32_t gen = 0, uint64_t ahead = 0);
     bool running(void) const;
     /* the server's period (us) as the last cycle had it, 0 before one */
     uint32_t periodUs(void) const;
@@ -128,7 +129,7 @@ inline JackTransportStats jackTransportStats(void)
 bool jackMidiStart(const JackMidiOptions &options);
 void jackMidiSend(int port, const uint8_t *message, size_t length);
 void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
-                    double beats = -1, uint32_t gen = 0);
+                    double beats = -1, uint32_t gen = 0, uint64_t ahead = 0);
 std::string jackMidiClientName(void);
 std::string jackMidiDescribe(void);
 void jackMidiStop(void);

@@ -43,7 +43,7 @@ import os
 import struct
 
 # additions only: a library of this API or newer works (anton.h "Versions")
-ANTON_API_VERSION = 20
+ANTON_API_VERSION = 21
 # breaking changes: required exactly (a library without anton_abi_version is ABI 1)
 ANTON_ABI_VERSION = 1
 
@@ -153,6 +153,7 @@ class anton_options(ctypes.Structure):
 		("lua_watchdog_ms", ctypes.c_int),
 		("view_coalesce_ms", ctypes.c_int),
 		("lane_lookahead_us", ctypes.c_int),  # API 20 (lane lookahead)
+		("midi_horizon_us", ctypes.c_int),  # API 21 (MIDI in frames)
 	]
 
 
@@ -435,7 +436,7 @@ class anton:
 	def create(self, directory, transport=ANTON_TRANSPORT_JACK, lane_rate=200, model="mk2",
 			clock_port=ANTON_PORT_DIN1, timeout_ms=30000, tools_dir=None, log_trace=False,
 			widget_op_cap=4096, widget_rate=30, paint_purity=ANTON_PAINT_PURITY_WARN,
-			lua_watchdog_ms=250, view_coalesce_ms=5, lane_lookahead_us=0):
+			lua_watchdog_ms=250, view_coalesce_ms=5, lane_lookahead_us=0, midi_horizon_us=0):
 		"""The runtime (one per process, created once): starts the firmware and
 		waits until it runs. directory: the instance directory (card, EEPROM).
 		paint_purity: ANTON_PAINT_PURITY_OFF, _WARN or _REFUSE (anton.h
@@ -444,7 +445,10 @@ class anton:
 		off). view_coalesce_ms: the view events a setter's change pushes, at
 		most one look at a source per this many ms (5; -1: none).
 		lane_lookahead_us (API 20): the default reader's horizon, its lane
-		samples up to this far ahead of their time (0-100000; 0: none)."""
+		samples up to this far ahead of their time (0-100000; 0: none).
+		midi_horizon_us (API 21): how far ahead of its time a midi.at message
+		or a modulation's parameter message goes to a source's timed output
+		(0: its period and 2 ms; -1: none, the output timer; 1000-100000)."""
 		options = anton_options()
 		self.libanton.anton_options_init(ctypes.byref(options))
 		self._keep = [_bytes(directory), _bytes(model), _bytes(tools_dir)]
@@ -460,6 +464,7 @@ class anton:
 		options.lua_watchdog_ms = lua_watchdog_ms
 		options.view_coalesce_ms = view_coalesce_ms
 		options.lane_lookahead_us = lane_lookahead_us
+		options.midi_horizon_us = midi_horizon_us
 		rt = self.libanton.anton_create(ctypes.byref(options))
 		if not rt:
 			raise AntonError("anton_create", ANTON_EIO, self.last_error())

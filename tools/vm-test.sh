@@ -43,7 +43,7 @@ Usage: tools/vm-test.sh [options] [SUITE...]
   -o DIR        the logs (default build-vm/NAME in this tree)
   -h            this text
 
-SUITE: run (tests/run.sh), anton, anton-jack, modulation, pattern, presets, widget, presetfiles,
+SUITE: run (tests/run.sh), anton, anton-jack, modulation, pattern, timing, presets, widget, presetfiles,
 fuzz, engine, jack, grid (default: the quick set, all but run, presetfiles and fuzz; --all: all
 of them); with --pkg (only): pkg-anton, pkg-anton-jack, pkg-modulation, pkg-pattern,
 pkg-presets, pkg-grid, pkg-widget-lib (apk-*: the same). The JACK suites run on a private dummy
@@ -109,10 +109,10 @@ if [ -n "$pkg_file" ]; then
 	esac
 fi
 
-build_suites="run anton anton-jack modulation pattern presets widget presetfiles fuzz engine jack grid"
+build_suites="run anton anton-jack modulation pattern timing presets widget presetfiles fuzz engine jack grid"
 # the quick set: what needs a real system (JACK, PySide6, the distro's libc and Qt at run time);
 # the sims, the preset files and the fuzz replay run in CI's containers on every push
-quick_suites="anton anton-jack modulation pattern presets widget engine jack grid"
+quick_suites="anton anton-jack modulation pattern timing presets widget engine jack grid"
 pkg_suites="anton anton-jack modulation pattern presets grid widget-lib"
 pkg_names=$(echo "$pkg_suites" | sed 's/[a-z][a-z-]*/pkg-&/g')
 # (apk-SUITE, the older name: pkg-SUITE)
@@ -359,6 +359,7 @@ command_of() {
 		anton-jack) echo 'tests/anton_test.py --jack' ;;
 		modulation) echo 'tests/modulation_test.py --jack' ;;
 		pattern) echo 'tests/pattern_test.py --jack' ;;
+		timing) echo 'build/timing_rt_test --fixture tests/fixtures/timing/timing.epr && tests/timing_test.py --jack --compare' ;;
 		presets) echo 'tests/presets_test.py --jack' ;;
 		widget) echo 'python3 -c "import PySide6.QtQuick" && test -d build/qml/AntonWidget || { echo "SKIP: no PySide6 or no build/qml/AntonWidget (Qt 6.12 Quick)"; exit 77; }; tests/widget_test.py' ;;
 		presetfiles) echo 'tests/presetfiles_test.sh' ;;

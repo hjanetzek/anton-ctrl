@@ -108,7 +108,7 @@ public:
     {
     }
     void sendRouted(int, const uint8_t *, size_t, bool, bool, uint64_t = 0, double = -1,
-                    uint32_t = 0)
+                    uint32_t = 0, uint64_t = 0)
     {
     }
     uint32_t periodUs(void) const
@@ -1177,7 +1177,8 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
                     double beats = -1;
                     const uint32_t gen = hostMidiOutputBeat(&beats);
                     state.hostio->io.core.sendRouted(output, message, length, false, true,
-                                                     hostMidiOutputTime(), beats, gen);
+                                                     hostMidiOutputTime(), beats, gen,
+                                                     hostMidiOutputAhead());
                 }
             } else if (state.jack) {
                 /* a pattern's note stamped ahead goes at its frame (on the
@@ -1185,7 +1186,7 @@ void outputTap(int port, int cable, const uint8_t *message, size_t length)
                 double beats = -1;
                 const uint32_t gen = hostMidiOutputBeat(&beats);
                 state.jack->sendRouted(output, message, length, true, route == HostRouteChain,
-                                       hostMidiOutputTime(), beats, gen);
+                                       hostMidiOutputTime(), beats, gen, hostMidiOutputAhead());
             }
         }
     }
@@ -1567,6 +1568,9 @@ void firmwareThread(anton_runtime *rt)
 
 int submit(anton_runtime *rt, const CommandPtr &command, int timeoutMs)
 {
+    /* a call that waits for the firmware thread: never from a real-time
+     * thread (a JACK process callback, an LV2 run(): T0) */
+    hostRealtimeGuard("a library call into the firmware");
     if (rt->dead || quitRequested) {
         if (command->done) {
             command->done(ANTON_EDEAD);
@@ -1989,6 +1993,12 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
         fail(ANTON_EINVAL, "lane_lookahead_us: 0-100000");
         return nullptr;
     }
+    if (options.midi_horizon_us < -1 || options.midi_horizon_us > 100000
+        || (options.midi_horizon_us > 0 && options.midi_horizon_us < 1000)) {
+        fail(ANTON_EINVAL, "midi_horizon_us: 1000-100000, 0 (the default: a period and 2 ms) "
+                           "or -1 (none)");
+        return nullptr;
+    }
     if (options.lane_rate < 1 || options.lane_rate > 2000) {
         fail(ANTON_EINVAL, "lane_rate: 1-2000");
         return nullptr;
@@ -2054,6 +2064,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     rt->readers[0].pending.reset(new PendingRecord[pendingCapacity]);
     rt->readers[0].horizonUs.store(options.lane_lookahead_us, std::memory_order_relaxed);
     runtimeSetLaneLookahead((uint32_t)options.lane_lookahead_us);
+    hostSetMidiHorizon(options.midi_horizon_us);
     rt->dir = options.dir;
     while (rt->dir.size() > 1 && rt->dir.back() == '/') {
         rt->dir.pop_back();
@@ -3888,6 +3899,8 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                + ",\"impure\":" + hostPaintPurityJson() + "}";
         out += ",\"luaWatchdog\":" + hostLuaWatchdogJson();
         out += ",\"modulation\":" + hostModulationJson();
+        out += ",\"midiAt\":" + hostMidiAtJson();
+        out += std::string(",\"rtGuard\":") + (hostRealtimeGuardBuilt() ? "true" : "false");
         std::vector<Source> sources;
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);
@@ -3947,12 +3960,15 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                 snprintf(text, sizeof text,
                          ",\"jack\":{\"running\":%s,\"shutDown\":%s,\"xruns\":%llu,"
                          "\"cycles\":%llu,\"eventsIn\":%llu,\"eventsOut\":%llu,"
-                         "\"droppedIn\":%llu,\"droppedOut\":%llu,\"client\":",
+                         "\"droppedIn\":%llu,\"droppedOut\":%llu,\"aheadPlaced\":%llu,"
+                         "\"aheadLate\":%llu,\"aheadDropped\":%llu,\"client\":",
                          jack.running ? "true" : "false", jack.shutDown ? "true" : "false",
                          (unsigned long long)jack.xruns, (unsigned long long)jack.cycles,
                          (unsigned long long)jack.eventsIn, (unsigned long long)jack.eventsOut,
                          (unsigned long long)jack.droppedIn,
-                         (unsigned long long)jack.droppedOut);
+                         (unsigned long long)jack.droppedOut,
+                         (unsigned long long)jack.aheadPlaced, (unsigned long long)jack.aheadLate,
+                         (unsigned long long)jack.aheadDropped);
                 out += text + jsonText(client->name()) + "}";
             }
 #endif
@@ -3961,12 +3977,15 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                 snprintf(text, sizeof text,
                          ",\"hostio\":{\"cycles\":%llu,\"eventsIn\":%llu,\"eventsOut\":%llu,"
                          "\"droppedIn\":%llu,\"droppedOut\":%llu,\"positions\":%llu,"
-                         "\"positionsKept\":%llu}",
+                         "\"positionsKept\":%llu,\"aheadPlaced\":%llu,\"aheadLate\":%llu,"
+                         "\"aheadDropped\":%llu}",
                          (unsigned long long)stats.cycles, (unsigned long long)stats.eventsIn,
                          (unsigned long long)stats.eventsOut, (unsigned long long)stats.droppedIn,
                          (unsigned long long)stats.droppedOut,
                          (unsigned long long)io->io.positions.load(),
-                         (unsigned long long)io->io.positionsKept.load());
+                         (unsigned long long)io->io.positionsKept.load(),
+                         (unsigned long long)stats.aheadPlaced, (unsigned long long)stats.aheadLate,
+                         (unsigned long long)stats.aheadDropped);
                 out += text;
             }
             out += "}";

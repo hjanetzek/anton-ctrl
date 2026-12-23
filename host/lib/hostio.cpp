@@ -296,6 +296,8 @@ void HostIo::stop(void)
 
 int HostIo::cycle(anton_hostio_cycle_args *args)
 {
+    /* the caller's audio thread for the cycle: real time (T0) */
+    HostRealtimeScope realtime;
     const uint64_t now = monotonicMicros();
     const uint32_t nframes = args->nframes;
     args->out_count = 0;
