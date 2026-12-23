@@ -33,6 +33,12 @@ uint8_t midiInTarget = 0;
 uint32_t midiInArrivalMicros = 0;
 bool midiInArrivalKnown = false;
 uint64_t midiInWaiting[2] = { 0, 0 };
+MidiNoteMeta midiSendNote = { 0, 0, 0 };
+uint32_t midiInNoteId = 0;
+uint8_t midiInExprKind = 0;
+float midiInExprValue = 0;
+void (*midiNoteSentHook)(uint8_t tag, uint8_t interface, uint8_t port, uint8_t status,
+                         uint8_t channel, uint8_t key) = nullptr;
 
 MidiOutput::Hold MidiOutput::hold = nullptr;
 
@@ -47,6 +53,19 @@ namespace
     {
         return (MidiOutput::hold
                 && MidiOutput::hold(interface, port, type, channel, data1, data2));
+    }
+
+    /* a note going out with its id given (MidiOwner.h midiSendNote): told
+     * to the host, which meets it again past the port's buffers */
+    void noteSent(MidiInterface::Type interface,
+                  uint8_t port,
+                  MidiMessage::Type type,
+                  uint8_t channel,
+                  uint8_t key)
+    {
+        if (midiNoteSentHook && midiSendNote.id) {
+            midiNoteSentHook(midiOwnerTag, (uint8_t)interface, port, (uint8_t)type, channel, key);
+        }
     }
 } // namespace
 
@@ -1035,6 +1054,7 @@ void MidiOutput::sendNoteOn(MidiInterface::Type interface,
     if (held(interface, port, MidiMessage::Type::NoteOn, channel, noteNumber, velocity)) {
         return;
     }
+    noteSent(interface, port, MidiMessage::Type::NoteOn, channel, noteNumber);
     MidiInterface::get(interface)->sendNoteOn(
         port, channel, noteNumber, velocity);
     indicate(interface, port, Direction::out, MidiMessage::Type::NoteOn);
@@ -1049,6 +1069,7 @@ void MidiOutput::sendNoteOff(MidiInterface::Type interface,
     if (held(interface, port, MidiMessage::Type::NoteOff, channel, noteNumber, velocity)) {
         return;
     }
+    noteSent(interface, port, MidiMessage::Type::NoteOff, channel, noteNumber);
     MidiInterface::get(interface)->sendNoteOff(
         port, channel, noteNumber, velocity);
     indicate(interface, port, Direction::out, MidiMessage::Type::NoteOff);
@@ -1324,9 +1345,11 @@ bool MidiOutput::sendNow(MidiInterface::Type interface,
             out->sendControlChange(port, data1, data2, channel);
             break;
         case MidiMessage::Type::NoteOn:
+            noteSent(interface, port, type, channel, data1);
             out->sendNoteOn(port, channel, data1, data2);
             break;
         case MidiMessage::Type::NoteOff:
+            noteSent(interface, port, type, channel, data1);
             out->sendNoteOff(port, channel, data1, data2);
             break;
         case MidiMessage::Type::ProgramChange:

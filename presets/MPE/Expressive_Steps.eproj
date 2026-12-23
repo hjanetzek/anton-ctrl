@@ -1,0 +1,385 @@
+{
+ "schemaVersion": 3,
+ "presetVersion": 3,
+ "targetDevice": "mk2",
+ "id": "anton-expressive-steps",
+ "name": "Expressive Steps",
+ "description": "Eight steps played by Anton's engine on the transport, each note with its own expression: a pressure swell over the note (Swell), a pitch glide of every second note (Glide, semitones) and the timbre of every note moved by an LFO (Wobble, Rate). Pressure goes out as poly pressure; pitch and timbre need a host that takes per-note expression (zynthian's note ring, MPE).",
+ "lua": "-- Expressive Steps: one of the MPE presets shipped with Anton (presets/MPE,\n-- presets/README.md). Made by tools/make_presets.py from tools/presets/*.lua:\n-- edit those, not this.\n--\n-- Eight steps played by Anton's engine on the transport, each note with its\n-- own expression: a pressure swell over the note (Swell), a pitch glide of\n-- every second note (Glide, semitones) and the timbre of every note moved by\n-- an LFO (Wobble, Rate). Pressure goes out as poly pressure; pitch and timbre\n-- need a host that takes per-note expression (zynthian's note ring, MPE).\n--\n-- Needs Anton's note ids (API 22: midi.sendExpression, midi.parent); on a\n-- unit, or an older Anton, the preset says so and does nothing.\n--\n-- Copyright (C) 2026 the Anton authors. Free software under the GNU General\n-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.\n\nlocal LOW = { [1] = 24, [3] = 1, [5] = -12 } -- the controls whose range does not start at 0\n\n-- What every preset of the bank shares: reading the controls, the formatters,\n-- the MIDI CC output and the scope's drawing. The modulation itself runs in\n-- Anton's engine (the `modulation` module, 1 kHz, no Lua per sample); this\n-- script only sets it up when a control changes and draws the scope.\n\nlocal floor, abs, max, min = math.floor, math.abs, math.max, math.min\nlocal format = string.format\n\nlocal DEV = 1 -- the device of the virtual parameters\nlocal ready = false\n\n-- a control's value as shown (the virtual parameters hold value - LOW)\nlocal function param(id)\n    return parameterMap.get(DEV, PT_VIRTUAL, id) + (LOW[id] or 0)\nend\n\nlocal function clamp(x, lo, hi)\n    return max(lo, min(hi, x))\nend\n\n-- the divisions offered for SYNC, longest first, in beats (quarter notes)\nlocal DIVISIONS = {\n    { \"4 bars\", 16 }, { \"2 bars\", 8 }, { \"1 bar\", 4 }, { \"1/2.\", 3 }, { \"1/2\", 2 },\n    { \"1/2T\", 4 / 3 }, { \"1/4.\", 1.5 }, { \"1/4\", 1 }, { \"1/4T\", 2 / 3 }, { \"1/8.\", 0.75 },\n    { \"1/8\", 0.5 }, { \"1/8T\", 1 / 3 }, { \"1/16.\", 0.375 }, { \"1/16\", 0.25 }, { \"1/16T\", 1 / 6 },\n}\n\n-- RATE 0..1000: 0.02 Hz to 20 Hz, evenly in octaves\nlocal function rateHz(x)\n    return 0.02 * 1000 ^ (x / 1000)\nend\n\n-- the times of an envelope 0..1000: 1 ms to 10 s\nlocal function seconds(x)\n    return 0.001 * 10000 ^ (x / 1000)\nend\n\n-- the formatters the controls name\n\nfunction fmtRate(valueObject, value)\n    local hz = rateHz(value)\n    return hz < 10 and format(\"%.2f Hz\", hz) or format(\"%.1f Hz\", hz)\nend\n\nfunction fmtPercent(valueObject, value)\n    return format(\"%d%%\", value)\nend\n\nfunction fmtSigned(valueObject, value)\n    return value == 0 and \"0%\" or format(\"%+d%%\", value)\nend\n\nfunction fmtSemitones(valueObject, value)\n    return value == 0 and \"0 st\" or format(\"%+d st\", value)\nend\n\nfunction fmtTime(valueObject, value)\n    local s = seconds(value)\n    if s < 0.1 then\n        return format(\"%.1f ms\", s * 1000)\n    elseif s < 1 then\n        return format(\"%d ms\", floor(s * 1000 + 0.5))\n    end\n    return format(\"%.2f s\", s)\nend\n\nfunction fmtDegrees(valueObject, value)\n    return format(\"%d deg\", value)\nend\n\n-- the MIDI CC output: a hidden control whose message is the controller (its\n-- number and its device's channel set from CC NUM and CC CH), driven by a\n-- twin of the modulation that sends 0..1 of the lane's range\nlocal function setCcRoute(controlId, deviceId, number, channel)\n    controls.get(controlId):getValue(\"value\"):getMessage():setParameterNumber(number)\n    devices.get(deviceId):setChannel(channel)\nend\n\n-- what the twin needs to send the lane's -1..1 as 0..1 of the controller\nlocal function unipolarTwin(options)\n    local twin = {}\n    for k, v in pairs(options) do\n        twin[k] = v\n    end\n    twin.depth = (options.depth or 1) / 2\n    twin.offset = 0.5 + (options.offset or 0) / 2\n    return twin\nend\n\n-- the scope\n\nlocal GRID = 0x303030\nlocal DIMMED = 0x606060\n\nlocal function valueY(v, top, height, bipolar)\n    local u = bipolar and (v + 1) / 2 or v\n    return floor(top + (1 - clamp(u, 0, 1)) * (height - 1) + 0.5)\nend\n\nlocal function frame(c, bipolar)\n    local b = c:getBounds()\n    local w, h = b[WIDTH], b[HEIGHT]\n    graphics.setColor(GRID)\n    graphics.drawRect(0, 0, w, h)\n    if bipolar then\n        graphics.drawLine(1, floor(h / 2), w - 2, floor(h / 2))\n    end\n    return w, h\nend\n\n-- a polyline of f(i) for i = 0..n across the width (nil: a gap)\nlocal function polyline(x, top, w, h, n, bipolar, f)\n    local px, py\n    for i = 0, n do\n        local v = f(i)\n        if v then\n            local xx = floor(x + i * (w - 1) / n + 0.5)\n            local yy = valueY(v, top, h, bipolar)\n            if px then\n                graphics.drawLine(px, py, xx, yy)\n            end\n            px, py = xx, yy\n        else\n            px = nil\n        end\n    end\n    return px, py\nend\n\n-- the modulation's output over the last windowMs, the newest at the right\n-- (m:valueAt is pure: a paint may ask it)\nlocal function trace(m, x, top, w, h, bipolar, windowMs, now)\n    local n = floor(w / 4)\n    local px, py = polyline(x, top, w, h, n, bipolar, function(i)\n        return m:valueAt(now - windowMs * (1 - i / n))\n    end)\n    if px then\n        graphics.fillCircle(px, py, 3)\n    end\nend\n\nlocal function needsAnton(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (modulation engine)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\nlocal function running(m)\n    return m ~= nil and m:isRunning()\nend\n\nlocal function stopModulation(m)\n    if running(m) then\n        m:stop()\n    end\nend\n\n-- What the MPE presets share: every note has an id (Anton's note ids,\n-- LUA-API.md \"Anton extensions\": midi.onNoteOn's trailing id,\n-- midi.sendNoteOn's answer), its expressions (pitch in semitones, pressure,\n-- timbre 0..1) go with the id (midi.onNoteExpression, midi.sendExpression),\n-- and a note made from another names it (midi.parent). How the notes leave\n-- is the host's: plain MIDI (pressure as poly pressure), zynthian's note\n-- ring with the ids, MPE later (the port map's encoding).\n\nlocal NOTES = DEV + 1 -- the device the notes go out on (port 1, its channel set by Channel)\n\nlocal NOTE_NAMES = { \"C\", \"C#\", \"D\", \"D#\", \"E\", \"F\", \"F#\", \"G\", \"G#\", \"A\", \"A#\", \"B\" }\n\nlocal function noteName(n)\n    return NOTE_NAMES[n % 12 + 1] .. tostring(floor(n / 12) - 1)\nend\n\nfunction fmtNote(valueObject, value)\n    return noteName(value)\nend\n\nfunction fmtOnOff(valueObject, value)\n    return value > 0 and \"On\" or \"Off\"\nend\n\n-- Anton's note ids and expressions (a unit or an older Anton has none)\nlocal function hasIds()\n    return midi.sendExpression ~= nil and midi.parent ~= nil\nend\n\nlocal function notesPort()\n    return devices.get(NOTES):getPort()\nend\n\nlocal function notesChannel()\n    return devices.get(NOTES):getChannel()\nend\n\n-- the widgets, repainted when something they show changes (at most every\n-- 40 ms: a stream of expressions does not repaint at its rate)\nlocal widgets = {}\nlocal dirty = false\nlocal lastPaint = 0\n\nlocal function repaintWidget()\n    dirty = true\nend\n\nfunction timer.onTick()\n    local now = schedule.now()\n    if dirty and now - lastPaint >= 40 then\n        dirty = false\n        lastPaint = now\n        for _, w in ipairs(widgets) do\n            w:repaint()\n        end\n    end\nend\n\nlocal function needsIds(c)\n    local b = c:getBounds()\n    graphics.setColor(WHITE)\n    graphics.print(0, floor(b[HEIGHT] / 2) - 8, \"Needs Anton (note ids, API 22)\", b[WIDTH],\n                   ALIGN_CENTER)\nend\n\n-- a page shown again, on screen or in the background: drawn anew\nfunction pages.onChange(newPage, oldPage)\n    repaintWidget()\nend\n\nlocal function startWidgets(ids, paint)\n    for _, id in ipairs(ids) do\n        local w = controls.get(id)\n        w:setPaintCallback(paint)\n        widgets[#widgets + 1] = w\n    end\n    timer.setPeriod(20)\n    timer.enable()\n    ready = true\n    repaintWidget()\n    return hasIds()\nend\n\n-- a bar of v (0..1) at x, y\nlocal function bar(x, y, w, h, v, color)\n    graphics.setColor(GRID)\n    graphics.drawRect(x, y, w, h)\n    local fill = floor(clamp(v, 0, 1) * (w - 2) + 0.5)\n    if fill > 0 then\n        graphics.setColor(color)\n        graphics.fillRect(x + 1, y + 1, fill, h - 2)\n    end\nend\n\n-- a pitch offset (semitones, -range..range) as a bar from the middle\nlocal function pitchBar(x, y, w, h, st, range, color)\n    graphics.setColor(GRID)\n    graphics.drawRect(x, y, w, h)\n    local mid = x + floor(w / 2)\n    graphics.drawLine(mid, y, mid, y + h - 1)\n    local len = floor(clamp(st / range, -1, 1) * (w / 2 - 1) + 0.5)\n    graphics.setColor(color)\n    if len > 0 then\n        graphics.fillRect(mid, y + 1, len, h - 2)\n    elseif len < 0 then\n        graphics.fillRect(mid + len, y + 1, -len, h - 2)\n    end\nend\n\n-- the low 24 bits of an id, as the screen shows it (its origin is Anton's)\nlocal function shortId(id)\n    return format(\"%06X\", (id or 0) % 0x1000000)\nend\n\n-- Expressive Steps: eight steps played by Anton's engine on the transport,\n-- each note with its own expression (no Lua per step: the pattern's steps\n-- carry it, docs/patterns.md \"Expression\"): a pressure swell over the note\n-- (Swell: its peak), a glide of every second note's pitch (Glide, in\n-- semitones), and the timbre of every note it sounds moved by an LFO\n-- (Wobble, its depth; Rate: its speed; the modulation's\n-- {expression = \"timbre\"} target).\n\nlocal ROOT, DIV, CHANNEL, SWELL, GLIDE, WOBBLE, RATE = 1, 2, 3, 4, 5, 6, 7\nlocal WIDGET = 40\n\nlocal SEQ_DIVISIONS = { \"1/4\", \"1/8\", \"1/8T\", \"1/16\", \"1/16T\", \"1/32\" }\nlocal SCALE = { 0, 3, 7, 10, 12, 10, 7, 3 } -- a minor seventh up and down\n\nlocal pattern = nil\nlocal wobble = nil\nlocal current = nil -- the step playing (onStep)\n\n-- the steps: each note's pressure curve (rising to Swell, falling back) and,\n-- every second note, a glide from its key to Glide semitones off it\nlocal function stepList()\n    local root, swell, glide = param(ROOT), param(SWELL) / 100, param(GLIDE)\n    local list = {}\n    for i, offset in ipairs(SCALE) do\n        local s = { note = clamp(root + offset, 0, 127), velocity = 100, gate = 0.8 }\n        if swell > 0 then\n            s.pressure = { 0.1, swell, 0.2 }\n        end\n        if glide ~= 0 and i % 2 == 0 then\n            s.pitch = { 0, glide }\n        end\n        list[i] = s\n    end\n    return list\nend\n\nlocal function onStep(step, bar)\n    current = step\n    repaintWidget()\nend\n\nlocal function update()\n    local options = { steps = stepList(), division = SEQ_DIVISIONS[param(DIV) + 1],\n                      device = NOTES, channel = param(CHANNEL) }\n    if pattern == nil then\n        options.onStep = onStep\n        pattern = modulation.pattern(options)\n    else\n        pattern:set(options)\n    end\n    local depth = param(WOBBLE) / 100\n    local hz = 0.1 * 100 ^ (param(RATE) / 100) -- 0.1 to 10 Hz\n    if wobble == nil then\n        wobble = modulation.lfo{ shape = \"sine\", rate = hz, depth = depth / 2,\n                                 offset = 0.5, bipolar = true,\n                                 target = { expression = \"timbre\" } }\n    else\n        wobble:set{ rate = hz, depth = depth / 2 }\n    end\n    repaintWidget()\nend\n\nfunction onParam(valueObject, value)\n    if ready and hasIds() then\n        update()\n    end\nend\n\nfunction fmtWobbleRate(valueObject, value)\n    return format(\"%.2f Hz\", 0.1 * 100 ^ (value / 100))\nend\n\nlocal function paintSteps(c)\n    if not hasIds() or not modulation or not modulation.pattern then\n        needsIds(c)\n        return\n    end\n    local w, h = frame(c, false)\n    local list = stepList()\n    local n = #list\n    local cell = (w - 16) / n\n    local top, bottom = 28, h - 24\n    graphics.setColor(WHITE)\n    graphics.print(8, 4, format(\"Expressive Steps  %s  ch %d  swell %d%%  glide %+d st\",\n                                SEQ_DIVISIONS[param(DIV) + 1], param(CHANNEL), param(SWELL),\n                                param(GLIDE)), w - 16, ALIGN_LEFT)\n    for i, s in ipairs(list) do\n        local x = floor(8 + (i - 1) * cell)\n        local bw = floor(cell) - 6\n        graphics.setColor(i == current and WHITE or GRID)\n        graphics.drawRect(x, top, bw, bottom - top)\n        -- the pressure curve over the note\n        if s.pressure then\n            graphics.setColor(ORANGE)\n            polyline(x + 1, top + 1, bw - 2, bottom - top - 2, 2, false, function(k)\n                return s.pressure[k + 1]\n            end)\n        end\n        -- the glide: a line from the middle to its end\n        if s.pitch then\n            graphics.setColor(BLUE)\n            local mid = floor((top + bottom) / 2)\n            local endY = floor(mid - clamp(s.pitch[2] / 12, -1, 1) * (bottom - top) / 2 + 0.5)\n            graphics.drawLine(x + 1, mid, x + bw - 2, endY)\n        end\n        graphics.setColor(i == current and GREEN or WHITE)\n        graphics.print(x, bottom + 4, noteName(s.note), bw, ALIGN_CENTER)\n    end\nend\n\nfunction preset.onReady()\n    if startWidgets({ WIDGET }, paintSteps) and modulation and modulation.pattern then\n        update()\n    end\nend\n",
+ "routerLua": "",
+ "devices": [
+  {
+   "id": 1,
+   "name": "Controls",
+   "port": 1,
+   "channel": 1,
+   "instrumentId": "generic-controls"
+  },
+  {
+   "id": 2,
+   "name": "Notes",
+   "port": 1,
+   "channel": 1,
+   "instrumentId": "generic-controls"
+  }
+ ],
+ "tiles": [
+  {
+   "reference": 1,
+   "type": "fader",
+   "name": "Root",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 24,
+     "max": 96,
+     "defaultValue": 48,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 1,
+      "min": 0,
+      "max": 72
+     },
+     "formatter": "fmtNote",
+     "function": "onParam"
+    }
+   ],
+   "id": "c27f145a-7f59-5961-b3d4-f37add79b81c",
+   "deviceId": 1
+  },
+  {
+   "reference": 2,
+   "type": "list",
+   "name": "Division",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 5,
+     "defaultValue": 1,
+     "function": "onParam",
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 2,
+      "min": 0,
+      "max": 5
+     },
+     "textValues": [
+      {
+       "value": 0,
+       "label": "1/4"
+      },
+      {
+       "value": 1,
+       "label": "1/8"
+      },
+      {
+       "value": 2,
+       "label": "1/8T"
+      },
+      {
+       "value": 3,
+       "label": "1/16"
+      },
+      {
+       "value": 4,
+       "label": "1/16T"
+      },
+      {
+       "value": 5,
+       "label": "1/32"
+      }
+     ]
+    }
+   ],
+   "id": "3eaa40f9-7f34-5807-b215-835a6e29a78f",
+   "deviceId": 1
+  },
+  {
+   "reference": 3,
+   "type": "fader",
+   "name": "Channel",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 1,
+     "max": 16,
+     "defaultValue": 1,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 3,
+      "min": 0,
+      "max": 15
+     },
+     "function": "onParam"
+    }
+   ],
+   "id": "63f84ce7-1c59-5526-b6a9-a5fb943d62d3",
+   "deviceId": 1
+  },
+  {
+   "reference": 4,
+   "type": "fader",
+   "name": "Swell",
+   "color": "F49500",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 80,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 4,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "37550028-22c1-5f04-8b8b-b0a997d9423d",
+   "deviceId": 1
+  },
+  {
+   "reference": 5,
+   "type": "fader",
+   "name": "Glide",
+   "color": "529DEC",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": -12,
+     "max": 12,
+     "defaultValue": 2,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 5,
+      "min": 0,
+      "max": 24
+     },
+     "formatter": "fmtSemitones",
+     "function": "onParam"
+    }
+   ],
+   "id": "29a0feb1-5e7e-5a7d-8e67-698929cb4340",
+   "deviceId": 1
+  },
+  {
+   "reference": 6,
+   "type": "fader",
+   "name": "Wobble",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 30,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 6,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtPercent",
+     "function": "onParam"
+    }
+   ],
+   "id": "70e2be99-da4d-5a40-a505-2cdd8bfbf10c",
+   "deviceId": 1
+  },
+  {
+   "reference": 7,
+   "type": "fader",
+   "name": "Rate",
+   "color": "C44795",
+   "visible": true,
+   "values": [
+    {
+     "id": "value",
+     "min": 0,
+     "max": 100,
+     "defaultValue": 60,
+     "message": {
+      "type": "virtual",
+      "deviceId": 1,
+      "parameterNumber": 7,
+      "min": 0,
+      "max": 100
+     },
+     "formatter": "fmtWobbleRate",
+     "function": "onParam"
+    }
+   ],
+   "id": "428dce59-5a91-529c-9e1d-f6ed0a769b5f",
+   "deviceId": 1
+  },
+  {
+   "reference": 40,
+   "type": "custom",
+   "name": "Steps",
+   "color": "F49500",
+   "visible": true,
+   "span": 6,
+   "vspan": 3,
+   "id": "296c05f1-e790-5465-bb6c-3096c5bb42b8",
+   "deviceId": 1
+  },
+  {
+   "reference": 50,
+   "type": "label",
+   "name": "Steps",
+   "color": "F49500",
+   "span": 6,
+   "id": "6e741cfa-8025-5d81-b18b-08322b8b7548"
+  },
+  {
+   "reference": 51,
+   "type": "label",
+   "name": "Pattern",
+   "color": "F49500",
+   "span": 6,
+   "id": "3f361de1-d269-5d1c-a385-b638f9a1c40b"
+  },
+  {
+   "reference": 52,
+   "type": "label",
+   "name": "Expression",
+   "color": "529DEC",
+   "span": 6,
+   "id": "3055e998-1cf6-5487-b88b-247dce7c28b4"
+  }
+ ],
+ "categories": [],
+ "layouts": [
+  {
+   "id": "mk2-6x6",
+   "targetDevice": "mk2",
+   "name": "6x6",
+   "slots": [
+    {
+     "id": 0,
+     "tile": {
+      "id": "78973d72-ccdf-5d7b-a805-4a39ad0336f0",
+      "slotId": 0,
+      "type": "ref",
+      "tileId": "6e741cfa-8025-5d81-b18b-08322b8b7548"
+     }
+    },
+    {
+     "id": 6,
+     "tile": {
+      "id": "13ba5528-60db-550e-9c91-4d5a795aec77",
+      "slotId": 6,
+      "type": "ref",
+      "tileId": "296c05f1-e790-5465-bb6c-3096c5bb42b8"
+     }
+    },
+    {
+     "id": 48,
+     "tile": {
+      "id": "83ef6979-0e8a-5364-ac2f-d90a3a3e2f3e",
+      "slotId": 48,
+      "type": "ref",
+      "tileId": "3f361de1-d269-5d1c-a385-b638f9a1c40b"
+     }
+    },
+    {
+     "id": 54,
+     "tile": {
+      "id": "751b7cb4-e715-529c-a170-bba08e4cc343",
+      "slotId": 54,
+      "type": "ref",
+      "tileId": "c27f145a-7f59-5961-b3d4-f37add79b81c"
+     }
+    },
+    {
+     "id": 55,
+     "tile": {
+      "id": "166fc430-da18-5716-9853-5f0a40bf7c7a",
+      "slotId": 55,
+      "type": "ref",
+      "tileId": "3eaa40f9-7f34-5807-b215-835a6e29a78f"
+     }
+    },
+    {
+     "id": 56,
+     "tile": {
+      "id": "c23ea6b2-275e-5c19-aa9b-59d121ee7224",
+      "slotId": 56,
+      "type": "ref",
+      "tileId": "63f84ce7-1c59-5526-b6a9-a5fb943d62d3"
+     }
+    },
+    {
+     "id": 60,
+     "tile": {
+      "id": "e5419a09-efb2-5cfa-9645-da85b6e49490",
+      "slotId": 60,
+      "type": "ref",
+      "tileId": "3055e998-1cf6-5487-b88b-247dce7c28b4"
+     }
+    },
+    {
+     "id": 66,
+     "tile": {
+      "id": "97557f48-5a37-5b9a-8989-8e1c1446f900",
+      "slotId": 66,
+      "type": "ref",
+      "tileId": "37550028-22c1-5f04-8b8b-b0a997d9423d"
+     }
+    },
+    {
+     "id": 67,
+     "tile": {
+      "id": "4869e535-1510-5784-aa13-e007f487c213",
+      "slotId": 67,
+      "type": "ref",
+      "tileId": "29a0feb1-5e7e-5a7d-8e67-698929cb4340"
+     }
+    },
+    {
+     "id": 68,
+     "tile": {
+      "id": "cef66a9f-5d94-522b-980f-040a29c58c30",
+      "slotId": 68,
+      "type": "ref",
+      "tileId": "70e2be99-da4d-5a40-a505-2cdd8bfbf10c"
+     }
+    },
+    {
+     "id": 69,
+     "tile": {
+      "id": "35054977-0834-5585-b78e-ca4dc15ee387",
+      "slotId": 69,
+      "type": "ref",
+      "tileId": "428dce59-5a91-529c-9e1d-f6ed0a769b5f"
+     }
+    }
+   ],
+   "pages": {
+    "1": {
+     "id": "1",
+     "name": "Steps"
+    }
+   }
+  }
+ ],
+ "firstPageId": 1
+}

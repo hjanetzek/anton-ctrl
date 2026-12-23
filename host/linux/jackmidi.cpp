@@ -485,6 +485,17 @@ void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t mo
     standalone().sendAt(port, message, length, monotonicUs, beats, gen, ahead);
 }
 
+void jackMidiSendExpression(int port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                            float value, uint64_t monotonicUs, uint64_t ahead)
+{
+    standalone().core().sendExpression(port, id, channel, key, kind, value, monotonicUs, ahead);
+}
+
+MidiCycle &JackMidiClient::core(void)
+{
+    return impl->core;
+}
+
 std::string jackMidiClientName(void)
 {
     return standalone().name();

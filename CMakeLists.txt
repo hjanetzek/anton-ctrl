@@ -550,6 +550,14 @@ if(TARGET libanton)
 	target_compile_options(timing_rt_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(timing_rt_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(timing_rt_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# note ids out of the audio thread into zynthian's note ring, read by a
+	# fake reader (tests/note_ring_test.c; docs/mpe-plan.md A4, N1)
+	add_executable(note_ring_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/note_ring_test.c")
+	target_include_directories(note_ring_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(note_ring_test PRIVATE libanton Threads::Threads)
+	target_compile_options(note_ring_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(note_ring_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(note_ring_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
 # --- tests: ctest --test-dir build (no JACK, no VM: the --jack variants and the
@@ -560,6 +568,12 @@ if(PYTHON3)
 	set(T "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 	add_test(NAME rename_gate COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/rename_gate.py")
 	add_test(NAME shm_reader_test COMMAND "${PYTHON3}" "${T}/shm_reader_test.py")
+	# the vendored headers byte for byte as zynthian-ui's (a skip without a
+	# zynthian-ui checkout: $ZYNTHIAN_UI, else ../zynthian-ui)
+	add_test(NAME vendored_test COMMAND "${PYTHON3}" "${T}/vendored_test.py")
+	# the MPE test streams (tests/fixtures/mpe) what tools/make_mpe_fixtures.py makes
+	add_test(NAME mpe_fixtures_test COMMAND "${PYTHON3}"
+		"${CMAKE_CURRENT_SOURCE_DIR}/tools/make_mpe_fixtures.py" --check)
 	if(TARGET libanton)
 		foreach(t anton_test grid_fixtures_test hostio_test lane_lookahead_test output_targets_test)
 			add_test(NAME ${t} COMMAND "${PYTHON3}" "${T}/${t}.py" --lib "$<TARGET_FILE_DIR:libanton>/libanton.so")
@@ -568,6 +582,8 @@ if(PYTHON3)
 			--fixture "${T}/fixtures/modulation/lookahead.epr")
 		add_test(NAME timing_rt_test COMMAND "$<TARGET_FILE:timing_rt_test>"
 			--fixture "${T}/fixtures/timing/timing.epr")
+		add_test(NAME note_ring_test COMMAND "$<TARGET_FILE:note_ring_test>"
+			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
 		# under a host locale with a decimal comma (de_DE.UTF-8; a skip without one);
 		# anton.lv2's part when it is built
 		add_test(NAME locale_test COMMAND "${PYTHON3}" "${T}/locale_test.py"

@@ -1,0 +1,556 @@
+{
+ "name": "overflow",
+ "description": "Twenty notes at once in a zone of fifteen members: notes 16-20 share channels 2-6 with notes 1-5 (the sender's voices stolen without a note off); a member's expression is the newest note's on it",
+ "events": [
+  [
+   0,
+   "B0 65 00"
+  ],
+  [
+   0,
+   "B0 64 06"
+  ],
+  [
+   0,
+   "B0 06 0F"
+  ],
+  [
+   10,
+   "91 28 64"
+  ],
+  [
+   11,
+   "92 29 64"
+  ],
+  [
+   12,
+   "93 2A 64"
+  ],
+  [
+   13,
+   "94 2B 64"
+  ],
+  [
+   14,
+   "95 2C 64"
+  ],
+  [
+   15,
+   "96 2D 64"
+  ],
+  [
+   16,
+   "97 2E 64"
+  ],
+  [
+   17,
+   "98 2F 64"
+  ],
+  [
+   18,
+   "99 30 64"
+  ],
+  [
+   19,
+   "9A 31 64"
+  ],
+  [
+   20,
+   "9B 32 64"
+  ],
+  [
+   21,
+   "9C 33 64"
+  ],
+  [
+   22,
+   "9D 34 64"
+  ],
+  [
+   23,
+   "9E 35 64"
+  ],
+  [
+   24,
+   "9F 36 64"
+  ],
+  [
+   25,
+   "91 37 64"
+  ],
+  [
+   26,
+   "92 38 64"
+  ],
+  [
+   27,
+   "93 39 64"
+  ],
+  [
+   28,
+   "94 3A 64"
+  ],
+  [
+   29,
+   "95 3B 64"
+  ],
+  [
+   52,
+   "D1 08"
+  ],
+  [
+   53,
+   "D2 10"
+  ],
+  [
+   54,
+   "D3 18"
+  ],
+  [
+   55,
+   "D4 20"
+  ],
+  [
+   56,
+   "D5 28"
+  ],
+  [
+   57,
+   "D6 30"
+  ],
+  [
+   58,
+   "D7 38"
+  ],
+  [
+   59,
+   "D8 40"
+  ],
+  [
+   60,
+   "D9 48"
+  ],
+  [
+   61,
+   "DA 50"
+  ],
+  [
+   62,
+   "DB 58"
+  ],
+  [
+   63,
+   "DC 60"
+  ],
+  [
+   64,
+   "DD 68"
+  ],
+  [
+   65,
+   "DE 70"
+  ],
+  [
+   66,
+   "DF 78"
+  ],
+  [
+   100,
+   "81 28 00"
+  ],
+  [
+   101,
+   "82 29 00"
+  ],
+  [
+   102,
+   "83 2A 00"
+  ],
+  [
+   103,
+   "84 2B 00"
+  ],
+  [
+   104,
+   "85 2C 00"
+  ],
+  [
+   105,
+   "86 2D 00"
+  ],
+  [
+   106,
+   "87 2E 00"
+  ],
+  [
+   107,
+   "88 2F 00"
+  ],
+  [
+   108,
+   "89 30 00"
+  ],
+  [
+   109,
+   "8A 31 00"
+  ],
+  [
+   110,
+   "8B 32 00"
+  ],
+  [
+   111,
+   "8C 33 00"
+  ],
+  [
+   112,
+   "8D 34 00"
+  ],
+  [
+   113,
+   "8E 35 00"
+  ],
+  [
+   114,
+   "8F 36 00"
+  ],
+  [
+   115,
+   "81 37 00"
+  ],
+  [
+   116,
+   "82 38 00"
+  ],
+  [
+   117,
+   "83 39 00"
+  ],
+  [
+   118,
+   "84 3A 00"
+  ],
+  [
+   119,
+   "85 3B 00"
+  ]
+ ],
+ "zones": [
+  {
+   "zone": "lower",
+   "master": 1,
+   "members": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+   ],
+   "memberRange": 48,
+   "masterRange": 2
+  }
+ ],
+ "notes": [
+  {
+   "n": 1,
+   "key": 40,
+   "channel": 2,
+   "zone": "lower",
+   "on": 10,
+   "off": 100,
+   "velocity": 100,
+   "expression": []
+  },
+  {
+   "n": 2,
+   "key": 41,
+   "channel": 3,
+   "zone": "lower",
+   "on": 11,
+   "off": 101,
+   "velocity": 100,
+   "expression": []
+  },
+  {
+   "n": 3,
+   "key": 42,
+   "channel": 4,
+   "zone": "lower",
+   "on": 12,
+   "off": 102,
+   "velocity": 100,
+   "expression": []
+  },
+  {
+   "n": 4,
+   "key": 43,
+   "channel": 5,
+   "zone": "lower",
+   "on": 13,
+   "off": 103,
+   "velocity": 100,
+   "expression": []
+  },
+  {
+   "n": 5,
+   "key": 44,
+   "channel": 6,
+   "zone": "lower",
+   "on": 14,
+   "off": 104,
+   "velocity": 100,
+   "expression": []
+  },
+  {
+   "n": 6,
+   "key": 45,
+   "channel": 7,
+   "zone": "lower",
+   "on": 15,
+   "off": 105,
+   "velocity": 100,
+   "expression": [
+    [
+     57,
+     "pressure",
+     0.378
+    ]
+   ]
+  },
+  {
+   "n": 7,
+   "key": 46,
+   "channel": 8,
+   "zone": "lower",
+   "on": 16,
+   "off": 106,
+   "velocity": 100,
+   "expression": [
+    [
+     58,
+     "pressure",
+     0.4409
+    ]
+   ]
+  },
+  {
+   "n": 8,
+   "key": 47,
+   "channel": 9,
+   "zone": "lower",
+   "on": 17,
+   "off": 107,
+   "velocity": 100,
+   "expression": [
+    [
+     59,
+     "pressure",
+     0.5039
+    ]
+   ]
+  },
+  {
+   "n": 9,
+   "key": 48,
+   "channel": 10,
+   "zone": "lower",
+   "on": 18,
+   "off": 108,
+   "velocity": 100,
+   "expression": [
+    [
+     60,
+     "pressure",
+     0.5669
+    ]
+   ]
+  },
+  {
+   "n": 10,
+   "key": 49,
+   "channel": 11,
+   "zone": "lower",
+   "on": 19,
+   "off": 109,
+   "velocity": 100,
+   "expression": [
+    [
+     61,
+     "pressure",
+     0.6299
+    ]
+   ]
+  },
+  {
+   "n": 11,
+   "key": 50,
+   "channel": 12,
+   "zone": "lower",
+   "on": 20,
+   "off": 110,
+   "velocity": 100,
+   "expression": [
+    [
+     62,
+     "pressure",
+     0.6929
+    ]
+   ]
+  },
+  {
+   "n": 12,
+   "key": 51,
+   "channel": 13,
+   "zone": "lower",
+   "on": 21,
+   "off": 111,
+   "velocity": 100,
+   "expression": [
+    [
+     63,
+     "pressure",
+     0.7559
+    ]
+   ]
+  },
+  {
+   "n": 13,
+   "key": 52,
+   "channel": 14,
+   "zone": "lower",
+   "on": 22,
+   "off": 112,
+   "velocity": 100,
+   "expression": [
+    [
+     64,
+     "pressure",
+     0.8189
+    ]
+   ]
+  },
+  {
+   "n": 14,
+   "key": 53,
+   "channel": 15,
+   "zone": "lower",
+   "on": 23,
+   "off": 113,
+   "velocity": 100,
+   "expression": [
+    [
+     65,
+     "pressure",
+     0.8819
+    ]
+   ]
+  },
+  {
+   "n": 15,
+   "key": 54,
+   "channel": 16,
+   "zone": "lower",
+   "on": 24,
+   "off": 114,
+   "velocity": 100,
+   "expression": [
+    [
+     66,
+     "pressure",
+     0.9449
+    ]
+   ]
+  },
+  {
+   "n": 16,
+   "key": 55,
+   "channel": 2,
+   "zone": "lower",
+   "on": 25,
+   "off": 115,
+   "velocity": 100,
+   "expression": [
+    [
+     52,
+     "pressure",
+     0.063
+    ]
+   ]
+  },
+  {
+   "n": 17,
+   "key": 56,
+   "channel": 3,
+   "zone": "lower",
+   "on": 26,
+   "off": 116,
+   "velocity": 100,
+   "expression": [
+    [
+     53,
+     "pressure",
+     0.126
+    ]
+   ]
+  },
+  {
+   "n": 18,
+   "key": 57,
+   "channel": 4,
+   "zone": "lower",
+   "on": 27,
+   "off": 117,
+   "velocity": 100,
+   "expression": [
+    [
+     54,
+     "pressure",
+     0.189
+    ]
+   ]
+  },
+  {
+   "n": 19,
+   "key": 58,
+   "channel": 5,
+   "zone": "lower",
+   "on": 28,
+   "off": 118,
+   "velocity": 100,
+   "expression": [
+    [
+     55,
+     "pressure",
+     0.252
+    ]
+   ]
+  },
+  {
+   "n": 20,
+   "key": 59,
+   "channel": 6,
+   "zone": "lower",
+   "on": 29,
+   "off": 119,
+   "velocity": 100,
+   "expression": [
+    [
+     56,
+     "pressure",
+     0.315
+    ]
+   ]
+  }
+ ],
+ "master": []
+}

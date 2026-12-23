@@ -14,7 +14,28 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API 21 (this version; ABI 1: additive only): MIDI in frames
+ * API 22 (this version; ABI 1: additive only): note ids and per-note
+ * expression (docs/mpe-plan.md phase A, docs/note-ids-plan.md N1; see
+ * "Note ids" below). Every note a source sends or hears has an id
+ * (zynthian's: origin 4 << 28 | counter); Lua gets and gives them
+ * (midi.sendNoteOn's answer, midi.onNoteOn's trailing id,
+ * midi.sendExpression, midi.onNoteExpression, midi.parent; patterns'
+ * per-step expression, the modulation's {expression = kind} target;
+ * firmware-mk1/LUA-API.md "Anton extensions"). anton_source_note_rings:
+ * zynthian's note ring (zynring v2) per source, written by the audio
+ * thread with each note's id and parent. The port map's per-output
+ * "encoding" ("plain", "mpe", "ids"; anton_stats "sources"[]."ports"
+ * ."outputs"[ID]."encoding"). anton_stats "noteIds" {"idsOut",
+ * "notesOut","parents","pendingExpired","idsIn","expressionSent",
+ * "expressionOut","expressionLate","expressionUnmatched","evicted",
+ * "sounding","plainDropped"}; each source's "jack" and "hostio" "idsIn",
+ * "expressionPlaced", "expressionDropped", "ring" {"attached","records",
+ * "dropped","noReader","evicted"}. Behaviour: none for a caller that sets
+ * no encoding and attaches no ring, but that poly pressure a preset sends
+ * for a note now follows the note's id. Wrappers: anton.py's
+ * source_note_rings.
+ *
+ * API 21 (ABI 1: additive only): MIDI in frames
  * (docs/native-timing-plan.md T0-T2). No Lua call decides when a message
  * leaves: midi.at's held messages and the modulation engine's parameter
  * targets (CC 7 and 14 bit, NRPN, RPN, pitch bend, aftertouch) go to a
@@ -299,6 +320,51 @@
  *   Not from the host: text a script draws itself (Key Zones' destination
  *   names are a table in its Lua) keeps the unit's names.
  *
+ * Note ids (API 22; docs/mpe-plan.md phase A, docs/note-ids-plan.md N1)
+ *   Every note a source sends or hears has an id, zynthian's form (zynring.h:
+ *   origin << 28 | counter, bit 31 clear, counter not 0), Anton's origin 4
+ *   (ANTON_NOTE_ID_ORIGIN). The notes a source sends get theirs on the
+ *   firmware thread at the send (a script's midi.sendNoteOn answers it, a
+ *   pattern's at each note on; counter bit 27 clear); the notes that come
+ *   in get stand-ins in the audio thread's input stage (bit 27 set; the
+ *   firmware's delivery gives them where the bytes came another way: the
+ *   standalone, ALSA). A note off ends its key's oldest sounding note
+ *   (FIFO, per source, port and channel); poly pressure belongs to the
+ *   newest. A note made from another (midi.parent) carries its parent, and
+ *   with REPLAY the parent's modulation from its start.
+ *   Expressions (pitch in semitones, pressure and timbre 0..1) go with a
+ *   note's id to each output it sounds on, where the output's encoding
+ *   (the port map's "encoding", anton_source_ports) makes them what it
+ *   can: plain MIDI a note's pressure as poly pressure, its pitch and
+ *   timbre dropped (counted); the note ring the same as records. What
+ *   comes in: poly pressure is that note's pressure (the plain decoder;
+ *   MPE's member channels once zynmpe decodes them, B2).
+ *   The note ring (anton_source_note_rings): the audio thread writes a
+ *   record for each message it places on midi_out (the chain's) from an
+ *   output encoded "ids" (the default with a ring), at the message's frame
+ *   (jack_last_frame_time / the host-I/O cycle's frame counter + its
+ *   offset), the JACK port getting the same message as before; only while a
+ *   cursor is live; zynring_watchdog once a cycle. Records: frame, id
+ *   (0: channel messages, a note off with none sounding), parent, zmip and
+ *   zmop ZYNRING_MIDI_NO_ZMIP/NO_ZMOP, flags (ANTON_ZYNRING_MIDI_REPLAY),
+ *   size and data (1-3 bytes; no SysEx), src_chan and src_key the
+ *   message's. No record kind for an expression yet (zynthian's N3): a
+ *   note's pressure is a poly pressure record with its id, its pitch and
+ *   timbre are not written. in_ring is kept for N2 (the input cursor).
+ *   anton_stats "noteIds": idsOut (the ids given to the notes sent),
+ *   notesOut (note ons out with an id), parents (of them with a parent),
+ *   pendingExpired (a note with an id its port never let out), idsIn (the
+ *   firmware's stand-ins), expressionSent, expressionOut (to an output),
+ *   expressionLate (out after its note on came out), expressionUnmatched
+ *   (for no note sounding), evicted (sounding notes forgotten: 1024 kept),
+ *   sounding (now), plainDropped (an expression an output of bytes only,
+ *   ALSA or the control port, could not take); each source's "jack" and
+ *   "hostio": idsIn (the input stage's), expressionPlaced (as poly
+ *   pressure), expressionDropped, "ring" {attached, records, dropped (the
+ *   ring full), noReader (none live: not written), evicted (cursors its
+ *   watchdog evicted)}. anton.lv2 attaches no ring (LV2's MIDI carries no
+ *   ids): its notes' ids stay inside Anton.
+ *
  * Transport (ANTON_TRANSPORT_JACK)
  *   One JACK transport follower for the runtime, run in one of the sources'
  *   clients (handed to another when that one goes): Start, Stop, Continue,
@@ -364,7 +430,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 21
+#define ANTON_API_VERSION 22
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -586,6 +652,39 @@ int anton_source_foreground(anton_runtime *rt, int slot, int timeout_ms);
  * ANTON_ENOSOURCE without a source. The routes apply from the next message
  * on; the overlays are relabelled before the answer. */
 int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeout_ms);
+/* API 22: the port map's outputs also take "encoding": what the output
+ * makes of its notes' ids and expressions ("Note ids" below):
+ *   "plain"  the notes as they are; a note's pressure as poly pressure,
+ *            its pitch and timbre dropped (counted: anton_stats
+ *            "expressionDropped");
+ *   "mpe"    MPE (member channels, MCM, RPN 0): not built yet (zynmpe,
+ *            docs/mpe-plan.md B3), plain until then;
+ *   "ids"    plain, and what goes to the chain (midi_out) also into the
+ *            source's note ring with each note's id and parent
+ *            (anton_source_note_rings); plain without a ring;
+ *   null     the default: "ids" when a note ring is attached, else plain.
+ * (ANTON_EINVAL for another value.) */
+
+/* API 22: zynthian's note rings for the source in slot (0-71; no source
+ * needed: the slot's, kept across loads until replaced): out_ring a
+ * zynring v2 ring (zynlibs/zynring.h: magic, version 2, records of
+ * zynring_midi, 32 bytes, a capacity a power of 2) Anton writes, in_ring
+ * one it is to read (N2: kept, not read yet); NULL none (today's
+ * behaviour). The audio thread of the slot's JACK client or host-I/O
+ * port writes one record per message it places on midi_out from an
+ * output encoded "ids" (or the default), at its frame (jack_last_frame_time
+ * + offset), only while a cursor is live: the note's id (0 for channel
+ * messages and stray note offs), its parent (midi.parent), the flags
+ * (0x20, ANTON_ZYNRING_MIDI_REPLAY: the parent's modulation from its
+ * start; zynring.h has no name for it yet), zmip and zmop 0xFF, the
+ * source channel and key; a note's pressure as a poly pressure record,
+ * its pitch and timbre not yet (no record kind). Once a cycle it calls
+ * zynring_watchdog. Not from the audio thread: it returns when no cycle
+ * uses the old ring any more (the caller may free it then). ANTON_EINVAL:
+ * not such a ring, a slot out of range. */
+#define ANTON_ZYNRING_MIDI_REPLAY 0x20
+#define ANTON_NOTE_ID_ORIGIN 4
+int anton_source_note_rings(anton_runtime *rt, int slot, void *out_ring, void *in_ring);
 
 /* --- page views and input (docs/surface-link.md 6c: 02 52, 14 53-14 56) --- */
 

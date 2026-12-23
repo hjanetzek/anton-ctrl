@@ -7,6 +7,7 @@
  * that defines it (the mk2 runs them without transport.enable()).
  */
 #include "MidiCallbacks.h"
+#include "MidiOwner.h"
 #include "luaMidi.h"
 #include "luaTransport.h"
 #include "luaIntegration.h"
@@ -37,6 +38,7 @@ namespace
         AfterTouchPoly,
         Sysex,
         AnyMessage,
+        NoteExpression,
         HandlerCount
     };
 
@@ -46,7 +48,8 @@ namespace
         "onTuneRequest", "onProgramChange",  "onAfterTouchChannel",
         "onPitchBend",   "onSongSelect",     "onSongPosition",
         "onControlChange", "onNoteOn",       "onNoteOff",
-        "onAfterTouchPoly", "onSysex",       "onMessage"
+        "onAfterTouchPoly", "onSysex",       "onMessage",
+        "onNoteExpression"
     };
 
     /* the contexts, foreground first; a copy, as a callback may end one
@@ -84,6 +87,23 @@ namespace
                 call(context->L);
             }
         }
+    }
+
+    /* the expression the message being handled carries (the host's input:
+     * poly pressure through the plain decoder), as midi.onNoteExpression
+     * (an Anton extension) */
+    void noteExpression(void)
+    {
+        const char *kind = (midiInExprKind == 1)   ? "pitch"
+                           : (midiInExprKind == 2) ? "pressure"
+                           : (midiInExprKind == 3) ? "timbre"
+                                                   : nullptr;
+        if (!kind || (midiInNoteId == 0)) {
+            return;
+        }
+        forEach(NoteExpression, [&](lua_State *L) {
+            midi_onNoteExpression(L, midiInNoteId, kind, midiInExprValue);
+        });
     }
 
     /* transport.onX in every context whose source it is */
@@ -194,6 +214,7 @@ void onMidiAfterTouchChannel(MidiInput midiInput, uint8_t channel, uint8_t press
     forEach(AfterTouchChannel, [&](lua_State *L) {
         midi_onTwoBytesWithChannel(L, "midi", "onAfterTouchChannel", midiInput, channel, pressure);
     });
+    noteExpression();
 }
 
 void onMidiSongSelect(MidiInput midiInput, uint8_t songNumber)
@@ -209,6 +230,7 @@ void onMidiPitchBend(MidiInput midiInput, uint8_t channel, int value)
     forEach(PitchBend, [&](lua_State *L) {
         midi_onTwoBytesWithChannel(L, "midi", "onPitchBend", midiInput, channel, value);
     });
+    noteExpression();
 }
 
 void onMidiSongPosition(MidiInput midiInput, int position)
@@ -228,13 +250,14 @@ void onMidiControlChange(MidiInput midiInput,
         midi_onThreeBytesWithChannel(
             L, "midi", "onControlChange", midiInput, channel, controllerNumber, value);
     });
+    noteExpression();
 }
 
 void onMidiNoteOn(MidiInput midiInput, uint8_t channel, uint8_t noteNumber, uint8_t velocity)
 {
     forEach(NoteOn, [&](lua_State *L) {
         midi_onThreeBytesWithChannel(
-            L, "midi", "onNoteOn", midiInput, channel, noteNumber, velocity);
+            L, "midi", "onNoteOn", midiInput, channel, noteNumber, velocity, midiInNoteId);
     });
 }
 
@@ -242,7 +265,7 @@ void onMidiNoteOff(MidiInput midiInput, uint8_t channel, uint8_t noteNumber, uin
 {
     forEach(NoteOff, [&](lua_State *L) {
         midi_onThreeBytesWithChannel(
-            L, "midi", "onNoteOff", midiInput, channel, noteNumber, velocity);
+            L, "midi", "onNoteOff", midiInput, channel, noteNumber, velocity, midiInNoteId);
     });
 }
 
@@ -253,8 +276,9 @@ void onMidiAfterTouchPoly(MidiInput midiInput,
 {
     forEach(AfterTouchPoly, [&](lua_State *L) {
         midi_onThreeBytesWithChannel(
-            L, "midi", "onAfterTouchPoly", midiInput, channel, noteNumber, pressure);
+            L, "midi", "onAfterTouchPoly", midiInput, channel, noteNumber, pressure, midiInNoteId);
     });
+    noteExpression();
 }
 
 static void sysexIn(lua_State *L, MidiInput &midiInput, MidiMessage &midiMessage)

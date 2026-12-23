@@ -77,6 +77,10 @@ them once, when the preset loads. `midiInput` is a table of `interface` and
 `midi.onSystemReset(midiInput)`, `midi.onTuneRequest(midiInput)`,
 `midi.onSysex(midiInput, sysexBlock)`.
 
+On the host (Anton) `onNoteOn`, `onNoteOff` and `onAfterTouchPoly` get the note's id as a fifth
+argument, `sendNoteOn` answers the id of the note it sent, and `midi.onNoteExpression` is called
+too: "Note ids and per-note expression" under Anton extensions.
+
 ### `transport` — `src/Lua/luaTransport.cpp`
 
 `enable()`, `disable()`, `isEnabled()`.
@@ -505,6 +509,7 @@ Targets:
 | `{ control = id [, value = valueId] }` | the control value's parameter, as `parameterMap.modulate`: its MIDI out sends `base + value * (max - min)`, the base being its stored value, without storing it (no callbacks, no formatters); sent only when the MIDI value changes, at most `rate` times a second (default 200 on the host, 100 on the unit, up to 1000). `mode = "set"`: `min + value * (max - min)`. On the host with a timed output (a JACK client, a host-I/O port) the messages are made ahead to the MIDI horizon, stamped with their grid times and placed at their frames (a 14-bit pair or an NRPN at one frame); an event that changes the curve revises what was made ahead |
 | `{ device = id, type = PT_*, number = n }` | the same, by parameter. CC 7/14 bit, NRPN, RPN, pitch bend and aftertouch only |
 | `{ fn = function(value, time) ... end [, rate = 20] }` | a Lua function with the latest sample and its time (`schedule.now()` clock), at most `rate` times a second (0.1-100), from the main loop |
+| `{ expression = kind [, range = st] [, rate = hz] }` | every note the preset sounds: that expression of each (`"pitch"`, `"pressure"`, `"timbre"`; Anton's note ids, below "Note patterns") |
 
 Methods of a `Modulation`:
 
@@ -602,6 +607,75 @@ side effect are refused in a paint callback (paint purity); the generators, `get
 local kick = modulation.pattern{ steps = modulation.euclid{ hits = 3, steps = 8 }, note = 36,
                                  device = 1, division = "1/16" }
 kick:set{ step = 4, probability = 0.5, ratchet = 2 }
+```
+
+A step's expression (Anton's note ids: "Note ids and per-note expression" below): `pitch`
+(`bend` too; semitones off the note's key, -48..48), `pressure`, `timbre` (0..1), each a number
+(the value at the note's start) or a curve `{a, b [, c [, d]]}` (spread evenly from the note's
+start to its end, linear between, sampled every 10 ms or so, at most 16 times a note; the last
+sample just before its off), `false` none. They go to the note the step plays, by its id: each
+ratchet's note gets them over its own length, a tied note over the step's. Out of the plain
+encoding (MIDI as it is) only pressure arrives, as poly pressure; the host's note ring or MPE
+carry the rest. `p:get(i)` gives them back; `p:render` lists them as `{beat, note, step,
+expression, value}` (velocity 0) after their note's on. `modulation.stats()` adds `expressions`
+(sent).
+
+```lua
+local swell = modulation.pattern{ device = 2, division = "1/8", steps = {
+    { note = 48, pressure = { 0.1, 0.9, 0.2 } },
+    { note = 51, pitch = { 0, 2 } },          -- a glide up a whole tone
+} }
+```
+
+A modulation target for the notes, too: `{ expression = "pitch" | "pressure" | "timbre" [, range
+= semitones] [, rate = hz] }`: every note the preset sounds (its patterns', its script's) gets the
+modulation's value as that expression: pressure and timbre 0..1 (a bipolar LFO's -1..1 mapped
+there, then `offset + depth`), pitch `offset + depth * generator` times `range` semitones (default
+2; a unipolar generator mapped to -1..1). Sent when it changes, at most `rate` times a second
+(200 on the host), and to a note that starts at once. It is sent at the tick (not made ahead to the
+MIDI horizon as the parameter targets are).
+
+```lua
+modulation.lfo{ rate = 5, depth = 0.3, target = { expression = "pitch", range = 1 } }   -- vibrato
+```
+
+### Note ids and per-note expression — `src/Lua/luaMidi.cpp`
+
+Every note a preset sends or hears on the host has an id (an integer, zynthian's note-id form:
+`4 << 28 | counter`, Anton's origin), so two notes of one key stay apart and a note's expression
+follows it. docs/mpe-plan.md and docs/note-ids-plan.md in the host build. Check before use:
+`if midi.sendExpression then ... end`.
+
+| Function | |
+| --- | --- |
+| `sendNoteOn(...)` | as the mk2's; answers the note's id (velocity 0, a note off: nothing) |
+| `sendMessage(...)` | a note on answers its id the same way |
+| `sendExpression(id, kind, value)` | an expression for a note the preset sent: `kind` `"pitch"` (`"bend"`; semitones off its key, -96..96), `"pressure"` or `"timbre"` (0..1), clamped; `true` when the note sounds (or is on its way out), `false` when not. `midi.at` holds it as a message |
+| `parent(id [, { replay = true }])` | the notes sent after it are made from note `id` (a received note's, a sent one's), until `parent()`: each note on carries it as its parent. Without `replay` the note takes its parent's modulation as it is during the parent's life (an arpeggio's step); with it, the parent's from its start, shifted to the note's start (an echo) |
+
+| Callback | |
+| --- | --- |
+| `onNoteOn(midiInput, channel, note, velocity, id)` | the mk2's, the id after (a script that takes four arguments is unchanged) |
+| `onNoteOff(midiInput, channel, note, velocity, id)` | the id of the note it ends: its key's oldest sounding (FIFO) |
+| `onAfterTouchPoly(midiInput, channel, note, pressure, id)` | the id of the newest note of the key |
+| `onNoteExpression(id, kind, value)` | an expression for the note `id`: poly pressure arrives as `"pressure"` (value / 127), after `onAfterTouchPoly`; pitch and timbre once the host decodes MPE |
+
+Ids: a note off ends its key's oldest sounding note (per port and channel), poly pressure belongs
+to the newest. The ids of notes that come in are the host's stand-ins until it reads zynthian's
+(their counter's bit 27 set); a preset's own notes get theirs at the send, its patterns' at each
+note on (each ratchet, each pass; a tie keeps the note). How the notes leave is the host's: the
+port map's encoding per output (include/anton.h `anton_source_ports`): plain MIDI (pressure as poly
+pressure, pitch and timbre dropped), zynthian's note ring with each note's id and parent, MPE
+(later; plain until then).
+
+```lua
+function midi.onNoteOn(midiInput, channel, note, velocity, id)
+    midi.parent(id, { replay = true })
+    midi.at(schedule.now() + 250)
+    local echo = midi.sendNoteOn(PORT_1, channel, note, velocity // 2)
+    midi.at()
+    midi.parent()
+end
 ```
 
 ### Detail pages — `apps/controller/src/Lua/luaPage.cpp`

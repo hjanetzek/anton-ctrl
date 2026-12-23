@@ -1,0 +1,162 @@
+{
+ "name": "two_zones",
+ "description": "MCM: a lower and an upper zone of 7 members each; each zone's notes and its master's bend apart; then the upper zone grows to 10 members and the lower shrinks to 4 (channels 2-5; channel 6 is the upper zone's member from then on)",
+ "events": [
+  [
+   0,
+   "B0 65 00"
+  ],
+  [
+   0,
+   "B0 64 06"
+  ],
+  [
+   0,
+   "B0 06 07"
+  ],
+  [
+   1,
+   "BF 65 00"
+  ],
+  [
+   1,
+   "BF 64 06"
+  ],
+  [
+   1,
+   "BF 06 07"
+  ],
+  [
+   10,
+   "91 24 64"
+  ],
+  [
+   11,
+   "9E 54 64"
+  ],
+  [
+   20,
+   "D1 32"
+  ],
+  [
+   21,
+   "DE 46"
+  ],
+  [
+   30,
+   "E0 7F 7F"
+  ],
+  [
+   80,
+   "81 24 00"
+  ],
+  [
+   81,
+   "8E 54 00"
+  ],
+  [
+   100,
+   "BF 65 00"
+  ],
+  [
+   100,
+   "BF 64 06"
+  ],
+  [
+   100,
+   "BF 06 0A"
+  ],
+  [
+   110,
+   "95 28 64"
+  ],
+  [
+   150,
+   "85 28 00"
+  ]
+ ],
+ "zones": [
+  {
+   "zone": "lower",
+   "master": 1,
+   "members": [
+    2,
+    3,
+    4,
+    5
+   ],
+   "memberRange": 48,
+   "masterRange": 2
+  },
+  {
+   "zone": "upper",
+   "master": 16,
+   "members": [
+    15,
+    14,
+    13,
+    12,
+    11,
+    10,
+    9,
+    8,
+    7,
+    6
+   ],
+   "memberRange": 48,
+   "masterRange": 2
+  }
+ ],
+ "notes": [
+  {
+   "n": 1,
+   "key": 36,
+   "channel": 2,
+   "zone": "lower",
+   "on": 10,
+   "off": 80,
+   "velocity": 100,
+   "expression": [
+    [
+     20,
+     "pressure",
+     0.3937
+    ]
+   ]
+  },
+  {
+   "n": 2,
+   "key": 84,
+   "channel": 15,
+   "zone": "upper",
+   "on": 11,
+   "off": 81,
+   "velocity": 100,
+   "expression": [
+    [
+     21,
+     "pressure",
+     0.5512
+    ]
+   ]
+  },
+  {
+   "n": 3,
+   "key": 40,
+   "channel": 6,
+   "zone": "upper",
+   "on": 110,
+   "off": 150,
+   "velocity": 100,
+   "expression": []
+  }
+ ],
+ "master": [
+  [
+   30,
+   "lower",
+   "pitch",
+   1.9998
+  ]
+ ]
+}

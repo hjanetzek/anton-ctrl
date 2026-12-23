@@ -32,7 +32,11 @@
 #include "hostapi.h"
 #include "hostlocale.h"
 #include "hosttransport.h"
+#include "hostnotes.h"
 #include "midi.h"
+/* zynthian's ring (zynlibs/zynring.h, vendored byte for byte: the note
+ * ring of N1, docs/note-ids-plan.md) */
+#include "../../third_party/zynring/zynring.h"
 
 #include <algorithm>
 #include <atomic>
@@ -46,6 +50,18 @@
 #include <thread>
 #include <time.h>
 #include <vector>
+
+/* the flags of zynring_midi Anton sets: zynring.h's, and REPLAY Anton's own
+ * until zynring.h has it (docs/note-ids-plan.md §7: a derived note takes
+ * its parent's modulation from the parent's start; none: during the
+ * parent's life) */
+#ifndef ZYNRING_MIDI_REPLAY
+#define ZYNRING_MIDI_REPLAY 0x20
+#endif
+static_assert(hostNoteFlagDerived == ZYNRING_MIDI_DERIVED, "the flags are zynring's");
+static_assert(hostNoteFlagStandin == ZYNRING_MIDI_STANDIN, "the flags are zynring's");
+static_assert(hostNoteFlagReplay == ZYNRING_MIDI_REPLAY, "the flags are zynring's");
+static_assert(hostNoteOrigin == ZYNRING_ID_ANTON, "Anton's origin");
 
 namespace
 {
@@ -67,8 +83,16 @@ struct RecordHeader {
     uint8_t port;     /* board port; in: | 0x80 for the transport's own */
     uint8_t tag;      /* in, the transport's own: its context, 0 all, 0xFF the clock */
     uint8_t noteOn;   /* out: a note on (dropped when made for a position left) */
-    uint8_t pad[5];
+    uint8_t noteFlags; /* out: the note's record flags (hostnotes.h) */
+    uint8_t exprKind; /* an expression (HostExpr*; out: instead of bytes, length 0;
+                         in: the one the message carries) */
+    uint8_t exprChannel, exprKey; /* out, an expression: its note's channel and key */
+    uint8_t pad;
     uint64_t ahead;   /* out, made ahead: hostMidiOutputAhead's word (0: not) */
+    uint32_t noteId;  /* the note's id (0: none) */
+    uint32_t parent;  /* out: the note it was made from */
+    float exprValue;
+    uint32_t pad2;
 };
 
 class Ring
@@ -159,6 +183,10 @@ struct CycleEvent {
     const uint8_t *data;
     uint32_t length;
     uint8_t own[3];
+    /* the input stage's: the note's id, the expression it carries */
+    uint8_t exprKind;
+    uint32_t noteId;
+    float exprValue;
 };
 const size_t maxCycleEvents = 1024;
 
@@ -172,6 +200,14 @@ struct Staged {
     uint8_t port;
     uint8_t length;
     uint8_t data[4];
+    /* the note's (an expression: length 0) */
+    uint32_t noteId;
+    uint32_t parent;
+    uint8_t noteFlags;
+    uint8_t exprKind;
+    uint8_t exprChannel;
+    uint8_t exprKey;
+    float exprValue;
 };
 const size_t maxStaged = 512;
 
@@ -223,6 +259,26 @@ struct MidiCycle::Impl {
     std::atomic<uint64_t> aheadPlaced{ 0 };
     std::atomic<uint64_t> aheadLate{ 0 };
     std::atomic<uint64_t> aheadDropped{ 0 };
+    std::atomic<uint64_t> idsIn{ 0 };
+    std::atomic<uint64_t> expressionPlaced{ 0 };
+    std::atomic<uint64_t> expressionDropped{ 0 };
+    std::atomic<uint64_t> ringRecords{ 0 };
+    std::atomic<uint64_t> ringDropped{ 0 };
+    std::atomic<uint64_t> ringNoReader{ 0 };
+    std::atomic<uint64_t> ringEvicted{ 0 };
+
+    /* the outputs' encodings (MidiCycleEncoding; the firmware thread's) */
+    std::atomic<uint8_t> encodings[outPorts] = {};
+    /* the note rings: as asked (setNoteRings), and the one the cycle writes
+     * (taken at its start); inCycle while a cycle runs, so that the asker
+     * knows when the old one is let go */
+    std::atomic<zynring *> outRingAsked{ nullptr };
+    std::atomic<zynring *> inRingAsked{ nullptr };
+    zynring *outRing = nullptr;
+    std::atomic<bool> inCycle{ false };
+    std::atomic<uint64_t> ringCycles{ 0 };
+    /* the input stage's notes (the audio thread's: the plain decoder) */
+    HostNoteTable<256> inNotes;
 
     /* the audio thread's own */
     CycleEvent cycleEvents[maxCycleEvents];
@@ -240,7 +296,40 @@ struct MidiCycle::Impl {
         e.tag = 0;
         e.data = data;
         e.length = length;
+        /* its note's id (a stand-in until N2) and the expression it
+         * carries: the plain decoder (poly pressure as pressure) */
+        const HostNoteDecoded d = hostNoteDecodePlain(inNotes, port, data, length, [this] {
+            idsIn.fetch_add(1, std::memory_order_relaxed);
+            return hostNoteIdIn();
+        });
+        e.noteId = d.id;
+        e.exprKind = d.kind;
+        e.exprValue = d.value;
     }
+
+    /* the encoding of what was sent on port (0-6) */
+    int encodingOf(uint8_t port) const
+    {
+        return port < outPorts ? encodings[port].load(std::memory_order_relaxed) : 0;
+    }
+    /* whether output p's message sent on port goes into the note ring
+     * (midi_out's, encoded "ids", or by default with a ring) */
+    bool toRing(int p, uint8_t port) const
+    {
+        if (!outRing || p != outPorts) {
+            return false;
+        }
+        const int e = encodingOf(port);
+        return e == MidiEncodingIds || e == MidiEncodingDefault;
+    }
+    /* a record of a message placed at frame into the note ring */
+    void ringRecord(uint32_t frame, const uint8_t *data, uint32_t length, uint32_t id,
+                    uint32_t parent, uint8_t flags);
+    /* an expression placed on output p at offset as its encoding has it:
+     * 1 placed, 0 no room, -1 dropped (the encoding has no such thing) */
+    int placeExpression(int p, uint32_t offset, uint32_t frameTime, uint8_t port, uint32_t id,
+                        uint8_t channel, uint8_t key, uint8_t kind, float value,
+                        MidiCycleReserve reserve, void *reserveArg);
 
     /* a message of the transport's own (1-3 bytes), for tag's context or
      * all (0) */
@@ -458,7 +547,8 @@ void deliverThread(MidiCycle::Impl *self)
                 }
             } else if (self->options.tagged) {
                 if (!midiFromOutsideTagged(port, bytes.data(), bytes.size(), self->options.tag,
-                                           self->options.source, header.timeUs)) {
+                                           self->options.source, header.timeUs, header.noteId,
+                                           header.exprKind, header.exprValue)) {
                     self->droppedIn++;
                 }
             } else {
@@ -491,6 +581,9 @@ void MidiCycle::Impl::addOwn(uint64_t timeUs, uint8_t tag, uint8_t b0, int b1, i
         e.length = 3;
     }
     e.data = nullptr;
+    e.noteId = 0;
+    e.exprKind = 0;
+    e.exprValue = 0;
 }
 
 void MidiCycle::Impl::freeRings(void)
@@ -542,6 +635,13 @@ void MidiCycle::Impl::stage(int p)
         e.key = key;
         e.port = header.port;
         e.length = (uint8_t)header.length;
+        e.noteId = header.noteId;
+        e.parent = header.parent;
+        e.noteFlags = header.noteFlags;
+        e.exprKind = header.exprKind;
+        e.exprChannel = header.exprChannel;
+        e.exprKey = header.exprKey;
+        e.exprValue = header.exprValue;
         ring->data(header, e.data);
         ring->pop(header);
         /* in time order, after the ones of the same time (they mostly come
@@ -554,6 +654,62 @@ void MidiCycle::Impl::stage(int p)
         list[at] = e;
         stagedCount[p]++;
     }
+}
+
+void MidiCycle::Impl::ringRecord(uint32_t frame, const uint8_t *data, uint32_t length,
+                                 uint32_t id, uint32_t parent, uint8_t flags)
+{
+    if (length == 0 || length > 3 || data[0] == 0xF0) {
+        return; /* (SysEx: not a note's) */
+    }
+    if (!zynring_has_reader(outRing)) {
+        ringNoReader.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    zynring_midi_meta meta = {};
+    meta.frame = frame;
+    meta.id = id;
+    meta.parent = parent;
+    meta.zmip = ZYNRING_MIDI_NO_ZMIP;
+    meta.zmop = ZYNRING_MIDI_NO_ZMOP;
+    meta.flags = flags;
+    const uint8_t status = data[0];
+    const bool channelMessage = status >= 0x80 && status < 0xF0;
+    const uint8_t type = status & 0xF0;
+    meta.src_chan = channelMessage ? (uint8_t)(status & 0x0F) : ZYNRING_MIDI_NONE;
+    meta.src_key = (channelMessage && length >= 2 && (type == 0x80 || type == 0x90 || type == 0xA0))
+                       ? (uint8_t)(data[1] & 0x7F)
+                       : ZYNRING_MIDI_NONE;
+    if (zynring_midi_push(outRing, &meta, data, length)) {
+        ringRecords.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        ringDropped.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+int MidiCycle::Impl::placeExpression(int p, uint32_t offset, uint32_t frameTime, uint8_t port,
+                                     uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                                     float value, MidiCycleReserve reserve, void *reserveArg)
+{
+    /* plain, mpe (until zynmpe), ids: pressure as poly pressure, the others
+     * dropped (the ring's expression records are N3's) */
+    if (kind != HostExprPressure) {
+        expressionDropped.fetch_add(1, std::memory_order_relaxed);
+        return -1;
+    }
+    uint8_t *room = reserve(reserveArg, p, port, offset, 3);
+    if (!room) {
+        return 0;
+    }
+    const int v = (int)lroundf(value * 127.0f);
+    room[0] = (uint8_t)(0xA0 | (channel & 0x0F));
+    room[1] = key & 0x7F;
+    room[2] = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+    expressionPlaced.fetch_add(1, std::memory_order_relaxed);
+    if (toRing(p, port)) {
+        ringRecord(frameTime + offset, room, 3, id, 0, 0);
+    }
+    return 1;
 }
 
 MidiCycle::MidiCycle() : impl(new Impl)
@@ -581,9 +737,13 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
     self->reported = false;
     for (auto *counter : { &self->eventsIn, &self->eventsOut, &self->droppedIn,
                            &self->droppedOut, &self->cycles, &self->xruns, &self->aheadPlaced,
-                           &self->aheadLate, &self->aheadDropped }) {
+                           &self->aheadLate, &self->aheadDropped, &self->idsIn,
+                           &self->expressionPlaced, &self->expressionDropped,
+                           &self->ringRecords, &self->ringDropped, &self->ringNoReader,
+                           &self->ringEvicted }) {
         *counter = 0;
     }
+    self->inNotes.clear();
     self->periodUs = 0;
     self->inRing = new Ring(1 << 20);
     for (int p = 0; p <= outPorts; p++) {
@@ -678,6 +838,24 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
 {
     Impl *self = impl;
     self->cycles++;
+    /* the note ring asked for, taken for the whole cycle (setNoteRings
+     * waits for inCycle to clear before the old one is let go) */
+    self->inCycle.store(true, std::memory_order_seq_cst);
+    struct CycleDone {
+        Impl *self;
+        ~CycleDone()
+        {
+            self->ringCycles.fetch_add(1, std::memory_order_relaxed);
+            self->inCycle.store(false, std::memory_order_seq_cst);
+        }
+    } cycleDone{ self };
+    self->outRing = self->outRingAsked.load(std::memory_order_seq_cst);
+    if (self->outRing) {
+        const uint32_t evicted = zynring_watchdog(self->outRing);
+        for (uint32_t bits = evicted; bits; bits &= bits - 1) {
+            self->ringEvicted.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     const uint32_t nframes = times.nframes;
     const uint32_t rate = times.rate ? times.rate : 48000;
     const uint64_t cycleStart = times.cycleStart;
@@ -734,6 +912,11 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
             header.length = e.length;
             header.port = e.port;
             header.tag = e.tag;
+            if (e.data) {
+                header.noteId = e.noteId;
+                header.exprKind = e.exprKind;
+                header.exprValue = e.exprValue;
+            }
             if (self->inRing->write(header, e.data ? e.data : e.own)) {
                 self->eventsIn++;
             } else {
@@ -820,6 +1003,25 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                 const Staged &e = list[listNext];
                 const uint32_t offset =
                     stagedFrame < (int64_t)last ? last : (uint32_t)stagedFrame;
+                if (e.exprKind != 0) {
+                    const int placed = self->placeExpression(
+                        p, offset, times.frameTime, e.port, e.noteId, e.exprChannel, e.exprKey,
+                        e.exprKind, e.exprValue, reserve, reserveArg);
+                    if (placed == 0 && written > 0) {
+                        break;
+                    }
+                    if (placed == 0) {
+                        self->droppedOut++;
+                    }
+                    listNext++;
+                    if (placed > 0) {
+                        last = offset;
+                        written++;
+                        self->eventsOut++;
+                        self->aheadPlaced++;
+                    }
+                    continue;
+                }
                 uint8_t *room = reserve(reserveArg, p, e.port, offset, e.length);
                 if (!room) {
                     if (written == 0) {
@@ -830,6 +1032,10 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                     break;
                 }
                 memcpy(room, e.data, e.length);
+                if (self->toRing(p, e.port)) {
+                    self->ringRecord(times.frameTime + offset, room, e.length, e.noteId, e.parent,
+                                     e.noteFlags);
+                }
                 if (stagedFrame < 0) {
                     /* after its cycle: at frame 0, counted */
                     self->aheadLate++;
@@ -856,6 +1062,24 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                 break; /* next cycle's (the other ring's next is later still) */
             }
             const uint32_t offset = frame < (int64_t)last ? last : (uint32_t)frame;
+            if (header.exprKind != 0) {
+                const int placed = self->placeExpression(
+                    p, offset, times.frameTime, header.port, header.noteId, header.exprChannel,
+                    header.exprKey, header.exprKind, header.exprValue, reserve, reserveArg);
+                if (placed == 0 && written > 0) {
+                    break; /* the rest next cycle */
+                }
+                if (placed == 0) {
+                    self->droppedOut++;
+                }
+                ring.pop(header);
+                if (placed > 0) {
+                    last = offset;
+                    written++;
+                    self->eventsOut++;
+                }
+                continue;
+            }
             uint8_t *room = reserve(reserveArg, p, header.port, offset, header.length);
             if (!room) {
                 if (written == 0) {
@@ -868,6 +1092,10 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
             }
             ring.data(header, room);
             ring.pop(header);
+            if (self->toRing(p, header.port)) {
+                self->ringRecord(times.frameTime + offset, room, header.length, header.noteId,
+                                 header.parent, header.noteFlags);
+            }
             last = offset;
             written++;
             self->eventsOut++;
@@ -913,6 +1141,8 @@ void MidiCycle::sendRouted(int port, const uint8_t *message, size_t length, bool
     RecordHeader header = {};
     header.length = (uint32_t)length;
     header.port = (uint8_t)port;
+    /* the note's id (the sink's, hostMidiOutputNote) */
+    header.noteId = hostMidiOutputNote(&header.parent, &header.noteFlags);
     if (monotonicUs != 0) {
         /* stamped: the timed rings, at its frame */
         header.timeUs = monotonicUs;
@@ -929,6 +1159,90 @@ void MidiCycle::sendRouted(int port, const uint8_t *message, size_t length, bool
     if (chain && !rings[outPorts]->write(header, message)) {
         self->droppedOut++;
     }
+}
+
+void MidiCycle::sendExpression(int port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                               float value, uint64_t monotonicUs, uint64_t ahead)
+{
+    const bool main = impl->options.mainOut < 0 ? (port != 2 && port < boardPorts)
+                                                : port == impl->options.mainOut;
+    sendExpressionRouted(port, id, channel, key, kind, value, true, main, monotonicUs, ahead);
+}
+
+void MidiCycle::sendExpressionRouted(int port, uint32_t id, uint8_t channel, uint8_t key,
+                                     uint8_t kind, float value, bool own, bool chain,
+                                     uint64_t monotonicUs, uint64_t ahead)
+{
+    Impl *self = impl;
+    if (!self->started || port < 0 || port >= outPorts || kind == HostExprNone
+        || kind >= hostExprKinds) {
+        return;
+    }
+    /* stamped: made ahead (not in time order: the staging) */
+    Ring *const *rings = monotonicUs != 0 ? self->aheadRings : self->outRings;
+    RecordHeader header = {};
+    header.length = 0;
+    header.port = (uint8_t)port;
+    header.noteId = id;
+    header.exprKind = kind;
+    header.exprChannel = channel & 0x0F;
+    header.exprKey = key & 0x7F;
+    header.exprValue = value;
+    if (monotonicUs != 0) {
+        header.timeUs = monotonicUs;
+        header.ahead = ahead != 0 ? ahead : midiAheadWord(0, 0);
+    } else {
+        header.timeUs = monotonicMicros();
+    }
+    if (own && rings[port] && !rings[port]->write(header, nullptr)) {
+        self->droppedOut++;
+    }
+    if (chain && !rings[outPorts]->write(header, nullptr)) {
+        self->droppedOut++;
+    }
+}
+
+void MidiCycle::setEncoding(int port, int encoding)
+{
+    if (port >= 0 && port < outPorts && encoding >= 0 && encoding <= MidiEncodingIds) {
+        impl->encodings[port].store((uint8_t)encoding, std::memory_order_relaxed);
+    }
+}
+
+int MidiCycle::encoding(int port) const
+{
+    return impl->encodingOf((uint8_t)port);
+}
+
+bool MidiCycle::setNoteRings(void *outRing, void *inRing)
+{
+    zynring *out = (zynring *)outRing;
+    zynring *in = (zynring *)inRing;
+    if ((out && zynring_check(out, ZYNRING_VERSION, sizeof(zynring_midi)) != 0)
+        || (in && zynring_check(in, ZYNRING_VERSION, sizeof(zynring_midi)) != 0)) {
+        return false;
+    }
+    Impl *self = impl;
+    self->inRingAsked.store(in, std::memory_order_seq_cst);
+    zynring *old = self->outRingAsked.exchange(out, std::memory_order_seq_cst);
+    if (old == out) {
+        return true;
+    }
+    /* a cycle under way may write the old one still: its end (a cycle that
+     * starts from now on takes the new one) */
+    const uint64_t seen = self->ringCycles.load(std::memory_order_seq_cst);
+    for (int i = 0; i < 1000 && self->inCycle.load(std::memory_order_seq_cst)
+                    && self->ringCycles.load(std::memory_order_seq_cst) == seen;
+         i++) {
+        struct timespec ms = { 0, 1000000 };
+        nanosleep(&ms, nullptr);
+    }
+    return true;
+}
+
+void *MidiCycle::noteOutRing(void) const
+{
+    return impl->outRingAsked.load(std::memory_order_acquire);
 }
 
 void MidiCycle::markShutDown(void)
@@ -970,6 +1284,14 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.aheadPlaced = impl->aheadPlaced;
     stats.aheadLate = impl->aheadLate;
     stats.aheadDropped = impl->aheadDropped;
+    stats.idsIn = impl->idsIn;
+    stats.expressionPlaced = impl->expressionPlaced;
+    stats.expressionDropped = impl->expressionDropped;
+    stats.ringAttached = impl->outRingAsked.load() != nullptr;
+    stats.ringRecords = impl->ringRecords;
+    stats.ringDropped = impl->ringDropped;
+    stats.ringNoReader = impl->ringNoReader;
+    stats.ringEvicted = impl->ringEvicted;
     stats.pulses = pulses;
     stats.bpm = impl->options.transport ? transportBpm.load() : 0.0f;
     stats.rolling = impl->options.transport && transportRolling;

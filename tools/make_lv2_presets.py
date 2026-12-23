@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """make_lv2_presets.py - anton.lv2's manifest and its LV2 banks and presets
 (docs/lv2-plugin-plan.md P1), made from the shipped presets (presets/: a
-bank per folder, Automation and Sequencer, a preset per .eproj or .epr).
+bank per folder, Automation, Sequencer and MPE, a preset per .eproj or .epr).
 
     tools/make_lv2_presets.py BUNDLE [--presets presets] [--binary anton.so]
         [--widget plugins/lv2/widget/manifest.ttl]

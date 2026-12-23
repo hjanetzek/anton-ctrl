@@ -74,6 +74,14 @@ struct MidiCycleStats {
      * targets: hostMidiOutputAhead): placed at their frame, of them after
      * their cycle (at frame 0), and dropped by their target's revision */
     uint64_t aheadPlaced = 0, aheadLate = 0, aheadDropped = 0;
+    /* note ids and expression (API 22, docs/mpe-plan.md A2-A4, N1): the
+     * ids the input stage gave; the expressions placed (as poly pressure)
+     * and dropped (an encoding without them); the note ring: attached, its
+     * records written, dropped (full), written while no cursor read (none:
+     * skipped), cursors its watchdog evicted */
+    uint64_t idsIn = 0, expressionPlaced = 0, expressionDropped = 0;
+    bool ringAttached = false;
+    uint64_t ringRecords = 0, ringDropped = 0, ringNoReader = 0, ringEvicted = 0;
     float bpm = 0;
     bool rolling = false;
 };
@@ -82,6 +90,17 @@ struct MidiCycleStats {
 static const int midiCycleBoardPorts = 5;
 static const int midiCycleOutPorts = 7;
 static const int midiCycleMergedOut = 7;
+
+/* an output's encoding (the port map's "encoding", API 22): what its notes'
+ * expressions and ids become (docs/mpe-plan.md A4, A5) */
+enum MidiCycleEncoding {
+    MidiEncodingDefault = 0, /* ids where a note ring is attached, else plain */
+    MidiEncodingPlain = 1,   /* notes as they are, pressure as poly pressure,
+                                the other expressions dropped (counted) */
+    MidiEncodingMpe = 2,     /* MPE (phase B, zynmpe): plain until then */
+    MidiEncodingIds = 3,     /* plain, and on midi_out each message into the
+                                note ring with its id (N1); plain without one */
+};
 
 /* a message that came in during a cycle, at its frame (in frame order per
  * port) */
@@ -159,6 +178,27 @@ public:
                     uint64_t ahead = 0);
     void sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
                 double beats = -1, uint32_t gen = 0, uint64_t ahead = 0);
+    /* the messages above carry their note's id from the sink
+     * (hostMidiOutputNote, read here). An expression for note id sounding
+     * on channel (0-15) and key, firmware thread: routed as a message
+     * (own, chain; send()'s rule for sendExpression), stamped or not; each
+     * output encodes it (setEncoding) */
+    void sendExpressionRouted(int port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                              float value, bool own, bool chain, uint64_t monotonicUs = 0,
+                              uint64_t ahead = 0);
+    void sendExpression(int port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                        float value, uint64_t monotonicUs = 0, uint64_t ahead = 0);
+    /* an output's encoding (port 0-6: the messages sent on that port, to
+     * its own output and to midi_out), firmware thread */
+    void setEncoding(int port, int encoding);
+    int encoding(int port) const;
+    /* the source's note rings (zynring v2, records zynring_midi; NULL none):
+     * the one written (the messages on midi_out of the outputs encoded
+     * "ids"), the one read (N2: kept, not read yet). Not the audio thread:
+     * returns once no cycle uses the old ones (at most a second). False:
+     * not a ring of zynring v2 */
+    bool setNoteRings(void *outRing, void *inRing);
+    void *noteOutRing(void) const;
 
     /* the backend's: its server shut it down, an xrun */
     void markShutDown(void);

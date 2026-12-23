@@ -451,6 +451,51 @@ static const int hostMidiAheadKeys = 257;
 uint32_t hostMidiAheadRevise(uint16_t key, uint64_t fromUs);
 uint32_t hostMidiAheadRevision(uint16_t key);
 bool hostMidiAheadDropped(uint16_t key, uint32_t rev, uint64_t timeUs);
+/* --- note ids and per-note expression (API 22, docs/mpe-plan.md A1-A4;
+ * host/bsp/hostnotes.h; hostmidi.cpp) --- */
+/* the next id of a note the firmware sends (firmware thread; origin 4, the
+ * counter's bit 27 clear), and of a note that came in (any thread: the
+ * input stage's stand-ins, bit 27 set) */
+uint32_t hostNoteIdOut(void);
+uint32_t hostNoteIdIn(void);
+/* while a sink has a message: its note's id (0: none), its parent and the
+ * record's flags (hostnotes.h hostNoteFlag*) */
+uint32_t hostMidiOutputNote(uint32_t *parent, uint8_t *flags);
+/* an expression for a note (kind HostExpr*: pitch in semitones, pressure,
+ * timbre 0..1) on a sink port the note sounds on (channel 0-15 and key: the
+ * note's); hostMidiOutputOwner, hostMidiOutputTime and
+ * hostMidiOutputAhead say whose it is and when, as for a message */
+typedef void (*HostExpressionSink)(int port, uint32_t id, uint8_t channel, uint8_t key,
+                                   uint8_t kind, float value);
+void hostMidiSetExpressionSink(HostExpressionSink sink);
+/* firmware thread: an expression for the note id the context with tag sent
+ * (micros64: its time on transport_micros64's clock, stamped; 0 now), to
+ * every port it sounds on (a note on still in the ports' buffers is let out
+ * first; one not out yet gets it when it comes, within a second): false
+ * when no such note sounds or is coming */
+bool hostNoteExpression(uint8_t tag, uint32_t id, uint8_t kind, float value, uint64_t micros64);
+/* the same for every note the context sounds (the modulation's
+ * {expression = kind} target): how many */
+int hostNoteExpressionAll(uint8_t tag, uint8_t kind, float value, uint64_t micros64);
+/* firmware thread: a message that came in without an id (the ports' bytes:
+ * the standalone, ALSA, the control port) through the plain decoder, per
+ * interface and port (hostnotes.h): its id, the expression it carries */
+uint32_t hostNoteIdsInput(uint8_t interface, uint8_t port, const uint8_t *bytes, size_t length,
+                          uint8_t *kind, float *value);
+struct HostNoteStats {
+    uint64_t idsOut = 0;              /* ids given to notes sent */
+    uint64_t notesOut = 0;            /* note ons out with an id */
+    uint64_t parents = 0;             /* of them with a parent */
+    uint64_t pendingExpired = 0;      /* sends with an id their port never let out */
+    uint64_t idsIn = 0;               /* stand-ins given by the firmware's input */
+    uint64_t expressionSent = 0;      /* expressions sent (per note) */
+    uint64_t expressionOut = 0;       /* to a port's output */
+    uint64_t expressionLate = 0;      /* of them after their note on came out */
+    uint64_t expressionUnmatched = 0; /* for no note sounding */
+    uint64_t evicted = 0;             /* sounding notes forgotten (the table full) */
+    size_t sounding = 0;              /* sounding now */
+};
+HostNoteStats hostNoteStats(void);
 /* the MIDI horizon (anton_options.midi_horizon_us, API 21): how far ahead
  * of its time a held midi.at message or a modulation's parameter message
  * goes to a timed output: 0 the output's period and 2 ms, -1 none (the
@@ -505,6 +550,11 @@ bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag);
  * transport follower's pulses), not when its interrupt read it */
 bool hostMidiInTaggedAt(int port, const uint8_t *bytes, size_t length, int tag,
                         uint64_t monotonicUs);
+/* the same (monotonicUs 0: no time) with the note's id the input stage
+ * gave it and the expression it carries (API 22: hostnotes.h) */
+bool hostMidiInTaggedNote(int port, const uint8_t *bytes, size_t length, int tag,
+                          uint64_t monotonicUs, uint32_t noteId, uint8_t exprKind,
+                          float exprValue);
 /* micros() (64 bits: the firmware's transport_micros64) and CLOCK_MONOTONIC
  * (us), the one from the other (hostcore.cpp: micros() counts from the
  * host's first look at the clock) */

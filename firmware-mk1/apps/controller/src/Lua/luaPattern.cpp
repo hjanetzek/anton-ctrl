@@ -84,6 +84,12 @@ bool (*patternSendAt)(uint8_t tag,
                       uint64_t micros64,
                       double beats,
                       uint32_t gen) = nullptr;
+uint32_t (*patternNewNoteId)(void) = nullptr;
+bool (*patternSendExpression)(uint8_t tag,
+                              uint32_t id,
+                              uint8_t kind,
+                              float value,
+                              uint64_t micros64) = nullptr;
 
 namespace
 {
@@ -111,6 +117,17 @@ namespace
     constexpr double SkipLateSteps = 0.5;
     constexpr const char *MetaName = "Pattern";
 
+    /* a step's expression (docs/mpe-plan.md A6): per kind (pitch, pressure,
+     * timbre) a value at the note's start (one point) or a curve over the
+     * note (2-4 points spread evenly from its start to its end, linear
+     * between); pitch in hundredths of a semitone, the others in 1/10000 */
+    constexpr uint8_t ExprKinds = 3;
+    constexpr uint8_t MaxExprPoints = 4;
+    /* a curve's samples: one every this long at least, at most this many */
+    constexpr double ExprSampleUs = 10000;
+    constexpr uint8_t MaxExprSamples = 16;
+    const char *const ExprNames[ExprKinds] = { "pitch", "pressure", "timbre" };
+
     struct Step {
         uint8_t note = 60;
         uint8_t velocity = 100;
@@ -120,6 +137,8 @@ namespace
         float gate = 0.5f;
         float probability = 1.0f;
         float offset = 0; /* micro timing, in steps (-0.5 .. 0.5) */
+        uint8_t exprPoints[ExprKinds] = { 0, 0, 0 };
+        int16_t expr[ExprKinds][MaxExprPoints] = {};
     };
 
     struct Pattern {
@@ -157,12 +176,14 @@ namespace
         int8_t carriedFrom = -1;
         uint32_t sounding[4] = {};
         int8_t soundingStep[128];
+        /* the sounding notes' ids (the host's: patternNewNoteId) */
+        uint32_t soundingId[128];
         /* the main loop's */
         int onStep = LUA_NOREF;
         int64_t reported = INT64_MIN;
     };
 
-    enum : uint8_t { KindOff = 0, KindOn = 1, KindLegatoOff = 2 };
+    enum : uint8_t { KindOff = 0, KindOn = 1, KindLegatoOff = 2, KindExpr = 3 };
 
     struct Event {
         uint64_t us;
@@ -181,6 +202,9 @@ namespace
          * it was made in (the host places it by them); gen 0: none */
         double beats;
         uint32_t gen;
+        /* KindExpr: the expression for the note sounding (1-3) and its value */
+        uint8_t exprKind;
+        float exprValue;
     };
 
     Pattern patterns[MaxPatterns];
@@ -200,6 +224,7 @@ namespace
     volatile uint64_t lateNotes = 0;
     volatile uint32_t lateMaxUs = 0;
     volatile uint64_t timedNotes = 0;
+    volatile uint64_t exprSent = 0;
     /* the longest the interrupt went without running (a stall of the
      * firmware thread), since the last stats(true) */
     volatile uint32_t gapMaxUs = 0;
@@ -269,6 +294,7 @@ namespace
         } else {
             p.sounding[note >> 5] &= ~bit;
             p.soundingStep[note] = -1;
+            p.soundingId[note] = 0;
         }
     }
 
@@ -306,6 +332,8 @@ namespace
     {
         const uint8_t tag = contextTag(*p.owner);
         MidiOwnerScope owner(tag);
+        /* the note's id (the host's): its on and its off carry it */
+        MidiSendNoteScope id(p.soundingId[note & 0x7F], 0, 0);
         const uint8_t mask = (p.interfaceMask == 0) ? 0x07 : p.interfaceMask;
         const uint8_t bytes[3] = { (uint8_t)((uint8_t)type | ((channel - 1) & 0x0F)),
                                    (uint8_t)(note & 0x7F),
@@ -436,6 +464,15 @@ namespace
         if (!p.used) {
             return;
         }
+        if (e.kind == KindExpr) {
+            /* a step's expression, for its note while it sounds */
+            if (isSounding(p, e.note) && patternSendExpression && p.soundingId[e.note]) {
+                patternSendExpression(contextTag(*p.owner), p.soundingId[e.note], e.exprKind,
+                                      e.exprValue, timed ? e.us : 0);
+                exprSent = exprSent + 1;
+            }
+            return;
+        }
         if (e.kind != KindOn) {
             if (isSounding(p, e.note)) {
                 const uint64_t stamp = timed ? stampFor(e.us) : now;
@@ -463,6 +500,7 @@ namespace
             }
         }
         const uint64_t stamp = timed ? stampFor(e.us) : 0;
+        p.soundingId[e.note] = patternNewNoteId ? patternNewNoteId() : 0;
         sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp, e.beats, e.gen);
         logSent(p, timed ? stamp : now, e.us, e.note, e.velocity, e.channel, e.step, timed, e.beats);
         setSounding(p, e.note, true, e.step);
@@ -520,6 +558,8 @@ namespace
         e.sub = 0;
         e.beats = gen ? beats : -1;
         e.gen = gen;
+        e.exprKind = 0;
+        e.exprValue = 0;
         return (&e);
     }
 
@@ -587,6 +627,49 @@ namespace
         return ((note < 0 || note > 127) ? -1 : note);
     }
 
+    /* a step's expression value at fraction f (0..1) of its note */
+    float exprAt(const Step &s, uint8_t kind, double f)
+    {
+        const uint8_t n = s.exprPoints[kind];
+        const double scale = (kind == 0) ? 100.0 : 10000.0;
+        if (n <= 1) {
+            return ((float)(s.expr[kind][0] / scale));
+        }
+        const double x = std::max(0.0, std::min(1.0, f)) * (n - 1);
+        const int a = std::min((int)x, n - 2);
+        const double frac = x - a;
+        return ((float)((s.expr[kind][a] * (1 - frac) + s.expr[kind][a + 1] * frac) / scale));
+    }
+
+    /* the step's expressions for its note from @p atB to @p endB: a value at
+     * the start, a curve sampled over the note (the last sample before its
+     * end: its off goes first at one time) */
+    void addExpressions(uint8_t index, const Step &s, uint8_t note, int8_t step, double atB, double endB,
+                        const Timeline &t)
+    {
+        for (uint8_t kind = 0; kind < ExprKinds; kind++) {
+            const uint8_t n = s.exprPoints[kind];
+            if (n == 0) {
+                continue;
+            }
+            uint8_t samples = 1;
+            if (n > 1) {
+                const double us = std::max(0.0, (endB - atB) * t.usPerBeat);
+                samples = (uint8_t)std::max(2.0, std::min((double)MaxExprSamples, floor(us / ExprSampleUs)));
+            }
+            for (uint8_t j = 0; j < samples; j++) {
+                const double f = (samples > 1) ? (double)j / (samples - 1) : 0.0;
+                /* spread over [start, end): the last a little before the end */
+                const double b = atB + (endB - atB) * ((samples > 1) ? (double)j / samples : 0.0);
+                Event *e = addEvent(index, KindExpr, timeAt(t, b), note, 0, step, b, t.gen);
+                if (e) {
+                    e->exprKind = (uint8_t)(kind + 1);
+                    e->exprValue = exprAt(s, kind, f);
+                }
+            }
+        }
+    }
+
     /* step k made into events, each in beats and at its time on the line
      * (on the host's transport the host places it by its beat); @p now
      * what its lateness is measured against */
@@ -648,13 +731,16 @@ namespace
                 e->k = (int32_t)k;
                 e->sub = r;
             }
+            double endB = atB + subB;
             if ((r == ratchets - 1) && s.tie) {
                 p.carried = (int16_t)note;
                 p.carriedFrom = i;
             } else {
                 const double offB = atB + std::min(subB, std::max(msB, (double)s.gate * subB));
                 addEvent(index, KindOff, timeAt(t, offB), (uint8_t)note, 0, i, offB, t.gen);
+                endB = offB;
             }
+            addExpressions(index, s, (uint8_t)note, i, atB, endB, t);
         }
     }
 
@@ -1070,6 +1156,62 @@ namespace
     /* one step's data at @p index: a table, a note number (played),
      * false (a rest). @p fresh: the fields left out are the defaults (else
      * they stay as they are) */
+    /* a step's pitch ("bend" too), pressure, timbre: a number (its value at
+     * the note's start) or 1-4 numbers (a curve over the note); false: none */
+    void readExpressions(lua_State *L, int index, Step &s)
+    {
+        index = lua_absindex(L, index);
+        for (uint8_t kind = 0; kind < ExprKinds; kind++) {
+            const char *name = ExprNames[kind];
+            lua_getfield(L, index, name);
+            if (lua_isnil(L, -1) && (kind == 0)) {
+                lua_pop(L, 1);
+                lua_getfield(L, index, "bend");
+                name = "bend";
+            }
+            const double lo = (kind == 0) ? -48 : 0;
+            const double hi = (kind == 0) ? 48 : 1;
+            const double scale = (kind == 0) ? 100.0 : 10000.0;
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                continue;
+            }
+            if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+                s.exprPoints[kind] = 0;
+                lua_pop(L, 1);
+                continue;
+            }
+            double values[MaxExprPoints];
+            uint8_t n = 0;
+            if (lua_type(L, -1) == LUA_TNUMBER) {
+                values[n++] = lua_tonumber(L, -1);
+            } else if (lua_istable(L, -1)) {
+                const lua_Integer count = (lua_Integer)lua_rawlen(L, -1);
+                if ((count < 1) || (count > MaxExprPoints)) {
+                    luaL_error(L, "failed: a step's %s curve has 1-%d points", name, (int)MaxExprPoints);
+                }
+                for (lua_Integer j = 1; j <= count; j++) {
+                    lua_rawgeti(L, -1, j);
+                    if (lua_type(L, -1) != LUA_TNUMBER) {
+                        luaL_error(L, "failed: a step's %s curve is numbers", name);
+                    }
+                    values[n++] = lua_tonumber(L, -1);
+                    lua_pop(L, 1);
+                }
+            } else {
+                luaL_error(L, "failed: a step's %s is a number or a curve {a, b, ...}", name);
+            }
+            for (uint8_t j = 0; j < n; j++) {
+                if ((values[j] < lo) || (values[j] > hi)) {
+                    luaL_error(L, "failed: %s %f is out of range %f .. %f", name, values[j], lo, hi);
+                }
+                s.expr[kind][j] = (int16_t)lround(values[j] * scale);
+            }
+            s.exprPoints[kind] = n;
+            lua_pop(L, 1);
+        }
+    }
+
     void readStep(lua_State *L, int index, Step &s, const Defaults &d, bool fresh)
     {
         index = lua_absindex(L, index);
@@ -1117,6 +1259,7 @@ namespace
             s.offset = (float)v;
         }
         optBoolean(L, index, "tie", s.tie);
+        readExpressions(L, index, s);
         activeGiven = optBoolean(L, index, "active", s.active);
         if (fresh && !activeGiven) {
             /* a table in a pattern's data plays unless it says not to */
@@ -2039,6 +2182,13 @@ namespace
             lua_setfield(L, -2, "velocity");
             lua_pushinteger(L, e.step + 1);
             lua_setfield(L, -2, "step");
+            if (e.kind == KindExpr) {
+                /* a step's expression for its note: its kind and value */
+                lua_pushstring(L, ExprNames[(e.exprKind - 1) % ExprKinds]);
+                lua_setfield(L, -2, "expression");
+                lua_pushnumber(L, e.exprValue);
+                lua_setfield(L, -2, "value");
+            }
             lua_rawseti(L, -2, (lua_Integer)i + 1);
         }
         return (1);
@@ -2063,6 +2213,24 @@ namespace
         lua_setfield(L, -2, "tie");
         lua_pushboolean(L, s.active);
         lua_setfield(L, -2, "active");
+        /* its expressions: a value, or the curve's points */
+        for (uint8_t kind = 0; kind < ExprKinds; kind++) {
+            const uint8_t n = s.exprPoints[kind];
+            if (n == 0) {
+                continue;
+            }
+            const double scale = (kind == 0) ? 100.0 : 10000.0;
+            if (n == 1) {
+                lua_pushnumber(L, s.expr[kind][0] / scale);
+            } else {
+                lua_createtable(L, n, 0);
+                for (uint8_t j = 0; j < n; j++) {
+                    lua_pushnumber(L, s.expr[kind][j] / scale);
+                    lua_rawseti(L, -2, j + 1);
+                }
+            }
+            lua_setfield(L, -2, ExprNames[kind]);
+        }
     }
 
     int p_get(lua_State *L)
@@ -2346,6 +2514,8 @@ void pattern_stats(lua_State *L)
     lua_setfield(L, -2, "noteOffs");
     lua_pushinteger(L, (lua_Integer)timedNotes);
     lua_setfield(L, -2, "timedNotes");
+    lua_pushinteger(L, (lua_Integer)exprSent);
+    lua_setfield(L, -2, "expressions");
     lua_pushinteger(L, (lua_Integer)lateMaxUs);
     lua_setfield(L, -2, "lateUs");
     lua_pushinteger(L, (lua_Integer)lateNotes);
@@ -2376,7 +2546,7 @@ size_t pattern_describe(char *buffer, size_t size)
                            size,
                            "\"patterns\":%d,\"notes\":%llu,\"noteOffs\":%llu,\"timedNotes\":%llu,"
                            "\"lateUs\":%lu,\"gapUs\":%lu,\"lateNotes\":%llu,\"skippedSteps\":%llu,"
-                           "\"droppedEvents\":%llu",
+                           "\"droppedEvents\":%llu,\"expressions\":%llu",
                            active,
                            (unsigned long long)notesOn,
                            (unsigned long long)notesOff,
@@ -2385,6 +2555,7 @@ size_t pattern_describe(char *buffer, size_t size)
                            (unsigned long)gapMaxUs,
                            (unsigned long long)lateNotes,
                            (unsigned long long)skippedSteps,
-                           (unsigned long long)droppedEvents);
+                           (unsigned long long)droppedEvents,
+                           (unsigned long long)exprSent);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

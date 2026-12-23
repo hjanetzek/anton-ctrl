@@ -38,7 +38,10 @@ void midiFromOutside(int port, const uint8_t *bytes, size_t length, const char *
  * queue is full (dropped). One thread per tag (the client's delivery
  * thread). */
 bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int tag,
-                           const char *source, uint64_t monotonicUs = 0);
+                           const char *source, uint64_t monotonicUs = 0, uint32_t noteId = 0,
+                           uint8_t exprKind = 0, float exprValue = 0);
+/* (noteId, exprKind, exprValue: the id the input stage gave a note's
+ * message and the expression it carries, API 22: hostnotes.h) */
 /* (monotonicUs, not 0: when it arrived, CLOCK_MONOTONIC us, the JACK
  * event's frame as the delivery thread hands it over: the clock, Start,
  * Stop, Continue and Song Position carry it into the firmware, whose
@@ -60,7 +63,12 @@ void midiPollOutput(void);
 int midiPortByName(const char *name);
 /* what the firmware sends, also to this (the control port's vmidi log, the
  * library's events): complete messages, firmware thread. Up to four. */
-void midiAddOutputTap(HostMidiSink tap);
+void midiAddOutputTap(HostMidiSink tap, HostExpressionSink expression = nullptr);
+/* (expression: the notes' expressions as such, API 22; a tap without gets
+ * them in the plain encoding: pressure as poly pressure, the others not) */
+/* the expressions an output that takes only bytes could not take (pitch,
+ * timbre in the plain encoding) */
+uint64_t midiExpressionPlainDropped(void);
 /* the library: whether the source with tag (1-72) takes stamped messages
  * (its JACK client; hostMidiTimedCheck), its output tap reading
  * hostMidiOutputTime() */

@@ -65,6 +65,9 @@
 #include "runtime.h"
 #include "state.h"
 #include "portmap.h"
+#include "hostnotes.h"
+/* zynthian's ring, vendored (anton_source_note_rings checks a ring by it) */
+#include "../../third_party/zynring/zynring.h"
 #ifdef HOST_WITH_JACK
 #include "jackmidi.h"
 #endif
@@ -434,6 +437,10 @@ struct SlotState {
     int route[hostPortCount] = { HostRoutePort, HostRoutePort, HostRoutePort, HostRoutePort,
                                  HostRoutePort, HostRoutePort, HostRoutePort };
     uint64_t mapDropped = 0;
+    /* the note rings zynthian gave (anton_source_note_rings, API 22): the
+     * slot's, kept across loads (forgetSource) until replaced */
+    void *noteOutRing = nullptr;
+    void *noteInRing = nullptr;
     /* the view events polled */
     uint32_t structureHash = 0;
     uint32_t viewHash = 0;
@@ -1047,6 +1054,30 @@ void dropWidgets(anton_runtime *rt, int slot)
 
 /* --- the port map (anton_source_ports; docs/port-map-plan.md) --- */
 
+/* firmware thread: the slot's cycles (its JACK client's, its host-I/O
+ * port's) told the outputs' encodings and the note rings (API 22) */
+void syncNotes(SlotState &state)
+{
+    MidiCycle *cores[2] = {
+#ifdef HOST_WITH_JACK
+        state.jack ? &state.jack->core() : nullptr,
+#else
+        nullptr,
+#endif
+        state.hostio ? &state.hostio->io.core : nullptr
+    };
+    for (MidiCycle *core : cores) {
+        if (!core) {
+            continue;
+        }
+        for (int i = 0; i < hostPortCount; i++) {
+            core->setEncoding(i, state.map.given ? state.map.encoding[i] : 0);
+        }
+        /* (returns at once when the ring written is the same) */
+        core->setNoteRings(state.noteOutRing, state.noteInRing);
+    }
+}
+
 /* firmware thread: the slot's routes made (the host's map, else the
  * default) and handed to the firmware's side with the labels (Lua's
  * midi.portName/portRoute, the overlays relabelled) */
@@ -1063,6 +1094,7 @@ void applyPortMap(anton_runtime *rt, int slot)
     memcpy(state.route, route, sizeof route);
     const HostPortMap map = hostPortMapOf(state.map, route);
     hostSetPortMap(slot + 1, &map);
+    syncNotes(state);
 }
 
 /* firmware thread, ten times a second: a default map follows the preset's
@@ -1146,6 +1178,40 @@ uint32_t timedPeriodTap(int tag)
     return state.hostio ? state.hostio->io.core.periodUs()
            : state.jack ? state.jack->periodUs()
                         : 0;
+}
+
+/* firmware thread: a note's expression (hostNoteExpression) to the cycle
+ * of the source that sent it, as its port map routes the note's output */
+void expressionTap(int port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind, float value)
+{
+    anton_runtime *rt = current;
+    if (!rt || port < 0) {
+        return;
+    }
+    const int owner = hostMidiOutputOwner();
+    const int output = hostPortOfSinkPort(port);
+    if (output < 0 || owner < 1 || owner > 72) {
+        return;
+    }
+    SlotState &state = rt->slots[owner - 1];
+    const int route = state.route[output];
+    if (route == HostRouteOff) {
+        return;
+    }
+    if (state.hostio) {
+        if (route == HostRouteChain) {
+            state.hostio->io.core.sendExpressionRouted(output, id, channel, key, kind, value,
+                                                       false, true, hostMidiOutputTime(),
+                                                       hostMidiOutputAhead());
+        }
+    }
+#ifdef HOST_WITH_JACK
+    else if (state.jack) {
+        state.jack->core().sendExpressionRouted(output, id, channel, key, kind, value, true,
+                                                route == HostRouteChain, hostMidiOutputTime(),
+                                                hostMidiOutputAhead());
+    }
+#endif
 }
 
 void outputTap(int port, int cable, const uint8_t *message, size_t length)
@@ -1767,6 +1833,7 @@ std::string setJackClient(anton_runtime *rt, int slot, const std::string &jackna
                + "\" could not be made (no JACK server, or the name is taken; see the log)";
     }
     state.jack = client;
+    syncNotes(state);
     return "";
 }
 #endif
@@ -1782,8 +1849,13 @@ void forgetSource(anton_runtime *rt, int slot)
         pushView(rt, slot, ANTON_VIEW_OVERLAY, rt->slots[slot].reportedDetail, 0);
     }
     anton_hostio *hostio = rt->slots[slot].hostio;
+    void *noteOutRing = rt->slots[slot].noteOutRing;
+    void *noteInRing = rt->slots[slot].noteInRing;
     rt->slots[slot] = SlotState();
     rt->slots[slot].hostio = hostio;
+    rt->slots[slot].noteOutRing = noteOutRing;
+    rt->slots[slot].noteInRing = noteInRing;
+    syncNotes(rt->slots[slot]);
     hostSetPortMap(slot + 1, nullptr);
     dropWidgets(rt, slot);
     {
@@ -2117,7 +2189,7 @@ ANTON_EXPORT anton_runtime *anton_create(const anton_options *given)
     const char *through = getenv("ANTON_TEST_SYSEX_THROUGH");
     midiTaggedSysexThrough = through && strcmp(through, "1") == 0;
     hostMidiStart();
-    midiAddOutputTap(outputTap);
+    midiAddOutputTap(outputTap, expressionTap);
     midiSetTimedTap(timedTap, timedPeriodTap);
     runtimeAddPipeTap(pipeTap);
     runtimeSetSlotOutputs(slotOutputs);
@@ -2470,6 +2542,52 @@ ANTON_EXPORT int anton_source_ports(anton_runtime *rt, int slot, const char *jso
         return ANTON_OK;
     });
     return submit(rt, c, timeout_ms);
+}
+
+/* --- the note rings (API 22; docs/note-ids-plan.md N1) --- */
+
+/* a cycle's note figures as JSON members (a leading comma) */
+std::string noteCycleJson(const MidiCycleStats &stats)
+{
+    char text[512];
+    snprintf(text, sizeof text,
+             ",\"idsIn\":%llu,\"expressionPlaced\":%llu,\"expressionDropped\":%llu,"
+             "\"ring\":{\"attached\":%s,\"records\":%llu,\"dropped\":%llu,\"noReader\":%llu,"
+             "\"evicted\":%llu}",
+             (unsigned long long)stats.idsIn, (unsigned long long)stats.expressionPlaced,
+             (unsigned long long)stats.expressionDropped, stats.ringAttached ? "true" : "false",
+             (unsigned long long)stats.ringRecords, (unsigned long long)stats.ringDropped,
+             (unsigned long long)stats.ringNoReader, (unsigned long long)stats.ringEvicted);
+    return text;
+}
+
+ANTON_EXPORT int anton_source_note_rings(anton_runtime *rt, int slot, void *out_ring,
+                                         void *in_ring)
+{
+    int problem = checkRuntime(rt);
+    if (problem) {
+        return problem;
+    }
+    if (slot < 0 || slot >= 72) {
+        return fail(ANTON_EINVAL, "slot " + std::to_string(slot) + " is not 0-71");
+    }
+    for (void *ring : { out_ring, in_ring }) {
+        const zynring *r = (const zynring *)ring;
+        if (r && zynring_check(r, ZYNRING_VERSION, sizeof(zynring_midi)) != 0) {
+            return fail(ANTON_EINVAL, "not a zynring v2 ring of zynring_midi records (magic, "
+                                      "version 2, record size 32, a capacity a power of 2)");
+        }
+    }
+    CommandPtr c = command([rt, slot, out_ring, in_ring](Command &self) {
+        SlotState &state = rt->slots[slot];
+        state.noteOutRing = out_ring;
+        state.noteInRing = in_ring;
+        syncNotes(state);
+        hostLogf("host: slot %d: note rings: out %s, in %s", slot, out_ring ? "attached" : "none",
+                 in_ring ? "attached (not read yet)" : "none");
+        return ANTON_OK;
+    });
+    return submit(rt, c, 5000);
 }
 
 ANTON_EXPORT int anton_source_layout(anton_runtime *rt, int slot, const char *layout)
@@ -3901,6 +4019,23 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
         out += ",\"modulation\":" + hostModulationJson();
         out += ",\"midiAt\":" + hostMidiAtJson();
         out += std::string(",\"rtGuard\":") + (hostRealtimeGuardBuilt() ? "true" : "false");
+        {
+            /* note ids and expressions (API 22) */
+            const HostNoteStats n = hostNoteStats();
+            snprintf(text, sizeof text,
+                     ",\"noteIds\":{\"idsOut\":%llu,\"notesOut\":%llu,\"parents\":%llu,"
+                     "\"pendingExpired\":%llu,\"idsIn\":%llu,\"expressionSent\":%llu,"
+                     "\"expressionOut\":%llu,\"expressionLate\":%llu,"
+                     "\"expressionUnmatched\":%llu,\"evicted\":%llu,\"sounding\":%zu,"
+                     "\"plainDropped\":%llu}",
+                     (unsigned long long)n.idsOut, (unsigned long long)n.notesOut,
+                     (unsigned long long)n.parents, (unsigned long long)n.pendingExpired,
+                     (unsigned long long)n.idsIn, (unsigned long long)n.expressionSent,
+                     (unsigned long long)n.expressionOut, (unsigned long long)n.expressionLate,
+                     (unsigned long long)n.expressionUnmatched, (unsigned long long)n.evicted,
+                     n.sounding, (unsigned long long)midiExpressionPlainDropped());
+            out += text;
+        }
         std::vector<Source> sources;
         {
             std::lock_guard<std::mutex> guard(rt->sourceLock);
@@ -3937,7 +4072,10 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                                   : "\"" + std::string(portRouteName(state.route[i])) + "\"")
                            + ",\"label\":"
                            + (state.map.output[i].empty() ? std::string("null")
-                                                          : jsonText(state.map.output[i]));
+                                                          : jsonText(state.map.output[i]))
+                           + ",\"encoding\":\""
+                           + portEncodingName(state.map.given ? state.map.encoding[i] : 0)
+                           + "\"";
 #ifdef HOST_WITH_JACK
                     out += ",\"jackPort\":"
                            + (client.empty() ? std::string("null")
@@ -3969,7 +4107,7 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                          (unsigned long long)jack.droppedOut,
                          (unsigned long long)jack.aheadPlaced, (unsigned long long)jack.aheadLate,
                          (unsigned long long)jack.aheadDropped);
-                out += text + jsonText(client->name()) + "}";
+                out += text + jsonText(client->name()) + noteCycleJson(jack) + "}";
             }
 #endif
             if (const anton_hostio *io = rt->slots[source.slot].hostio) {
@@ -3987,6 +4125,7 @@ ANTON_EXPORT int anton_stats(anton_runtime *rt, char **json)
                          (unsigned long long)stats.aheadPlaced, (unsigned long long)stats.aheadLate,
                          (unsigned long long)stats.aheadDropped);
                 out += text;
+                out.insert(out.size() - 1, noteCycleJson(stats));
             }
             out += "}";
         }
@@ -4081,6 +4220,7 @@ ANTON_EXPORT anton_hostio *anton_hostio_open(anton_runtime *rt, int slot,
             return self.failWith(ANTON_EIO, "the host-I/O port could not be started");
         }
         state.hostio = io;
+        syncNotes(state);
         hostLogf("host: slot %d: a host-I/O port (%u Hz, up to %u frames a cycle), transport %s",
                  slot, rate, maxBlock, options.transport ? "followed" : "ignored");
         return ANTON_OK;

@@ -66,6 +66,10 @@ struct Tagged {
     /* micros() when it arrived (hostMidiInTaggedAt), if timed */
     bool timed;
     uint32_t micros;
+    /* its note's id and expression (hostMidiInTaggedNote), 0 none */
+    uint32_t noteId;
+    uint8_t exprKind;
+    float exprValue;
 };
 
 const size_t ringSize = 1024;
@@ -174,6 +178,9 @@ bool toTransport(const Tagged &in, MidiMessageTransport &out)
     }
     out = MidiMessageTransport(interface, port, channel, type, data1, data2);
     out.tag = in.tag;
+    out.noteId = in.noteId;
+    out.exprKind = in.exprKind;
+    out.exprValue = in.exprValue;
     if (in.timed) {
         /* its arrival: when the host had it, not when the interrupt read it */
         out.id = in.micros;
@@ -184,7 +191,8 @@ bool toTransport(const Tagged &in, MidiMessageTransport &out)
 } // namespace
 
 static bool inTagged(int port, const uint8_t *bytes, size_t length, int tag, bool timed,
-                     uint64_t monotonicUs);
+                     uint64_t monotonicUs, uint32_t noteId = 0, uint8_t exprKind = 0,
+                     float exprValue = 0);
 
 bool hostMidiInTagged(int port, const uint8_t *bytes, size_t length, int tag)
 {
@@ -197,8 +205,16 @@ bool hostMidiInTaggedAt(int port, const uint8_t *bytes, size_t length, int tag,
     return inTagged(port, bytes, length, tag, true, monotonicUs);
 }
 
+bool hostMidiInTaggedNote(int port, const uint8_t *bytes, size_t length, int tag,
+                          uint64_t monotonicUs, uint32_t noteId, uint8_t exprKind,
+                          float exprValue)
+{
+    return inTagged(port, bytes, length, tag, monotonicUs != 0, monotonicUs, noteId, exprKind,
+                    exprValue);
+}
+
 static bool inTagged(int port, const uint8_t *bytes, size_t length, int tag, bool timed,
-                     uint64_t monotonicUs)
+                     uint64_t monotonicUs, uint32_t noteId, uint8_t exprKind, float exprValue)
 {
     if ((port < 0) || (port >= hostMidiPorts) || !bytes || (length == 0) || (length > 3)
         || (bytes[0] == 0xF0) || (tag < 0) || ((tag > 72) && (tag != hostMidiTagTransport))) {
@@ -215,6 +231,9 @@ static bool inTagged(int port, const uint8_t *bytes, size_t length, int tag, boo
         record.timed = true;
         record.micros = (uint32_t)hostMicrosFromMonotonic(monotonicUs);
     }
+    record.noteId = noteId;
+    record.exprKind = exprKind;
+    record.exprValue = exprValue;
     std::lock_guard<std::mutex> guard(lock);
     if (count == ringSize) {
         dropped++;

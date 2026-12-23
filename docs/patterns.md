@@ -209,6 +209,21 @@ notes on that channel off (they play on from their next step), the note-triggere
 that channel let their held notes go (released); the held notes the arpeggiator reads (the
 context's `HeldNotes`) are released by the same messages.
 
+**Note ids and expression** (API 22, docs/mpe-plan.md A2, A6). Each note on gets a new id
+(`patternNewNoteId`: the host's `hostNoteIdOut`; each ratchet's, each pass's; a tie keeps the
+note and its id), kept in the pattern's `soundingId[note]`; its note on and its off carry it to
+the sink (`MidiSendNoteScope`: stamped, read at once by the timed output; through the port
+buffers, met again there, host/bsp/hostmidi.cpp). A step's expression (`pitch`/`bend`,
+`pressure`, `timbre`: a value, or a curve of 2-4 points) is kept per step as 1/100 semitone or
+1/10000 (`Step::expr`, 24 bytes a step) and made into events of their own (`KindExpr`, after
+the note's on at one time, before its off) when the step is: a value at the note's start; a
+curve sampled every 10 ms over the note (2-16 samples, linear between the points; the note's
+own length: each ratchet's, a tie's step). At its time an expression event goes to the note it
+belongs to while that sounds (`patternSendExpression`: the host's `hostNoteExpression`),
+stamped on the timed output (the host keeps it apart from the patterns' time-ordered ring: the
+made-ahead staging, key 0, never revised), at once otherwise. `p:render` lists them;
+`modulation.stats()` `expressions` counts them.
+
 **The main loop** (`pattern_run`, from `modulation_run`): the `onStep` callbacks, from the
 transport's position (at most one a step; a late main loop skips steps rather than calling twice).
 

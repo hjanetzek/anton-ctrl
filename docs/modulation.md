@@ -188,6 +188,17 @@ release it.
 `random`, `arp`: step sequences of notes the same interrupt plays, phase-locked to the
 transport, with every note's off guaranteed.
 
+**Expression targets** (API 22, docs/mpe-plan.md A6): `{ expression = "pitch" | "pressure" |
+"timbre" }` (`TargetKind::expression`): at each tick the modulation's value as that expression
+(pitch: `(offset + depth * g) * range` semitones, `g` -1..1; pressure and timbre: `offset +
+depth * g`, `g` 0..1, held to 0..1) to every note the context sounds
+(`modulationSendExpressionAll`: the host's `hostNoteExpressionAll`, which knows the context's
+sounding notes by their ids, its patterns' and its script's alike), when it moved (a step of
+1/254, 0.005 semitone) and the target's interval has passed (`rate`, as a parameter's), and at
+once when a note came (`modulationNotesOut`). Sent at the tick, not made ahead: a note's
+expression is per note, the made-ahead revisions are per target (open: making it ahead with
+the notes' own times).
+
 **Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
 `stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,
 `valueAt`, `get`, `isRunning`, `position`, `stats` are pure.

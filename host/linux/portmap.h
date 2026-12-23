@@ -19,6 +19,9 @@ struct PortMap {
                                  HostRoutePort, HostRoutePort, HostRoutePort };
     std::string output[hostPortCount]; /* labels, "" none */
     std::string input[hostPortCount];
+    /* the outputs' encodings (API 22, "encoding": MidiCycleEncoding: 0 the
+     * default, 1 plain, 2 mpe, 3 ids) */
+    int encoding[hostPortCount] = { 0, 0, 0, 0, 0, 0, 0 };
 };
 
 enum PortMapResult {
@@ -42,6 +45,8 @@ std::string shortPortLabel(const std::string &text);
  * 2; < 0 none known) */
 void defaultPortRoutes(int jackOut, int devicePorts, int route[hostPortCount]);
 
+/* "plain", "mpe", "ids", or "default" (0) */
+const char *portEncodingName(int encoding);
 /* "chain", "port", "null" */
 const char *portRouteName(int route);
 /* the routes that are not their output's own port, as words ("midi2 ->

@@ -29,6 +29,7 @@
 #include "usb/usb_host.h"
 #include "USBHost_t36.h"
 #include "hostapi.h"
+#include "hostnotes.h"
 #include "MidiOwner.h"
 
 #include <string>
@@ -239,6 +240,399 @@ int hostMidiHorizonOption(void)
     return midiHorizon.load(std::memory_order_relaxed);
 }
 
+/* --- note ids on the output side (docs/mpe-plan.md A2; hostnotes.h) ---
+ *
+ * The firmware thread's. Every note on that reaches the sink gets an id:
+ * the one its sender gave (midiSendNote: midi.sendNoteOn's, a pattern
+ * step's), else a new one; a note off the one its sender gave, else its
+ * key's oldest sounding (FIFO); poly pressure the newest; per source (the
+ * tag) and sink port. A note given an id that leaves through the
+ * firmware's port buffers (not stamped) is noted when it is sent
+ * (midiNoteSentHook: pending) and met again here as its bytes come out
+ * of each port it went to. */
+namespace
+{
+uint32_t outCounter = 0;
+std::atomic<uint32_t> inCounter{ 0 };
+
+HostNoteTable<1024> outNotes;
+
+struct PendingNote {
+    bool used = false;
+    uint8_t tag = 0;
+    uint8_t status = 0; /* 0x90, 0x80 */
+    uint8_t channel = 0; /* 0-15 */
+    uint8_t key = 0;
+    uint16_t expect = 0; /* the sink ports it goes to */
+    uint16_t done = 0;   /* and those it reached */
+    uint32_t seq = 0;
+    uint32_t atMs = 0;
+    MidiNoteMeta meta = { 0, 0, 0 };
+};
+const size_t maxPending = 256;
+PendingNote pending[maxPending];
+uint32_t pendingSeq = 0;
+
+struct PendingExpression {
+    bool used = false;
+    uint8_t tag = 0;
+    uint8_t kind = 0;
+    uint32_t id = 0;
+    float value = 0;
+    uint64_t micros64 = 0;
+    uint32_t atMs = 0;
+};
+const size_t maxPendingExpressions = 128;
+PendingExpression pendingExpressions[maxPendingExpressions];
+
+/* what the sink is handed now (hostMidiOutputNote) */
+MidiNoteMeta sinkNote = { 0, 0, 0 };
+HostExpressionSink expressionSink = nullptr;
+bool polling = false;
+
+HostNoteStats noteStats;
+
+uint16_t groupOf(uint8_t tag, int sinkPort)
+{
+    return (uint16_t)(tag * 16 + (sinkPort & 15));
+}
+
+/* the sink ports interface (MidiInterface::Type: 0 MIDI IO, 1 USB DEV, 2
+ * USB HOST, 3 all) and port reach */
+uint16_t sinkPortsOf(uint8_t interface, uint8_t port)
+{
+    uint16_t mask = 0;
+    if ((interface == 1 || interface == 3) && port <= 2) {
+        mask |= 1u << port;
+    }
+    if ((interface == 0 || interface == 3) && port <= 1) {
+        mask |= 1u << (3 + port);
+    }
+    if ((interface == 2 || interface == 3) && port <= 1) {
+        mask |= 1u << (hostMidiHostOut1 + port);
+    }
+    return mask;
+}
+
+void expirePending(uint32_t nowMs)
+{
+    for (PendingNote &p : pending) {
+        if (p.used && (uint32_t)(nowMs - p.atMs) > 200) {
+            p.used = false;
+            noteStats.pendingExpired++;
+        }
+    }
+    for (PendingExpression &e : pendingExpressions) {
+        if (e.used && (uint32_t)(nowMs - e.atMs) > 1000) {
+            e.used = false;
+            noteStats.expressionUnmatched++;
+        }
+    }
+}
+
+void notePending(uint8_t tag, uint8_t interface, uint8_t port, uint8_t status, uint8_t channel,
+                 uint8_t key)
+{
+    const uint32_t nowMs = millis();
+    expirePending(nowMs);
+    const uint8_t kind = (status & 0xF0) == 0x90 ? 0x90 : 0x80;
+    const uint8_t ch = (uint8_t)((channel - 1) & 0x0F);
+    /* the same note again (all interfaces, then each of them: MidiAll's
+     * send passes here for both): one entry, its ports together */
+    for (PendingNote &p : pending) {
+        if (p.used && p.tag == tag && p.status == kind && p.channel == ch && p.key == (key & 0x7F)
+            && p.meta.id == midiSendNote.id && !(p.done & sinkPortsOf(interface, port))) {
+            p.expect |= sinkPortsOf(interface, port);
+            return;
+        }
+    }
+    PendingNote *slot = nullptr;
+    for (PendingNote &p : pending) {
+        if (!p.used) {
+            slot = &p;
+            break;
+        }
+    }
+    if (!slot) {
+        /* full: the oldest goes */
+        for (PendingNote &p : pending) {
+            if (!slot || (int32_t)(p.seq - slot->seq) < 0) {
+                slot = &p;
+            }
+        }
+        noteStats.pendingExpired++;
+    }
+    slot->used = true;
+    slot->tag = tag;
+    slot->status = kind;
+    slot->channel = ch;
+    slot->key = key & 0x7F;
+    slot->expect = sinkPortsOf(interface, port);
+    slot->done = 0;
+    slot->seq = ++pendingSeq;
+    slot->atMs = nowMs;
+    slot->meta = midiSendNote;
+}
+
+/* the pending note the message on sinkPort is, if any: its meta, taken */
+bool takePending(uint8_t tag, int sinkPort, uint8_t status, uint8_t channel, uint8_t key,
+                 MidiNoteMeta &meta)
+{
+    PendingNote *best = nullptr;
+    const uint16_t bit = (uint16_t)(1u << (sinkPort & 15));
+    for (PendingNote &p : pending) {
+        if (p.used && p.tag == tag && p.status == status && p.channel == channel && p.key == key
+            && (p.expect & bit) && !(p.done & bit) && (!best || (int32_t)(p.seq - best->seq) < 0)) {
+            best = &p;
+        }
+    }
+    if (!best) {
+        return false;
+    }
+    meta = best->meta;
+    best->done |= bit;
+    if ((best->done & best->expect) == best->expect) {
+        best->used = false;
+    }
+    return true;
+}
+
+void deliverExpression(uint8_t tag, int sinkPort, uint32_t id, uint8_t channel, uint8_t key,
+                       uint8_t kind, float value, uint64_t micros64);
+
+/* the expressions waiting for the note id (its note on came out on sinkPort
+ * now) */
+void releaseExpressions(uint8_t tag, int sinkPort, uint32_t id, uint8_t channel, uint8_t key)
+{
+    for (PendingExpression &e : pendingExpressions) {
+        if (e.used && e.tag == tag && e.id == id) {
+            deliverExpression(tag, sinkPort, id, channel, key, e.kind, e.value, e.micros64);
+            e.used = false;
+            noteStats.expressionLate++;
+        }
+    }
+}
+
+/* the note meta of a message going to the sink (given: its sender's, a
+ * stamped one's), the output's table updated */
+MidiNoteMeta noteMetaOut(uint8_t tag, int sinkPort, const uint8_t *m, size_t n,
+                         const MidiNoteMeta *given)
+{
+    MidiNoteMeta meta = { 0, 0, 0 };
+    if (n < 3 || m[0] < 0x80 || m[0] >= 0xF0) {
+        return meta;
+    }
+    const uint8_t type = m[0] & 0xF0;
+    const uint8_t channel = m[0] & 0x0F;
+    const uint8_t key = m[1] & 0x7F;
+    const uint16_t group = groupOf(tag, sinkPort);
+    if (type == 0x90 && m[2] > 0) {
+        if (given && given->id) {
+            meta = *given;
+        } else if (!takePending(tag, sinkPort, 0x90, channel, key, meta)) {
+            meta.id = hostNoteIdOut();
+        }
+        if (!meta.id) {
+            meta.id = hostNoteIdOut();
+        }
+        outNotes.on(group, channel, key, meta.id);
+        noteStats.notesOut++;
+        if (meta.parent) {
+            noteStats.parents++;
+        }
+        releaseExpressions(tag, sinkPort, meta.id, channel, key);
+    } else if (type == 0x80 || type == 0x90) {
+        MidiNoteMeta from = { 0, 0, 0 };
+        if (given && given->id) {
+            from = *given;
+        } else {
+            takePending(tag, sinkPort, 0x80, channel, key, from);
+        }
+        meta.id = from.id ? outNotes.offId(group, channel, key, from.id)
+                          : outNotes.off(group, channel, key);
+    } else if (type == 0xA0) {
+        meta.id = outNotes.newest(group, channel, key);
+    } else if (type == 0xB0 && (key == 123 || key == 120)) {
+        outNotes.endChannel(group, channel);
+    }
+    return meta;
+}
+
+/* a message to the sink with its note meta */
+void toSink(HostMidiSink sink, int port, int cable, const uint8_t *m, size_t n, uint8_t tag,
+            const MidiNoteMeta *given)
+{
+    sinkOwner = tag;
+    sinkNote = noteMetaOut(tag, port, m, n, given);
+    sink(port, cable, m, n);
+    sinkNote = { 0, 0, 0 };
+    sinkOwner = 0;
+}
+} // namespace
+
+uint32_t hostNoteIdOut(void)
+{
+    outCounter = (outCounter + 1) & (hostNoteCounterMask & ~hostNoteInputBit);
+    if (outCounter == 0) {
+        outCounter = 1;
+    }
+    noteStats.idsOut++;
+    return (hostNoteOrigin << 28) | outCounter;
+}
+
+uint32_t hostNoteIdIn(void)
+{
+    uint32_t counter = (inCounter.fetch_add(1, std::memory_order_relaxed) + 1)
+                       & (hostNoteCounterMask & ~hostNoteInputBit);
+    if (counter == 0) {
+        counter = 1;
+    }
+    return (hostNoteOrigin << 28) | hostNoteInputBit | counter;
+}
+
+uint32_t hostMidiOutputNote(uint32_t *parent, uint8_t *flags)
+{
+    if (parent) {
+        *parent = sinkNote.parent;
+    }
+    if (flags) {
+        *flags = sinkNote.flags;
+    }
+    return sinkNote.id;
+}
+
+void hostMidiSetExpressionSink(HostExpressionSink sink)
+{
+    expressionSink = sink;
+}
+
+namespace
+{
+void deliverExpression(uint8_t tag, int sinkPort, uint32_t id, uint8_t channel, uint8_t key,
+                       uint8_t kind, float value, uint64_t micros64)
+{
+    if (!expressionSink) {
+        return;
+    }
+    sinkOwner = tag;
+    sinkTime = micros64 ? hostMonotonicFromMicros(micros64) : 0;
+    /* stamped: placed by its time, apart from the patterns' ring (it need
+     * not come in time order); never revised */
+    sinkAhead = micros64 ? midiAheadWord(0, 0) : 0;
+    sinkNote = { id, 0, 0 };
+    expressionSink(sinkPort, id, channel, key, kind, value);
+    noteStats.expressionOut++;
+    sinkNote = { 0, 0, 0 };
+    sinkAhead = 0;
+    sinkTime = 0;
+    sinkOwner = 0;
+}
+
+/* the expression to the ports the note sounds on: false when it sounds on
+ * none */
+bool expressionToNote(uint8_t tag, uint32_t id, uint8_t kind, float value, uint64_t micros64)
+{
+    bool found = false;
+    for (const auto &e : outNotes.entries) {
+        if (e.used && e.id == id && (e.group >> 4) == tag) {
+            deliverExpression(tag, e.group & 15, id, e.channel, e.key, kind, value, micros64);
+            found = true;
+        }
+    }
+    return found;
+}
+} // namespace
+
+bool hostNoteExpression(uint8_t tag, uint32_t id, uint8_t kind, float value, uint64_t micros64)
+{
+    if (kind == HostExprNone || kind >= hostExprKinds || id == 0) {
+        return false;
+    }
+    noteStats.expressionSent++;
+    if (expressionToNote(tag, id, kind, value, micros64)) {
+        return true;
+    }
+    /* its note on still in the ports' buffers: out first */
+    if (outputSink && !polling) {
+        usb_midi_flush_output();
+        hostMidiPollOutput(outputSink);
+        if (expressionToNote(tag, id, kind, value, micros64)) {
+            return true;
+        }
+    }
+    /* not out yet (a DIN line busy): when it comes, for a second; a note
+     * neither sounding nor on its way gets none */
+    expirePending(millis());
+    bool coming = false;
+    for (const PendingNote &p : pending) {
+        coming = coming || (p.used && p.tag == tag && p.status == 0x90 && p.meta.id == id);
+    }
+    if (!coming) {
+        noteStats.expressionUnmatched++;
+        return false;
+    }
+    for (PendingExpression &e : pendingExpressions) {
+        if (!e.used) {
+            e.used = true;
+            e.tag = tag;
+            e.id = id;
+            e.kind = kind;
+            e.value = value;
+            e.micros64 = micros64;
+            e.atMs = millis();
+            return true;
+        }
+    }
+    noteStats.expressionUnmatched++;
+    return false;
+}
+
+int hostNoteExpressionAll(uint8_t tag, uint8_t kind, float value, uint64_t micros64)
+{
+    if (kind == HostExprNone || kind >= hostExprKinds) {
+        return 0;
+    }
+    int n = 0;
+    for (const auto &e : outNotes.entries) {
+        if (e.used && (e.group >> 4) == tag) {
+            deliverExpression(tag, e.group & 15, e.id, e.channel, e.key, kind, value, micros64);
+            n++;
+        }
+    }
+    noteStats.expressionSent += (uint64_t)n;
+    return n;
+}
+
+namespace
+{
+HostNoteTable<512> inNotes;
+}
+
+uint32_t hostNoteIdsInput(uint8_t interface, uint8_t port, const uint8_t *bytes, size_t length,
+                          uint8_t *kind, float *value)
+{
+    const HostNoteDecoded d = hostNoteDecodePlain(inNotes, (uint16_t)(interface * 4 + port), bytes,
+                                                  length, [] {
+                                                      noteStats.idsIn++;
+                                                      return hostNoteIdIn();
+                                                  });
+    if (kind) {
+        *kind = d.kind;
+    }
+    if (value) {
+        *value = d.value;
+    }
+    return d.id;
+}
+
+HostNoteStats hostNoteStats(void)
+{
+    HostNoteStats out = noteStats;
+    out.sounding = outNotes.sounding();
+    out.evicted = outNotes.evicted;
+    return out;
+}
+
 extern "C" uint8_t hostMidiOwnerTag(void)
 {
     return midiOwnerTag;
@@ -254,9 +648,7 @@ static void assemble(Assembler &a, uint8_t b, int port, HostMidiSink sink, int c
 {
     auto emit = [&](const std::vector<uint8_t> &m, uint8_t tag) {
         if (sink && !m.empty()) {
-            sinkOwner = tag;
-            sink(port, cable, m.data(), m.size());
-            sinkOwner = 0;
+            toSink(sink, port, cable, m.data(), m.size(), tag, nullptr);
         }
     };
     if (b >= 0xF8) {
@@ -453,6 +845,11 @@ void hostMidiPoll(HostMidiSink sink)
 void hostMidiPollOutput(HostMidiSink sink)
 {
     outputSink = sink;
+    struct Polling {
+        bool was;
+        Polling() : was(polling) { polling = true; }
+        ~Polling() { polling = was; }
+    } guard;
     for (int slot = 0; slot < 2; slot++) {
         uint32_t packets[256];
         size_t n;
@@ -536,6 +933,11 @@ const char *hostMidiPortName(int port)
 #include "luaPattern.h"
 #include "luaMidi.h"
 
+/* luaModulation.cpp's (docs/mpe-plan.md A6) */
+extern int (*modulationSendExpressionAll)(uint8_t tag, uint8_t kind, float value,
+                                          uint64_t micros64);
+extern uint64_t (*modulationNotesOut)(void);
+
 namespace
 {
 
@@ -574,15 +976,13 @@ bool sendAt(uint8_t tag, MidiInterface::Type interface, uint8_t port, const uint
         default:
             return false;
     }
-    sinkOwner = tag;
     sinkTime = hostMonotonicFromMicros(micros64);
     sinkBeats = gen ? beats : -1;
     sinkGen = gen;
-    outputSink(sinkPort, 0, bytes, length);
+    toSink(outputSink, sinkPort, 0, bytes, length, tag, &midiSendNote);
     sinkTime = 0;
     sinkBeats = -1;
     sinkGen = 0;
-    sinkOwner = 0;
     return true;
 }
 
@@ -639,6 +1039,11 @@ struct TimedHooks {
         midiAheadSend = aheadSend;
         midiAheadRevise = aheadRevise;
         midiAheadRevision = aheadRevision;
+        midiNoteSentHook = notePending;
+        patternNewNoteId = hostNoteIdOut;
+        patternSendExpression = hostNoteExpression;
+        modulationSendExpressionAll = hostNoteExpressionAll;
+        modulationNotesOut = [] { return noteStats.notesOut; };
     }
 } timedHooks;
 

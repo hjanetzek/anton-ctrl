@@ -16,6 +16,8 @@
 #   an.source_layout(2, "mini")          # a project's Mini layout (API 11)
 #   an.source_load(2, "HARP 2.4.eproj")  # page_view(2)["grid"]: 4 x 2
 #   an.source_ports(1, {"outputs": {"midi1": {"label": "Chain", "to": "chain"}}})
+#   an.source_ports(1, {"outputs": {"midi1": {"to": "chain", "encoding": "ids"}}})  # API 22
+#   an.source_note_rings(1, ring_address)   # API 22: zynthian's zynring v2 note ring (N1)
 #   an.read_lanes()  -> [(slot, name, value, seq)]
 #   an.read_lane_samples() -> [LaneSample(slot, lane_id, name, time_us, jack_frames, value, seq,
 #                                          lane_seq, lost)]
@@ -43,7 +45,7 @@ import os
 import struct
 
 # additions only: a library of this API or newer works (anton.h "Versions")
-ANTON_API_VERSION = 21
+ANTON_API_VERSION = 22
 # breaking changes: required exactly (a library without anton_abi_version is ABI 1)
 ANTON_ABI_VERSION = 1
 
@@ -399,8 +401,11 @@ class anton:
 			"anton_widget_frame": (i, [p, i, i, out, ctypes.POINTER(i), ctypes.POINTER(ctypes.c_uint32)]),
 			"anton_touch_control": (i, [p, i, i, i, ctypes.c_float, ctypes.c_float, i, i]),
 			"anton_pot_control": (i, [p, i, i, i, i, i, i]),
+			# API 22 (note ids)
+			"anton_source_note_rings": (i, [p, i, p, p]),
 		}
-		optional = ("anton_lane_horizon", "anton_lane_reader_horizon", "anton_lane_reader_try_read")
+		optional = ("anton_lane_horizon", "anton_lane_reader_horizon", "anton_lane_reader_try_read",
+			"anton_source_note_rings")
 		for name, (restype, argtypes) in signatures.items():
 			if name in optional and not hasattr(lib, name):
 				continue
@@ -520,13 +525,32 @@ class anton:
 		{"outputs": {"midi1": {"label": "Chain", "to": "chain"}, "usbdev1":
 		{"label": "Off", "to": None}, ...}, "inputs": {"midi1": {"label":
 		"Keys"}}, "merge": False}, ids midi1, midi2, usbdev1, usbdev2,
-		usbhost1, usbhost2, ctrl; "to" "chain", "port" or None. None: back
+		usbhost1, usbhost2, ctrl; "to" "chain", "port" or None; "encoding"
+		(API 22) "plain", "mpe", "ids" or None (the default). None: back
 		to the default. A refused map raises AntonError (EINVAL, EREFUSED for
 		two interfaces of one port to the chain without "merge"), its reason
 		in the message."""
 		text = map if isinstance(map, str) or map is None else json.dumps(map)
 		return self._check("anton_source_ports", self.libanton.anton_source_ports(
 			self.rt, slot, _bytes(text), timeout_ms))
+
+	def source_note_rings(self, slot, out_ring=None, in_ring=None):
+		"""zynthian's note rings for slot (API 22; include/anton.h
+		anton_source_note_rings): out_ring the address (an int, or a ctypes
+		object or pointer) of a zynring v2 ring of zynring_midi records the
+		slot's audio thread writes with each note's id and parent; in_ring
+		one it is to read (N2: kept, not read yet); None for none. Returns
+		once no cycle uses an old ring. Raises AntonError (EINVAL) for
+		something that is not such a ring."""
+		def address(ring):
+			if ring is None:
+				return None
+			if isinstance(ring, int):
+				return ring
+			return ctypes.cast(ring, ctypes.c_void_p).value if isinstance(ring, ctypes._Pointer) \
+				else ctypes.addressof(ring)
+		return self._check("anton_source_note_rings", self.libanton.anton_source_note_rings(
+			self.rt, slot, address(out_ring), address(in_ring)))
 
 	# --- page views and input ---
 

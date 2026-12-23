@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """make_presets.py - the banks of presets shipped with Anton
 (presets/Automation/*.eproj: modulation sources; presets/Sequencer/*.eproj:
-note patterns; presets/README.md) made from their sources: the layouts
+note patterns; presets/MPE/*.eproj: note ids and per-note expression;
+presets/README.md) made from their sources: the layouts
 here, the Lua in tools/presets/ (common.lua, lfo.lua, sequencer.lua and each
 preset's own), written as editor projects (.eproj, schemaVersion 3, an mk2
 layout of one page or more and, where a preset has one, an Electra One Mini
@@ -647,10 +648,101 @@ def euclid_drums_mini(mk2):
     return {"pages": [v[0] for v in DRUM_VOICES] + ["Setup"], "grid": grid, "labels": labels}
 
 
+# --- the MPE bank: note ids and per-note expression (docs/mpe-plan.md A7) ---
+
+MPE_DIVISIONS = ["1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"]
+
+
+def mpe_monitor():
+    grid = [(0, 0, scope(40, WHITE, 6, 3, "Notes")),
+            (4, 0, pad(1, "Thru", GREEN)),
+            (4, 1, fader(2, "Bend range", BLUE, 1, 48, 48, "fmtSemitones"))]
+    labels = [(0, 0, label(50, "Notes in: id, pressure, pitch, timbre", WHITE, 6)),
+              (4, 0, label(51, "Monitor", WHITE, 6))]
+    return {
+        "name": "MPE Monitor", "page": "Monitor",
+        "sources": ["mpe.lua", "mpe_monitor.lua"],
+        "description": "The notes that come in on Port 1, each with its note id (Anton's), and "
+                       "the expressions that reach each one: pressure (from poly pressure), "
+                       "pitch and timbre (once the host decodes MPE). Thru plays them on to "
+                       "Port 1, each made from the note it plays, its expressions after it.",
+        "devices": [("Controls", 1), ("Notes", 1)],
+        "grid": grid, "labels": labels, "header": MPE_HEADER,
+    }
+
+
+def expressive_steps():
+    grid = [(0, 0, scope(40, ORANGE, 6, 3, "Steps")),
+            (4, 0, fader(1, "Root", ORANGE, 24, 96, 48, "fmtNote")),
+            (4, 1, choice(2, "Division", ORANGE, MPE_DIVISIONS, MPE_DIVISIONS.index("1/8"))),
+            (4, 2, fader(3, "Channel", ORANGE, 1, 16, 1)),
+            (5, 0, fader(4, "Swell", ORANGE, 0, 100, 80, "fmtPercent")),
+            (5, 1, fader(5, "Glide", BLUE, -12, 12, 2, "fmtSemitones")),
+            (5, 2, fader(6, "Wobble", PURPLE, 0, 100, 30, "fmtPercent")),
+            (5, 3, fader(7, "Rate", PURPLE, 0, 100, 60, "fmtWobbleRate"))]
+    labels = [(0, 0, label(50, "Steps", ORANGE, 6)), (4, 0, label(51, "Pattern", ORANGE, 6)),
+              (5, 0, label(52, "Expression", BLUE, 6))]
+    return {
+        "name": "Expressive Steps", "page": "Steps",
+        "sources": ["mpe.lua", "expressive_steps.lua"],
+        "description": "Eight steps played by Anton's engine on the transport, each note with "
+                       "its own expression: a pressure swell over the note (Swell), a pitch "
+                       "glide of every second note (Glide, semitones) and the timbre of every "
+                       "note moved by an LFO (Wobble, Rate). Pressure goes out as poly "
+                       "pressure; pitch and timbre need a host that takes per-note expression "
+                       "(zynthian's note ring, MPE).",
+        "devices": [("Controls", 1), ("Notes", 1)],
+        "grid": grid, "labels": labels, "header": MPE_HEADER,
+    }
+
+
+def mpe_arp():
+    grid = [(0, 0, scope(40, GREEN, 6, 3, "Arp")),
+            (4, 0, fader(1, "Rate", GREEN, 1, 32, 8, "fmtSteps")),
+            (4, 1, fader(2, "Gate", GREEN, 5, 100, 50, "fmtPercent")),
+            (4, 2, choice(3, "Mode", GREEN, ["Up", "Down", "Order"], 0)),
+            (4, 3, fader(4, "Octaves", GREEN, 1, 4, 1)),
+            (4, 4, fader(5, "Channel", GREEN, 1, 16, 1))]
+    labels = [(0, 0, label(50, "Held notes, arpeggiated", GREEN, 6)),
+              (4, 0, label(51, "Arp", GREEN, 6))]
+    return {
+        "name": "MPE Arp", "page": "Arp",
+        "sources": ["mpe.lua", "mpe_arp.lua"],
+        "description": "The notes held on Port 1, arpeggiated (up, down or as pressed, over "
+                       "1-4 octaves). Each note of the arp is made from the held note it plays "
+                       "(its parent, during the parent's life), and the held note's pressure "
+                       "and pitch follow onto it while it sounds.",
+        "devices": [("Controls", 1), ("Notes", 1)],
+        "grid": grid, "labels": labels, "header": MPE_HEADER,
+    }
+
+
+def echo():
+    grid = [(0, 0, scope(40, PURPLE, 6, 3, "Echo")),
+            (4, 0, fader(1, "Time", PURPLE, 50, 2000, 250)),
+            (4, 1, fader(2, "Repeats", PURPLE, 1, 4, 3)),
+            (4, 2, fader(3, "Feedback", PURPLE, 10, 100, 70, "fmtPercent")),
+            (4, 3, fader(4, "Channel", PURPLE, 1, 16, 1))]
+    labels = [(0, 0, label(50, "Echoes of each note", PURPLE, 6)),
+              (4, 0, label(51, "Echo", PURPLE, 6))]
+    return {
+        "name": "Echo", "page": "Echo",
+        "sources": ["mpe.lua", "echo.lua"],
+        "description": "Each note on Port 1 plays at once and again 1-4 times, Time ms apart, "
+                       "each echo softer by Feedback. Each echo is made from the note it echoes "
+                       "from that note's start (replay): the note's expressions (pressure, "
+                       "pitch) are replayed onto every echo, shifted to its start.",
+        "devices": [("Controls", 1), ("Notes", 1)],
+        "grid": grid, "labels": labels, "header": MPE_HEADER,
+    }
+
+
 PRESETS = [("Automation", "Basic_LFO", basic_lfo), ("Automation", "Dual_LFO", dual_lfo),
            ("Automation", "Envelope", envelope), ("Automation", "Steps", steps),
            ("Automation", "Random", random_preset),
-           ("Sequencer", "Step_Seq", step_seq), ("Sequencer", "Euclid_Drums", euclid_drums)]
+           ("Sequencer", "Step_Seq", step_seq), ("Sequencer", "Euclid_Drums", euclid_drums),
+           ("MPE", "MPE_Monitor", mpe_monitor), ("MPE", "Expressive_Steps", expressive_steps),
+           ("MPE", "MPE_Arp", mpe_arp), ("MPE", "Echo", echo)]
 
 SEQUENCER_HEADER = """-- {name}: one of the Sequencer presets shipped with Anton
 -- (presets/Sequencer, presets/README.md). Made by tools/make_presets.py from
@@ -660,6 +752,19 @@ SEQUENCER_HEADER = """-- {name}: one of the Sequencer presets shipped with Anton
 --
 -- Needs Anton's modulation engine (its note patterns); on a unit without it
 -- the preset says so and does nothing.
+--
+-- Copyright (C) 2026 the Anton authors. Free software under the GNU General
+-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.
+"""
+
+MPE_HEADER = """-- {name}: one of the MPE presets shipped with Anton (presets/MPE,
+-- presets/README.md). Made by tools/make_presets.py from tools/presets/*.lua:
+-- edit those, not this.
+--
+{description}
+--
+-- Needs Anton's note ids (API 22: midi.sendExpression, midi.parent); on a
+-- unit, or an older Anton, the preset says so and does nothing.
 --
 -- Copyright (C) 2026 the Anton authors. Free software under the GNU General
 -- Public License, version 3 (GPL-3.0-only), as the rest of Anton.

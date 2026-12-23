@@ -1,0 +1,105 @@
+{
+ "name": "upper_zone",
+ "description": "MCM: an upper zone of 7 members (channels 9-15, master 16); notes on the highest members first; a member's bend, pressure; the master's timbre",
+ "events": [
+  [
+   0,
+   "BF 65 00"
+  ],
+  [
+   0,
+   "BF 64 06"
+  ],
+  [
+   0,
+   "BF 06 07"
+  ],
+  [
+   10,
+   "9E 30 64"
+  ],
+  [
+   12,
+   "9D 37 64"
+  ],
+  [
+   20,
+   "EE 00 30"
+  ],
+  [
+   25,
+   "DD 7F"
+  ],
+  [
+   30,
+   "BF 4A 64"
+  ],
+  [
+   100,
+   "8E 30 00"
+  ],
+  [
+   110,
+   "8D 37 00"
+  ]
+ ],
+ "zones": [
+  {
+   "zone": "upper",
+   "master": 16,
+   "members": [
+    15,
+    14,
+    13,
+    12,
+    11,
+    10,
+    9
+   ],
+   "memberRange": 48,
+   "masterRange": 2
+  }
+ ],
+ "notes": [
+  {
+   "n": 1,
+   "key": 48,
+   "channel": 15,
+   "zone": "upper",
+   "on": 10,
+   "off": 100,
+   "velocity": 100,
+   "expression": [
+    [
+     20,
+     "pitch",
+     -12.0
+    ]
+   ]
+  },
+  {
+   "n": 2,
+   "key": 55,
+   "channel": 14,
+   "zone": "upper",
+   "on": 12,
+   "off": 110,
+   "velocity": 100,
+   "expression": [
+    [
+     25,
+     "pressure",
+     1.0
+    ]
+   ]
+  }
+ ],
+ "master": [
+  [
+   30,
+   "upper",
+   "timbre",
+   0.7874
+  ]
+ ]
+}
