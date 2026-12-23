@@ -107,9 +107,9 @@ A derived note takes its parent's modulation in one of two ways, chosen by the p
    shifted to the child's start. Anton's delay/echo stages (T4) and Lua's
    `midi.parent(id, { replay = true })`.
 
-The chain's "follow" option stays the on/off switch. Open (zynthian's, the owner decides): for a
-**live** parent in mode 2, a short expression history in the expander (bounded by a max delay)
-or the parent's start values held constant. Anton's side is the same either way.
+The chain's "follow" option stays the on/off switch. Decided (the owner, 2026-12-23): for a
+**live** parent in mode 2 the expander keeps a short expression history per voice, up to the
+chain's max delay, so an echo repeats the parent's movement. zynthian's side, planned with N1.
 
 zynthian's phase 3 (zynthian-ui 291ae38b3) already plays Anton's port notes in an instrument
 chain whose expander reads its ring (stand-in ids); exact ids and parents still need N1.
