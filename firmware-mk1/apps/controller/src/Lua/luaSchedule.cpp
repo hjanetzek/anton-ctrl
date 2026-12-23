@@ -29,6 +29,8 @@
 #include "ScheduledFunctions.h"
 #include "NoteTriggers.h"
 #include "HeldNotes.h"
+#include "MidiOwner.h"
+#include "luaPattern.h"
 #include "System.h"
 #include "luaPaint.h"
 
@@ -169,7 +171,8 @@ namespace
 
             out[at] = NoteTriggers::HeldNote{ .note = note.note,
                                               .velocity = note.velocity,
-                                              .timeMs = note.timeMs };
+                                              .timeMs = note.timeMs,
+                                              .id = note.id };
 
             if (at == count) {
                 count++;
@@ -194,10 +197,17 @@ namespace
 
     void pushNote(lua_State *L, const NoteTriggers::HeldNote &note)
     {
-        lua_createtable(L, 0, 3);
+        lua_createtable(L, 0, 4);
         luaLE_pushTableInteger(L, "note", note.note);
         luaLE_pushTableInteger(L, "velocity", note.velocity);
         luaLE_pushTableInteger(L, "time", (int)note.timeMs);
+#ifdef ANTON_HOST
+        /* its id (the newest press of the number; docs/note-ids-plan.md N2) */
+        if (note.id != 0) {
+            lua_pushinteger(L, (lua_Integer)note.id);
+            lua_setfield(L, -2, "id");
+        }
+#endif
     }
 
     void pushNotes(lua_State *L,
@@ -708,6 +718,46 @@ static void dispatchContext(lua_State *L,
     }
 }
 
+#ifdef ANTON_HOST
+namespace
+{
+    /* the notes a message ends on the context's input: their ids no
+     * pattern's parent any more (pattern_parentEnded): a note off's (its
+     * id), All Sound Off's, All Notes Off's and the mode messages' (the
+     * channel's held notes on that input), a System Reset's (the input's) */
+    void endParents(PresetContext &context,
+                    const HeldNotes &held,
+                    MidiInput midiInput,
+                    uint8_t channel,
+                    MidiMessage::Type type,
+                    uint8_t data1,
+                    uint8_t data2)
+    {
+        const bool off = (type == MidiMessage::Type::NoteOff)
+                         || ((type == MidiMessage::Type::NoteOn) && (data2 == 0));
+        if (off) {
+            if (midiInNoteId != 0) {
+                pattern_parentEnded(context, midiInNoteId);
+            }
+            return;
+        }
+        const bool channelEnds = (type == MidiMessage::Type::ControlChange)
+                                 && ((data1 == 120) || (data1 >= 123));
+        const bool inputEnds = (type == MidiMessage::Type::SystemReset);
+        if (!channelEnds && !inputEnds) {
+            return;
+        }
+        for (uint8_t i = 0; i < held.size(); i++) {
+            const HeldNotes::Note &n = held.at(i);
+            if ((n.id != 0) && (n.interface == (uint8_t)midiInput.getInterfaceType())
+                && (n.port == midiInput.getPort()) && (inputEnds || (n.channel == channel))) {
+                pattern_parentEnded(context, n.id);
+            }
+        }
+    }
+} // namespace
+#endif
+
 const HeldNotes &schedule_heldNotes(lua_State *L)
 {
     return (heldNotesOf(L));
@@ -758,13 +808,18 @@ void schedule_onMidiMessage(MidiInput midiInput,
         /* the note-triggered envelopes of the modulation engine */
         modulation_onMidi(*context, channel, type, data1, data2);
 #ifdef ANTON_HOST
-        if (!context->state->heldNotes.process(midiInput.getInterfaceType(),
-                                               port,
-                                               type,
-                                               channel,
-                                               data1,
-                                               data2,
-                                               millis())) {
+        /* the note's id (docs/note-ids-plan.md N2): the held notes keep it,
+         * and the parents of the patterns made from it end with it */
+        HeldNotes &held = context->state->heldNotes;
+        endParents(*context, held, midiInput, channel, type, data1, data2);
+        if (!held.process(midiInput.getInterfaceType(),
+                          port,
+                          type,
+                          channel,
+                          data1,
+                          data2,
+                          millis(),
+                          midiInNoteId)) {
             continue;
         }
 #endif

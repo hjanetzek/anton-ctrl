@@ -2,7 +2,8 @@
 
 Status: plan (2026-12-23); N1 built with docs/mpe-plan.md phase A (API 22: its "As built";
 the output ring, ids and parents, FIFO note offs, REPLAY, flag 0x20, in zynring.h since
-zynthian-ui dd089e48e). N2-N4 open. The zynthian side: zynthian-stuff
+zynthian-ui dd089e48e). N2 built (API 23, branch `wip/note-ids-n2`: "As built (N2)" below). N3,
+N4 open. The zynthian side: zynthian-stuff
 `research/2026-12-22-note-ids-design.md` (its Q10: Anton, origin 4) and its phase 3 (branch
 `note-ids-phase3`, not on dev yet; zynthian-ui docs/architecture.md "Chain-to-chain MIDI" once it
 lands). Builds on docs/native-timing-plan.md T1/T2 (stamped messages placed at frames by the audio
@@ -115,3 +116,137 @@ chain's max delay, so an echo repeats the parent's movement. zynthian's side, pl
 
 zynthian's phase 3 (zynthian-ui 291ae38b3) already plays Anton's port notes in an instrument
 chain whose expander reads its ring (stand-in ids); exact ids and parents still need N1.
+
+## As built (N2, API 23; 2026-12-23)
+
+**The input cursor** (host/linux/midicycle.cpp `takeRingIn`, the audio thread). The in ring of
+`anton_source_note_rings` is the router's output ring of Anton's chain (zyncore
+`zmop_get_out_ring`), which zynthian feeds through the JACK edge to Anton's first input, Port 1
+in: the records stand for Port 1. At each cycle's start, under a flag the cycle takes with one
+exchange (`inRingBusy`; `setNoteRings` and `stop` take it to change the ring, the cycle never
+waits: finding it taken it reads no records that cycle):
+
+- **claim** at the first cycle with the ring (`zynring_claim`, a CAS: lock-free), live from then
+  on, so that cycle's records (written before it) are behind it and the next cycle's are its own;
+  every cursor taken: it tries again each cycle (`refused` counted once);
+- **resume** (`zynring_resume`) at each later cycle: a cursor the producer's watchdog evicted
+  (Anton's audio thread stalled a second) is live again at the write index, from the next cycle
+  on (`resumes`); a read the watchdog cut short (`zynring_cursor_live` false after it) is dropped;
+- **detach and replace** in `setNoteRings` (not the audio thread): under the flag, the old cursor
+  given back (`zynring_unclaim`) before it returns, so the caller may free the ring at once
+  (`detaches`); `MidiCycle::stop` gives it back too;
+- **the cycle's records**: [the cursor's read index, the first record of a later cycle), as
+  zynmod's `ring_cycle_end`: a record before the cycle at frame 0 (`stale`); records of 0 or more
+  than 3 bytes, UMP, SysEx and data bytes as status skipped (`skipped`); at most 512 a cycle (the
+  rest the next); copied out (`RingIn`: frame, id, bytes, flags) and released at once. No
+  allocation and no lock (the fixed arrays are the client's).
+
+**The duplicate rule** (zynmod's ring-input rule, `x_ring_input`, zynthian-ui 291ae38b3, so both
+sides tell the router's copies on a port from other events alike):
+
+- each record is a message on Port 1 at its frame, with its id; the records are the events;
+- a Port 1 event of the same frame and bytes as a record is that record's copy: dropped
+  (`duplicates`); each record takes one event, the first not taken, in the port's order (two
+  equal events at one frame and one record: one dropped, one plays);
+- Port 1's other events come as before, with the input stage's stand-ins (`portOnly`: channel
+  messages without a record while the cursor reads): another source into the port (a manual
+  JACK connection, a chain's MIDI the router did not route), the clock, SysEx (the ring has none);
+- a record without a port event plays (the ring is the event, not the port);
+- at one frame the ring's messages come first (they are added before the port's, the cycle's
+  sort is stable);
+- a record with id 0 (a note off the router had no note for) takes the stand-in table's id of
+  its key, as a port event would; a record's poly pressure is a pressure expression for its id.
+
+The stand-in table (the plain decoder, `HostNoteTable` per input port) keeps only the notes that
+came without a record. Not passed on: a record's parent, zmip, zmop and flags (the ids keep two
+sources' notes of one key apart; nothing in the firmware needs the source yet).
+
+**Into the firmware.** Unchanged from phase A: the input record's id reaches
+`midiFromOutsideTagged`, `MidiMessageTransport::noteId` and processMidi's `MidiInNoteScope`, so
+Lua's trailing id (midi.onNoteOn, onNoteOff, onAfterTouchPoly), `midi.onNoteExpression` and
+`schedule_onMidiMessage`/`modulation_onMidi`/`pattern_onMidi` get zynthian's ids. New readers of
+`midiInNoteId`:
+
+- **the held notes** (`HeldNotes::Note::id`, the firmware's `HeldNotes`, each context's on the
+  host): a note keeps its id; two notes of one key with different ids are held both; a note off
+  with an id releases that note, one without (or with an id none has) the key's oldest (FIFO);
+  the unit (id 0) as before. `schedule.whenNotes`' held notes have `id` (one per number: the
+  newest press's);
+- **the note-triggered envelopes** (`Modulation::heldNoteId`): without legato only the note that
+  triggered last releases it;
+- **the patterns' parents** (below).
+
+**Exact parents** ("during the parent's life": the record has no REPLAY flag):
+
+- **the arp generator**: `modulation.arp`'s steps from the held notes carry `parent`, the held
+  note's id; its octaves' steps the same. **Rule for the ambiguous case:** a number held by two
+  notes (two sources, or overlapping notes of one key) is one step, as before, made from its
+  **first press** still held (whose velocity it already took); when that note ends, the next
+  `arp` fill gives the other one. A step's note on carries its step's parent.
+- **patterns triggered or transposed by held notes**: the engine has no built-in trigger, the
+  script does it (`p:set{transpose = key - 60, parent = id}` in midi.onNoteOn, or from a
+  `whenNotes` trigger's held notes): a pattern option `parent` and a step field `parent` (a
+  note's id; `false` none), the step's first. Each note on (each ratchet, each pass) carries it.
+- **ends with the parent**: `pattern_parentEnded` (from `schedule_onMidiMessage`, before the
+  held notes take the message): a note off's id; All Sound Off, All Notes Off and the mode
+  messages: the ids held on that channel of the input; System Reset: the input's. The patterns'
+  and steps' parents of that id go to 0, and the events made from it and not yet sent carry
+  none; a pattern that plays on after its parent ended makes notes without a parent (there is no
+  parent life to follow).
+- Note offs, FIFO and the output's ids unchanged (N1).
+
+**Stats** (anton_stats): each source's "jack" and "hostio" `"ringIn": {attached, live, records,
+stale, duplicates, portOnly, skipped, resumes, refused, detaches}`; "modulation" `parents`,
+`parentsEnded` (modulation.stats() the same).
+
+**API 23** (additive): the in ring read (anton_source_note_rings' semantics for in_ring), the
+Lua fields: a pattern's and a step's `parent`, `arp`'s steps' `parent`, `render`'s `parent`, the
+held notes' `id` (whenNotes); anton.py's `ANTON_API_VERSION` 23.
+
+**Tests.**
+
+- `build/note_ring_in_test` (ctest, CI arch and alpine; tests/note_ring_in_test.c with
+  tests/fixtures/noteids): a fake router (a zynring v2 producer before each of Anton's cycles,
+  the same events on Port 1, its watchdog each cycle) and a fake reader of Anton's ring, through a
+  host-I/O port:
+  - end to end: the router's id into midi.onNoteOn, the thru note's parent in Anton's ring, poly
+    pressure's id (onAfterTouchPoly, onNoteExpression), the off's;
+  - the duplicate rule: a copy dropped, a port event alone a stand-in, a record alone played, two
+    copies and one record, a stale record;
+  - two sources on one key: their ids, their thru notes' parents, the offs by id (not FIFO);
+  - the arp's notes on the MIDI clock made from their held notes; a transposed pattern made from
+    its note while it sounds, without a parent after;
+  - the watchdog evicting Anton's cursor while its cycles stall, the resume, the ids again;
+  - detach (the cursor given back before the call returns, stand-ins again), attach again;
+  - no allocation and no lock inside the cycle (tests/rt_inside.h, shared with
+    timing_rt_test).
+- `tests/noteids.sim` (tests/run.sh): the Lua-visible parts with the standalone's ids: the arp's
+  parents (a key held twice, its first note ended), the `parent` option and step field (get,
+  render, errors, the step's first), a parent ended with its note, the envelope released by its
+  own note, whenNotes' ids.
+
+**For zynthian's side.**
+
+- Anton reads its chain's zmop ring with one of its four cursors (an expander and zynsmf may
+  hold others) and only as Port 1 (`Port 1 in`, the first input autoconnect connects); the
+  router must run before Anton (the JACK edge `ch*_out -> anton:Port 1 in`), else its records
+  arrive a cycle late (played at frame 0, counted stale) and their port copies don't pair.
+- The pairing is by frame and bytes, so the router's record and its JACK event must be the same
+  bytes at the same frame (after channel translation and transposition), as zynmod relies on too.
+- Anton's cursor is claimed in its audio thread at its first cycle with the ring and after a
+  resume it reads from the next cycle: the router's records of that one cycle are not read (their
+  port copies play with stand-ins); a note whose on came that way and whose off comes as a record
+  gets the router's id on its off (Lua sees two ids for it), the held notes end the key's oldest.
+- Anton passes no record's parent, zmip or flags into the firmware; a received note's own parent
+  (an upstream MIDI tool's) is not followed onto Anton's notes.
+
+**Open (N2).**
+
+- A per-source view in Lua (a received note's zmip, its source channel and key, its parent).
+- The modulation's `{expression = kind}` target for the children of a note-triggered envelope's
+  note only (today: every note the context sounds).
+- A built-in "follow held notes" mode for patterns (the plan's live arpeggiator); the parents of
+  such a mode would come from the held notes directly.
+- The JACK path is the same code (`MidiCycle::cycle`) but tested only through the host-I/O port
+  here; a JACK test with zynthian's real router waits for N1z in the VM.
+

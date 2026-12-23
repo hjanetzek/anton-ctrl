@@ -37,7 +37,8 @@ bool HeldNotes::process(MidiInterface::Type interface,
                         uint8_t channel,
                         uint8_t data1,
                         uint8_t data2,
-                        uint32_t nowMs)
+                        uint32_t nowMs,
+                        uint32_t id)
 {
     const uint8_t input = (uint8_t)interface;
 
@@ -49,12 +50,13 @@ bool HeldNotes::process(MidiInterface::Type interface,
                                     .channel = channel,
                                     .note = data1,
                                     .velocity = data2,
-                                    .timeMs = nowMs }));
+                                    .timeMs = nowMs,
+                                    .id = id }));
             }
-            return (release(input, port, channel, data1));
+            return (release(input, port, channel, data1, id));
 
         case MidiMessage::Type::NoteOff:
-            return (release(input, port, channel, data1));
+            return (release(input, port, channel, data1, id));
 
         case MidiMessage::Type::ControlChange:
             return (releasesNotes(data1)
@@ -85,6 +87,21 @@ void HeldNotes::clear(void)
     count = 0;
 }
 
+bool HeldNotes::holds(uint32_t id) const
+{
+    if (id == 0) {
+        return (false);
+    }
+
+    for (uint8_t i = 0; i < count; i++) {
+        if (notes[i].id == id) {
+            return (true);
+        }
+    }
+
+    return (false);
+}
+
 int16_t HeldNotes::find(uint8_t interface,
                         uint8_t port,
                         uint8_t channel,
@@ -112,11 +129,32 @@ void HeldNotes::removeAt(uint8_t index)
 }
 
 /* Pressed again without a release in between is a press all the same, and the
- * newest, so it moves to the end. A note past Capacity is dropped. */
+ * newest, so it moves to the end. With ids (the host's): a press of another id
+ * is another note, held beside it; the same id again moves it. A note past
+ * Capacity is dropped. */
 bool HeldNotes::press(const Note &note)
 {
-    const int16_t index =
-        find(note.interface, note.port, note.channel, note.note);
+    int16_t index = -1;
+
+    if (note.id != 0) {
+        for (uint8_t i = 0; i < count; i++) {
+            if (notes[i].id == note.id) {
+                index = (int16_t)i;
+                break;
+            }
+        }
+
+        if (index < 0) {
+            const int16_t same =
+                find(note.interface, note.port, note.channel, note.note);
+
+            if ((same >= 0) && (notes[same].id == 0)) {
+                index = same;
+            }
+        }
+    } else {
+        index = find(note.interface, note.port, note.channel, note.note);
+    }
 
     if (index >= 0) {
         removeAt((uint8_t)index);
@@ -132,9 +170,28 @@ bool HeldNotes::press(const Note &note)
 bool HeldNotes::release(uint8_t interface,
                         uint8_t port,
                         uint8_t channel,
-                        uint8_t note)
+                        uint8_t note,
+                        uint32_t id)
 {
-    const int16_t index = find(interface, port, channel, note);
+    int16_t index = -1;
+
+    /* the note of that id; else the key's oldest (find: the first held) */
+    if (id != 0) {
+        for (uint8_t i = 0; i < count; i++) {
+            const Note &held = notes[i];
+
+            if ((held.id == id) && (held.note == note)
+                && (held.channel == channel) && (held.port == port)
+                && (held.interface == interface)) {
+                index = (int16_t)i;
+                break;
+            }
+        }
+    }
+
+    if (index < 0) {
+        index = find(interface, port, channel, note);
+    }
 
     if (index < 0) {
         return (false);

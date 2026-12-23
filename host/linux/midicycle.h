@@ -82,6 +82,17 @@ struct MidiCycleStats {
     uint64_t idsIn = 0, expressionPlaced = 0, expressionDropped = 0;
     bool ringAttached = false;
     uint64_t ringRecords = 0, ringDropped = 0, ringNoReader = 0, ringEvicted = 0;
+    /* the note ring read (N2, docs/note-ids-plan.md "As built (N2)"): one
+     * attached, the cursor live now; its records taken (each a message
+     * with zynthian's id), of them before their cycle (at frame 0); the
+     * port events on the chain's input they replaced (the same frame and
+     * bytes) and those without a record (another source: stand-ins);
+     * records skipped (no MIDI 1.0 message of 1-3 bytes); the cursor's
+     * resumes after the producer's watchdog evicted it, claims refused
+     * (every cursor taken), rings let go (detached or replaced) */
+    bool ringInAttached = false, ringInLive = false;
+    uint64_t ringInRecords = 0, ringInStale = 0, ringInDuplicates = 0, ringInPortOnly = 0,
+             ringInSkipped = 0, ringInResumes = 0, ringInRefused = 0, ringInDetaches = 0;
     float bpm = 0;
     bool rolling = false;
 };
@@ -194,9 +205,12 @@ public:
     int encoding(int port) const;
     /* the source's note rings (zynring v2, records zynring_midi; NULL none):
      * the one written (the messages on midi_out of the outputs encoded
-     * "ids"), the one read (N2: kept, not read yet). Not the audio thread:
-     * returns once no cycle uses the old ones (at most a second). False:
-     * not a ring of zynring v2 */
+     * "ids"), the one read (N2: the router's output ring of the source's
+     * chain; the cycle claims a cursor on it, takes each cycle's records
+     * as what came in on Port 1 with their ids, the port's events they
+     * duplicate dropped). Not the audio thread: returns once no cycle uses
+     * the old ones (at most a second; the old in ring's cursor given back).
+     * False: not a ring of zynring v2 */
     bool setNoteRings(void *outRing, void *inRing);
     void *noteOutRing(void) const;
 

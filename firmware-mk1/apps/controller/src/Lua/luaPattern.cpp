@@ -139,6 +139,10 @@ namespace
         float offset = 0; /* micro timing, in steps (-0.5 .. 0.5) */
         uint8_t exprPoints[ExprKinds] = { 0, 0, 0 };
         int16_t expr[ExprKinds][MaxExprPoints] = {};
+        /* the note its notes are made from (the host's note id: the arp
+         * generator's held note, a script's; docs/note-ids-plan.md N2), 0:
+         * the pattern's parent */
+        uint32_t parent = 0;
     };
 
     struct Pattern {
@@ -161,6 +165,10 @@ namespace
         uint8_t note = 60;
         uint8_t velocity = 100;
         float gate = 0.5f;
+        /* the note its notes are made from (a held note's id that triggered
+         * or transposed it: docs/note-ids-plan.md N2), 0 none; a step's own
+         * comes first */
+        uint32_t parent = 0;
         /* the interrupt's */
         bool synced = false;
         bool fromEpoch = false;
@@ -205,6 +213,8 @@ namespace
         /* KindExpr: the expression for the note sounding (1-3) and its value */
         uint8_t exprKind;
         float exprValue;
+        /* KindOn: the note it is made from (0 none) */
+        uint32_t parent;
     };
 
     Pattern patterns[MaxPatterns];
@@ -225,6 +235,9 @@ namespace
     volatile uint32_t lateMaxUs = 0;
     volatile uint64_t timedNotes = 0;
     volatile uint64_t exprSent = 0;
+    /* note ons with a parent; parents let go as their note ended */
+    volatile uint64_t parentNotes = 0;
+    uint64_t parentsEnded = 0;
     /* the longest the interrupt went without running (a stall of the
      * firmware thread), since the last stats(true) */
     volatile uint32_t gapMaxUs = 0;
@@ -328,12 +341,14 @@ namespace
                  bool timed,
                  uint64_t stamp,
                  double beats = -1,
-                 uint32_t gen = 0)
+                 uint32_t gen = 0,
+                 uint32_t parent = 0)
     {
         const uint8_t tag = contextTag(*p.owner);
         MidiOwnerScope owner(tag);
-        /* the note's id (the host's): its on and its off carry it */
-        MidiSendNoteScope id(p.soundingId[note & 0x7F], 0, 0);
+        /* the note's id (the host's): its on and its off carry it; its on
+         * the note it is made from ("during the parent's life": no flag) */
+        MidiSendNoteScope id(p.soundingId[note & 0x7F], parent, 0);
         const uint8_t mask = (p.interfaceMask == 0) ? 0x07 : p.interfaceMask;
         const uint8_t bytes[3] = { (uint8_t)((uint8_t)type | ((channel - 1) & 0x0F)),
                                    (uint8_t)(note & 0x7F),
@@ -501,10 +516,13 @@ namespace
         }
         const uint64_t stamp = timed ? stampFor(e.us) : 0;
         p.soundingId[e.note] = patternNewNoteId ? patternNewNoteId() : 0;
-        sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp, e.beats, e.gen);
+        sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp, e.beats, e.gen, e.parent);
         logSent(p, timed ? stamp : now, e.us, e.note, e.velocity, e.channel, e.step, timed, e.beats);
         setSounding(p, e.note, true, e.step);
         notesOn = notesOn + 1;
+        if (e.parent != 0) {
+            parentNotes = parentNotes + 1;
+        }
         if (timed) {
             timedNotes = timedNotes + 1;
         }
@@ -558,6 +576,7 @@ namespace
         e.sub = 0;
         e.beats = gen ? beats : -1;
         e.gen = gen;
+        e.parent = 0;
         e.exprKind = 0;
         e.exprValue = 0;
         return (&e);
@@ -730,6 +749,8 @@ namespace
             if (e) {
                 e->k = (int32_t)k;
                 e->sub = r;
+                /* made from the step's note, else the pattern's */
+                e->parent = s.parent ? s.parent : p.parent;
             }
             double endB = atB + subB;
             if ((r == ratchets - 1) && s.tie) {
@@ -1212,6 +1233,25 @@ namespace
         }
     }
 
+    /* parent = a note's id (0 or false: none) */
+    void readParent(lua_State *L, int index, uint32_t &parent)
+    {
+        lua_getfield(L, index, "parent");
+        if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+            parent = 0;
+        } else if (!lua_isnil(L, -1)) {
+            if (!lua_isinteger(L, -1)) {
+                luaL_error(L, "failed: parent is a note's id (or false)");
+            }
+            const lua_Integer id = lua_tointeger(L, -1);
+            if ((id < 0) || (id > 0x7FFFFFFF)) {
+                luaL_error(L, "failed: parent %d is not a note's id", (int)id);
+            }
+            parent = (uint32_t)id;
+        }
+        lua_pop(L, 1);
+    }
+
     void readStep(lua_State *L, int index, Step &s, const Defaults &d, bool fresh)
     {
         index = lua_absindex(L, index);
@@ -1259,6 +1299,7 @@ namespace
             s.offset = (float)v;
         }
         optBoolean(L, index, "tie", s.tie);
+        readParent(L, index, s.parent);
         readExpressions(L, index, s);
         activeGiven = optBoolean(L, index, "active", s.active);
         if (fresh && !activeGiven) {
@@ -1389,6 +1430,7 @@ namespace
         }
         optBoolean(L, index, "mute", p.mute);
         optBoolean(L, index, "playing", p.playing);
+        readParent(L, index, p.parent);
         if (optNumber(L, index, "seed", v, 0, 4294967295.0)) {
             p.seed = (uint32_t)v;
         }
@@ -1531,9 +1573,13 @@ namespace
 
     /* --- the generators --- */
 
-    void pushStep(lua_State *L, int note, int velocity, double gate)
+    void pushStep(lua_State *L, int note, int velocity, double gate, uint32_t parent = 0)
     {
-        lua_createtable(L, 0, 4);
+        lua_createtable(L, 0, 5);
+        if (parent != 0) {
+            lua_pushinteger(L, (lua_Integer)parent);
+            lua_setfield(L, -2, "parent");
+        }
         if (note >= 0) {
             lua_pushinteger(L, note);
             lua_setfield(L, -2, "note");
@@ -1749,9 +1795,12 @@ namespace
         }
         uint8_t notes[128];
         uint8_t velocities[128];
+        /* the held note each comes from (its id: the steps' parent) */
+        uint32_t ids[128];
         int n = readNoteList(L, 1, notes, 128);
         for (int i = 0; i < n; i++) {
             velocities[i] = 100;
+            ids[i] = 0;
         }
         if (n == 0) {
             /* the held notes, each number once (the first press of it) */
@@ -1768,6 +1817,7 @@ namespace
                 if (!seen) {
                     notes[n] = h.note;
                     velocities[n] = h.velocity;
+                    ids[n] = h.id;
                     n++;
                 }
             }
@@ -1836,7 +1886,7 @@ namespace
         lua_createtable(L, length, 0);
         for (int i = 0; i < length; i++) {
             const int velocity = (fixedVelocity >= 0) ? fixedVelocity : velocities[out[i] & 0xFF];
-            pushStep(L, noteOf(out[i]), std::max(1, velocity), gate);
+            pushStep(L, noteOf(out[i]), std::max(1, velocity), gate, ids[out[i] & 0xFF]);
             lua_rawseti(L, -2, i + 1);
         }
         return (1);
@@ -2182,6 +2232,10 @@ namespace
             lua_setfield(L, -2, "velocity");
             lua_pushinteger(L, e.step + 1);
             lua_setfield(L, -2, "step");
+            if ((e.kind == KindOn) && (e.parent != 0)) {
+                lua_pushinteger(L, (lua_Integer)e.parent);
+                lua_setfield(L, -2, "parent");
+            }
             if (e.kind == KindExpr) {
                 /* a step's expression for its note: its kind and value */
                 lua_pushstring(L, ExprNames[(e.exprKind - 1) % ExprKinds]);
@@ -2213,6 +2267,10 @@ namespace
         lua_setfield(L, -2, "tie");
         lua_pushboolean(L, s.active);
         lua_setfield(L, -2, "active");
+        if (s.parent != 0) {
+            lua_pushinteger(L, (lua_Integer)s.parent);
+            lua_setfield(L, -2, "parent");
+        }
         /* its expressions: a value, or the curve's points */
         for (uint8_t kind = 0; kind < ExprKinds; kind++) {
             const uint8_t n = s.exprPoints[kind];
@@ -2275,6 +2333,10 @@ namespace
         lua_setfield(L, -2, "velocity");
         lua_pushnumber(L, p->gate);
         lua_setfield(L, -2, "gate");
+        if (p->parent != 0) {
+            lua_pushinteger(L, (lua_Integer)p->parent);
+            lua_setfield(L, -2, "parent");
+        }
         int sounding = 0;
         for (int n = 0; n < 128; n++) {
             sounding += isSounding(*p, (uint8_t)n) ? 1 : 0;
@@ -2486,6 +2548,37 @@ void pattern_onMidi(PresetContext &context,
     __enable_irq();
 }
 
+void pattern_parentEnded(PresetContext &context, uint32_t id)
+{
+    if (id == 0) {
+        return;
+    }
+    __disable_irq();
+    for (Pattern &p : patterns) {
+        if (!p.used || (p.owner != &context)) {
+            continue;
+        }
+        if (p.parent == id) {
+            p.parent = 0;
+            parentsEnded++;
+        }
+        for (Step &s : p.steps) {
+            if (s.parent == id) {
+                s.parent = 0;
+                parentsEnded++;
+            }
+        }
+    }
+    /* the notes made and not sent yet: none from it either */
+    for (size_t e = 0; e < eventCount; e++) {
+        if ((events[e].kind == KindOn) && (events[e].parent == id)
+            && (patterns[events[e].pattern].owner == &context)) {
+            events[e].parent = 0;
+        }
+    }
+    __enable_irq();
+}
+
 void pattern_stats(lua_State *L)
 {
     PresetContext &context = ctx(L);
@@ -2516,6 +2609,10 @@ void pattern_stats(lua_State *L)
     lua_setfield(L, -2, "timedNotes");
     lua_pushinteger(L, (lua_Integer)exprSent);
     lua_setfield(L, -2, "expressions");
+    lua_pushinteger(L, (lua_Integer)parentNotes);
+    lua_setfield(L, -2, "parents");
+    lua_pushinteger(L, (lua_Integer)parentsEnded);
+    lua_setfield(L, -2, "parentsEnded");
     lua_pushinteger(L, (lua_Integer)lateMaxUs);
     lua_setfield(L, -2, "lateUs");
     lua_pushinteger(L, (lua_Integer)lateNotes);
@@ -2546,7 +2643,8 @@ size_t pattern_describe(char *buffer, size_t size)
                            size,
                            "\"patterns\":%d,\"notes\":%llu,\"noteOffs\":%llu,\"timedNotes\":%llu,"
                            "\"lateUs\":%lu,\"gapUs\":%lu,\"lateNotes\":%llu,\"skippedSteps\":%llu,"
-                           "\"droppedEvents\":%llu,\"expressions\":%llu",
+                           "\"droppedEvents\":%llu,\"expressions\":%llu,\"parents\":%llu,"
+                           "\"parentsEnded\":%llu",
                            active,
                            (unsigned long long)notesOn,
                            (unsigned long long)notesOff,
@@ -2556,6 +2654,8 @@ size_t pattern_describe(char *buffer, size_t size)
                            (unsigned long long)lateNotes,
                            (unsigned long long)skippedSteps,
                            (unsigned long long)droppedEvents,
-                           (unsigned long long)exprSent);
+                           (unsigned long long)exprSent,
+                           (unsigned long long)parentNotes,
+                           (unsigned long long)parentsEnded);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

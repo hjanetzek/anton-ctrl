@@ -70,6 +70,10 @@ void pattern_onMidi(PresetContext &context,
                     MidiMessage::Type type,
                     uint8_t data1,
                     uint8_t data2);
+/** The note @p id ended on @p context's input (the host's, docs/note-ids-plan.md
+ *  N2): its patterns and steps made from it carry no parent from now on
+ *  ("during the parent's life"). */
+void pattern_parentEnded(PresetContext &context, uint32_t id);
 /** modulation.stopAll(): every pattern of the context removed; how many. */
 int pattern_removeAll(lua_State *L);
 /** The figures, into the table at the top of the stack (modulation.stats:

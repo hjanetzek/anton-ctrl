@@ -185,6 +185,11 @@ struct CycleEvent {
     float exprValue;
 };
 const size_t maxCycleEvents = 1024;
+/* the note ring's records taken a cycle (more: the rest the next cycle) */
+const size_t maxRingIn = 512;
+/* the input port the note ring stands for: Port 1 (the chain's, the first
+ * input zynthian's autoconnect connects) */
+const int ringInPort = 0;
 
 /* a message made ahead, taken from its ring by the audio thread and kept
  * there until its cycle (in time order; the same time in the order they
@@ -275,12 +280,47 @@ struct MidiCycle::Impl {
     std::atomic<uint64_t> ringCycles{ 0 };
     /* the input stage's notes (the audio thread's: the plain decoder) */
     HostNoteTable<256> inNotes;
+    /* the note ring read (N2): the one the cycle holds a cursor on (or is
+     * to claim one on: inCursor -1) and its cursor, both the audio
+     * thread's while it holds inRingBusy (setNoteRings and stop take it
+     * to change them; the cycle never waits for it: it skips the ring for
+     * that cycle) */
+    std::atomic<bool> inRingBusy{ false };
+    zynring *inRingHeld = nullptr;
+    int inCursor = -1;
+    bool inRefusedCounted = false;
+    std::atomic<bool> inLive{ false };
+    std::atomic<uint64_t> ringInRecords{ 0 };
+    std::atomic<uint64_t> ringInStale{ 0 };
+    std::atomic<uint64_t> ringInDuplicates{ 0 };
+    std::atomic<uint64_t> ringInPortOnly{ 0 };
+    std::atomic<uint64_t> ringInSkipped{ 0 };
+    std::atomic<uint64_t> ringInResumes{ 0 };
+    std::atomic<uint64_t> ringInRefused{ 0 };
+    std::atomic<uint64_t> ringInDetaches{ 0 };
+    /* the cycle's records (copied out of the ring: it is released at once) */
+    struct RingIn {
+        uint32_t frame; /* in the cycle */
+        uint32_t id;
+        uint8_t size;
+        uint8_t flags;
+        bool taken; /* a port event matched it */
+        uint8_t data[3];
+    };
+    RingIn ringIn[maxRingIn];
+    size_t ringInCount = 0;
+    /* the cycle's port events: a record's copy (dropped) */
+    bool portDuplicate[maxCycleEvents] = {};
 
     /* the audio thread's own */
     CycleEvent cycleEvents[maxCycleEvents];
     size_t cycleCount = 0;
 
-    void addEvent(uint64_t timeUs, uint8_t port, const uint8_t *data, uint32_t length)
+    /* what came in: its note's id, ringId (a note ring's record: zynthian's
+     * id, 0 none) or a stand-in, and the expression it carries: the plain
+     * decoder (poly pressure as pressure) */
+    void addEvent(uint64_t timeUs, uint8_t port, const uint8_t *data, uint32_t length,
+                  bool fromRing = false, uint32_t ringId = 0)
     {
         if (cycleCount >= maxCycleEvents) {
             droppedIn++;
@@ -292,8 +332,21 @@ struct MidiCycle::Impl {
         e.tag = 0;
         e.data = data;
         e.length = length;
-        /* its note's id (a stand-in until N2) and the expression it
-         * carries: the plain decoder (poly pressure as pressure) */
+        if (fromRing && ringId != 0) {
+            /* the record's id; its poly pressure that note's pressure. The
+             * input stage's table keeps only the notes that came without
+             * one (another source on the port: their stand-ins) */
+            e.noteId = ringId;
+            e.exprKind = 0;
+            e.exprValue = 0;
+            if (length >= 3 && (data[0] & 0xF0) == 0xA0) {
+                e.exprKind = HostExprPressure;
+                e.exprValue = (float)(data[2] & 0x7F) / 127.0f;
+            }
+            return;
+        }
+        /* (a record without an id, a note off none sounded for at the
+         * router: the table's, a note of the port's own on its key) */
         const HostNoteDecoded d = hostNoteDecodePlain(inNotes, port, data, length, [this] {
             idsIn.fetch_add(1, std::memory_order_relaxed);
             return hostNoteIdIn();
@@ -302,6 +355,11 @@ struct MidiCycle::Impl {
         e.exprKind = d.kind;
         e.exprValue = d.value;
     }
+    /* the audio thread, at the cycle's start: the note ring read (claimed,
+     * resumed, let go as asked) and this cycle's records into ringIn */
+    void takeRingIn(const MidiCycleTimes &times);
+    /* inRingBusy held: the cursor given back, the ring let go */
+    void dropRingIn(void);
 
     /* the encoding of what was sent on port (0-6) */
     int encodingOf(uint8_t port) const
@@ -683,6 +741,95 @@ void MidiCycle::Impl::ringRecord(uint32_t frame, const uint8_t *data, uint32_t l
     }
 }
 
+void MidiCycle::Impl::dropRingIn(void)
+{
+    if (inRingHeld && inCursor >= 0) {
+        zynring_unclaim(inRingHeld, inCursor);
+    }
+    if (inRingHeld) {
+        ringInDetaches.fetch_add(1, std::memory_order_relaxed);
+    }
+    inRingHeld = nullptr;
+    inCursor = -1;
+    inRefusedCounted = false;
+    inLive.store(false, std::memory_order_relaxed);
+}
+
+void MidiCycle::Impl::takeRingIn(const MidiCycleTimes &times)
+{
+    ringInCount = 0;
+    /* setNoteRings or stop changing it: none this cycle (the port's
+     * events as they are, with stand-ins) */
+    if (inRingBusy.exchange(true, std::memory_order_acquire)) {
+        return;
+    }
+    zynring *asked = inRingAsked.load(std::memory_order_seq_cst);
+    if (asked != inRingHeld) {
+        dropRingIn();
+        inRingHeld = asked;
+    }
+    zynring *r = inRingHeld;
+    if (!r) {
+        inRingBusy.store(false, std::memory_order_release);
+        return;
+    }
+    if (inCursor < 0) {
+        /* live from now on: this cycle's records (the router wrote them
+         * before this cycle ran) are behind it, the next cycle's are its */
+        inCursor = zynring_claim(r);
+        if (inCursor < 0 && !inRefusedCounted) {
+            ringInRefused.fetch_add(1, std::memory_order_relaxed);
+            inRefusedCounted = true;
+        }
+        inLive.store(inCursor >= 0, std::memory_order_relaxed);
+        inRingBusy.store(false, std::memory_order_release);
+        return;
+    }
+    if (zynring_resume(r, inCursor)) {
+        /* the producer's watchdog had evicted it (this thread stalled):
+         * live again at the write index, from the next cycle on as at a
+         * claim */
+        ringInResumes.fetch_add(1, std::memory_order_relaxed);
+        inRingBusy.store(false, std::memory_order_release);
+        return;
+    }
+    /* this cycle's records: [read index, the first of a later cycle), one
+     * before it at frame 0 (counted); as zynmod's ring_cycle_end */
+    const uint32_t nframes = times.nframes ? times.nframes : 1;
+    const uint32_t end = zynring_written(r);
+    uint32_t at = zynring_read_index(r, inCursor);
+    for (; at != end && ringInCount < maxRingIn; at++) {
+        const zynring_midi *m = (const zynring_midi *)zynring_at(r, at);
+        const int32_t offset = zynring_frame_offset(m->frame, times.frameTime);
+        if (offset >= (int32_t)nframes) {
+            break;
+        }
+        if (m->size == 0 || m->size > 3 || (m->flags & ZYNRING_MIDI_UMP) || m->data[0] < 0x80
+            || m->data[0] == 0xF0) {
+            ringInSkipped.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        RingIn &e = ringIn[ringInCount++];
+        if (offset < 0) {
+            ringInStale.fetch_add(1, std::memory_order_relaxed);
+        }
+        e.frame = offset < 0 ? 0 : (uint32_t)offset;
+        e.id = m->id;
+        e.size = m->size;
+        e.flags = m->flags;
+        e.taken = false;
+        memcpy(e.data, m->data, m->size);
+    }
+    zynring_release(r, inCursor, at);
+    /* a read that the watchdog cut short (this thread stalled inside the
+     * loop above for a second): what was read may be overwritten */
+    if (!zynring_cursor_live(r, inCursor)) {
+        ringInCount = 0;
+    }
+    ringInRecords.fetch_add(ringInCount, std::memory_order_relaxed);
+    inRingBusy.store(false, std::memory_order_release);
+}
+
 int MidiCycle::Impl::placeExpression(int p, uint32_t offset, uint32_t frameTime, uint8_t port,
                                      uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
                                      float value, MidiCycleReserve reserve, void *reserveArg)
@@ -736,7 +883,9 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
                            &self->aheadLate, &self->aheadDropped, &self->idsIn,
                            &self->expressionPlaced, &self->expressionDropped,
                            &self->ringRecords, &self->ringDropped, &self->ringNoReader,
-                           &self->ringEvicted }) {
+                           &self->ringEvicted, &self->ringInRecords, &self->ringInStale,
+                           &self->ringInDuplicates, &self->ringInPortOnly, &self->ringInSkipped,
+                           &self->ringInResumes, &self->ringInRefused, &self->ringInDetaches }) {
         *counter = 0;
     }
     self->inNotes.clear();
@@ -807,6 +956,13 @@ void MidiCycle::stop(void)
             }
         }
     }
+    /* the note ring's cursor given back (no cycle runs any more) */
+    while (self->inRingBusy.exchange(true, std::memory_order_acquire)) {
+        struct timespec ms = { 0, 1000000 };
+        nanosleep(&ms, nullptr);
+    }
+    self->dropRingIn();
+    self->inRingBusy.store(false, std::memory_order_release);
     self->stopping = true;
     sem_post(&self->inReady);
     if (self->deliverer.joinable()) {
@@ -871,13 +1027,52 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
     const bool havePosition =
         hostTransportCycle(cycle, self->options.transport && canQuery, query, queryArg, position);
 
-    /* in: what came in, and the transport's */
+    /* in: what came in, and the transport's. With a note ring read (N2):
+     * its records are Port 1's messages with their ids, and a port event
+     * on Port 1 of the same frame and bytes as a record (each record
+     * once, the first not taken) is that record's copy, dropped; the
+     * port's other events (another source into the port, SysEx) come as
+     * they are, with stand-ins: zynmod's ring-input rule (x_ring_input).
+     * The records first, so that at one frame the ring's come first */
     self->cycleCount = 0;
+    self->takeRingIn(times);
+    const size_t ringCount = self->ringInCount;
+    for (size_t i = 0; i < inCount && i < maxCycleEvents; i++) {
+        const MidiCycleInput &e = in[i];
+        bool duplicate = false;
+        if (ringCount && e.port == ringInPort && e.data && e.length > 0 && e.length <= 3
+            && e.data[0] != 0xF0) {
+            for (size_t k = 0; k < ringCount; k++) {
+                Impl::RingIn &r = self->ringIn[k];
+                if (!r.taken && r.frame == e.frame && r.size == e.length
+                    && memcmp(r.data, e.data, e.length) == 0) {
+                    r.taken = true;
+                    duplicate = true;
+                    break;
+                }
+            }
+        }
+        self->portDuplicate[i] = duplicate;
+    }
+    for (size_t k = 0; k < ringCount; k++) {
+        const Impl::RingIn &r = self->ringIn[k];
+        self->addEvent(cycleStart + latency + (uint64_t)r.frame * 1000000 / rate,
+                       (uint8_t)ringInPort, r.data, r.size, true, r.id);
+    }
+    const bool reading = self->inLive.load(std::memory_order_relaxed);
     for (size_t i = 0; i < inCount; i++) {
         const MidiCycleInput &e = in[i];
         if (e.port < 0 || e.port >= boardPorts || e.length == 0 || !e.data
             || (e.port == 2 && !self->options.ctrlIn)) {
             continue;
+        }
+        if (i < maxCycleEvents && self->portDuplicate[i]) {
+            self->ringInDuplicates.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        if (reading && e.port == ringInPort && e.data[0] >= 0x80 && e.data[0] < 0xF0) {
+            /* no record: another source into the chain's port */
+            self->ringInPortOnly.fetch_add(1, std::memory_order_relaxed);
         }
         self->addEvent(cycleStart + latency + (uint64_t)e.frame * 1000000 / rate, (uint8_t)e.port,
                        e.data, e.length);
@@ -1219,7 +1414,20 @@ bool MidiCycle::setNoteRings(void *outRing, void *inRing)
         return false;
     }
     Impl *self = impl;
+    /* the ring read: let go and taken here, under the cycle's flag (a
+     * cycle holds it a few microseconds; one that finds it taken skips the
+     * ring that cycle): the caller may free the old ring on return; the
+     * cycle claims its cursor on the new one */
+    while (self->inRingBusy.exchange(true, std::memory_order_acquire)) {
+        struct timespec us = { 0, 50000 };
+        nanosleep(&us, nullptr);
+    }
     self->inRingAsked.store(in, std::memory_order_seq_cst);
+    if (self->inRingHeld != in) {
+        self->dropRingIn();
+        self->inRingHeld = in;
+    }
+    self->inRingBusy.store(false, std::memory_order_release);
     zynring *old = self->outRingAsked.exchange(out, std::memory_order_seq_cst);
     if (old == out) {
         return true;
@@ -1288,6 +1496,16 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.ringDropped = impl->ringDropped;
     stats.ringNoReader = impl->ringNoReader;
     stats.ringEvicted = impl->ringEvicted;
+    stats.ringInAttached = impl->inRingAsked.load() != nullptr;
+    stats.ringInLive = impl->inLive.load();
+    stats.ringInRecords = impl->ringInRecords;
+    stats.ringInStale = impl->ringInStale;
+    stats.ringInDuplicates = impl->ringInDuplicates;
+    stats.ringInPortOnly = impl->ringInPortOnly;
+    stats.ringInSkipped = impl->ringInSkipped;
+    stats.ringInResumes = impl->ringInResumes;
+    stats.ringInRefused = impl->ringInRefused;
+    stats.ringInDetaches = impl->ringInDetaches;
     stats.pulses = pulses;
     stats.bpm = impl->options.transport ? transportBpm.load() : 0.0f;
     stats.rolling = impl->options.transport && transportRolling;

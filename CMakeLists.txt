@@ -558,6 +558,14 @@ if(TARGET libanton)
 	target_compile_options(note_ring_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(note_ring_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(note_ring_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# note ids into Anton from zynthian's router: a fake router writing the
+	# chain's output ring and port (tests/note_ring_in_test.c; note-ids-plan N2)
+	add_executable(note_ring_in_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/note_ring_in_test.c")
+	target_include_directories(note_ring_in_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(note_ring_in_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS})
+	target_compile_options(note_ring_in_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(note_ring_in_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(note_ring_in_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
 # --- tests: ctest --test-dir build (no JACK, no VM: the --jack variants and the
@@ -584,6 +592,8 @@ if(PYTHON3)
 			--fixture "${T}/fixtures/timing/timing.epr")
 		add_test(NAME note_ring_test COMMAND "$<TARGET_FILE:note_ring_test>"
 			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
+		add_test(NAME note_ring_in_test COMMAND "$<TARGET_FILE:note_ring_in_test>"
+			--preset "${T}/fixtures/noteids/noteids.epr")
 		# under a host locale with a decimal comma (de_DE.UTF-8; a skip without one);
 		# anton.lv2's part when it is built
 		add_test(NAME locale_test COMMAND "${PYTHON3}" "${T}/locale_test.py"

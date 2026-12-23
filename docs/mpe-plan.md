@@ -140,8 +140,9 @@ there.
   port map saying so); the standalone's default without one stays plain (the plan's open point
   2 for MPE).
 - The modulation's expression target is sent at the tick, not made ahead to the MIDI horizon.
-- The arp generator's and held-note patterns' parents (N2: the received ids into the engine's
-  held notes); `midi.parent` is the way today.
+- The arp generator's and held-note patterns' parents: built with N2 (API 23,
+  docs/note-ids-plan.md "As built (N2)": the held notes keep their ids, `arp`'s steps and a
+  pattern's `parent`).
 - Expressions over the ring (N3: zynthian's expression record kind); until then pitch and
   timbre reach zynthian only through MPE (B3).
 - The standalone's input ids are given at the firmware's delivery (its JACK client hands bytes
