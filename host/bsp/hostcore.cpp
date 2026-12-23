@@ -95,6 +95,31 @@ uint32_t host_cycle_count(void)
 }
 }
 
+/* --- the real-time threads (docs/native-timing-plan.md T0) --- */
+
+thread_local bool hostRealtimeThread = false;
+
+void hostRealtimeViolation(const char *where)
+{
+    /* no logging layer here: it may be what the real-time thread must not
+     * reach. Straight to stderr, then abort (the tests see the signal) */
+    fprintf(stderr,
+            "anton: %s on a real-time thread (MidiCycle::cycle's): Lua and the "
+            "firmware are never entered there\n",
+            where ? where : "?");
+    fflush(stderr);
+    abort();
+}
+
+bool hostRealtimeGuardBuilt(void)
+{
+#ifdef ANTON_RT_GUARD
+    return true;
+#else
+    return false;
+#endif
+}
+
 /* --- the firmware thread --- */
 
 /* atomic: every thread's allocations ask (hostmemory.cpp), while the

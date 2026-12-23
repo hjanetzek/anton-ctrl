@@ -186,6 +186,8 @@ uint8_t *reserveOut(void *arg, int output, int, uint32_t frame, uint32_t length)
 
 int process(jack_nframes_t nframes, void *arg)
 {
+    /* JACK's process thread: real time (no Lua, no firmware: T0) */
+    hostRealtimeThread = true;
     JackMidiClient::Impl *self = (JackMidiClient::Impl *)arg;
     const jack_nframes_t rate = jack_get_sample_rate(self->client);
     /* when this cycle began, on CLOCK_MONOTONIC */
@@ -383,18 +385,19 @@ void JackMidiClient::send(int port, const uint8_t *message, size_t length)
 }
 
 void JackMidiClient::sendAt(int port, const uint8_t *message, size_t length,
-                            uint64_t monotonicUs, double beats, uint32_t gen)
+                            uint64_t monotonicUs, double beats, uint32_t gen, uint64_t ahead)
 {
-    impl->core.sendAt(port, message, length, monotonicUs, beats, gen);
+    impl->core.sendAt(port, message, length, monotonicUs, beats, gen, ahead);
 }
 
 void JackMidiClient::sendRouted(int port, const uint8_t *message, size_t length, bool own,
-                                bool chain, uint64_t monotonicUs, double beats, uint32_t gen)
+                                bool chain, uint64_t monotonicUs, double beats, uint32_t gen,
+                                uint64_t ahead)
 {
     if (!impl->client) {
         return;
     }
-    impl->core.sendRouted(port, message, length, own, chain, monotonicUs, beats, gen);
+    impl->core.sendRouted(port, message, length, own, chain, monotonicUs, beats, gen, ahead);
 }
 
 const char *jackMidiOutputName(int port)
@@ -477,9 +480,9 @@ void jackMidiSend(int port, const uint8_t *message, size_t length)
 }
 
 void jackMidiSendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
-                    double beats, uint32_t gen)
+                    double beats, uint32_t gen, uint64_t ahead)
 {
-    standalone().sendAt(port, message, length, monotonicUs, beats, gen);
+    standalone().sendAt(port, message, length, monotonicUs, beats, gen, ahead);
 }
 
 std::string jackMidiClientName(void)

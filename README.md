@@ -599,6 +599,17 @@ an.source_unload(0); an.read_log(); an.destroy()
   `LaneSample.rev`/`.flags`. Tested in `tests/lane_lookahead_test.py` and
   `tests/lane_tryread_test.c` (ctest); `tests/modulation_bench.py --lookahead` measures the
   delivery.
+- **MIDI in frames (API 21; `docs/native-timing-plan.md` T0-T2):** `midi.at`'s held messages and
+  the modulation engine's parameter targets (CC 7/14 bit, NRPN, RPN, pitch bend, aftertouch) go
+  to a source's timed output (its JACK client, its host-I/O port) up to the MIDI horizon
+  (`anton_options.midi_horizon_us`: the period and 2 ms; -1 the output timer as before) ahead of
+  their time, stamped, and its audio thread places each at its frame (late ones at frame 0,
+  counted); a modulation's revision voids what it made ahead (a per-target revision the audio
+  thread checks, lock-free). The real-time guard: Lua and the library's waits for the firmware
+  abort on a thread that runs a cycle (every build but Release). anton_stats "midiAt",
+  "rtGuard", a source's "aheadPlaced", "aheadLate", "aheadDropped". Python:
+  `create(midi_horizon_us=)`. Tested in `tests/timing_rt_test.c` (ctest, CI: no allocation or lock
+  inside the cycle) and `tests/timing_test.py --jack` (the VM's `timing` suite).
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a
@@ -916,14 +927,15 @@ SKIP; when every script was skipped, `tests/run.sh` exits with 77.
   (the window's scripts on Qt's offscreen platform), `pipes.sh`, `engine_test.py`,
   `jack_test.py` and `anton_test.py --jack` against `jackd -d dummy`, `widget_test.py`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `lv2_test.py`, `grid_fixtures_test.py`,
-  `hostio_test.py`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`,
+  `hostio_test.py`, `timing_rt_test`, `lv2plugin_test.py` (the plugin's harness and lv2lint), `lv2shm_test.py`,
   `lv2shm_pages_test.py` and `shm_reader_test.py --writer real` (the plugin's UI state),
   `locale_test.py` (the library and the plugin under de_DE.UTF-8, generated in the job),
   `tools/rename_gate.py`.
 - **asan** (Arch, `-DSANITIZE=ON`): `anton_test.py --lib build-asan/libanton.so` and
   `fuzz_replay.sh` under ASan + UBSan.
 - **alpine** (musl, `-DHIRES=OFF`): the headless build, the library and the LV2 plugin;
-  `anton_test.py`, `grid_fixtures_test.py`, `hostio_test.py`, `lv2plugin_test.py` (no lv2lint),
+  `anton_test.py`, `grid_fixtures_test.py`, `hostio_test.py`, `timing_rt_test` (without the
+  allocation and lock counts: glibc's), `lv2plugin_test.py` (no lv2lint),
   `lv2shm_test.py`, `lv2shm_pages_test.py`, `shm_reader_test.py --writer real`,
   `presetfiles_test.sh`, `fuzz_replay.sh`, `pipes.sh`, `tests/run.sh` (the window's and
   `--hires` scripts SKIP).
@@ -1078,7 +1090,9 @@ attached: musl's getopt misparses `-r 48000 -p 256`), with Qt on `offscreen`. Th
 The VM is removed at the end, also on a failure or Ctrl-C, unless `--keep`.
 
 The suites (`-h` lists them): `run` (tests/run.sh), `anton`, `anton-jack`, `modulation`,
-`pattern`, `presets` (the last three with `--jack`), `widget`, `presetfiles`, `fuzz`,
+`pattern`, `presets` (the last three with `--jack`), `timing` (build/timing_rt_test and
+tests/timing_test.py --jack --compare: midi.at and the modulation's CCs at their frames, against
+the output timer), `widget`, `presetfiles`, `fuzz`,
 `engine`, `jack`, `grid`. The default is the quick set, all but `run`, `presetfiles` and `fuzz`
 (CI runs those on every push); `--all` runs every suite. With `--pkg`: `pkg-anton`,
 `pkg-anton-jack`, `pkg-modulation`, `pkg-pattern`, `pkg-presets`, `pkg-grid` with `--lib

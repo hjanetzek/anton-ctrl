@@ -70,6 +70,10 @@ struct MidiCycleStats {
     bool shutDown = false;
     uint64_t xruns = 0, cycles = 0, eventsIn = 0, eventsOut = 0, droppedIn = 0,
              droppedOut = 0, pulses = 0;
+    /* the messages made ahead (midi.at's, the modulation engine's parameter
+     * targets: hostMidiOutputAhead): placed at their frame, of them after
+     * their cycle (at frame 0), and dropped by their target's revision */
+    uint64_t aheadPlaced = 0, aheadLate = 0, aheadDropped = 0;
     float bpm = 0;
     bool rolling = false;
 };
@@ -122,7 +126,9 @@ public:
     void stop(void);
     bool running(void) const;
 
-    /* one cycle (the audio thread; real-time safe). canQuery: this client
+    /* one cycle (the audio thread; real-time safe: no lock, no allocation,
+     * no Lua; the callers mark the thread, hostapi.h HostRealtimeScope).
+     * canQuery: this client
      * may compute the cycle's transport position from query(arg) (the
      * first client of the cycle that can, hosttransport.h). in: what came
      * in, inCount of them. reserve: where the outputs go */
@@ -144,10 +150,15 @@ public:
      * 0): placed at that time's frame, with a beat and the host
      * transport's generation (gen not 0) where the cycle's transport
      * reaches that beat (hosttransport.h) */
+    /* made ahead (ahead not 0: hostMidiOutputAhead's word, midiAheadWord):
+     * kept apart from the patterns' stamped messages (it need not come in
+     * time order: a revision goes back), placed at its frame in time order
+     * unless its target's revision voided it (hostMidiAheadDropped) */
     void sendRouted(int port, const uint8_t *message, size_t length, bool own, bool chain,
-                    uint64_t monotonicUs = 0, double beats = -1, uint32_t gen = 0);
+                    uint64_t monotonicUs = 0, double beats = -1, uint32_t gen = 0,
+                    uint64_t ahead = 0);
     void sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
-                double beats = -1, uint32_t gen = 0);
+                double beats = -1, uint32_t gen = 0, uint64_t ahead = 0);
 
     /* the backend's: its server shut it down, an xrun */
     void markShutDown(void);

@@ -26,6 +26,20 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# the real-time guard (docs/native-timing-plan.md T0): Lua and the
+# library's firmware entry points abort on a thread that runs
+# MidiCycle::cycle (host/bsp/hostapi.h hostRealtimeGuard). On in every
+# build but Release and MinSizeRel (the default RelWithDebInfo, CI's)
+if(CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+	set(RT_GUARD_DEFAULT OFF)
+else()
+	set(RT_GUARD_DEFAULT ON)
+endif()
+option(RT_GUARD "abort when Lua or the firmware is entered on a real-time thread" ${RT_GUARD_DEFAULT})
+if(RT_GUARD)
+	add_compile_definitions(ANTON_RT_GUARD=1)
+endif()
+
 set(FW "${CMAKE_CURRENT_SOURCE_DIR}/firmware-mk1")
 set(HOST "${CMAKE_CURRENT_SOURCE_DIR}/host")
 set(FW_APPPATH apps/controller)
@@ -527,6 +541,15 @@ if(TARGET libanton)
 	target_compile_options(lane_tryread_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(lane_tryread_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(lane_tryread_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# MidiCycle::cycle through a host-I/O port: no allocation, no lock; midi.at
+	# and the modulation's CCs at their frames (tests/timing_rt_test.c;
+	# docs/native-timing-plan.md T0-T2)
+	add_executable(timing_rt_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/timing_rt_test.c")
+	target_include_directories(timing_rt_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(timing_rt_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS} m)
+	target_compile_options(timing_rt_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(timing_rt_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(timing_rt_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
 # --- tests: ctest --test-dir build (no JACK, no VM: the --jack variants and the
@@ -543,6 +566,8 @@ if(PYTHON3)
 		endforeach()
 		add_test(NAME lane_tryread_test COMMAND "$<TARGET_FILE:lane_tryread_test>"
 			--fixture "${T}/fixtures/modulation/lookahead.epr")
+		add_test(NAME timing_rt_test COMMAND "$<TARGET_FILE:timing_rt_test>"
+			--fixture "${T}/fixtures/timing/timing.epr")
 		# under a host locale with a decimal comma (de_DE.UTF-8; a skip without one);
 		# anton.lv2's part when it is built
 		add_test(NAME locale_test COMMAND "${PYTHON3}" "${T}/locale_test.py"

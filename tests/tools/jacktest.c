@@ -26,7 +26,7 @@
  *     FRAMESPERPULSE").
  *
  *   jacktest TARGET [--master BPM [--stall] [--bbt-offset] [--tempo-change FRAME:BPM]]
- *            [--seconds S] [--wait S] [--trace] [--from PORT] [--no-input] [--no-read]
+ *            [--seconds S] [--wait S] [--trace] [--times] [--from PORT] [--no-input] [--no-read]
  *            [--clock BPM] [T:ACTION ...]
  *
  * --from PORT: read TARGET:PORT instead of TARGET:midi_out (the port map's
@@ -51,6 +51,9 @@
  *   sx ABSFRAME SIZE SUM      after an ev line of more than 8 bytes: its size and
  *                             the sum of its bytes
  *   tp ABSFRAME STATE FRAME BBTVALID BAR BEAT TICK BPM   (--trace: each cycle)
+ *   et USECS     (--times: after each ev line) its frame's time by the server's
+ *                clock (jack_frames_to_time: the delay-locked loop's, the
+ *                time a client placing a message stamped with a time uses)
  * Exit 2 when the ports cannot be found or connected, 3 without a server.
  */
 #include <jack/jack.h>
@@ -80,7 +83,9 @@ struct Event {
     unsigned char bytes[8];
     uint32_t size; /* the whole event's */
     uint32_t sum;  /* its bytes' sum (an "sx" line for an event over 8 bytes) */
+    jack_time_t usecs; /* --times: its frame's time */
 };
+static int printTimes = 0;
 static struct Event events[MAXEV];
 static atomic_uint evHead, evTail;
 
@@ -187,6 +192,7 @@ static int process(jack_nframes_t nframes, void *arg)
         }
         struct Event *ev = &events[head % MAXEV];
         ev->frame = base + e.time;
+        ev->usecs = printTimes ? jack_frames_to_time(client, ev->frame) : 0;
         ev->transportFrame = pos.frame + (rolling ? e.time : 0);
         ev->rolling = rolling;
         ev->length = e.size < 8 ? (int)e.size : 8;
@@ -272,6 +278,9 @@ static void drain(void)
             printf(" %02X", ev->bytes[i]);
         }
         printf("\n");
+        if (printTimes) {
+            printf("et %llu\n", (unsigned long long)ev->usecs);
+        }
         if (ev->size > 8) {
             printf("sx %u %u %u\n", ev->frame, ev->size, ev->sum);
         }
@@ -336,6 +345,8 @@ int main(int argc, char **argv)
             clockBpm = atof(argv[++i]);
         } else if (strcmp(argv[i], "--trace") == 0) {
             traceTransport = 1;
+        } else if (strcmp(argv[i], "--times") == 0) {
+            printTimes = 1;
         } else if (strcmp(argv[i], "--wait") == 0 && i + 1 < argc) {
             waitFor = atof(argv[++i]);
         } else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) {

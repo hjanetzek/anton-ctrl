@@ -110,6 +110,13 @@ arrive: 43.02 ms behind the clock at 1024 frames to 0.00 ms, the downbeat after 
 periods late. Open: the modulation engine's lanes and `midi.at` on the transport frames,
 14-bit/NRPN, pipewire's figures.
 
+**Status (2026-12-23, API 21: docs/native-timing-plan.md T1, T2).** The modulation engine's
+parameter targets (CC 7/14 bit, NRPN, RPN, pitch bend, aftertouch) and `midi.at`'s held messages
+are made ahead to the MIDI horizon (the period and 2 ms), stamped and placed at their frames by
+the source's audio thread, revised by the events that change them; 14-bit pairs and NRPN groups
+at one frame; coalesced per target by its output rate (on the stamps). The lanes' own lookahead
+was API 20. Still open: pipewire's figures.
+
 ## 4. S3: a pattern dumped into a zynseq clip
 
 A first step towards zynseq playing Anton's patterns: one action exports what a source plays

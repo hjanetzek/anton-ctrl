@@ -33,7 +33,10 @@
  *   late the values are still the waveform's at their stamps - and its
  *   targets driven: a parameter's MIDI message sent when its value changed
  *   and its output interval has passed (MidiOutput::sendNow, as midi.at's
- *   held messages are), a pipe's sample out to the host (ANTON_HOST). It
+ *   held messages are; with the host's timed output made ahead to the MIDI
+ *   horizon instead, stamped, revised by the events that change it:
+ *   docs/native-timing-plan.md T2), a pipe's sample out to the host
+ *   (ANTON_HOST). It
  *   reads what the main loop writes with interrupts masked, allocates
  *   nothing and calls no Lua.
  * - the main loop (modulation_run, from the scheduler task): the
@@ -53,6 +56,7 @@
 #include "luaPaint.h"
 #include "luaPipe.h"
 #include "luaPattern.h"
+#include "luaMidi.h"
 #include "luaTransport.h"
 #include "ContextState.h"
 #include "ParameterMap.h"
@@ -156,6 +160,17 @@ namespace
         uint32_t intervalUs = 0;
         uint64_t lastSentUs = 0;
         int32_t lastSent = -1;
+        /* made ahead (the host's timed output, T2): the last grid time made
+         * (0: none), the revision its messages carry, the base they were
+         * made from, and the last sends (time, value; the newest last) so
+         * that a revision goes on from the last one it keeps */
+        uint64_t aheadUs = 0;
+        uint32_t aheadRev = 0;
+        int32_t aheadBase = 0;
+        static constexpr uint8_t SentKept = 8;
+        uint64_t sentUs[SentKept] = {};
+        int32_t sentValue[SentKept] = {};
+        uint8_t sentCount = 0;
         /* callback */
         int ref = LUA_NOREF;
         uint32_t intervalMs = 50;
@@ -253,6 +268,10 @@ namespace
          * one's line at its last revision */
         uint64_t publishedUs = 0;
         volatile uint64_t reviseFromUs = 0;
+        /* the same for the parameter targets made ahead (T2), and the
+         * transport's key they were made on (a synced one) */
+        volatile uint64_t paramReviseFromUs = 0;
+        uint32_t paramLineKey = 0;
         bool lineKnown = false;
         SyncLine line;
         bool clockLost = false;
@@ -276,6 +295,10 @@ namespace
     volatile uint64_t revisedRecords = 0;
     /* synced lanes held for a MIDI clock that stopped without a Stop */
     volatile uint64_t clockLosses = 0;
+    /* the parameter targets made ahead (T2): message groups made, groups
+     * held back by the output rate, revisions */
+    volatile uint64_t aheadSent = 0;
+    volatile uint64_t aheadRevisions = 0;
     uint32_t reviseGenSeen = 0;
     uint64_t callbacksRun = 0;
     uint64_t callbackErrors = 0;
@@ -610,6 +633,221 @@ namespace
         return (m.used && m.owner && !m.owner->suspended);
     }
 
+    /* --- the parameter targets made ahead (ANTON_HOST's timed output;
+     * docs/native-timing-plan.md T2) ---
+     *
+     * With a MIDI horizon for its context (luaMidi.h midiAheadHorizonUs: a
+     * JACK client or a host-I/O port) a parameter target's messages are
+     * made at each tick for the grid times up to the tick plus the
+     * horizon, from the modulation's value at each (a function of the
+     * time, as the lanes' samples), each group (a 14-bit pair, an NRPN)
+     * stamped with its grid time: the host places them at their frames, so
+     * a stall of the firmware thread shorter than the horizon moves none.
+     * The output rate holds as before (at most one group per interval, on
+     * the stamps). An event that changes what was made (a parameter
+     * change, a trigger, a release, the base the user moves, the
+     * transport of a synced one) revises the target: what was made from
+     * its time on is void (midiAheadRevise; the host drops what it has not
+     * placed) and made again. A stop, a suspension or the end voids what
+     * is still ahead. */
+
+    uint16_t aheadKeyOf(const Modulation &m, uint8_t target)
+    {
+        return ((uint16_t)(1 + (&m - modulations) * MaxTargets + target));
+    }
+
+    /* the messages of a parameter's value (as sendSequence sends them): up
+     * to six of 1-3 bytes; their count */
+    uint8_t sequenceBytes(const Target &t, int32_t midi, uint8_t bytes[6][3], uint8_t lengths[6])
+    {
+        const uint8_t ch = (uint8_t)((t.channel - 1) & 0x0F);
+        const uint8_t msb = (uint8_t)((midi >> 7) & 0x7F);
+        const uint8_t lsb = (uint8_t)(midi & 0x7F);
+        uint8_t n = 0;
+        auto cc = [&](uint8_t number, uint8_t value) {
+            bytes[n][0] = (uint8_t)(0xB0 | ch);
+            bytes[n][1] = (uint8_t)(number & 0x7F);
+            bytes[n][2] = (uint8_t)(value & 0x7F);
+            lengths[n] = 3;
+            n++;
+        };
+        switch (t.type) {
+            case Message::Type::cc7:
+                cc((uint8_t)t.number, lsb);
+                break;
+            case Message::Type::cc14:
+                if (t.lsbFirst) {
+                    cc((uint8_t)(t.number + 32), msb);
+                    cc((uint8_t)t.number, lsb);
+                } else {
+                    cc((uint8_t)t.number, msb);
+                    cc((uint8_t)(t.number + 32), lsb);
+                }
+                break;
+            case Message::Type::nrpn:
+                cc(99, (uint8_t)(t.number >> 7));
+                cc(98, (uint8_t)(t.number & 0x7F));
+                if (t.lsbFirst) {
+                    cc(38, msb);
+                    cc(6, lsb);
+                } else {
+                    cc(6, msb);
+                    cc(38, lsb);
+                }
+                if (t.resetRpn) {
+                    cc(101, 127);
+                    cc(100, 127);
+                }
+                break;
+            case Message::Type::rpn:
+                cc(101, (uint8_t)(t.number >> 7));
+                cc(100, (uint8_t)(t.number & 0x7F));
+                cc(6, msb);
+                cc(38, lsb);
+                cc(101, 127);
+                cc(100, 127);
+                break;
+            case Message::Type::pitchbend:
+                bytes[n][0] = (uint8_t)(0xE0 | ch);
+                bytes[n][1] = lsb;
+                bytes[n][2] = msb;
+                lengths[n++] = 3;
+                break;
+            case Message::Type::atchannel:
+                bytes[n][0] = (uint8_t)(0xD0 | ch);
+                bytes[n][1] = lsb;
+                lengths[n++] = 2;
+                break;
+            case Message::Type::atpoly:
+                bytes[n][0] = (uint8_t)(0xA0 | ch);
+                bytes[n][1] = (uint8_t)(t.number & 0x7F);
+                bytes[n][2] = lsb;
+                lengths[n++] = 3;
+                break;
+            default:
+                break;
+        }
+        return (n);
+    }
+
+    /* what was made ahead for target @p i from @p fromUs on void (a
+     * revision), the coalescing put back to the last send it keeps; and
+     * made again from there at the next make */
+    void reviseAhead(Modulation &m, uint8_t i, uint64_t fromUs)
+    {
+        Target &t = m.targets[i];
+        if ((t.aheadUs == 0) || (t.aheadUs < fromUs) || !midiAheadRevise) {
+            return;
+        }
+        t.aheadRev = midiAheadRevise(aheadKeyOf(m, i), fromUs);
+        aheadRevisions = aheadRevisions + 1;
+        t.aheadUs = fromUs - TickUs;
+        while ((t.sentCount > 0) && (t.sentUs[t.sentCount - 1] >= fromUs)) {
+            t.sentCount--;
+        }
+        if (t.sentCount > 0) {
+            t.lastSent = t.sentValue[t.sentCount - 1];
+            t.lastSentUs = t.sentUs[t.sentCount - 1];
+        } else {
+            t.lastSent = -1;
+            t.lastSentUs = 0;
+        }
+    }
+
+    /* the end of a target's messages made ahead: from @p fromUs nothing
+     * (a stop, a suspension, the end; the horizon gone) */
+    void endAhead(Modulation &m, uint8_t i, uint64_t fromUs)
+    {
+        Target &t = m.targets[i];
+        if (t.aheadUs != 0) {
+            reviseAhead(m, i, fromUs);
+        }
+        t.aheadUs = 0;
+        t.sentCount = 0;
+    }
+
+    void noteSent(Target &t, uint64_t us, int32_t midi)
+    {
+        if (t.sentCount == Target::SentKept) {
+            for (uint8_t k = 1; k < Target::SentKept; k++) {
+                t.sentUs[k - 1] = t.sentUs[k];
+                t.sentValue[k - 1] = t.sentValue[k];
+            }
+            t.sentCount--;
+        }
+        t.sentUs[t.sentCount] = us;
+        t.sentValue[t.sentCount] = midi;
+        t.sentCount++;
+        t.lastSent = midi;
+        t.lastSentUs = us;
+    }
+
+    /* the interrupt's: target @p i's messages made up to @p tick plus
+     * @p horizon, revised first from @p reviseFrom (0: none) */
+    void driveAhead(Modulation &m, uint8_t i, uint64_t tick, uint32_t horizon, uint64_t reviseFrom)
+    {
+        Target &t = m.targets[i];
+        const uint16_t key = aheadKeyOf(m, i);
+        const int32_t base = t.base;
+        if (t.aheadUs == 0) {
+            /* a start (or after the horizon was gone): the key's revision
+             * now, the coalescing afresh */
+            t.aheadRev = midiAheadRevision ? midiAheadRevision(key) : 0;
+            t.aheadBase = base;
+            t.sentCount = 0;
+            t.lastSent = -1;
+            t.lastSentUs = 0;
+        } else {
+            if (base != t.aheadBase) {
+                /* the user (or the preset) moved the parameter: from now */
+                t.aheadBase = base;
+                reviseFrom = (reviseFrom == 0) ? tick : std::min(reviseFrom, tick);
+            }
+            if (reviseFrom != 0) {
+                reviseAhead(m, i, std::max(reviseFrom, tick));
+            }
+        }
+        const uint8_t tag = contextTag(*m.owner);
+        const uint64_t end = tick + (uint64_t)(horizon / TickUs) * TickUs;
+        const uint64_t start = std::max(t.aheadUs + TickUs, tick);
+        const int32_t span = t.max - t.min;
+        uint8_t bytes[6][3];
+        uint8_t lengths[6];
+        for (uint64_t g = start; g <= end; g += TickUs) {
+            t.aheadUs = g;
+            const float value = evaluate(m, g, true);
+            const int32_t from = t.absolute ? t.min : base;
+            int32_t midi = from + (int32_t)lroundf(value * (float)span);
+            midi = std::max(t.min, std::min(t.max, midi));
+            if (midi == t.lastSent) {
+                continue;
+            }
+            if ((t.lastSent >= 0) && ((g - t.lastSentUs) < t.intervalUs)) {
+                coalescedSamples = coalescedSamples + 1;
+                continue;
+            }
+            const uint8_t n = sequenceBytes(t, midi, bytes, lengths);
+            const bool all = (t.interfaceMask == 0) || (t.interfaceMask == 0x07);
+            for (uint8_t k = 0; k < 3; k++) {
+                if (!all && !(t.interfaceMask & (1 << k))) {
+                    continue;
+                }
+                for (uint8_t j = 0; j < n; j++) {
+                    midiAheadSend(tag, (MidiInterface::Type)k, t.port, bytes[j], lengths[j], g, key,
+                                  t.aheadRev);
+                }
+            }
+            noteSent(t, g, midi);
+            aheadSent = aheadSent + 1;
+            sentMessages = sentMessages + 1;
+        }
+    }
+
+    uint32_t aheadHorizon(const Modulation &m)
+    {
+        return ((midiAheadHorizonUs && midiAheadSend) ? midiAheadHorizonUs(contextTag(*m.owner)) : 0);
+    }
+
     /* --- the lane lookahead (ANTON_HOST; docs/lane-lookahead-plan.md) ---
      *
      * While the host asks for a lookahead (hostLaneLookaheadUs), each
@@ -672,6 +910,9 @@ namespace
         }
         if ((m.reviseFromUs == 0) || (from < m.reviseFromUs)) {
             m.reviseFromUs = from;
+        }
+        if ((m.paramReviseFromUs == 0) || (from < m.paramReviseFromUs)) {
+            m.paramReviseFromUs = from;
         }
         if (!masked) {
             __enable_irq();
@@ -1444,6 +1685,11 @@ namespace
             markLanes(m, gridCeil(now));
         }
         m.publishedUs = 0;
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            if (m.targets[i].kind == TargetKind::parameter) {
+                endAhead(m, i, gridCeil(now));
+            }
+        }
         m.used = false;
         m.points = nullptr;
         m.count = 0;
@@ -1700,6 +1946,10 @@ namespace
         lua_setfield(L, -2, "revisions");
         lua_pushinteger(L, (lua_Integer)revisedRecords);
         lua_setfield(L, -2, "revisedRecords");
+        lua_pushinteger(L, (lua_Integer)aheadSent);
+        lua_setfield(L, -2, "aheadSent");
+        lua_pushinteger(L, (lua_Integer)aheadRevisions);
+        lua_setfield(L, -2, "aheadRevisions");
         pattern_stats(L);
         /* stats(true): the patterns' lateUs (the most late a note went)
          * starts again from here */
@@ -1977,8 +2227,41 @@ void modulation_tick(void)
                 markLanes(m, tick);
                 m.publishedUs = 0;
             }
+            if (m.used && m.owner) {
+                /* and so does what its parameter targets made ahead */
+                for (uint8_t i = 0; i < m.targetCount; i++) {
+                    if ((m.targets[i].kind == TargetKind::parameter) && m.targets[i].aheadUs) {
+                        endAhead(m, i, tick);
+                    }
+                }
+                m.paramReviseFromUs = 0;
+            }
             continue;
         }
+        /* the parameter targets made ahead (T2): the horizon, and what
+         * revises them this tick */
+        bool hasParameter = false;
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            hasParameter = hasParameter || (m.targets[i].kind == TargetKind::parameter);
+        }
+        const uint32_t horizon = hasParameter ? aheadHorizon(m) : 0;
+        uint64_t paramFrom = 0;
+        if (horizon > 0) {
+            paramFrom = m.paramReviseFromUs;
+            if (reviseAll) {
+                paramFrom = tick;
+            }
+            if (m.p.syncBeats > 0) {
+                const SyncLine line = lineOf(*m.owner);
+                if (line.key != m.paramLineKey) {
+                    /* a start, stop or relocation: from when it came */
+                    const uint64_t at = std::max(gridCeil(line.eventUs), tick);
+                    paramFrom = (paramFrom == 0) ? at : std::min(paramFrom, at);
+                    m.paramLineKey = line.key;
+                }
+            }
+        }
+        m.paramReviseFromUs = 0;
         const float generated = generate(m, tick, true);
         const float value = m.p.offset + m.p.depth * generated;
         m.value = value;
@@ -1992,7 +2275,17 @@ void modulation_tick(void)
                 pipe_sampleOut(*m.owner, t.pipeIndex, t.pipeHandle, targetValue(m, t, generated),
                                (uint32_t)tick);
             } else if (t.kind == TargetKind::parameter) {
-                driveParameter(m, t, value, tick);
+                if (horizon > 0) {
+                    driveAhead(m, i, tick, horizon, paramFrom);
+                } else {
+                    if (t.aheadUs != 0) {
+                        /* the horizon is gone (the client closed): what is
+                         * still ahead void, the timer's from here */
+                        endAhead(m, i, tick);
+                        t.lastSent = -1;
+                    }
+                    driveParameter(m, t, value, tick);
+                }
             }
         }
         if (hasPipe(m)) {
@@ -2180,7 +2473,8 @@ size_t modulation_describe(char *buffer, size_t size)
                            "{\"rate\":%lu,\"active\":%d,\"samples\":%llu,\"missed\":%llu,"
                            "\"sent\":%llu,\"coalesced\":%llu,\"dropped\":%llu,\"callbacks\":%llu,"
                            "\"errors\":%llu,\"lookaheadUs\":%lu,\"ahead\":%llu,\"revisions\":%llu,"
-                           "\"revisedRecords\":%llu,\"clockLosses\":%llu,%s}",
+                           "\"revisedRecords\":%llu,\"clockLosses\":%llu,\"aheadSent\":%llu,"
+                           "\"aheadRevisions\":%llu,%s}",
                            (unsigned long)(1000000 / TickUs),
                            active,
                            (unsigned long long)totalSamples,
@@ -2195,6 +2489,8 @@ size_t modulation_describe(char *buffer, size_t size)
                            (unsigned long long)revisions,
                            (unsigned long long)revisedRecords,
                            (unsigned long long)clockLosses,
+                           (unsigned long long)aheadSent,
+                           (unsigned long long)aheadRevisions,
                            patternFigures);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

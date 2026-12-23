@@ -389,9 +389,10 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
     const uint64_t at = hostMidiOutputTime();
     double beats = -1;
     const uint32_t gen = hostMidiOutputBeat(&beats);
+    const uint64_t ahead = hostMidiOutputAhead();
     if (midiJack && port < hostMidiHostPort1) {
         if (at) {
-            jackMidiSendAt(port, message, length, at, beats, gen);
+            jackMidiSendAt(port, message, length, at, beats, gen, ahead);
         } else {
             jackMidiSend(port, message, length);
         }
@@ -399,7 +400,7 @@ static void sink(int port, int cable, const uint8_t *message, size_t length)
         /* the USB HOST ports as such: the client's usbhost1, usbhost2 */
         if (at) {
             jackMidiSendAt(hostMidiPorts + port - hostMidiHostOut1, message, length, at, beats,
-                           gen);
+                           gen, ahead);
         } else {
             jackMidiSend(hostMidiPorts + port - hostMidiHostOut1, message, length);
         }

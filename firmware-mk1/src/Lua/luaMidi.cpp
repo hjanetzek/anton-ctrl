@@ -30,6 +30,9 @@
 #include <map>
 #include <set>
 #include "luaPaint.h"
+#include "luaTransport.h"
+#include <math.h>
+#include <stdio.h>
 
 /*
  * midi.at(time), the mk2's (documented): every message the script sends
@@ -44,6 +47,16 @@
  * as bytes, instead. midi_sendDue() sends them when their time comes, from
  * a timer interrupt (SystemTasks::timerMidiClock), so a repaint does not
  * hold them back, and no Lua runs there.
+ *
+ * With the host's timed output (ANTON_HOST, midiAheadHorizonUs: a JACK
+ * client or a host-I/O port; docs/native-timing-plan.md T1) a held message
+ * keeps its time in us, and the same interrupt hands it to the host once
+ * its time is within the horizon (the output's period and 2 ms), stamped:
+ * the host places it at its time's frame, whatever the firmware thread does
+ * meanwhile. Until then it is held as on the mk2 (a preset's end drops it,
+ * its note-offs go); handed over, it is the host's (a preset's end sends
+ * the note-offs for its notes after the last of them). The unit's ports,
+ * and a host output without a time (ALSA), keep the timer.
  */
 namespace
 {
@@ -52,6 +65,7 @@ namespace
 
     struct HeldMessage {
         uint32_t due;
+        uint64_t dueUs;
         MidiInterface::Type interface;
         uint8_t port;
         MidiMessage::Type type;
@@ -66,6 +80,16 @@ namespace
     constexpr size_t maxHeld = 256;
     HeldMessage held[maxHeld];
     volatile size_t heldCount = 0;
+
+    /* the latest time a context's messages were handed to the host's timed
+     * output for (by its tag): its end's note-offs go after it */
+    constexpr size_t maxTags = 73;
+    uint64_t lastAheadUs[maxTags] = {};
+    /* the figures: handed ahead, of them after their time (late), sent by
+     * the timer */
+    volatile uint64_t heldAhead = 0;
+    volatile uint64_t heldAheadLate = 0;
+    volatile uint64_t heldByTimer = 0;
 
     /*
      * The notes each context's script left sounding, a key per interface,
@@ -124,11 +148,12 @@ namespace
         __disable_irq();
         if (heldCount < maxHeld) {
             size_t at = heldCount;
-            while ((at > 0) && ((int32_t)(held[at - 1].due - holdOwner->midiHoldUntil) > 0)) {
+            while ((at > 0) && (held[at - 1].dueUs > holdOwner->midiHoldUntilUs)) {
                 held[at] = held[at - 1];
                 at--;
             }
-            held[at] = { holdOwner->midiHoldUntil, interface, port, type, channel, data1, data2, holdOwner };
+            held[at] = { holdOwner->midiHoldUntil, holdOwner->midiHoldUntilUs, interface, port,
+                         type, channel, data1, data2, holdOwner };
             heldCount = heldCount + 1;
             taken = true;
         }
@@ -157,7 +182,111 @@ namespace
         }
         return (lua_gettop(L));
     }
+
+    /* to the host's timed output, stamped at @p atUs: on every interface
+     * the message names (false: none takes it) */
+    bool sendAhead(uint8_t tag,
+                   MidiInterface::Type interface,
+                   uint8_t port,
+                   MidiMessage::Type type,
+                   uint8_t channel,
+                   uint8_t data1,
+                   uint8_t data2,
+                   uint64_t atUs)
+    {
+        uint8_t bytes[3];
+        const uint8_t length = midi_messageBytes(type, channel, data1, data2, bytes);
+        if (!midiAheadSend || (length == 0)) {
+            return (false);
+        }
+        bool sent = false;
+        if (interface == MidiInterface::Type::MidiAll) {
+            for (const auto &each : MidiInterface::allInterfaceTypes) {
+                sent = midiAheadSend(tag, each, port, bytes, length, atUs, 0, 0) || sent;
+            }
+        } else {
+            sent = midiAheadSend(tag, interface, port, bytes, length, atUs, 0, 0);
+        }
+        return (sent);
+    }
+
+    uint32_t horizonOf(uint8_t tag)
+    {
+        return (midiAheadHorizonUs ? midiAheadHorizonUs(tag) : 0);
+    }
+
+    /* a note-off of a context's end: after the last message it handed to
+     * the host (a note on in the host's ring, not placed yet, gets its off
+     * after it), else at once. True when it went (or the DIN line took it) */
+    bool sendEndOff(PresetContext &context,
+                    MidiInterface::Type interface,
+                    uint8_t port,
+                    MidiMessage::Type type,
+                    uint8_t channel,
+                    uint8_t data1,
+                    uint8_t data2)
+    {
+        const uint8_t tag = contextTag(context);
+        if ((tag < maxTags) && (lastAheadUs[tag] != 0) && (horizonOf(tag) > 0)) {
+            const uint64_t now = transport_micros64();
+            if ((lastAheadUs[tag] >= now)
+                && sendAhead(tag, interface, port, type, channel, data1, data2, lastAheadUs[tag])) {
+                return (true);
+            }
+        }
+        return (MidiOutput::sendNow(interface, port, type, channel, data1, data2));
+    }
 } // namespace
+
+uint8_t midi_messageBytes(MidiMessage::Type type,
+                          uint8_t channel,
+                          uint8_t data1,
+                          uint8_t data2,
+                          uint8_t *out)
+{
+    const uint8_t status = (uint8_t)type;
+    if ((status >= 0x80) && (status < 0xF0)) {
+        out[0] = (uint8_t)(status | ((channel - 1) & 0x0F));
+        out[1] = (uint8_t)(data1 & 0x7F);
+        out[2] = (uint8_t)(data2 & 0x7F);
+        return (((status == 0xC0) || (status == 0xD0)) ? 2 : 3);
+    }
+    switch (status) {
+        case 0xF1:
+        case 0xF3:
+            out[0] = status;
+            out[1] = (uint8_t)(data1 & 0x7F);
+            return (2);
+        case 0xF2:
+            out[0] = status;
+            out[1] = (uint8_t)(data1 & 0x7F);
+            out[2] = (uint8_t)(data2 & 0x7F);
+            return (3);
+        case 0xF6:
+        case 0xF8:
+        case 0xFA:
+        case 0xFB:
+        case 0xFC:
+        case 0xFE:
+        case 0xFF:
+            out[0] = status;
+            return (1);
+        default:
+            return (0);
+    }
+}
+
+uint32_t (*midiAheadHorizonUs)(uint8_t tag) = nullptr;
+bool (*midiAheadSend)(uint8_t tag,
+                      MidiInterface::Type interface,
+                      uint8_t port,
+                      const uint8_t *bytes,
+                      uint8_t length,
+                      uint64_t micros64,
+                      uint16_t key,
+                      uint32_t rev) = nullptr;
+uint32_t (*midiAheadRevise)(uint16_t key, uint64_t fromMicros64) = nullptr;
+uint32_t (*midiAheadRevision)(uint16_t key) = nullptr;
 
 int luaopen_midi(lua_State *L)
 {
@@ -261,6 +390,18 @@ int midi_at(lua_State *L)
     }
     context.midiHolding = (ahead > 0);
     context.midiHoldUntil = due;
+    /* in us on transport_micros64's clock, the fraction kept: schedule.now()
+     * is millis(), the us clock's thousandths (the 32-bit ms wrapped) */
+    const uint64_t nowUs = transport_micros64();
+    const uint32_t nowMs = (uint32_t)(nowUs / 1000);
+    double aheadMs = (double)time - (double)nowMs;
+    if (aheadMs < -2147483648.0) {
+        aheadMs += 4294967296.0;
+    } else if (aheadMs >= 2147483648.0) {
+        aheadMs -= 4294967296.0;
+    }
+    const int64_t at = (int64_t)(nowUs - (nowUs % 1000)) + (int64_t)llround(aheadMs * 1000.0);
+    context.midiHoldUntilUs = (at > 0) ? (uint64_t)at : 0;
     return (0);
 }
 
@@ -282,29 +423,94 @@ int midi_getPending(lua_State *L)
 void midi_sendDue(uint32_t now)
 {
     /* the interrupt: nothing preempts this, so no masking */
-    size_t sent = 0;
+    if (heldCount == 0) {
+        return;
+    }
+    /* the horizon per tag, asked once a call (0xFFFFFFFF: not yet) */
+    uint32_t horizons[maxTags];
+    bool asked[maxTags] = {};
+    const bool ahead = (midiAheadHorizonUs != nullptr) && (midiAheadSend != nullptr);
+    const uint64_t nowUs = ahead ? transport_micros64(true) : 0;
+    /* no horizon is longer (hostSetMidiHorizon's cap) */
+    constexpr uint64_t maxHorizonUs = 100000;
+    size_t kept = 0;
+    bool blocked = false;
+    size_t i = 0;
 
-    while ((sent < heldCount) && ((int32_t)(now - held[sent].due) >= 0)) {
-        const HeldMessage &message = held[sent];
-        /* an interrupt: for the context that held it (MidiOwner.h) */
-        MidiOwnerScope owner(message.owner ? contextTag(*message.owner) : 0);
-        if (!MidiOutput::sendNow(message.interface,
-                                 message.port,
-                                 message.type,
-                                 message.channel,
-                                 message.data1,
-                                 message.data2)) {
-            /* the DIN line is full: the rest at the next tick, in order */
+    for (; i < heldCount; i++) {
+        const HeldMessage &message = held[i];
+        const bool due = (int32_t)(now - message.due) >= 0;
+        if (!due && (!ahead || (message.dueUs > nowUs + maxHorizonUs))) {
+            /* (in time order: nothing after it either) */
             break;
         }
-        sent++;
-    }
-    if (sent > 0) {
-        for (size_t i = sent; i < heldCount; i++) {
-            held[i - sent] = held[i];
+        const uint8_t tag = message.owner ? contextTag(*message.owner) : 0;
+        bool gone = false;
+        if (ahead && (tag < maxTags)) {
+            if (!asked[tag]) {
+                horizons[tag] = midiAheadHorizonUs(tag);
+                asked[tag] = true;
+            }
+            if ((horizons[tag] > 0) && (message.dueUs <= nowUs + horizons[tag])
+                && sendAhead(tag,
+                             message.interface,
+                             message.port,
+                             message.type,
+                             message.channel,
+                             message.data1,
+                             message.data2,
+                             message.dueUs)) {
+                gone = true;
+                heldAhead = heldAhead + 1;
+                if (message.dueUs < nowUs) {
+                    heldAheadLate = heldAheadLate + 1;
+                }
+                if (message.dueUs > lastAheadUs[tag]) {
+                    lastAheadUs[tag] = message.dueUs;
+                }
+            }
         }
-        heldCount = heldCount - sent;
+        if (!gone && due && !blocked) {
+            /* an interrupt: for the context that held it (MidiOwner.h) */
+            MidiOwnerScope owner(tag);
+            if (MidiOutput::sendNow(message.interface,
+                                    message.port,
+                                    message.type,
+                                    message.channel,
+                                    message.data1,
+                                    message.data2)) {
+                gone = true;
+                heldByTimer = heldByTimer + 1;
+            } else {
+                /* the DIN line is full: the rest at the next tick, in order */
+                blocked = true;
+            }
+        }
+        if (!gone) {
+            if (kept != i) {
+                held[kept] = message;
+            }
+            kept++;
+        }
     }
+    if (kept != i) {
+        for (size_t j = i; j < heldCount; j++) {
+            held[kept++] = held[j];
+        }
+        heldCount = kept;
+    }
+}
+
+size_t midi_describeHeld(char *buffer, size_t size)
+{
+    const int n = snprintf(buffer,
+                           size,
+                           "\"held\":%u,\"ahead\":%llu,\"aheadLate\":%llu,\"byTimer\":%llu",
+                           (unsigned)heldCount,
+                           (unsigned long long)heldAhead,
+                           (unsigned long long)heldAheadLate,
+                           (unsigned long long)heldByTimer);
+    return ((n < 0) ? 0 : ((size_t)n < size ? (size_t)n : size - 1));
 }
 
 /*
@@ -332,7 +538,7 @@ void midi_releaseSounding(PresetContext &context)
         const uint8_t note = key & 0xFF;
 
         for (uint8_t attempt = 0; attempt < 50; attempt++) {
-            if (MidiOutput::sendNow(interface, port, MidiMessage::Type::NoteOff, channel, note, 0)) {
+            if (sendEndOff(context, interface, port, MidiMessage::Type::NoteOff, channel, note, 0)) {
                 break;
             }
             delay(1);
@@ -374,12 +580,13 @@ void midi_resetPending(PresetContext &context)
     for (size_t i = 0; i < offCount; i++) {
         const HeldMessage &message = offs[i];
         for (uint8_t attempt = 0; attempt < 50; attempt++) {
-            if (MidiOutput::sendNow(message.interface,
-                                    message.port,
-                                    message.type,
-                                    message.channel,
-                                    message.data1,
-                                    message.data2)) {
+            if (sendEndOff(context,
+                           message.interface,
+                           message.port,
+                           message.type,
+                           message.channel,
+                           message.data1,
+                           message.data2)) {
                 break;
             }
             delay(1);

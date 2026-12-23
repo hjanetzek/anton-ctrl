@@ -149,6 +149,28 @@ samples until the pulses come again (`clockLosses`). A pipe with a modulation sh
 their tick (`ANTON_LANE_LIVE`), as before. The firmware's own counts: `modulation.stats()` and
 anton_stats "modulation" `ahead` (samples made ahead), `revisions` (markers), `lookaheadUs`.
 
+**Parameter targets in frames** (API 21; docs/native-timing-plan.md T2, `include/anton.h` "MIDI
+in frames"). Where the context has a timed output (its source's JACK client or host-I/O port:
+`midiAheadHorizonUs`, the MIDI horizon, by default the output's period and 2 ms,
+`anton_options.midi_horizon_us`), a parameter target's messages are not sent at the tick any
+more: at each tick the grid times up to the tick plus the horizon not made yet are evaluated
+(`driveAhead`, the same `evaluate` with the time), coalesced as before (only a changed MIDI
+value, at most one group per `rate` interval, on the stamps), and each group goes to the host
+stamped with its grid time (`midiAheadSend`; a 14-bit pair, an NRPN or RPN as messages of one
+stamp: one frame). The source's audio thread keeps them apart from the patterns' notes (they
+need not come in time order), in its own time-ordered staging, and places each at the frame of
+its time plus the period (host/linux/midicycle.cpp). Each target has a key (its modulation's
+slot and the target's index) with a revision number on the host (`hostMidiAheadRevise`): an
+event that changes the curve (the events of the lane lookahead above, and the parameter's stored
+value moved, which the lanes do not depend on) revises it from its time, and the audio thread
+drops a message of an older revision whose time is at or after that revision's start before it
+places it (`aheadDropped`), lock-free; the new messages follow, the coalescing going on from the
+last message the revision kept. `:stop`, `stopAll`, a suspended context and the end void what
+is still ahead the same way. A stall of the firmware thread shorter than the horizon and a
+period moves no message. Without a timed output (ALSA, the unit) the messages go at the tick, as
+before. anton_stats "modulation" `aheadSent`, `aheadRevisions`; a source's `aheadPlaced`,
+`aheadLate`, `aheadDropped`.
+
 **Envelopes from notes.** `note = true` (or a note number, `channel` 1-16) triggers an envelope
 from the context's MIDI in (`modulation_onMidi`, from `schedule_onMidiMessage` for the contexts the
 message reaches): a note on starts the attack from where the level is (velocity scaling the peak
@@ -236,6 +258,10 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
 - `tests/modulation_bench.py`: the numbers above; `--lookahead US` adds the delivery latency
   (a sample's availability to a reader of that horizon against its stamp; the margin of those made
   ahead).
+- `tests/timing_rt_test.c` (ctest; a host-I/O port, no JACK) and `tests/timing_test.py --jack`
+  (the test VM): a square's CC edges on their 50 ms grid within 0.1 ms idle, during other presets'
+  loads and across revisions, the 14-bit pairs at one frame; docs/native-timing-plan.md "As
+  built".
 - `tests/lane_lookahead_test.py` (ctest; no JACK: the transport and the notes through a host-I/O
   port) and `tests/lane_tryread_test.c` (ctest): the lane lookahead, see `docs/lane-lookahead-plan.md`
   "As built".
@@ -245,7 +271,9 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
 1. **Timestamped lanes**: the library's lanes carry each sample's time (the engine's stamps)
    and every sample, not the latest, so zynthian can place them in its own time base.
 2. **Sample-accurate 14-bit MIDI out from the JACK callback**: a parameter target rendered into
-   the source's JACK MIDI port at the frame of each sample's time (the engine's function of time
-   evaluated in the process callback), 14 bit where the parameter has it.
+   the source's JACK MIDI port at the frame of each sample's time, 14 bit where the parameter has
+   it. Done differently (API 21, "Parameter targets in frames" above): made ahead on the firmware
+   thread to the MIDI horizon, stamped, placed at the frames by the audio thread (which computes
+   nothing of the curve).
 3. **zynthian applying with ramps**: its modulation manager interpolating between timestamped
    samples per target (LV2 control ports per block) instead of stepping at its 100 Hz tick.

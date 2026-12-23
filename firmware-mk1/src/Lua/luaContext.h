@@ -70,11 +70,30 @@ struct PresetContext {
     /* midi.at(time): its sends are held until then */
     bool midiHolding = false;
     uint32_t midiHoldUntil = 0;
+    /* the same time in us (transport_micros64's clock, the fraction of the
+     * ms kept): a timed output places the message at its frame */
+    uint64_t midiHoldUntilUs = 0;
 };
 
 /** @brief The context of a Lua state (a coroutine shares its main state's). */
+#if defined(ANTON_HOST) && defined(ANTON_RT_GUARD)
+/* the host's real-time threads (MidiCycle::cycle's) never run Lua
+ * (host/bsp/hostapi.h hostRealtimeGuard; docs/native-timing-plan.md T0) */
+extern thread_local bool hostRealtimeThread;
+[[noreturn]] void hostRealtimeViolation(const char *where);
+#define LUA_RT_GUARD(where)                                                                        \
+    do {                                                                                           \
+        if (hostRealtimeThread) {                                                                  \
+            hostRealtimeViolation(where);                                                          \
+        }                                                                                          \
+    } while (0)
+#else
+#define LUA_RT_GUARD(where) ((void)0)
+#endif
+
 inline PresetContext &ctx(lua_State *L)
 {
+    LUA_RT_GUARD("Lua (ctx)");
     return (**static_cast<PresetContext **>(lua_getextraspace(L)));
 }
 

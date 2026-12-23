@@ -16,6 +16,7 @@
 #include "Model/ParameterMap.h"
 #include "luaPipe.h"
 #include "luaModulation.h"
+#include "luaMidi.h"
 #include "luaTransport.h"
 #include "MidiInterface.h"
 
@@ -199,9 +200,17 @@ std::string hostDescribeLanes(void)
 
 std::string hostModulationJson(void)
 {
-    char text[1024];
+    char text[2048];
     modulation_describe(text, sizeof text);
     return (text);
+}
+
+std::string hostMidiAtJson(void)
+{
+    char text[256];
+    midi_describeHeld(text, sizeof text);
+    return ("{" + std::string(text) + ",\"horizonOption\":" + std::to_string(hostMidiHorizonOption())
+            + "}");
 }
 
 void hostSetTransportClock(float bpm, int port)

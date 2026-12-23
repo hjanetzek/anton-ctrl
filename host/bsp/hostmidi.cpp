@@ -33,6 +33,7 @@
 
 #include <string>
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -142,6 +143,9 @@ static int sinkOwner = 0;
 static uint64_t sinkTime = 0;
 static double sinkBeats = -1;
 static uint32_t sinkGen = 0;
+/* and, made ahead to the MIDI horizon, its target and revision
+ * (hostMidiOutputAhead) */
+static uint64_t sinkAhead = 0;
 /* the sink the output is polled to (the timed messages go straight to it) */
 static HostMidiSink outputSink = nullptr;
 
@@ -159,6 +163,80 @@ uint32_t hostMidiOutputBeat(double *beats)
         *beats = sinkBeats;
     }
     return sinkGen;
+}
+
+uint64_t hostMidiOutputAhead(void)
+{
+    return sinkAhead;
+}
+
+/* --- the targets' revisions (T2) and the MIDI horizon (API 21) ---
+ *
+ * Per key: its revision now, and for the last 16 revisions the time each
+ * voided what came before it from. A message of revision r is void once a
+ * later revision exists and its time is at or past the start of r + 1 (the
+ * revisions' times only grow: the next one's is the earliest that voids
+ * it); 16 or more revisions on, it is void anyway (no message waits that
+ * long). One writer (the firmware thread), any number of readers. */
+namespace
+{
+struct AheadKey {
+    std::atomic<uint32_t> rev{ 0 };
+    std::atomic<uint64_t> from[16];
+};
+AheadKey aheadKeys[hostMidiAheadKeys];
+std::atomic<int> midiHorizon{ 0 };
+} // namespace
+
+uint32_t hostMidiAheadRevise(uint16_t key, uint64_t fromUs)
+{
+    if (key == 0 || key >= hostMidiAheadKeys) {
+        return 0;
+    }
+    AheadKey &k = aheadKeys[key];
+    const uint32_t next = k.rev.load(std::memory_order_relaxed) + 1;
+    k.from[next & 15].store(fromUs, std::memory_order_relaxed);
+    k.rev.store(next, std::memory_order_release);
+    return next;
+}
+
+uint32_t hostMidiAheadRevision(uint16_t key)
+{
+    if (key == 0 || key >= hostMidiAheadKeys) {
+        return 0;
+    }
+    return aheadKeys[key].rev.load(std::memory_order_acquire);
+}
+
+bool hostMidiAheadDropped(uint16_t key, uint32_t rev, uint64_t timeUs)
+{
+    if (key == 0 || key >= hostMidiAheadKeys) {
+        return false;
+    }
+    const AheadKey &k = aheadKeys[key];
+    const uint32_t now = k.rev.load(std::memory_order_acquire);
+    if (now == rev) {
+        return false;
+    }
+    if (now - rev >= 16) {
+        return true;
+    }
+    const uint64_t from = k.from[(rev + 1) & 15].load(std::memory_order_relaxed);
+    /* (the slot rewritten meanwhile: 16 revisions on, void anyway) */
+    if (k.rev.load(std::memory_order_acquire) - rev >= 16) {
+        return true;
+    }
+    return timeUs >= from;
+}
+
+void hostSetMidiHorizon(int us)
+{
+    midiHorizon.store(us < 0 ? -1 : (us > 100000 ? 100000 : us), std::memory_order_relaxed);
+}
+
+int hostMidiHorizonOption(void)
+{
+    return midiHorizon.load(std::memory_order_relaxed);
 }
 
 extern "C" uint8_t hostMidiOwnerTag(void)
@@ -456,6 +534,7 @@ const char *hostMidiPortName(int port)
 /* --- the modulation engine's timed notes (luaPattern.h) --- */
 
 #include "luaPattern.h"
+#include "luaMidi.h"
 
 namespace
 {
@@ -513,12 +592,53 @@ uint32_t timedPeriod(uint8_t tag)
     return period ? period(tag) : 0;
 }
 
+/* the MIDI horizon of the context with tag (us; 0: none, the output
+ * timer): a timed output with a period known, the option not -1 */
+uint32_t aheadHorizon(uint8_t tag)
+{
+    const int option = hostMidiHorizonOption();
+    if (option < 0 || !timedOutput(tag)) {
+        return 0;
+    }
+    const uint32_t period = timedPeriod(tag);
+    if (period == 0) {
+        return 0;
+    }
+    return option > 0 ? (uint32_t)option : period + 2000;
+}
+
+/* a message made ahead: stamped as a pattern's, and its target's key and
+ * revision with it (the host keeps such messages apart and drops those a
+ * revision voided) */
+bool aheadSend(uint8_t tag, MidiInterface::Type interface, uint8_t port, const uint8_t *bytes,
+               uint8_t length, uint64_t micros64, uint16_t key, uint32_t rev)
+{
+    sinkAhead = midiAheadWord(key, rev);
+    const bool sent = sendAt(tag, interface, port, bytes, length, micros64, -1, 0);
+    sinkAhead = 0;
+    return sent;
+}
+
+uint32_t aheadRevise(uint16_t key, uint64_t fromMicros64)
+{
+    return hostMidiAheadRevise(key, hostMonotonicFromMicros(fromMicros64));
+}
+
+uint32_t aheadRevision(uint16_t key)
+{
+    return hostMidiAheadRevision(key);
+}
+
 struct TimedHooks {
     TimedHooks()
     {
         patternTimedOutput = timedOutput;
         patternSendAt = sendAt;
         patternOutputPeriodUs = timedPeriod;
+        midiAheadHorizonUs = aheadHorizon;
+        midiAheadSend = aheadSend;
+        midiAheadRevise = aheadRevise;
+        midiAheadRevision = aheadRevision;
     }
 } timedHooks;
 

@@ -68,6 +68,7 @@ struct RecordHeader {
     uint8_t tag;      /* in, the transport's own: its context, 0 all, 0xFF the clock */
     uint8_t noteOn;   /* out: a note on (dropped when made for a position left) */
     uint8_t pad[5];
+    uint64_t ahead;   /* out, made ahead: hostMidiOutputAhead's word (0: not) */
 };
 
 class Ring
@@ -161,6 +162,29 @@ struct CycleEvent {
 };
 const size_t maxCycleEvents = 1024;
 
+/* a message made ahead, taken from its ring by the audio thread and kept
+ * there until its cycle (in time order; the same time in the order they
+ * came) */
+struct Staged {
+    uint64_t timeUs;
+    uint32_t rev;
+    uint16_t key;
+    uint8_t port;
+    uint8_t length;
+    uint8_t data[4];
+};
+const size_t maxStaged = 512;
+
+/* the parts of an ahead word (hostapi.h midiAheadWord) */
+inline uint16_t aheadKey(uint64_t word)
+{
+    return (uint16_t)((word >> 32) & 0xFFFF);
+}
+inline uint32_t aheadRev(uint64_t word)
+{
+    return (uint32_t)word;
+}
+
 } // namespace
 
 /* --- a client --- */
@@ -176,6 +200,13 @@ struct MidiCycle::Impl {
      * patterns, sendRoutedAt): in time order, each placed at its frame,
      * merged with the others */
     Ring *timedRings[outPorts + 1] = {};
+    /* the same, made ahead to the MIDI horizon (midi.at's held messages,
+     * the modulation engine's parameter targets): not in time order (a
+     * revision goes back), so the audio thread takes them out into its own
+     * staging, in time order, and places them from there */
+    Ring *aheadRings[outPorts + 1] = {};
+    Staged *staged[outPorts + 1] = {};
+    size_t stagedCount[outPorts + 1] = {};
     sem_t inReady;
     std::atomic<bool> stopping{ false };
     std::atomic<bool> shutDown{ false };
@@ -189,6 +220,9 @@ struct MidiCycle::Impl {
     std::atomic<uint64_t> cycles{ 0 };
     std::atomic<uint64_t> xruns{ 0 };
     std::atomic<uint32_t> periodUs{ 0 };
+    std::atomic<uint64_t> aheadPlaced{ 0 };
+    std::atomic<uint64_t> aheadLate{ 0 };
+    std::atomic<uint64_t> aheadDropped{ 0 };
 
     /* the audio thread's own */
     CycleEvent cycleEvents[maxCycleEvents];
@@ -212,6 +246,9 @@ struct MidiCycle::Impl {
      * all (0) */
     void addOwn(uint64_t timeUs, uint8_t tag, uint8_t b0, int b1 = -1, int b2 = -1);
     void freeRings(void);
+    /* the audio thread's: what came into output p's ahead ring into its
+     * staging (those a revision voided dropped) */
+    void stage(int p);
 };
 
 namespace
@@ -468,6 +505,55 @@ void MidiCycle::Impl::freeRings(void)
         delete ring;
         ring = nullptr;
     }
+    for (auto &ring : aheadRings) {
+        delete ring;
+        ring = nullptr;
+    }
+    for (int p = 0; p <= outPorts; p++) {
+        delete[] staged[p];
+        staged[p] = nullptr;
+        stagedCount[p] = 0;
+    }
+}
+
+void MidiCycle::Impl::stage(int p)
+{
+    Ring *ring = aheadRings[p];
+    Staged *list = staged[p];
+    if (!ring || !list) {
+        return;
+    }
+    RecordHeader header;
+    while (ring->peek(header)) {
+        const uint16_t key = aheadKey(header.ahead);
+        const uint32_t rev = aheadRev(header.ahead);
+        if (header.length > sizeof(Staged::data)
+            || hostMidiAheadDropped(key, rev, header.timeUs)) {
+            ring->pop(header);
+            aheadDropped++;
+            continue;
+        }
+        if (stagedCount[p] >= maxStaged) {
+            break; /* the rest when there is room */
+        }
+        Staged e;
+        e.timeUs = header.timeUs;
+        e.rev = rev;
+        e.key = key;
+        e.port = header.port;
+        e.length = (uint8_t)header.length;
+        ring->data(header, e.data);
+        ring->pop(header);
+        /* in time order, after the ones of the same time (they mostly come
+         * in order: from the back) */
+        size_t at = stagedCount[p];
+        while (at > 0 && list[at - 1].timeUs > e.timeUs) {
+            list[at] = list[at - 1];
+            at--;
+        }
+        list[at] = e;
+        stagedCount[p]++;
+    }
 }
 
 MidiCycle::MidiCycle() : impl(new Impl)
@@ -494,7 +580,8 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
     self->shutDown = false;
     self->reported = false;
     for (auto *counter : { &self->eventsIn, &self->eventsOut, &self->droppedIn,
-                           &self->droppedOut, &self->cycles, &self->xruns }) {
+                           &self->droppedOut, &self->cycles, &self->xruns, &self->aheadPlaced,
+                           &self->aheadLate, &self->aheadDropped }) {
         *counter = 0;
     }
     self->periodUs = 0;
@@ -506,6 +593,9 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
         /* CTRL carries the SysEx API's replies: room for a large one */
         self->outRings[p] = new Ring(p == 2 ? (1 << 20) : (1 << 16));
         self->timedRings[p] = new Ring(1 << 14);
+        self->aheadRings[p] = new Ring(1 << 15);
+        self->staged[p] = new Staged[maxStaged];
+        self->stagedCount[p] = 0;
     }
     sem_init(&self->inReady, 0, 0);
     self->deliverer = hostThread(deliverThread, self);
@@ -661,6 +751,10 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
         if (!rings[0] && !rings[1]) {
             continue;
         }
+        self->stage(p);
+        Staged *const list = self->staged[p];
+        size_t &listCount = self->stagedCount[p];
+        size_t listNext = 0; /* the staged ones placed (or dropped) so far */
         uint32_t last = 0;
         int written = 0;
         RecordHeader header;
@@ -688,12 +782,65 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
             }
             return false;
         };
+        /* the staging's next one not voided, and its frame */
+        auto nextStaged = [&](int64_t &frame) {
+            while (listNext < listCount) {
+                const Staged &e = list[listNext];
+                if (hostMidiAheadDropped(e.key, e.rev, e.timeUs)) {
+                    listNext++;
+                    self->aheadDropped++;
+                    continue;
+                }
+                frame = (int64_t)floor(
+                    ((double)((int64_t)(e.timeUs + latency) - (int64_t)cycleStart) * rate) / 1e6
+                    + 0.5);
+                return true;
+            }
+            return false;
+        };
         for (;;) {
-            /* the earlier of the two rings' next ones */
+            /* the earliest of the two rings' and the staging's next ones */
             RecordHeader heads[2];
             int64_t frames[2] = { 0, 0 };
+            int64_t stagedFrame = 0;
             const bool have[2] = { next(rings[0], heads[0], frames[0]),
                                    next(rings[1], heads[1], frames[1]) };
+            const bool haveStaged = nextStaged(stagedFrame);
+            if (!have[0] && !have[1] && !haveStaged) {
+                break;
+            }
+            if (haveStaged
+                && (!have[0] || stagedFrame < frames[0]
+                    || (stagedFrame == frames[0] && list[listNext].timeUs < heads[0].timeUs))
+                && (!have[1] || stagedFrame < frames[1]
+                    || (stagedFrame == frames[1] && list[listNext].timeUs < heads[1].timeUs))) {
+                if (stagedFrame >= (int64_t)nframes) {
+                    break; /* next cycle's (the others' next are later still) */
+                }
+                const Staged &e = list[listNext];
+                const uint32_t offset =
+                    stagedFrame < (int64_t)last ? last : (uint32_t)stagedFrame;
+                uint8_t *room = reserve(reserveArg, p, e.port, offset, e.length);
+                if (!room) {
+                    if (written == 0) {
+                        listNext++;
+                        self->droppedOut++;
+                        continue;
+                    }
+                    break;
+                }
+                memcpy(room, e.data, e.length);
+                if (stagedFrame < 0) {
+                    /* after its cycle: at frame 0, counted */
+                    self->aheadLate++;
+                }
+                listNext++;
+                last = offset;
+                written++;
+                self->eventsOut++;
+                self->aheadPlaced++;
+                continue;
+            }
             if (!have[0] && !have[1]) {
                 break;
             }
@@ -725,6 +872,11 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
             written++;
             self->eventsOut++;
         }
+        if (listNext > 0) {
+            /* the placed ones out of the staging (no allocation) */
+            memmove(list, list + listNext, (listCount - listNext) * sizeof(Staged));
+            listCount -= listNext;
+        }
     }
 }
 
@@ -738,21 +890,26 @@ void MidiCycle::send(int port, const uint8_t *message, size_t length)
 }
 
 void MidiCycle::sendAt(int port, const uint8_t *message, size_t length, uint64_t monotonicUs,
-                       double beats, uint32_t gen)
+                       double beats, uint32_t gen, uint64_t ahead)
 {
     const bool main = impl->options.mainOut < 0 ? (port != 2 && port < boardPorts)
                                                 : port == impl->options.mainOut;
-    sendRouted(port, message, length, true, main, monotonicUs, beats, gen);
+    sendRouted(port, message, length, true, main, monotonicUs, beats, gen, ahead);
 }
 
 void MidiCycle::sendRouted(int port, const uint8_t *message, size_t length, bool own, bool chain,
-                           uint64_t monotonicUs, double beats, uint32_t gen)
+                           uint64_t monotonicUs, double beats, uint32_t gen, uint64_t ahead)
 {
     Impl *self = impl;
     if (!self->started || port < 0 || port >= outPorts || length == 0 || length > 0xFFFFFF) {
         return;
     }
-    Ring *const *rings = monotonicUs != 0 ? self->timedRings : self->outRings;
+    if (monotonicUs == 0) {
+        ahead = 0;
+    }
+    Ring *const *rings = ahead != 0          ? self->aheadRings
+                         : monotonicUs != 0 ? self->timedRings
+                                            : self->outRings;
     RecordHeader header = {};
     header.length = (uint32_t)length;
     header.port = (uint8_t)port;
@@ -760,7 +917,8 @@ void MidiCycle::sendRouted(int port, const uint8_t *message, size_t length, bool
         /* stamped: the timed rings, at its frame */
         header.timeUs = monotonicUs;
         header.beats = beats;
-        header.gen = gen;
+        header.gen = ahead != 0 ? 0 : gen;
+        header.ahead = ahead;
         header.noteOn = length == 3 && (message[0] & 0xF0) == 0x90 && message[2] > 0;
     } else {
         header.timeUs = monotonicMicros();
@@ -809,6 +967,9 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.eventsOut = impl->eventsOut;
     stats.droppedIn = impl->droppedIn;
     stats.droppedOut = impl->droppedOut;
+    stats.aheadPlaced = impl->aheadPlaced;
+    stats.aheadLate = impl->aheadLate;
+    stats.aheadDropped = impl->aheadDropped;
     stats.pulses = pulses;
     stats.bpm = impl->options.transport ? transportBpm.load() : 0.0f;
     stats.rolling = impl->options.transport && transportRolling;
