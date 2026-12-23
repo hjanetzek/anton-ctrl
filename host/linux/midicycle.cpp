@@ -51,13 +51,9 @@
 #include <time.h>
 #include <vector>
 
-/* the flags of zynring_midi Anton sets: zynring.h's, and REPLAY Anton's own
- * until zynring.h has it (docs/note-ids-plan.md §7: a derived note takes
- * its parent's modulation from the parent's start; none: during the
- * parent's life) */
-#ifndef ZYNRING_MIDI_REPLAY
-#define ZYNRING_MIDI_REPLAY 0x20
-#endif
+/* the flags of zynring_midi Anton sets, zynring.h's (REPLAY,
+ * docs/note-ids-plan.md §7: a derived note takes its parent's modulation
+ * from the parent's start; none: during the parent's life) */
 static_assert(hostNoteFlagDerived == ZYNRING_MIDI_DERIVED, "the flags are zynring's");
 static_assert(hostNoteFlagStandin == ZYNRING_MIDI_STANDIN, "the flags are zynring's");
 static_assert(hostNoteFlagReplay == ZYNRING_MIDI_REPLAY, "the flags are zynring's");

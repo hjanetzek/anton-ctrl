@@ -117,6 +117,8 @@ typedef struct {
 #define ZYNRING_MIDI_DERIVED 0x04   /* made by the producer for the note `id` (e.g. the router's tuning bend): consumers that count notes skip it */
 #define ZYNRING_MIDI_STANDIN 0x08   /* `id` is a stand-in, given where an event arrived without one */
 #define ZYNRING_MIDI_UMP 0x10       /* data is one MIDI 2.0 UMP message (no producer writes one yet) */
+#define ZYNRING_MIDI_REPLAY 0x20    /* a derived note (it has a `parent`) takes the parent's modulation from the parent's start,
+                                       shifted to its own start (e.g. a delay's echo); without it: during the parent's life (an arp) */
 
 /* Note ids (note-ids design §2.3): origin << 28 | counter, bit 31 = 0 (a valid CLAP note_id), counter != 0 */
 #define ZYNRING_ID_ORIGIN_SHIFT 28

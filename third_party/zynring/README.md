@@ -7,9 +7,8 @@
 compares the two when a zynthian-ui checkout is there. Change it there, not here: a layout change
 bumps `ZYNRING_VERSION` on both sides.
 
-Anton's additions are its own, outside this file, until zynring.h has them: the record flag
-`REPLAY` (0x20, `ANTON_ZYNRING_MIDI_REPLAY` in include/anton.h, `ZYNRING_MIDI_REPLAY` if
-undefined in host/linux/midicycle.cpp): a derived note takes its parent's modulation from the
-parent's start (an echo), not during its life (an arpeggio's step).
+The record flag `REPLAY` (0x20; `ANTON_ZYNRING_MIDI_REPLAY` in include/anton.h): a derived note
+takes its parent's modulation from the parent's start (an echo), not during its life (an arpeggio's
+step). In zynring.h since zyncoder 0b23a35 / zynthian-ui dd089e48e.
 
 GPL-2.0-or-later (its header), compatible with Anton's GPL-3.0.

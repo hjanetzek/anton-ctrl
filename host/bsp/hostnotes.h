@@ -41,8 +41,7 @@ enum : uint8_t {
 };
 static const int hostExprKinds = 4;
 
-/* the flags of a note's record (zynring_midi's; REPLAY Anton's own until
- * zynring.h has it: anton_zynring.h) */
+/* the flags of a note's record (zynring_midi's, REPLAY among them) */
 static const uint8_t hostNoteFlagDerived = 0x04;
 static const uint8_t hostNoteFlagStandin = 0x08;
 static const uint8_t hostNoteFlagReplay = 0x20;
