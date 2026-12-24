@@ -80,6 +80,10 @@ struct MidiCycleStats {
      * records written, dropped (full), written while no cursor read (none:
      * skipped), cursors its watchdog evicted */
     uint64_t idsIn = 0, expressionPlaced = 0, expressionDropped = 0;
+    /* (API 26) expressions not placed because their note's on was: a note
+     * made ahead for a transport position left (a stop, a relocation) is
+     * dropped at placing, and so are its expressions, placed by time */
+    uint64_t expressionOrphaned = 0;
     bool ringAttached = false;
     uint64_t ringRecords = 0, ringDropped = 0, ringNoReader = 0, ringEvicted = 0;
     /* the note ring read (N2, docs/note-ids-plan.md "As built (N2)"): one
@@ -103,6 +107,8 @@ struct MidiCycleStats {
     int mpeZones[5] = {};
     uint64_t mpeNotes = 0, mpeSteals = 0, mpeSetups = 0, mpeExpressionsOut = 0,
              mpeUnmatched = 0, mpeEnds = 0, mpeFreed = 0, mpeDropped = 0;
+    /* (API 26) expressions that came before their note's on, sent after it */
+    uint64_t mpeWaited = 0;
     unsigned mpeActive = 0; /* bit p: output p (7 midi_out) encodes MPE */
     float bpm = 0;
     bool rolling = false;

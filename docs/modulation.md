@@ -193,18 +193,73 @@ held numbers stay one bit each.
 transport, with every note's off guaranteed.
 
 **Expression targets** (API 22, docs/mpe-plan.md A6): `{ expression = "pitch" | "pressure" |
-"timbre" }` (`TargetKind::expression`): at each tick the modulation's value as that expression
-(pitch: `(offset + depth * g) * range` semitones, `g` -1..1; pressure and timbre: `offset +
-depth * g`, `g` 0..1, held to 0..1) to every note the context sounds
-(`modulationSendExpressionAll`: the host's `hostNoteExpressionAll`, which knows the context's
-sounding notes by their ids, its patterns' and its script's alike), when it moved (a step of
-1/254, 0.005 semitone) and the target's interval has passed (`rate`, as a parameter's), and at
-once when a note came (`modulationNotesOut`). Sent at the tick, not made ahead: a note's
-expression is per note, the made-ahead revisions are per target (open: making it ahead with
-the notes' own times). Where they arrive depends on the output's encoding: plain MIDI only the
-pressure (poly pressure), MPE (API 24) all three as each note's member channel's bend, pressure
-and CC 74 (Expressive Steps' timbre LFO: one CC 74 per sounding note's channel, a value its
-channel has already not sent again).
+"timbre" }` (`TargetKind::expression`): the modulation's value as that expression (pitch:
+`(offset + depth * g) * range` semitones, `g` -1..1; pressure and timbre: `offset + depth * g`,
+`g` 0..1, held to 0..1) to every note the context sounds, when it moved (a step of 1/254, 0.005
+semitone) and the target's interval has passed (`rate`, as a parameter's), and to a note that
+starts at once. **Made ahead** (API 26) where the context has a timed output, as the parameter
+targets (T2 above): at each tick the grid times up to the tick plus the MIDI horizon are
+evaluated, and each value goes to the notes sounding at its time, stamped with it, under the
+target's key (`driveExprAhead`; `modulationSendExpressionTo`, the host's
+`hostNoteExpressionTo`, by the note's id). The engine knows the notes by their times: the host
+tells it each note on and off with an id as it reaches the output (`modulation_noteOut`,
+`modulation_channelOut` for All Notes Off: their stamps, a pattern's made ahead too), so a value
+goes to a note only from its note on's time plus a tick (`PlaceMarginUs`) and before its off;
+a note on or off at a time already made, a `set` and the transport of a synced one revise the
+target from then (`exprRevisions`). Without a timed output it is sent at the tick, to every note
+the host counts as sounding (`hostNoteExpressionAll`), as before. Where they arrive depends on
+the output's encoding: plain MIDI only the pressure (poly pressure), MPE (API 24) all three as
+each note's member channel's bend, pressure and CC 74 (Expressive Steps' timbre LFO: one CC 74
+per sounding note's channel, a value its channel has already not sent again). Measured, Expressive
+Steps encoded mpe through a host-I/O port (tests/mpe_test.py): API 25 ~11 % of its expressions
+had no voice at the encoder (the LFO's, sent at the tick to notes made ahead whose on or off was
+not at that frame); made ahead 1.1 % (the patterns' step curves around the transport's start and
+stop); with the encoder's two rules of API 26 (docs/mpe-plan.md "As built (per-note
+modulation)": an expression that comes before its note's on waits for it, a dropped note's are
+dropped too) 0.
+
+**Per-note modulation** (API 26). `perNote = true` makes an envelope or an LFO a voice for each
+note, its values sent to that note only (an expression target per note: an MPE member channel's
+CC 74, channel pressure or bend), for MPE synths in the standalone (in zynthian, zynmod does
+per-voice modulation in its own cycle):
+
+- **The voices:** a fixed pool of 16 a modulation (allocated at its making), keyed by the
+  note's id, at most 16 per-note modulations at once (their voices' made-ahead keys:
+  257-512 after the targets' 1-256, `hostMidiAheadKeys` 513). `notes` says which notes: `"in"`
+  (the default: the notes that reach the context, `modulation_onMidi`; the router's thru keeps
+  their ids on the way out, API 25, so keyboard -> Anton -> synth finds them), `"out"` (the notes
+  the context sends: its patterns', the arp's, its script's, by the host's `modulation_noteOut`;
+  an id Anton gave at the send, not an input's the thru kept) or `"both"`; `note` and `channel`
+  filter them as the mono envelope's.
+- **A voice's life:** its note's on starts it (with its velocity: the peak `1 - v + v *
+  velocity`; at the note's arrival time, the frame it came in at, where the input stage gives
+  it; an out note's at its stamp), its own off releases it (by id: the note-ids rule, FIFO for
+  offs without one; All Notes Off, All Sound Off and the mode messages on its channel release
+  the channel's), and it is freed after its release (an ADSR's `release` after the off, an AD's
+  decay end whatever the note does, an LFO's at the off). The level is the mono envelope's
+  calculation from 0 at the note on (`envelopeLevelAt`); an LFO's phase is 0 at its note's start
+  (`rate`, `phase`, the shapes; no `sync`, no `start`).
+- **Stealing:** the pool full, a new note takes the oldest released voice, else the oldest; what
+  the stolen voice made ahead is voided (`voicesStolen`).
+- **Its values** go to its note only from when its note on went out (the thru's forward for a
+  note in: the host's note line, or the voice waits for it; `placed`), a tick after
+  (`PlaceMarginUs`), when they moved a step and the target's interval passed (per voice and
+  target), until its last grid time. Made ahead to the MIDI horizon where there is one, each
+  voice under its own key (`voiceKey`: a release revises only its voice, from the release's time;
+  a `set` every voice from now; the end, a stop, a suspension void them); else at the tick. To
+  the note wherever it sounds by its id, and through its release after its off
+  (`hostNoteExpressionTo` keeps the notes ended lately, `endedNotes`): on MPE the member channel
+  during its tail (the output's `"release"`, 500 ms by default: set it at least as long as the
+  envelope's release).
+- **Lua:** `m:voices()` (each `{id, channel, key, velocity, start, placed, released, value}`,
+  oldest first), `m:valueAt(ms, id)` (a voice's output at a time), `m:trigger(velocity, id)` (a
+  voice by hand for a note id the preset sent), `m:release([id])`, `m:get()`'s `perNote`,
+  `notes`, `voices`; `m:value()` the newest voice's.
+- **Figures:** `modulation.stats()` `voicesStarted`, `voicesReleased`, `voicesStolen`,
+  `voicesFreed`, `voiceValues` (sent to a note), `voiceUnmatched` (no note with the id
+  sounding or ended lately), `voiceRevisions`, `exprAhead`, `exprRevisions`; anton_stats
+  "modulation" the same (`"voices": {"started", "released", "stolen", "freed", "values",
+  "unmatched", "revisions"}`).
 
 **Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
 `stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,
@@ -223,6 +278,10 @@ if modulation then                     -- an Anton extension: nil on the units
                                note = true, target = { control = 4 } }
     seq = modulation.steps{ values = { 0, 0.25, 1, 0.5 }, sync = "1/16", glide = 0.2,
                             target = { pipe = "seq" } }
+    -- each note its own envelope on its timbre (API 26)
+    pn = modulation.envelope{ perNote = true, notes = "in", attack = 0.01, decay = 0.3,
+                              sustain = 0.5, release = 0.4, velocity = 0.5,
+                              target = { expression = "timbre" } }
 end
 ```
 
@@ -280,6 +339,14 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
   (the test VM): a square's CC edges on their 50 ms grid within 0.1 ms idle, during other presets'
   loads and across revisions, the 14-bit pairs at one frame; docs/native-timing-plan.md "As
   built".
+- `tests/pernote.sim` (tests/run.sh: per-note modulation's Lua API, its refusals, voices from
+  notes in, `valueAt` against the formula, release by id, stealing, `"out"`, a voice by hand, an
+  LFO's phase), `tests/mpe_test.py` (ctest: per-note curves against the formula at the frames of
+  their values, two overlapping notes of one key on two member channels, release by id,
+  stealing, `"out"` at once and stamped ahead, an LFO, pitch, the plain fallback; Expressive
+  Steps' expressions all matched), `tests/pernote_rt_test.c` (ctest: no allocation or lock in the
+  cycle, every value its voice's) and `tests/mpe_jack_test.py --jack` (the VM: JACK, the frame
+  grid, Surge XT).
 - `tests/lane_lookahead_test.py` (ctest; no JACK: the transport and the notes through a host-I/O
   port) and `tests/lane_tryread_test.c` (ctest): the lane lookahead, see `docs/lane-lookahead-plan.md`
   "As built".

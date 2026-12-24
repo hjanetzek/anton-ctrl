@@ -155,7 +155,8 @@ size_t midi_describeHeld(char *buffer, size_t size);
  *     output timer sends it when due);
  *   midiAheadSend: one message (1-3 bytes) stamped with its time (micros64,
  *     transport_micros64's clock), its target's key (1-256: a modulation's
- *     parameter target; 0 midi.at's) and the revision it was made in; false
+ *     parameter or expression target, 257-512 a per-note modulation's
+ *     voice; 0 midi.at's) and the revision it was made in; false
  *     when the interface and port have no such output;
  *   midiAheadRevise(key, from): what was sent ahead for key from that time
  *     on is void (the host drops it before it is placed); the new revision;

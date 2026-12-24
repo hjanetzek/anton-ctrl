@@ -1,6 +1,6 @@
 # Plan: MPE and per-note expression in Anton
 
-Status: plan (2026-12-23), approved by the owner; phase A built (API 22, branch `wip/mpe-a`: "As built (phase A)" below); phase B built (API 24, branch `wip/mpe-b`: "As built (phase B)" below). Related: docs/note-ids-plan.md (N1/N2), docs/native-timing-plan.md (T1/T2, the timed output this builds on); zynmpe is zynthian-ui `zynlibs/zynmpe`, extracted from zynmod by electra-engine.
+Status: plan (2026-12-23), approved by the owner; phase A built (API 22, branch `wip/mpe-a`: "As built (phase A)" below); phase B built (API 24, branch `wip/mpe-b`: "As built (phase B)" below); per-note modulation and the expression target made ahead built (API 26, branch `wip/per-note-mod`: "As built (per-note modulation)" below). Related: docs/note-ids-plan.md (N1/N2), docs/native-timing-plan.md (T1/T2, the timed output this builds on); zynmpe is zynthian-ui `zynlibs/zynmpe`, extracted from zynmod by electra-engine.
 
 One note model for the standalone and zynthian. zynmpe (zones, decode, alloc, encode) is vendored when electra-engine has a first API; everything in phase A is built against interfaces and doesn't wait for it.
 
@@ -50,7 +50,8 @@ One note model for the standalone and zynthian. zynmpe (zones, decode, alloc, en
 - The standalone's default encoding for presets that send expression (mpe or plain): **plain**
   until the owner decides otherwise (phase B: `--mpe-out` turns MPE on per port).
 - ~~The bend range per zone~~: decided with phase B (below, "The bend ranges").
-- A per-voice envelope in Anton for the standalone (no zynmod there): in scope or not.
+- ~~A per-voice envelope in Anton for the standalone (no zynmod there)~~: built (API 26, "As
+  built (per-note modulation)" below).
 
 ## As built (phase A, API 22; 2026-12-23)
 
@@ -140,7 +141,8 @@ there.
 - The default encoding with a ring attached is "ids" (an attached ring is written without a
   port map saying so); the standalone's default without one stays plain (the plan's open point
   2 for MPE).
-- The modulation's expression target is sent at the tick, not made ahead to the MIDI horizon.
+- ~~The modulation's expression target is sent at the tick, not made ahead to the MIDI
+  horizon~~: made ahead (API 26, below).
 - The arp generator's and held-note patterns' parents: built with N2 (API 23,
   docs/note-ids-plan.md "As built (N2)": the held notes keep their ids, `arp`'s steps and a
   pattern's `parent`).
@@ -320,6 +322,62 @@ an Arch VM of the zynthian image (arch-zynthian-20261222, 4 vCPUs, jackd2's dumm
 - midi_out with two ports encoded mpe shares one encoder (one allocator, the lowest port's zone):
   two MPE streams merged onto one output.
 - Expressions over the note ring (N3) and MPE into zynthian's expander (phase C) unchanged.
+
+## As built (per-note modulation, API 26; 2026-12-24)
+
+The plan's open point "a per-voice envelope in Anton for the standalone" and phase A's "the
+expression target made ahead": docs/modulation.md "Expression targets" and "Per-note
+modulation", LUA-API.md, include/anton.h API 26.
+
+- **Per-note modulation:** `modulation.envelope{ perNote = true, notes = "in" | "out" |
+  "both", ... }` and `modulation.lfo{ perNote = true, ... }`: 16 voices a modulation keyed by
+  note ids (the notes in, the thru keeping their ids since API 25; the notes the preset sends,
+  told by the host as they reach the output, `modulation_noteOut`), each its note's own curve
+  from its note on (velocity), released by its own off, freed after its release, the oldest
+  released voice stolen first; the values only to its note (`hostNoteExpressionTo`, by id,
+  through its release: the host keeps the notes ended lately), made ahead under the voice's own
+  key (257-512), never before the note's on. `m:voices()`, `m:valueAt(ms, id)`.
+- **The `{expression}` target made ahead** (mono): at each tick to the MIDI horizon, each value to
+  the notes sounding at its time (the engine's note lines: each note's on and off as the host
+  sent it, stamps included), revised by a note on or off at a time already made.
+- **The encoder (B3), two rules:** an expression for a note without a voice yet waits for its
+  note's on (at most 10 ms; then it is unmatched), the latest of each kind, and goes after it (a
+  note on the host's transport is placed by its beat, a few frames, at the transport's start a
+  cycle, after the time its expressions are placed by: `"mpe"` `"out"` `"waited"`); an
+  expression for a note whose note on the cycle dropped (made ahead for a transport position
+  left: a stop, a relocation) is dropped too (a source's `expressionOrphaned`). And a released
+  voice in its tail takes its note's expressions (MPE: the channel is the note's through its
+  release; a per-note envelope's release).
+- **Expressive Steps' unmatched** (the figure in "As built (phase B)", ~12 % in the VM): through a
+  host-I/O port, encoded mpe, 4 s rolling and a stop, three runs: API 25 66 of ~599 (11 %); the
+  target made ahead 6 of ~569 (1.1 %, the step curves around the transport's start and stop);
+  with the encoder's rules 0 of ~563. In the VM (JACK, the transport's master at 120 BPM): 0
+  of 1152 (4 s rolling; 0 of 1860 over the whole suite, 4 of them waited for their note's on).
+- **The example preset** Per-Note Envelope (presets/MPE): ADSR, Velocity, Follow (Thru: the notes
+  in; Played: the preset plays them, the notes out), Target (timbre, pressure, pitch with Range),
+  a per-note LFO; a Mini layout (the bank's first).
+- **Tests:** `tests/pernote.sim` (the Lua API in the sim), `tests/mpe_test.py` (host-I/O,
+  encoded mpe: per-note curves against the formula at frames, overlapping same-pitch notes,
+  release by id, stealing, "out" at once and stamped, an LFO, pitch, plain; Expressive Steps
+  every expression matched), `tests/pernote_rt_test.c` (no allocation or lock in the cycle,
+  loads meanwhile), `tests/mpe_jack_test.py --jack` (the VM: two overlapping A4s on Per-Note
+  Envelope's pitch, each its curve at frames, one latency, the 1 ms grid; Surge XT sounding each
+  at its own sustain pitch).
+- **The VM's figures** (`tools/vm-test.sh mpe`: Arch, arch-zynthian-20261222, 4 vCPUs, jackd2's
+  dummy driver at 48 kHz, 256 frames): the two A4s' bends (216 each) within 0.005 semitones of
+  the formula at their frames, the curve 781 frames after the note in for both (frame-exact:
+  the thru's forward and the values made ahead), each bend on the 1 ms grid within 0.015 ms on
+  the server's clock (its step fitted: 999.983 / 999.992 us, the dummy driver's drift); Surge XT
+  (surge-xt-lv2 1.3.4 under zynthian's jalv): the first A4 (velocity 127) at **666.9 Hz** in its
+  sustain (the formula: +7.2 semitones, 666.9), the second (velocity 64, the first released) at
+  **601.3 Hz** (+5.4, 601.5); `pernote_rt_test`: no allocation or lock in 1804 cycles with 220
+  loads, every value its voice's. The quick set's other suites (anton, anton-jack, modulation,
+  pattern, timing, presets, widget, engine, jack, grid) pass in the same VM.
+
+**Open (per-note):** a voice's LFO has no fade-in or delay; one pool for all the notes of a
+modulation (no per-channel pools); an "in" voice's values wait for its note's forward (the thru
+on: with the thru off and no note of that id out, none are sent, `voiceUnmatched` stays 0 as
+nothing is sent); in zynthian per-note modulation stays zynmod's.
 
 **For zynmpe (zynthian-ui `zynlibs/zynmpe`):** the four findings of phase B (a member's RPN 0
 for its zone, CC 120 / 123 per channel, an upper-zone encoder, a "zones changed" result) are

@@ -5,7 +5,7 @@ patterns) and its note ids (MPE: per-note expression), installed with the librar
 `/usr/share/anton/presets` (`${CMAKE_INSTALL_DATADIR}/anton/presets`, a bank folder each),
 where zynthian's preset browser lists them for the Anton engine (shown with `_` as a space).
 Each is one editor project (`.eproj`) with its Lua inside, with an mk2 layout (6 x 6 a page)
-and, but for the MPE bank, an Electra One Mini layout (4 x 2 a page and four context
+and, but for the MPE bank's first four, an Electra One Mini layout (4 x 2 a page and four context
 buttons, "The Mini layouts" below; `anton_source_layout(slot, "mini")` before the load picks
 it, the mk2's is the default).
 
@@ -165,7 +165,8 @@ member channel of a zone, its expressions as the channel's bend, pressure and CC
 port map's `"encoding": "mpe"`, the standalone's `--mpe-out port1`). An MPE device's member
 channels come in as each note's expressions (the zones from its MCM). The notes go out on Port 1 (the Notes device); each preset is one mk2 page, a Lua
 widget (the notes and their expressions) and its controls. On a unit, or an Anton before API 22,
-they say "Needs Anton (note ids)" and do nothing.
+they say "Needs Anton (note ids)" and do nothing (Per-Note Envelope before API 26: "Needs
+Anton (per-note modulation, API 26)").
 
 | Preset | What | Controls |
 | --- | --- | --- |
@@ -173,6 +174,7 @@ they say "Needs Anton (note ids)" and do nothing.
 | Expressive Steps | eight steps played by the engine on the transport (no Lua per step), each note with its own expression: a pressure swell over the note, a pitch glide of every second note, its timbre moved by an LFO (the modulation's `{expression = "timbre"}` target) | Root, Division, Channel; Swell, Glide (semitones), Wobble, Rate |
 | MPE Arp | the notes held on Port 1 arpeggiated; each arp note made from the held note it plays (**during the parent's life**: a host following parents gives it that note's modulation as it is now), the held note's pressure and pitch onto it while it sounds | Rate (steps a second), Gate, Mode (Up, Down, Order), Octaves, Channel |
 | Echo | each note at once and 1-4 echoes, Time ms apart, softer by Feedback; each echo made from the note **from the parent's start** (`replay`: the record flag REPLAY), the note's expressions replayed onto each echo at the same time after its start (`midi.at`: at their frames on a timed output) | Time (50-2000 ms), Repeats, Feedback, Channel |
+| Per-Note Envelope | an ADSR envelope of **each note's own** (API 26: `modulation.envelope{ perNote = true }`), sent as that note's expression: its timbre, pressure or pitch (Range semitones at the peak), the note's velocity scaling its peak by Velocity; an optional per-note LFO on another expression, its phase from each note's start. Follow: **Thru** (the default) follows the notes in on Port 1 as the unit's thru plays them on (keyboard -> Anton -> MPE synth: the thru keeps their ids, so each envelope finds its note), **Played** plays each note itself (the thru off, each made from the note it plays) and follows the notes it sends. The widget: the envelope's shape and a bar for each voice. A Mini layout (Envelope, Target) | Attack, Decay, Sustain, Release, Velocity, Follow; Target (Timbre, Pressure, Pitch), Range (semitones), LFO (Off or its expression), LFO Rate, LFO Depth |
 
 Notes:
 
@@ -190,6 +192,16 @@ Notes:
 - **With MPE** (tests/mpe_test.py, tests/mpe_jack_test.py): Expressive Steps' glides, swells
   and timbre LFO reach an MPE synth per note (each step on its own member channel); Echo's
   echoes each get a voice and the note's replayed pressure on its channel.
+- **Per-Note Envelope on an MPE synth** (the port map's `"encoding": "mpe"` on the output the
+  notes leave by: the thru's MIDI 1, `{"outputs": {"midi1": {"to": "chain", "encoding":
+  "mpe"}}}` in zynthian's chain; the standalone's `--mpe-out din1`): overlapping notes, of one
+  key too, each get a member channel and their own curve on it, at their frames
+  (tests/mpe_test.py; tests/mpe_jack_test.py with Surge XT: two A4s, each at its own
+  envelope's sustain pitch). The encoder keeps a released note's channel for its tail (the
+  output's `"mpe": {"release": ms}`, 500 by default): set it at least as long as the envelope's
+  Release, or the end of a long release finds no voice (anton_stats `"mpe"` `"unmatched"`).
+  On plain MIDI only pressure arrives (poly pressure on the note's key); in zynthian, zynmod
+  does per-voice modulation itself (this preset is for the standalone and MPE synths).
 - The ids, parents and expressions of what went out: the library's anton_stats `noteIds`; the
   note ring's records (zynthian's, or `build/note_ring_test`'s reader).
 

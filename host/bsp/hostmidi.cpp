@@ -33,6 +33,11 @@
 #include "hostmpe.h"
 #include "MidiOwner.h"
 
+/* luaModulation.h's (the per-note voices, API 26) */
+void modulation_noteOut(uint8_t tag, uint32_t id, uint8_t channel, uint8_t key, uint8_t velocity,
+                        bool own, uint64_t micros64);
+void modulation_channelOut(uint8_t tag, uint8_t channel, uint64_t micros64);
+
 #include <string>
 
 #include <atomic>
@@ -258,6 +263,9 @@ uint32_t outCounter = 0;
 std::atomic<uint32_t> inCounter{ 0 };
 
 HostNoteTable<1024> outNotes;
+/* the notes ended lately (their off out), by id: a note's expression in its
+ * release still finds its ports (a per-note envelope's tail) */
+HostNoteTable<256> endedNotes;
 
 struct PendingNote {
     bool used = false;
@@ -400,7 +408,20 @@ bool takePending(uint8_t tag, int sinkPort, uint8_t status, uint8_t channel, uin
 }
 
 void deliverExpression(uint8_t tag, int sinkPort, uint32_t id, uint8_t channel, uint8_t key,
-                       uint8_t kind, float value, uint64_t micros64);
+                       uint8_t kind, float value, uint64_t micros64, uint64_t ahead = 0);
+
+/* a note on or off out (the modulation engine's per-note voices and the
+ * notes its expression targets go to: luaModulation.h); own: an id Anton
+ * gave at the send, not an input's the router's thru kept */
+bool ownNoteId(uint32_t id)
+{
+    return (id >> 28) == hostNoteOrigin && !(id & hostNoteInputBit);
+}
+
+uint64_t sinkMicros64(void)
+{
+    return sinkTime ? hostMicrosFromMonotonic(sinkTime) : 0;
+}
 
 /* the expressions waiting for the note id (its note on came out on sinkPort
  * now) */
@@ -443,6 +464,7 @@ MidiNoteMeta noteMetaOut(uint8_t tag, int sinkPort, const uint8_t *m, size_t n,
             noteStats.parents++;
         }
         releaseExpressions(tag, sinkPort, meta.id, channel, key);
+        modulation_noteOut(tag, meta.id, channel, key, m[2], ownNoteId(meta.id), sinkMicros64());
     } else if (type == 0x80 || type == 0x90) {
         MidiNoteMeta from = { 0, 0, 0 };
         if (given && given->id) {
@@ -452,6 +474,10 @@ MidiNoteMeta noteMetaOut(uint8_t tag, int sinkPort, const uint8_t *m, size_t n,
         }
         meta.id = from.id ? outNotes.offId(group, channel, key, from.id)
                           : outNotes.off(group, channel, key);
+        if (meta.id) {
+            endedNotes.on(group, channel, key, meta.id);
+            modulation_noteOut(tag, meta.id, channel, key, 0, ownNoteId(meta.id), sinkMicros64());
+        }
     } else if (type == 0xA0) {
         /* the note it was sent for through the port's buffer (the router's
          * thru: the input's), else the key's newest */
@@ -459,7 +485,13 @@ MidiNoteMeta noteMetaOut(uint8_t tag, int sinkPort, const uint8_t *m, size_t n,
         takePending(tag, sinkPort, 0xA0, channel, key, from);
         meta.id = from.id ? from.id : outNotes.newest(group, channel, key);
     } else if (type == 0xB0 && (key == 123 || key == 120)) {
+        for (const auto &e : outNotes.entries) {
+            if (e.used && e.group == group && e.channel == channel) {
+                endedNotes.on(group, channel, e.key, e.id);
+            }
+        }
         outNotes.endChannel(group, channel);
+        modulation_channelOut(tag, channel, sinkMicros64());
     }
     return meta;
 }
@@ -515,7 +547,7 @@ void hostMidiSetExpressionSink(HostExpressionSink sink)
 namespace
 {
 void deliverExpression(uint8_t tag, int sinkPort, uint32_t id, uint8_t channel, uint8_t key,
-                       uint8_t kind, float value, uint64_t micros64)
+                       uint8_t kind, float value, uint64_t micros64, uint64_t ahead)
 {
     if (!expressionSink) {
         return;
@@ -523,8 +555,9 @@ void deliverExpression(uint8_t tag, int sinkPort, uint32_t id, uint8_t channel, 
     sinkOwner = tag;
     sinkTime = micros64 ? hostMonotonicFromMicros(micros64) : 0;
     /* stamped: placed by its time, apart from the patterns' ring (it need
-     * not come in time order); never revised */
-    sinkAhead = micros64 ? midiAheadWord(0, 0) : 0;
+     * not come in time order); never revised (key 0) unless made ahead
+     * by a modulation's target (its key and revision) */
+    sinkAhead = micros64 ? (ahead ? ahead : midiAheadWord(0, 0)) : 0;
     sinkNote = { id, 0, 0 };
     expressionSink(sinkPort, id, channel, key, kind, value);
     noteStats.expressionOut++;
@@ -591,6 +624,38 @@ bool hostNoteExpression(uint8_t tag, uint32_t id, uint8_t kind, float value, uin
     }
     noteStats.expressionUnmatched++;
     return false;
+}
+
+int hostNoteExpressionTo(uint32_t id, uint8_t kind, float value, uint64_t micros64, uint16_t key,
+                         uint32_t rev)
+{
+    if (kind == HostExprNone || kind >= hostExprKinds || id == 0) {
+        return 0;
+    }
+    const uint64_t ahead = micros64 ? midiAheadWord(key, rev) : 0;
+    int n = 0;
+    for (const auto &e : outNotes.entries) {
+        if (e.used && e.id == id) {
+            deliverExpression((uint8_t)(e.group >> 4), e.group & 15, id, e.channel, e.key, kind, value,
+                              micros64, ahead);
+            n++;
+        }
+    }
+    if (n == 0) {
+        /* ended: in its release (its ports as they were) */
+        for (const auto &e : endedNotes.entries) {
+            if (e.used && e.id == id) {
+                deliverExpression((uint8_t)(e.group >> 4), e.group & 15, id, e.channel, e.key, kind,
+                                  value, micros64, ahead);
+                n++;
+            }
+        }
+    }
+    noteStats.expressionSent++;
+    if (n == 0) {
+        noteStats.expressionUnmatched++;
+    }
+    return n;
 }
 
 int hostNoteExpressionAll(uint8_t tag, uint8_t kind, float value, uint64_t micros64)
@@ -970,6 +1035,8 @@ const char *hostMidiPortName(int port)
 extern int (*modulationSendExpressionAll)(uint8_t tag, uint8_t kind, float value,
                                           uint64_t micros64);
 extern uint64_t (*modulationNotesOut)(void);
+extern int (*modulationSendExpressionTo)(uint32_t id, uint8_t kind, float value, uint64_t micros64,
+                                         uint16_t key, uint32_t rev);
 
 namespace
 {
@@ -1076,6 +1143,7 @@ struct TimedHooks {
         patternNewNoteId = hostNoteIdOut;
         patternSendExpression = hostNoteExpression;
         modulationSendExpressionAll = hostNoteExpressionAll;
+        modulationSendExpressionTo = hostNoteExpressionTo;
         modulationNotesOut = [] { return noteStats.notesOut; };
     }
 } timedHooks;

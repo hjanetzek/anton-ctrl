@@ -22,13 +22,19 @@ time on the server's clock (--times):
   MPE stream in (decoded at the firmware's delivery, no ids from the JACK
   client), out encoded mpe: the notes on member channels with their
   expressions;
+- Per-Note Envelope (API 26) encoded mpe, its target pitch (+12 semitones at
+  the peak): two overlapping A4s into Port 1 (the thru keeps their ids),
+  each its own pitch envelope as its member channel's bends against the
+  formula at their frames, one frame-exact latency for both, each bend on
+  the 1 ms grid on the server's clock;
 - with a real MPE synth when the VM has one (Surge XT's LV2 under jalv, the
   zynthian image's surge-xt-lv2 and zynthian-jalv): its audio recorded
   (build/jackrec): mpethru's MPE out plays it (a note held, then its own
   member channel's bend of +12 semitones over a 24-semitone range: the
   pitch measured before and after, an octave apart if the synth takes the
   MCM and RPN 0; a plain synth would bend it 1 semitone), Expressive Steps
-  and Echo sound (energy at the notes' times).
+  and Echo sound (energy at the notes' times); Per-Note Envelope's two A4s
+  each at its own envelope's sustain pitch, by its velocity.
 
     tests/mpe_jack_test.py --jack [--lib build/libanton.so] [--no-synth]
 
@@ -180,10 +186,26 @@ def test_fixtures(an, work, first):
 
 # --- the presets on the JACK transport ---
 
+def mpe_out(an, jackname):
+    for source in an.stats()["sources"]:
+        if source.get("jackname") == jackname and "mpe" in source.get("jack", {}):
+            return source["jack"]["mpe"]["out"]
+    return {}
+
+
 def test_steps(an):
     print("-- JACK, Expressive Steps encoded mpe on the transport")
+    out0 = mpe_out(an, "anton-mpe-steps")
     run = Jack(an, "anton-mpe-steps", ["--master", BPM, "--no-input", "--times", "0.5:start",
                                        "4.5:stop"], 5.5)
+    out1 = mpe_out(an, "anton-mpe-steps")
+    sent = out1.get("expressions", 0) - out0.get("expressions", 0)
+    unmatched = out1.get("unmatched", 0) - out0.get("unmatched", 0)
+    # (API 26: the timbre LFO made ahead to the notes sounding at each time,
+    # an expression before its note's on waiting for it; API 25: ~12 %)
+    check(sent > 100 and unmatched == 0, "every expression had its note's voice: %d sent, %d "
+          "unmatched, %d waited for their note's on" % (sent, unmatched,
+                                                       out1.get("waited", 0) - out0.get("waited", 0)))
     ons = [e for e in run.events if mt.is_on(e["data"]) and e["rolling"]]
     check(len(ons) >= 12 and all(1 <= (e["data"][0] & 15) <= 15 for e in ons),
           "its notes on member channels (%d ons)" % len(ons))
@@ -208,7 +230,8 @@ def test_steps(an):
     timbre = sum(1 for d in member if d[0] & 0xF0 == 0xB0 and d[1] == 74)
     check(bends and press and timbre, "bends %d, pressure %d, CC 74 %d on the notes' member "
           "channels" % (bends, press, timbre))
-    return {"ons": len(offsets), "worstFrames": worst, "medianFrames": median}
+    return {"ons": len(offsets), "worstFrames": worst, "medianFrames": median,
+            "expressions": sent, "unmatched": unmatched}
 
 
 def test_echo(an, work):
@@ -295,6 +318,126 @@ def test_standalone(work):
             process.kill()
             process.wait(timeout=10)
         log.close()
+
+
+# --- per-note modulation (API 26) through a source's JACK client ---
+
+PNE_CLIENT = "anton-mpe-pne"
+PNE_PITCH = 7  # Per-Note Envelope's Target control (0 timbre, 1 pressure, 2 pitch)
+
+
+def pne_play(path):
+    """two A4s, overlapping: the first (velocity 127) at 100 ms, the second
+    (64) at 1100 ms, the first's off (FIFO) at 1300, the second's at 2900"""
+    play_file([(100, b"\x90\x45\x7F"), (1100, b"\x90\x45\x40"), (1300, b"\x80\x45\x00"),
+               (2900, b"\x80\x45\x00")], path)
+
+
+# the preset's defaults (tools/make_presets.py per_note_envelope): Attack 400,
+# Decay 650, Sustain 60 %, Release 700 (common.lua's seconds()), Velocity 50 %,
+# Range +12 semitones
+def pne_seconds(x):
+    return 0.001 * 10000 ** (x / 1000.0)
+
+
+PNE_ENV = (pne_seconds(400), pne_seconds(650), 0.6, pne_seconds(700))
+
+
+def pne_pitch(t, velocity, released=None):
+    a, d, sus, r = PNE_ENV
+    peak = 1 - 0.5 + 0.5 * velocity / 127.0
+    return 12 * peak * mt.env_level(t, released, a, d, sus, r)
+
+
+def test_per_note_jack(an, work):
+    print("-- JACK, Per-Note Envelope (pitch, +12 st) encoded mpe: two overlapping A4s")
+    path = os.path.join(work, "pne.play")
+    pne_play(path)
+    run = Jack(an, PNE_CLIENT, ["--times", "--play", path, "0.8:play"], 5.0)
+    ons = [(i, e) for i, e in enumerate(run.events) if mt.is_on(e["data"])]
+    played = [(f, d) for f, d in run.played if mt.is_on(d)]
+    chans = [e["data"][0] & 15 for _, e in ons]
+    if not check(len(ons) == 2 and len(set(chans)) == 2 and len(played) == 2,
+                 "two notes of one key: two member channels (%s)" % [hexes(e["data"]) for _, e in ons]):
+        return {}
+    offs_in = [f for f, d in run.played if mt.is_off(d)]
+    result = {}
+    latencies, worst = [], []
+    grid = []
+    for (i, on), (f_in, d_in), off_in in zip(ons, played, offs_in):
+        ch = on["data"][0] & 15
+        bends = [(e["frame"], ((e["data"][1] | e["data"][2] << 7) - 8192) / 8192.0 * 48, e["us"])
+                 for e in run.events[i + 1:] if e["data"][0] == 0xE0 | ch]
+        velocity = d_in[2]
+        released = (off_in - f_in) / run.rate
+
+        def expect(f, f_in=f_in, velocity=velocity, released=released):
+            return pne_pitch((f - f_in) / run.rate, velocity, released)
+        c, err = mt.fit_offset([(f, v) for f, v, _ in bends], expect, 0, 6000)
+        latencies.append(c)
+        worst.append(err)
+        # each value at its grid time (a millisecond) plus the latency: on the
+        # server's clock the values' times a whole number of grid steps apart,
+        # the step fitted (a VM's dummy driver runs its frames some ppm off
+        # CLOCK_MONOTONIC: timing_test.py's way)
+        us = [u for _, _, u in bends if u]
+        if len(us) > 2:
+            ks = [round((u - us[0]) / 1000.0) for u in us]
+            n = len(ks)
+            mk, mu = sum(ks) / n, sum(us) / n
+            step = (sum((k - mk) * (u - mu) for k, u in zip(ks, us))
+                    / max(1e-9, sum((k - mk) ** 2 for k in ks)))
+            grid.append(max(abs(u - (mu + step * (k - mk))) for k, u in zip(ks, us)) / 1000.0)
+            result.setdefault("gridStepUs", []).append(round(step, 3))
+        print("   note %d (velocity %d) on member channel %d: %d bends, the curve %d frames after "
+              "the note in, worst %.3f semitones off the formula" % (len(latencies), velocity,
+                                                                    ch + 1, len(bends), c or -1, err))
+    # (14 bits over 48 semitones: 0.006 a step; the attack's slope a frame:
+    # 12 st / 40 ms / 48 frames)
+    check(len(worst) == 2 and max(worst) <= 0.02 + 12 / (PNE_ENV[0] * run.rate),
+          "each note's own pitch envelope against the formula at the frames of its bends (worst "
+          "%s semitones)" % ["%.3f" % w for w in worst])
+    check(len(latencies) == 2 and None not in latencies and abs(latencies[0] - latencies[1]) <= 2,
+          "one latency for both, frame-exact: %s frames (in -> out)" % latencies)
+    check(grid and max(grid) <= 0.03,
+          "each bend on the 1 ms grid on the server's clock (its step fitted: %s us; worst %.3f "
+          "ms off)" % (result.get("gridStepUs"), max(grid) if grid else -1))
+    result.update({"latencyFrames": latencies, "worstSemitones": worst,
+                   "gridMs": max(grid) if grid else None})
+    return result
+
+
+def test_per_note_synth(an, work, jalv_path, bundle):
+    """Surge XT played by Per-Note Envelope (pitch): each A4 at its own
+    sustain pitch, by its velocity (the first alone, then the second alone)"""
+    print("-- Surge XT played by Per-Note Envelope: two A4s, each its own pitch envelope")
+    path = os.path.join(work, "pne2.play")
+    pne_play(path)
+
+    def again():
+        an.source_ports(3, json.dumps({"outputs": {"midi1": {"to": "chain", "encoding": "plain"}}}))
+        time.sleep(0.1)
+        an.source_ports(3, json.dumps({"outputs": {"midi1": {"to": "chain", "encoding": "mpe",
+                                                             "mpe": {"release": 2000}}}}))
+    samples, rate, start, run = record(an, work, "surge-mpe", PNE_CLIENT + ":midi_out", 5.0,
+                                       play=path, target=PNE_CLIENT, connected=again)
+    ons = [f for f, d in run.played if mt.is_on(d)]
+    if not check(len(ons) == 2, "the notes played (%s)" % run.error[-200:]):
+        return {}
+    a = ons[0] - start
+    # the first alone in its sustain (0.8 s on); the second alone in its
+    # sustain, the first's release over (1.4 s after the first's off)
+    first = pitch(samples, rate, a + int(0.8 * rate), 4096)
+    second = pitch(samples, rate, a + int(2.6 * rate), 4096)
+    want1 = 440 * 2 ** (pne_pitch(0.8, 127) / 12)
+    want2 = 440 * 2 ** (pne_pitch(1.6, 64) / 12)
+    st = lambda f, w: 12 * math.log2(f / w) if f > 0 else 99  # noqa: E731
+    print("   the first A4 at %.1f Hz (%+.2f st off %.1f), the second at %.1f Hz (%+.2f st off %.1f)"
+          % (first, st(first, want1), want1, second, st(second, want2), want2))
+    check(abs(st(first, want1)) <= 0.3 and abs(st(second, want2)) <= 0.3,
+          "Surge XT: each note at its own envelope's sustain pitch, by its velocity (%.1f and %.1f "
+          "Hz, one key)" % (first, second))
+    return {"pitchHz": (first, second), "wantHz": (want1, want2)}
 
 
 # --- a real MPE synth ---
@@ -459,6 +602,7 @@ def test_synth(an, work, surge):
         check(len(ons) >= 3 and min(loud) > 1e-3,
               "Echo: Surge XT sounds the note and its %d echoes (rms %s)"
               % (len(ons) - 1, ["%.4f" % v for v in loud]))
+        results["perNote"] = test_per_note_synth(an, work, jalv_path, bundle)
     finally:
         jalv.terminate()
         try:
@@ -488,6 +632,11 @@ def main():
         an.source_load(0, str(mt.THRU), jackname="anton-mpe-thru")
         an.source_load(1, str(mt.STEPS), jackname="anton-mpe-steps")
         an.source_load(2, str(mt.ECHO), jackname="anton-mpe-echo")
+        an.source_load(3, str(mt.PER_NOTE_ENV), jackname=PNE_CLIENT)
+        an.source_ports(3, json.dumps({"outputs": {"midi1": {"to": "chain", "encoding": "mpe",
+                                                             "mpe": {"release": 2000}}}}))
+        time.sleep(0.5)
+        an.set_value(3, PNE_PITCH, 2)
         for slot in (0, 1, 2):
             an.source_ports(slot, json.dumps({"outputs": {"usbdev1": {"to": "chain",
                                                                       "encoding": "mpe"}}}))
@@ -495,6 +644,7 @@ def main():
         test_fixtures(an, work, True)
         summary["steps"] = test_steps(an)
         summary["echo"] = test_echo(an, work)
+        summary["perNote"] = test_per_note_jack(an, work)
         test_standalone(work)
         surge = None if args.no_synth else find_surge()
         if surge:

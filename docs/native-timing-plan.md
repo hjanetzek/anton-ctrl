@@ -164,7 +164,9 @@ releases, notes), the parameter's stored value moved (the base), a synced one's 
 changing (start, stop, relocation: from its time), the host's revise-all; `:stop`, `stopAll`,
 suspension and the end void what is ahead. After a revision the coalescing goes on from the last
 send the revision kept (the last 8 kept per target). anton_stats "modulation" `aheadSent`,
-`aheadRevisions`; `modulation.stats()` the same.
+`aheadRevisions`; `modulation.stats()` the same. API 26: the `{expression = kind}` targets the same way,
+mono (each value to the notes sounding at its time) and per note (each voice under its own key),
+never before a note's on (docs/modulation.md "Expression targets", "Per-note modulation").
 
 **T5, measured** (the Arch VM, jackd2's dummy driver, 256 frames at 48 kHz, 4 vCPUs on a
 busy host, `tools/vm-test.sh --data timing`; `tests/timing_test.py --jack --compare`, pattern_test's

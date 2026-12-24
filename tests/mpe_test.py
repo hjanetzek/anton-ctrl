@@ -34,6 +34,7 @@ No JACK server is used or needed.
 """
 import argparse
 import json
+import math
 import sys
 import tempfile
 import time
@@ -55,6 +56,8 @@ FIXTURES = REPO / "tests" / "fixtures" / "mpe"
 THRU = REPO / "tests" / "fixtures" / "mpethru" / "mpethru.epr"
 STEPS = REPO / "presets" / "MPE" / "Expressive_Steps.eproj"
 ECHO = REPO / "presets" / "MPE" / "Echo.eproj"
+PERNOTE = REPO / "tests" / "fixtures" / "pernote" / "pernote.epr"
+PER_NOTE_ENV = REPO / "presets" / "MPE" / "Per_Note_Envelope.eproj"
 INPUT_BIT = 0x08000000
 failures = []
 
@@ -116,6 +119,10 @@ class Slot:
             delay = due - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
+            elif delay < -0.05:
+                # (the script paused between runs, computing: real time
+                # from here, not the missed cycles back to back)
+                self.t0 -= delay
             ins = []
             while i < len(pending) and pending[i][0] < self.frame + FRAMES:
                 ins.append((max(0, pending[i][0] - self.frame), hostio.ANTON_PORT_PORT1, pending[i][1]))
@@ -399,8 +406,20 @@ def test_steps(an, s):
     out = s.run(100)
     check(setup_of(out, 0, 15, 48, 2), "the setup first (MCM, RPN 0)")
     start = s.frame
+    mpe0 = source_of(an, s.slot)["hostio"]["mpe"]["out"]
     out = s.run(2600, roll=True)
     s.run(300, roll=False)
+    mpe1 = source_of(an, s.slot)["hostio"]["mpe"]["out"]
+    sent = mpe1["expressions"] - mpe0["expressions"]
+    unmatched = mpe1["unmatched"] - mpe0["unmatched"]
+    # (API 26: the timbre LFO's {expression} target made ahead, each value
+    # to the notes sounding at its time; an expression before its note's on
+    # waits for it; a dropped note's dropped too)
+    check(sent > 100 and unmatched == 0,
+          "every expression had its note's voice: %d sent, %d unmatched (API 25: ~11%%)"
+          % (sent, unmatched))
+    print("   expressions: %d sent, %d unmatched, %d waited for their note" % (
+        sent, unmatched, mpe1.get("waited", 0) - mpe0.get("waited", 0)))
     ons = [(f, d) for f, d in out if is_on(d)]
     check(len(ons) >= 8 and all(1 <= (d[0] & 0x0F) <= 15 for _, d in ons),
           "its steps' notes on member channels (%d: %s)" % (len(ons), sorted({(d[0] & 15) + 1 for _, d in ons})))
@@ -464,16 +483,296 @@ def test_echo(an, s):
     check(len(offs) == len(ons), "each note's off (%d)" % len(offs))
 
 
+# --- per-note modulation (API 26) ---
+
+ENV = (0.1, 0.2, 0.5, 0.3)  # pernote.lua's envelope: attack, decay, sustain, release (s)
+
+
+def env_level(t, released=None, a=ENV[0], d=ENV[1], sus=ENV[2], r=ENV[3]):
+    """the envelope's level t seconds after its note on (released: when its
+    release began, seconds after the note on)"""
+    if t < 0:
+        return 0.0
+    if t < a:
+        level = t / a
+    elif t < a + d:
+        level = 1 - (1 - sus) * (t - a) / d
+    else:
+        level = sus
+    if released is not None and t >= released:
+        rl = env_level(released, None, a, d, sus, r)
+        return rl * (1 - (t - released) / r) if t - released < r else 0.0
+    return level
+
+
+def command(s, value, settle=60):
+    """pernote.lua's command (CMD: 0, then the value; each its own pass);
+    settle: ms of cycles after it"""
+    s.an.set_value(s.slot, 1, 0)
+    s.run(40)
+    s.an.set_value(s.slot, 1, value)
+    if settle:
+        s.run(settle)
+
+
+def source_of(an, slot):
+    return next(x for x in an.stats()["sources"] if x.get("slot") == slot)
+
+
+def member_messages(out, kind):
+    """{channel: [(frame, value)]} of the member channels' CC 74 (timbre),
+    channel pressure (pressure) or bend (pitch: semitones over 48), and the
+    channels' note on frames {channel: [frame]}"""
+    values, ons = {}, {}
+    for f, d in out:
+        if not d or d[0] >= 0xF0:
+            continue
+        ch = d[0] & 15
+        if is_on(d):
+            ons.setdefault(ch, []).append(f)
+        elif kind == "timbre" and d[0] & 0xF0 == 0xB0 and d[1] == 74:
+            values.setdefault(ch, []).append((f, d[2] / 127.0))
+        elif kind == "pressure" and d[0] & 0xF0 == 0xD0:
+            values.setdefault(ch, []).append((f, d[1] / 127.0))
+        elif kind == "pitch" and d[0] & 0xF0 == 0xE0:
+            values.setdefault(ch, []).append((f, ((d[1] | d[2] << 7) - 8192) / 8192.0 * 48))
+    return values, ons
+
+
+def fit_offset(series, expect, lo=0, hi=4000):
+    """the frame offset c (the input's frame to the output's: the latency)
+    for which series [(frame, value)] is expect(frame - c) best; (c, the
+    largest error then)"""
+    best = (None, 99.0)
+    for c in range(lo, hi):
+        err = max((abs(v - expect(f - c)) for f, v in series), default=99.0)
+        if err < best[1]:
+            best = (c, err)
+    return best
+
+
+def first_after_on(values, ons):
+    """every member channel's values come after its note on (none before
+    it: the value made for a note never precedes it)"""
+    bad = []
+    for ch, series in values.items():
+        first_on = min(ons.get(ch, [10 ** 12]))
+        bad += [(ch, f) for f, _ in series if f < first_on]
+    return bad
+
+
+def test_per_note(an):
+    print("-- per-note modulation (API 26): pernote.lua through a host-I/O port")
+    s = Slot(an, 3, PERNOTE)
+    s.an_lines = []
+    orig = s.lua_lines
+
+    def take():
+        logged, _ = s.an.read_log()
+        for _, _, text in logged:
+            at = text.find("PN ")
+            if at >= 0:
+                s.an_lines.append(text[at:])
+    s.lua_lines = take
+    try:
+        s.run(400)
+        check(any(line == "PN ready true" for line in s.an_lines), "the fixture ready, per-note "
+              "modulation there (%s)" % s.an_lines[:2])
+        s.ports({"outputs": {"midi1": {"to": "chain", "encoding": "mpe", "mpe": {"release": 2000}}}})
+        s.run(100)
+        src = lambda: source_of(an, 3)["hostio"]["mpe"]["out"]  # noqa: E731
+        stats0 = an.stats()["modulation"]["voices"]
+
+        # two overlapping notes of one key: two voices, two curves, each
+        # released by its own off (FIFO: the first's at 400 ms, the second's
+        # at 600), the velocity scaling each peak
+        command(s, 1)
+        u0 = src()["unmatched"]
+        start = s.frame
+        events = [(0, b"\x90\x3C\x7F"), (150, b"\x90\x3C\x40"), (400, b"\x80\x3C\x00"),
+                  (600, b"\x80\x3C\x00")]
+        out = s.run(1200, events)
+        values, ons = member_messages(out, "timbre")
+        chans = sorted(ons)
+        check(len(chans) == 2 and all(len(ons[c]) == 1 for c in chans),
+              "two notes of key 60: two member channels (%s)" % {c + 1: len(v) for c, v in ons.items()})
+        fits = []
+        if len(chans) == 2:
+            a, b = sorted(chans, key=lambda c: ons[c][0])
+            on_a, on_b = start, start + int(0.150 * RATE)
+            rel_a, rel_b = 0.400, 0.600 - 0.150
+            peak_a, peak_b = 127 / 127.0, 64 / 127.0
+            expect_a = lambda f: peak_a * env_level((f - on_a) / RATE, rel_a)  # noqa: E731
+            expect_b = lambda f: peak_b * env_level((f - on_b) / RATE, rel_b)  # noqa: E731
+            c_a, err_a = fit_offset(values.get(a, []), expect_a)
+            c_b, err_b = fit_offset(values.get(b, []), expect_b)
+            fits = [(c_a, err_a, len(values.get(a, []))), (c_b, err_b, len(values.get(b, [])))]
+            # (the CC's 7 bits: half a step, and a frame's slope)
+            # (one latency for both, within this script's cycle jitter: a
+            # host-I/O port cycled at real time by a script, each cycle's
+            # start its call's time; the JACK test's is the server's)
+            check(err_a <= 0.6 / 127 + 0.002 and err_b <= 0.6 / 127 + 0.002 and c_a is not None
+                  and c_b is not None and abs(c_a - c_b) <= 48,
+                  "each note's own envelope, against the formula at the frames of its values: "
+                  "the first (velocity 127) %d values, worst %.4f; the second (64, 150 ms on) %d, "
+                  "worst %.4f; one latency for both (%s, %s frames, within a ms)"
+                  % (fits[0][2], err_a, fits[1][2], err_b, c_a, c_b))
+            print("   per-note curves: latency in -> out %s frames (%.2f ms), worst %.4f / %.4f "
+                  "(a CC step %.4f)" % (c_a, (c_a or 0) * 1000.0 / RATE, err_a, err_b, 1 / 127.0))
+            peak_seen = max((v for _, v in values.get(b, [])), default=0)
+            check(abs(peak_seen - peak_b) <= 1.5 / 127,
+                  "the second's peak its velocity's (%.3f, 64/127 = %.3f)" % (peak_seen, peak_b))
+            # released by its own off: the first falls from 400 ms while
+            # the second still sustains
+            mid = start + int(0.500 * RATE) + (c_a or 0)
+            fa = [v for f, v in values.get(a, []) if f <= mid]
+            fb = [v for f, v in values.get(b, []) if f <= mid]
+            ea, eb = expect_a(mid - (c_a or 0)), expect_b(mid - (c_a or 0))
+            check(fa and fb and abs(fa[-1] - ea) <= 0.02 and abs(fb[-1] - eb) <= 0.02
+                  and ea < 0.5 * peak_a - 0.1,
+                  "release by id: at 500 ms the first in its release (%.3f, %.3f), the second "
+                  "sustains (%.3f, %.3f)" % (fa[-1] if fa else -1, ea, fb[-1] if fb else -1, eb))
+        check(not first_after_on(values, ons), "no value before its note's on on its member channel")
+        check(src()["unmatched"] == u0, "every value had its voice (unmatched %d)"
+              % (src()["unmatched"] - u0))
+
+        # pitch: the peak +12 semitones (the bend over 48)
+        command(s, 3)
+        out = s.run(700, [(0, b"\x90\x40\x7F"), (400, b"\x80\x40\x00")])
+        values, ons = member_messages(out, "pitch")
+        bends = [v for series in values.values() for _, v in series]
+        check(bends and abs(max(bends) - 12) <= 0.05 and any(abs(v - 6) <= 0.05 for v in bends),
+              "pitch: the member's bend up to +12 semitones at the peak, +6 at the sustain "
+              "(%.2f .. %.2f)" % (min(bends) if bends else 0, max(bends) if bends else 0))
+
+        # an LFO from each note's start: two notes 100 ms apart, each its
+        # sine from 0.5
+        command(s, 4)
+        start = s.frame
+        out = s.run(700, [(0, b"\x90\x30\x64"), (100, b"\x90\x34\x64"), (500, b"\x80\x30\x00"),
+                          (500, b"\x80\x34\x00")])
+        values, ons = member_messages(out, "timbre")
+        errs = []
+        for ch, delay in zip(sorted(ons, key=lambda c: ons[c][0]), (0, 100)):
+            on = start + int(delay * RATE / 1000)
+            expect = lambda f, on=on: 0.5 + 0.5 * math.sin(2 * math.pi * 4 * (f - on) / RATE)  # noqa: E731
+            errs.append(fit_offset(values.get(ch, []), expect)[1])
+        check(len(errs) == 2 and max(errs) <= 0.6 / 127 + 0.004,
+              "a per-note LFO: each note's sine from its own start (worst %s)"
+              % ["%.4f" % e for e in errs])
+
+        # stealing: 16 voices; the 17th note takes the released one, the
+        # 18th the oldest
+        command(s, 1)
+        s0 = an.stats()["modulation"]["voices"]
+        keys = list(range(40, 56))
+        out = s.run(400, [(i * 5, bytes([0x90, k, 100])) for i, k in enumerate(keys)]
+                    + [(120, bytes([0x80, 44, 0])), (150, bytes([0x90, 56, 100])),
+                       (160, bytes([0x90, 57, 100]))])
+        s.an_lines = []
+        command(s, 10)
+        line = next((x for x in s.an_lines if x.startswith("PN voices")), "")
+        held = [int(w.split("/")[0]) for w in line.split()[2:]]
+        s1 = an.stats()["modulation"]["voices"]
+        check(len(held) == 16 and 44 not in held and 40 not in held and held[-2:] == [56, 57],
+              "stealing: 16 voices, the 17th note took the released voice (44), the 18th the "
+              "oldest (40): %s" % held)
+        check(s1["stolen"] - s0["stolen"] == 2, "two voices stolen (%d)" % (s1["stolen"] - s0["stolen"]))
+        # (All Notes Off: the voices released; their release over before
+        # the next)
+        s.run(600, [(0, bytes([0xB0, 123, 0]))])
+
+        # the notes the preset sends ("out"): two of key 60, played by its
+        # script at once and stamped 80 ms ahead (midi.at)
+        for value, what in ((5, "sent at once"), (6, "stamped 80 ms ahead")):
+            u0 = src()["unmatched"]
+            command(s, value, settle=0)
+            out = s.run(1100)
+            values, ons = member_messages(out, "timbre")
+            chans = sorted(ons)
+            ok = len(chans) == 2 and all(values.get(c) for c in chans)
+            check(ok and not first_after_on(values, ons) and src()["unmatched"] == u0,
+                  "\"out\" (%s): two notes of one key, each its own curve on its member channel "
+                  "(%s), none before its note, none unmatched (%d)"
+                  % (what, {c + 1: len(values.get(c, [])) for c in chans}, src()["unmatched"] - u0))
+
+        # plain: pressure as poly pressure on the note's key, timbre dropped
+        s.ports({"outputs": {"midi1": {"to": "chain", "encoding": "plain"}}})
+        s.run(100)
+        command(s, 2)
+        out = s.run(600, [(0, b"\x90\x3C\x7F"), (300, b"\x80\x3C\x00")])
+        poly = [d[2] for _, d in out if d[0] == 0xA0 and d[1] == 60]
+        check(len(poly) > 20 and max(poly) >= 126 and any(abs(v - 64) <= 1 for v in poly),
+              "plain: the pressure envelope as poly pressure on key 60 (%d, up to %d)"
+              % (len(poly), max(poly) if poly else 0))
+        dropped0 = source_of(an, 3)["hostio"]["expressionDropped"]
+        command(s, 1)
+        out = s.run(400, [(0, b"\x90\x3C\x7F"), (300, b"\x80\x3C\x00")])
+        dropped = source_of(an, 3)["hostio"]["expressionDropped"] - dropped0
+        check(not any(d[0] & 0xF0 == 0xB0 and d[1] == 74 for _, d in out) and dropped > 20,
+              "plain: timbre dropped and counted (%d)" % dropped)
+        s.ports({"outputs": {"midi1": {"to": "chain", "encoding": "mpe"}}})
+        command(s, 99)
+        st = an.stats()["modulation"]
+        v = st["voices"]
+        check(v["started"] > stats0["started"] and v["released"] > stats0["released"]
+              and v["freed"] > stats0["freed"] and v["values"] > stats0["values"],
+              "anton_stats \"modulation\" \"voices\": %s" % json.dumps(v))
+    finally:
+        s.lua_lines = orig
+        s.close()
+    return fits
+
+
+def test_per_note_preset(an):
+    print("-- the Per-Note Envelope preset, encoded mpe (each layout)")
+    for slot, layout, widget in ((4, "mk2", 40), (5, "mini", 240)):
+        an.source_layout(slot, layout)
+        s = Slot(an, slot, PER_NOTE_ENV)
+        texts = []
+        s.lua_lines = lambda: texts.extend(t for _, _, t in an.read_log()[0])
+        try:
+            s.run(400)
+            s.ports({"outputs": {"midi1": {"to": "chain", "encoding": "mpe",
+                                           "mpe": {"release": 2000}}}})
+            s.run(100)
+            out = s.run(1200, [(0, b"\x90\x3C\x7F"), (200, b"\x90\x3C\x50"),
+                               (500, b"\x80\x3C\x00"), (700, b"\x80\x3C\x00")])
+            an.request_paint(slot, widget)
+            s.run(100)
+            values, ons = member_messages(out, "timbre")
+            check(len(ons) == 2 and all(len(values.get(c, [])) > 10 for c in ons)
+                  and not first_after_on(values, ons),
+                  "%s: two notes of one key in, each its own timbre envelope on its member "
+                  "channel (%s)" % (layout, {c + 1: len(values.get(c, [])) for c in ons}))
+            errors = [t for t in texts if "attempt to" in t or "traceback" in t
+                      or "runLuaString: error" in t or "Needs Anton" in t]
+            check(not errors, "%s: no Lua error, its widget painted (%s)" % (layout, errors[:2]))
+        finally:
+            s.close()
+            an.source_layout(slot, "auto")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--lib", default=str(REPO / "build" / "libanton.so"))
     parser.add_argument("--fixture", action="append")
+    parser.add_argument("--per-note", action="store_true",
+                        help="only the per-note checks (API 26)")
     args = parser.parse_args()
     an = z.anton(args.lib)
-    check(an.libanton.anton_api_version() >= 24, "API 24 or later")
+    check(an.libanton.anton_api_version() >= 26, "API 26 or later")
     work = tempfile.mkdtemp(prefix="mpe_test.")
     an.create(work, transport=z.ANTON_TRANSPORT_JACK)
     slots = []
+    if args.per_note:
+        try:
+            test_per_note(an)
+            test_per_note_preset(an)
+        finally:
+            an.destroy()
+        print("%d failed" % len(failures) if failures else "all passed")
+        return 1 if failures else 0
     try:
         s = Slot(an, 0, THRU)
         slots.append(s)
@@ -505,6 +804,10 @@ def main():
             slots.append(e)
             e.run(300)
             test_echo(an, e)
+            e.close()
+            slots.remove(e)
+            test_per_note(an)
+            test_per_note_preset(an)
     finally:
         for s in slots:
             s.close()

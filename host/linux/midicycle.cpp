@@ -264,6 +264,22 @@ struct MidiCycle::Impl {
     std::atomic<uint64_t> idsIn{ 0 };
     std::atomic<uint64_t> expressionPlaced{ 0 };
     std::atomic<uint64_t> expressionDropped{ 0 };
+    std::atomic<uint64_t> expressionOrphaned{ 0 };
+    /* the audio thread's: the ids of the note ons lately dropped at placing
+     * (made for a transport position left), per output: their expressions
+     * dropped too (API 26) */
+    static const int droppedOnsKept = 32;
+    uint32_t droppedOns[outPorts + 1][droppedOnsKept] = {};
+    uint8_t droppedOnsNext[outPorts + 1] = {};
+    bool onDropped(int p, uint32_t id) const
+    {
+        for (int k = 0; id && k < droppedOnsKept; k++) {
+            if (droppedOns[p][k] == id) {
+                return true;
+            }
+        }
+        return false;
+    }
     std::atomic<uint64_t> ringRecords{ 0 };
     std::atomic<uint64_t> ringDropped{ 0 };
     std::atomic<uint64_t> ringNoReader{ 0 };
@@ -284,7 +300,7 @@ struct MidiCycle::Impl {
     uint64_t framesRun = 0; /* the frames of the cycles so far (the tails' clock) */
     std::atomic<uint64_t> mpeExpressionsIn{ 0 }, mpeZoneChanges{ 0 }, mpeNotes{ 0 },
         mpeSteals{ 0 }, mpeSetups{ 0 }, mpeExpressionsOut{ 0 }, mpeUnmatched{ 0 }, mpeEnds{ 0 },
-        mpeFreed{ 0 }, mpeDropped{ 0 };
+        mpeFreed{ 0 }, mpeDropped{ 0 }, mpeWaited{ 0 };
     std::atomic<int> mpeZones[boardPorts] = {};
     std::atomic<uint8_t> mpeActive{ 0 }; /* bit p: output p encodes MPE now */
     /* the note rings: as asked (setNoteRings), and the one the cycle writes
@@ -865,10 +881,16 @@ int MidiCycle::Impl::placeExpression(int p, uint32_t offset, uint32_t frameTime,
                                      uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
                                      float value, MidiCycleReserve reserve, void *reserveArg)
 {
+    /* its note's on dropped at placing (made for a position left): none */
+    if (onDropped(p, id)) {
+        expressionOrphaned.fetch_add(1, std::memory_order_relaxed);
+        return -1;
+    }
     /* mpe: the note's member channel's bend, pressure or CC 74 (none: its
      * note has no voice, or the channel has the value already) */
     if (mpeEncodes(p, port)) {
-        const int n = mpeOut[p].expression(id, channel, key, kind, value, mpeMessages);
+        const int n = mpeOut[p].expression(id, channel, key, kind, value, mpeMessages,
+                                           framesRun + offset);
         return placeMpe(p, n, offset, port, reserve, reserveArg) > 0 ? 1 : -1;
     }
     /* plain, ids: pressure as poly pressure, the others dropped (the
@@ -937,7 +959,9 @@ void MidiCycle::Impl::mpeCycle(int p, uint32_t rate, MidiCycleReserve reserve, v
     if (enc.active) {
         mpeActive.fetch_or(bit, std::memory_order_relaxed);
         enc.tailFrames = (uint64_t)enc.s.releaseMs * rate / 1000;
+        enc.parkFrames = (uint64_t)rate / 100;
         enc.tails(framesRun);
+        enc.expireParked(framesRun);
         n += enc.setup(mpeMessages + n);
     } else {
         mpeActive.fetch_and((uint8_t)~bit, std::memory_order_relaxed);
@@ -947,7 +971,7 @@ void MidiCycle::Impl::mpeCycle(int p, uint32_t rate, MidiCycleReserve reserve, v
 
 void MidiCycle::Impl::mpeCount(void)
 {
-    uint64_t sums[7] = {};
+    uint64_t sums[8] = {};
     for (const HostMpeEncoder &e : mpeOut) {
         sums[0] += e.notes;
         sums[1] += e.steals;
@@ -956,6 +980,7 @@ void MidiCycle::Impl::mpeCount(void)
         sums[4] += e.unmatched;
         sums[5] += e.ends;
         sums[6] += e.freed;
+        sums[7] += e.waited;
     }
     mpeNotes.store(sums[0], std::memory_order_relaxed);
     mpeSteals.store(sums[1], std::memory_order_relaxed);
@@ -964,6 +989,7 @@ void MidiCycle::Impl::mpeCount(void)
     mpeUnmatched.store(sums[4], std::memory_order_relaxed);
     mpeEnds.store(sums[5], std::memory_order_relaxed);
     mpeFreed.store(sums[6], std::memory_order_relaxed);
+    mpeWaited.store(sums[7], std::memory_order_relaxed);
     uint64_t expressions = 0, changes = 0;
     for (int q = 0; q < boardPorts; q++) {
         expressions += mpeIn[q].expressions;
@@ -1001,6 +1027,7 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
                            &self->droppedOut, &self->cycles, &self->xruns, &self->aheadPlaced,
                            &self->aheadLate, &self->aheadDropped, &self->idsIn,
                            &self->expressionPlaced, &self->expressionDropped,
+                           &self->expressionOrphaned,
                            &self->ringRecords, &self->ringDropped, &self->ringNoReader,
                            &self->ringEvicted, &self->ringInRecords, &self->ringInStale,
                            &self->ringInDuplicates, &self->ringInPortOnly, &self->ringInSkipped,
@@ -1289,6 +1316,11 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                     const int64_t at =
                         hostTransportPlace(position, head.beats, head.gen, head.noteOn != 0);
                     if (at == HostPlaceDrop) {
+                        if (head.noteOn && head.noteId) {
+                            self->droppedOns[p][self->droppedOnsNext[p]] = head.noteId;
+                            self->droppedOnsNext[p] =
+                                (uint8_t)((self->droppedOnsNext[p] + 1) % Impl::droppedOnsKept);
+                        }
                         ring->pop(head);
                         continue;
                     }
@@ -1683,6 +1715,7 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.idsIn = impl->idsIn;
     stats.expressionPlaced = impl->expressionPlaced;
     stats.expressionDropped = impl->expressionDropped;
+    stats.expressionOrphaned = impl->expressionOrphaned;
     stats.ringAttached = impl->outRingAsked.load() != nullptr;
     stats.ringRecords = impl->ringRecords;
     stats.ringDropped = impl->ringDropped;
@@ -1711,6 +1744,7 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.mpeEnds = impl->mpeEnds;
     stats.mpeFreed = impl->mpeFreed;
     stats.mpeDropped = impl->mpeDropped;
+    stats.mpeWaited = impl->mpeWaited;
     stats.mpeActive = impl->mpeActive;
     stats.pulses = pulses;
     stats.bpm = impl->options.transport ? transportBpm.load() : 0.0f;

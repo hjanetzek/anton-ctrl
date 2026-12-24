@@ -14,7 +14,30 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API 25 (this version; ABI 1: additive only): the router's thru and
+ * API 26 (this version; ABI 1: additive only): per-note modulation and
+ * the expression targets made ahead (docs/modulation.md "Per-note
+ * modulation", docs/mpe-plan.md "As built (per-note modulation)"). Lua
+ * (firmware-mk1/LUA-API.md "Anton extensions"): modulation.envelope{
+ * perNote = true, notes = "in" | "out" | "both", ... } and
+ * modulation.lfo{ perNote = true, ... }: a voice for each note (16 a
+ * modulation, 16 such modulations in all), its {expression = kind} values
+ * to that note only; m:voices(), m:valueAt(ms, id), m:trigger(velocity,
+ * id), m:release(id). The {expression = kind} target is made ahead to the
+ * MIDI horizon on a timed output (as the parameter targets, API 21) and
+ * placed at frames, each value to the notes sounding at its time. The MPE
+ * encoder: an expression that comes before its note's on waits for it (10
+ * ms at most), one for a note whose on the cycle dropped (made for a
+ * transport position left) is dropped too, and a released voice in its
+ * tail takes its note's expressions. anton_stats: "modulation" "exprAhead",
+ * "exprRevisions", "voices" {"started","released","stolen","freed",
+ * "values","unmatched","revisions"}; a source's "jack" and "hostio"
+ * "expressionOrphaned", "mpe" "out" "waited". Behaviour: an expression
+ * target's values go out stamped at their frames on a timed output (at the
+ * tick before), and an MPE output sends a note's expression during its
+ * release tail; nothing else changes. The preset presets/MPE
+ * Per_Note_Envelope.eproj. Wrappers: anton.py's ANTON_API_VERSION.
+ *
+ * API 25 (ABI 1: additive only): the router's thru and
  * note ids (docs/note-ids-plan.md "The thru"). A message the firmware's
  * MIDI router forwards (USB DEV, MIDI IO and USB HOST input to each other,
  * as the unit's settings say) is the input's note on the way out: its
@@ -539,7 +562,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 25
+#define ANTON_API_VERSION 26
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -1678,7 +1701,10 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "positionsKept"} its port's (API 21: and "aheadPlaced", "aheadLate",
  * "aheadDropped", as "jack"'s; API 24: "mpe" {"in": {"expressions",
  * "zoneChanges","zones"}, "out": {"active","notes","steals","setups",
- * "expressions","unmatched","ends","freed","dropped"}}, in "jack" too,
+ * "expressions","unmatched","ends","freed","dropped"}}, in "jack" too
+ * (API 26: "out" "waited", expressions that came before their note's on
+ * and went after it; the source's "expressionOrphaned", those of a note
+ * whose on was dropped at placing),
  * and "ports" "outputs"[ID]."mpe", "inputs"[ID]."mpe": the settings); "jack"'s transport fields are the host's
  * transport's from either backend ("client" "hostio:SLOT" when a host-I/O
  * port runs the follower). "jack" is the runtime's: its
@@ -1705,7 +1731,12 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "coalesced" (changed samples held back by a parameter's output rate),
  * "dropped" (a full DIN line),"callbacks","errors" (of the Lua callback
  * targets); API 21: "aheadSent" (parameter messages, a group each, made
- * ahead for a timed output), "aheadRevisions" (their targets' revisions)}.
+ * ahead for a timed output), "aheadRevisions" (their targets' revisions);
+ * API 26: "exprAhead" (expression values made ahead and sent to a note),
+ * "exprRevisions" (the expression targets' revisions), "voices" the
+ * per-note modulations' {"started","released","stolen" (the pool full),
+ * "freed" (after their release),"values" (sent to their notes),
+ * "unmatched" (no note with the id sounding or ended lately),"revisions"}}.
  * API 21: "midiAt" midi.at's messages: "held" now, "ahead" handed to a
  * timed output before their time, "aheadLate" of them after it (the
  * firmware thread late by more than the horizon), "byTimer" sent by the

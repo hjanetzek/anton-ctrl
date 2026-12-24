@@ -553,6 +553,14 @@ if(TARGET libanton)
 	# MidiCycle::cycle through a host-I/O port: no allocation, no lock; midi.at
 	# and the modulation's CCs at their frames (tests/timing_rt_test.c;
 	# docs/native-timing-plan.md T0-T2)
+	# per-note modulation through a host-I/O port, encoded MPE, the cycle
+	# without allocation or lock (tests/pernote_rt_test.c; API 26)
+	add_executable(pernote_rt_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/pernote_rt_test.c")
+	target_include_directories(pernote_rt_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(pernote_rt_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS} m)
+	target_compile_options(pernote_rt_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(pernote_rt_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(pernote_rt_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 	add_executable(timing_rt_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/timing_rt_test.c")
 	target_include_directories(timing_rt_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 	target_link_libraries(timing_rt_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS} m)
@@ -607,6 +615,8 @@ if(PYTHON3)
 			--fixture "${T}/fixtures/modulation/lookahead.epr")
 		add_test(NAME timing_rt_test COMMAND "$<TARGET_FILE:timing_rt_test>"
 			--fixture "${T}/fixtures/timing/timing.epr")
+		add_test(NAME pernote_rt_test COMMAND "$<TARGET_FILE:pernote_rt_test>"
+			--fixture "${T}/fixtures/pernote/pernote.epr")
 		add_test(NAME note_ring_test COMMAND "$<TARGET_FILE:note_ring_test>"
 			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
 		add_test(NAME note_ring_in_test COMMAND "$<TARGET_FILE:note_ring_in_test>"

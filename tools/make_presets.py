@@ -741,12 +741,61 @@ def echo():
     }
 
 
+def per_note_envelope():
+    grid = [(0, 0, scope(40, ORANGE, 6, 3, "Voices")),
+            (4, 0, fader(1, "Attack", ORANGE, 0, 1000, 400, "fmtTime")),
+            (4, 1, fader(2, "Decay", ORANGE, 0, 1000, 650, "fmtTime")),
+            (4, 2, fader(3, "Sustain", ORANGE, 0, 100, 60, "fmtPercent")),
+            (4, 3, fader(4, "Release", ORANGE, 0, 1000, 700, "fmtTime")),
+            (4, 4, fader(5, "Velocity", ORANGE, 0, 100, 50, "fmtPercent")),
+            (4, 5, choice(6, "Follow", GREEN, ["Thru", "Played"], 0)),
+            (5, 0, choice(7, "Target", BLUE, ["Timbre", "Pressure", "Pitch"], 0)),
+            (5, 1, fader(8, "Range", BLUE, -24, 24, 12, "fmtSemitones")),
+            (5, 3, choice(9, "LFO", PURPLE, ["Off", "Timbre", "Pressure", "Pitch"], 0)),
+            (5, 4, fader(10, "LFO Rate", PURPLE, 0, 1000, 800, "fmtRate")),
+            (5, 5, fader(11, "LFO Depth", PURPLE, 0, 100, 30, "fmtPercent"))]
+    labels = [(0, 0, label(50, "Each note's own envelope", ORANGE, 6)),
+              (4, 0, label(51, "Envelope", ORANGE, 5)), (4, 5, label(52, "Notes", GREEN, 1)),
+              (5, 0, label(53, "Target", BLUE, 2)), (5, 3, label(54, "Per-note LFO", PURPLE, 3))]
+    return {
+        "name": "Per-Note Envelope", "page": "Envelope",
+        "sources": ["mini.lua", "mpe.lua", "per_note_envelope.lua"],
+        "description": "An ADSR envelope of each note's own, sent as that note's expression: "
+                       "its timbre, pressure or pitch (Range semitones at the peak), the note's "
+                       "velocity scaling its peak (Velocity), with an optional per-note LFO on "
+                       "another expression (its phase from each note's start). On an output "
+                       "encoded MPE each note's values go to its member channel (CC 74, channel "
+                       "pressure, bend): overlapping notes, of one key too, each with its own "
+                       "curve. Follow: Thru follows the notes on Port 1 as the unit's thru plays "
+                       "them on (keyboard -> Anton -> MPE synth), Played plays each note itself "
+                       "(made from the note it plays) and follows the notes it sends.",
+        "devices": [("Controls", 1), ("Notes", 1)],
+        "grid": grid, "labels": labels, "header": PER_NOTE_HEADER,
+        "mini": per_note_envelope_mini(tiles_of(grid)),
+    }
+
+
+def per_note_envelope_mini(mk2):
+    """the Mini's two pages: Attack, Decay, Sustain, Release and the voices
+    across the row; Velocity, Follow, Target, Range; LFO, LFO Rate, LFO
+    Depth; the buttons Prev, Next"""
+    grid = [(1, 0, k, again(mk2[k + 1], 201 + k)) for k in range(4)]
+    grid.append((1, 1, 0, scope(240, ORANGE, 4, 0, "Voices")))
+    grid += [(2, 0, k, again(mk2[5 + k], 205 + k)) for k in range(4)]
+    grid += [(2, 1, k, again(mk2[9 + k], 209 + k)) for k in range(3)]
+    grid += mini_buttons(300, 2, [])
+    labels = [(1, 0, 0, label(250, "Envelope", ORANGE, 4)), (1, 1, 0, label(251, "Voices", ORANGE, 4)),
+              (2, 0, 0, label(252, "Target", BLUE, 4)), (2, 1, 0, label(253, "Per-note LFO", PURPLE, 3))]
+    return {"pages": ["Envelope", "Target"], "grid": grid, "labels": labels}
+
+
 PRESETS = [("Automation", "Basic_LFO", basic_lfo), ("Automation", "Dual_LFO", dual_lfo),
            ("Automation", "Envelope", envelope), ("Automation", "Steps", steps),
            ("Automation", "Random", random_preset),
            ("Sequencer", "Step_Seq", step_seq), ("Sequencer", "Euclid_Drums", euclid_drums),
            ("MPE", "MPE_Monitor", mpe_monitor), ("MPE", "Expressive_Steps", expressive_steps),
-           ("MPE", "MPE_Arp", mpe_arp), ("MPE", "Echo", echo)]
+           ("MPE", "MPE_Arp", mpe_arp), ("MPE", "Echo", echo),
+           ("MPE", "Per_Note_Envelope", per_note_envelope)]
 
 SEQUENCER_HEADER = """-- {name}: one of the Sequencer presets shipped with Anton
 -- (presets/Sequencer, presets/README.md). Made by tools/make_presets.py from
@@ -769,6 +818,20 @@ MPE_HEADER = """-- {name}: one of the MPE presets shipped with Anton (presets/MP
 --
 -- Needs Anton's note ids (API 22: midi.sendExpression, midi.parent); on a
 -- unit, or an older Anton, the preset says so and does nothing.
+--
+-- Copyright (C) 2026 the Anton authors. Free software under the GNU General
+-- Public License, version 3 (GPL-3.0-only), as the rest of Anton.
+"""
+
+PER_NOTE_HEADER = """-- {name}: one of the MPE presets shipped with Anton (presets/MPE,
+-- presets/README.md). Made by tools/make_presets.py from tools/presets/*.lua:
+-- edit those, not this.
+--
+{description}
+--
+-- Needs Anton's per-note modulation (API 26: modulation.envelope with
+-- perNote = true); on a unit, or an older Anton, the preset says so and
+-- does nothing.
 --
 -- Copyright (C) 2026 the Anton authors. Free software under the GNU General
 -- Public License, version 3 (GPL-3.0-only), as the rest of Anton.
