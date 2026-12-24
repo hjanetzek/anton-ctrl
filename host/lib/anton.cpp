@@ -2557,10 +2557,12 @@ std::string noteCycleJson(const MidiCycleStats &stats)
     char text[1024];
     snprintf(text, sizeof text,
              ",\"idsIn\":%llu,\"expressionPlaced\":%llu,\"expressionDropped\":%llu,"
+             "\"expressionOrphaned\":%llu,"
              "\"ring\":{\"attached\":%s,\"records\":%llu,\"dropped\":%llu,\"noReader\":%llu,"
              "\"evicted\":%llu}",
              (unsigned long long)stats.idsIn, (unsigned long long)stats.expressionPlaced,
-             (unsigned long long)stats.expressionDropped, stats.ringAttached ? "true" : "false",
+             (unsigned long long)stats.expressionDropped,
+             (unsigned long long)stats.expressionOrphaned, stats.ringAttached ? "true" : "false",
              (unsigned long long)stats.ringRecords, (unsigned long long)stats.ringDropped,
              (unsigned long long)stats.ringNoReader, (unsigned long long)stats.ringEvicted);
     std::string out = text;
@@ -2580,14 +2582,14 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              ",\"mpe\":{\"in\":{\"expressions\":%llu,\"zoneChanges\":%llu,"
              "\"zones\":[%d,%d,%d,%d,%d]},\"out\":{\"active\":%u,\"notes\":%llu,\"steals\":%llu,"
              "\"setups\":%llu,\"expressions\":%llu,\"unmatched\":%llu,\"ends\":%llu,"
-             "\"freed\":%llu,\"dropped\":%llu}}",
+             "\"freed\":%llu,\"dropped\":%llu,\"waited\":%llu}}",
              (unsigned long long)stats.mpeExpressionsIn, (unsigned long long)stats.mpeZoneChanges,
              stats.mpeZones[0], stats.mpeZones[1], stats.mpeZones[2], stats.mpeZones[3],
              stats.mpeZones[4], stats.mpeActive, (unsigned long long)stats.mpeNotes,
              (unsigned long long)stats.mpeSteals, (unsigned long long)stats.mpeSetups,
              (unsigned long long)stats.mpeExpressionsOut, (unsigned long long)stats.mpeUnmatched,
              (unsigned long long)stats.mpeEnds, (unsigned long long)stats.mpeFreed,
-             (unsigned long long)stats.mpeDropped);
+             (unsigned long long)stats.mpeDropped, (unsigned long long)stats.mpeWaited);
     return out + text;
 }
 

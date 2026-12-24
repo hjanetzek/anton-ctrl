@@ -210,9 +210,25 @@ struct HostMpeEncoder {
     /* what each member channel has now (-1 unknown): bend (14 bits),
      * pressure, CC 74 */
     int sent[ZM_ALLOC_MAX_VOICES][3];
-    /* counts */
+    /* counts (waited: expressions that came before their note's on and
+     * went after it, parked) */
     uint64_t notes = 0, steals = 0, setups = 0, expressions = 0, unmatched = 0, ends = 0,
-             freed = 0;
+             freed = 0, waited = 0;
+    /* an expression for a note whose on is not placed yet (a note placed by
+     * its beat on the host's transport lands a few frames, at the
+     * transport's start up to a cycle, after the time its expression was
+     * made for): kept, the latest of each kind, until the note's on (then
+     * after it) or parkFrames (then unmatched) (API 26) */
+    struct Parked {
+        bool used;
+        uint8_t kind;
+        uint32_t id;
+        float value;
+        uint64_t until;
+    };
+    static const int maxParked = 32;
+    Parked parked[maxParked] = {};
+    uint64_t parkFrames = 480;
 
     HostMpeEncoder()
     {
@@ -276,6 +292,17 @@ struct HostMpeEncoder {
         return n;
     }
 
+    /* the parked expressions whose note never came by frame now: unmatched */
+    void expireParked(uint64_t now)
+    {
+        for (Parked &e : parked) {
+            if (e.used && (int64_t)(now - e.until) >= 0) {
+                e.used = false;
+                unmatched++;
+            }
+        }
+    }
+
     /* the voices whose tails have ended by frame now: free */
     void tails(uint64_t now)
     {
@@ -320,6 +347,17 @@ struct HostMpeEncoder {
         if (type == 0x90 && d2 > 0) {
             k = zm_alloc_note_on_id(&alloc, chan, d1, d2, id, events);
             notes++;
+            int n = voiceEvents(events, k, now, out);
+            /* (its expressions that came first, after it) */
+            for (Parked &e : parked) {
+                if (e.used && id && e.id == id) {
+                    e.used = false;
+                    const int m = expression(id, chan, d1, e.kind, e.value, out + n, now);
+                    n += m;
+                    waited++;
+                }
+            }
+            return n;
         } else if (type == 0x80 || type == 0x90) {
             k = zm_alloc_note_off_id(&alloc, chan, d1, type == 0x80 ? d2 : ZM_RELEASE_VEL, id,
                                      events);
@@ -354,12 +392,46 @@ struct HostMpeEncoder {
 
     /* an expression of a note (its id; without one its channel and key)
      * into out */
-    int expression(uint32_t id, uint8_t chan, uint8_t key, uint8_t kind, float value, mpe_msg *out)
+    int expression(uint32_t id, uint8_t chan, uint8_t key, uint8_t kind, float value, mpe_msg *out,
+                   uint64_t now = 0)
     {
         /* (by its key only without an id: an ended note's id must not
          * move a newer note of its key) */
-        const int v = id ? zm_alloc_voice_of_id(&alloc, id)
-                         : zm_alloc_voice_of_key(&alloc, chan & 0x0F, key & 0x7F);
+        int v = id ? zm_alloc_voice_of_id(&alloc, id)
+                   : zm_alloc_voice_of_key(&alloc, chan & 0x0F, key & 0x7F);
+        if (v < 0 && id) {
+            /* its note off out, its voice in its tail: the member channel
+             * still the note's (MPE: a note's expression goes on through its
+             * release; a per-note envelope's release, API 26) */
+            for (int k = 0; k < alloc.voice_count && k < ZM_ALLOC_MAX_VOICES; k++) {
+                if (zm_alloc_voice_state(&alloc, k) == ZM_VS_RELEASED && alloc.v_id[k] == id) {
+                    v = k;
+                    break;
+                }
+            }
+        }
+        if (v < 0 && id && now && kind != HostExprNone && kind < hostExprKinds) {
+            /* no voice yet: parked for its note's on (the latest of its
+             * kind) */
+            Parked *slot = nullptr;
+            for (Parked &e : parked) {
+                if (e.used && e.id == id && e.kind == kind) {
+                    slot = &e;
+                    break;
+                }
+                if (!e.used && !slot) {
+                    slot = &e;
+                }
+            }
+            if (slot) {
+                slot->used = true;
+                slot->id = id;
+                slot->kind = kind;
+                slot->value = value;
+                slot->until = now + parkFrames;
+                return 0;
+            }
+        }
         if (v < 0 || v >= ZM_ALLOC_MAX_VOICES || kind == HostExprNone || kind >= hostExprKinds) {
             unmatched++;
             return 0;
@@ -418,6 +490,7 @@ private:
             v[0] = v[1] = v[2] = -1;
         }
         memset(tailEnd, 0, sizeof tailEnd);
+        memset(parked, 0, sizeof parked);
     }
 
     int toMaster(const uint8_t *data, size_t length, mpe_msg *out) const
