@@ -351,7 +351,8 @@ modulation", LUA-API.md, include/anton.h API 26.
 - **Expressive Steps' unmatched** (the figure in "As built (phase B)", ~12 % in the VM): through a
   host-I/O port, encoded mpe, 4 s rolling and a stop, three runs: API 25 66 of ~599 (11 %); the
   target made ahead 6 of ~569 (1.1 %, the step curves around the transport's start and stop);
-  with the encoder's rules 0 of ~563. The VM's JACK figure: "Tests" below.
+  with the encoder's rules 0 of ~563. In the VM (JACK, the transport's master at 120 BPM): 0
+  of 1152 (4 s rolling; 0 of 1860 over the whole suite, 4 of them waited for their note's on).
 - **The example preset** Per-Note Envelope (presets/MPE): ADSR, Velocity, Follow (Thru: the notes
   in; Played: the preset plays them, the notes out), Target (timbre, pressure, pitch with Range),
   a per-note LFO; a Mini layout (the bank's first).
@@ -362,6 +363,16 @@ modulation", LUA-API.md, include/anton.h API 26.
   loads meanwhile), `tests/mpe_jack_test.py --jack` (the VM: two overlapping A4s on Per-Note
   Envelope's pitch, each its curve at frames, one latency, the 1 ms grid; Surge XT sounding each
   at its own sustain pitch).
+- **The VM's figures** (`tools/vm-test.sh mpe`: Arch, arch-zynthian-20261222, 4 vCPUs, jackd2's
+  dummy driver at 48 kHz, 256 frames): the two A4s' bends (216 each) within 0.005 semitones of
+  the formula at their frames, the curve 781 frames after the note in for both (frame-exact:
+  the thru's forward and the values made ahead), each bend on the 1 ms grid within 0.015 ms on
+  the server's clock (its step fitted: 999.983 / 999.992 us, the dummy driver's drift); Surge XT
+  (surge-xt-lv2 1.3.4 under zynthian's jalv): the first A4 (velocity 127) at **666.9 Hz** in its
+  sustain (the formula: +7.2 semitones, 666.9), the second (velocity 64, the first released) at
+  **601.3 Hz** (+5.4, 601.5); `pernote_rt_test`: no allocation or lock in 1804 cycles with 220
+  loads, every value its voice's. The quick set's other suites (anton, anton-jack, modulation,
+  pattern, timing, presets, widget, engine, jack, grid) pass in the same VM.
 
 **Open (per-note):** a voice's LFO has no fade-in or delay; one pool for all the notes of a
 modulation (no per-channel pools); an "in" voice's values wait for its note's forward (the thru
