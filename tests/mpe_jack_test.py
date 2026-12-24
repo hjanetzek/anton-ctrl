@@ -186,10 +186,26 @@ def test_fixtures(an, work, first):
 
 # --- the presets on the JACK transport ---
 
+def mpe_out(an, jackname):
+    for source in an.stats()["sources"]:
+        if source.get("jackname") == jackname and "mpe" in source.get("jack", {}):
+            return source["jack"]["mpe"]["out"]
+    return {}
+
+
 def test_steps(an):
     print("-- JACK, Expressive Steps encoded mpe on the transport")
+    out0 = mpe_out(an, "anton-mpe-steps")
     run = Jack(an, "anton-mpe-steps", ["--master", BPM, "--no-input", "--times", "0.5:start",
                                        "4.5:stop"], 5.5)
+    out1 = mpe_out(an, "anton-mpe-steps")
+    sent = out1.get("expressions", 0) - out0.get("expressions", 0)
+    unmatched = out1.get("unmatched", 0) - out0.get("unmatched", 0)
+    # (API 26: the timbre LFO made ahead to the notes sounding at each time,
+    # an expression before its note's on waiting for it; API 25: ~12 %)
+    check(sent > 100 and unmatched == 0, "every expression had its note's voice: %d sent, %d "
+          "unmatched, %d waited for their note's on" % (sent, unmatched,
+                                                       out1.get("waited", 0) - out0.get("waited", 0)))
     ons = [e for e in run.events if mt.is_on(e["data"]) and e["rolling"]]
     check(len(ons) >= 12 and all(1 <= (e["data"][0] & 15) <= 15 for e in ons),
           "its notes on member channels (%d ons)" % len(ons))
@@ -214,7 +230,8 @@ def test_steps(an):
     timbre = sum(1 for d in member if d[0] & 0xF0 == 0xB0 and d[1] == 74)
     check(bends and press and timbre, "bends %d, pressure %d, CC 74 %d on the notes' member "
           "channels" % (bends, press, timbre))
-    return {"ons": len(offsets), "worstFrames": worst, "medianFrames": median}
+    return {"ons": len(offsets), "worstFrames": worst, "medianFrames": median,
+            "expressions": sent, "unmatched": unmatched}
 
 
 def test_echo(an, work):
@@ -360,10 +377,18 @@ def test_per_note_jack(an, work):
         latencies.append(c)
         worst.append(err)
         # each value at its grid time (a millisecond) plus the latency: on the
-        # server's clock, the values' times a whole number of ms apart
+        # server's clock the values' times a whole number of grid steps apart,
+        # the step fitted (a VM's dummy driver runs its frames some ppm off
+        # CLOCK_MONOTONIC: timing_test.py's way)
         us = [u for _, _, u in bends if u]
-        if us:
-            grid.append(max(abs(((u - us[0]) / 1000.0) - round((u - us[0]) / 1000.0)) for u in us))
+        if len(us) > 2:
+            ks = [round((u - us[0]) / 1000.0) for u in us]
+            n = len(ks)
+            mk, mu = sum(ks) / n, sum(us) / n
+            step = (sum((k - mk) * (u - mu) for k, u in zip(ks, us))
+                    / max(1e-9, sum((k - mk) ** 2 for k in ks)))
+            grid.append(max(abs(u - (mu + step * (k - mk))) for k, u in zip(ks, us)) / 1000.0)
+            result.setdefault("gridStepUs", []).append(round(step, 3))
         print("   note %d (velocity %d) on member channel %d: %d bends, the curve %d frames after "
               "the note in, worst %.3f semitones off the formula" % (len(latencies), velocity,
                                                                     ch + 1, len(bends), c or -1, err))
@@ -375,8 +400,8 @@ def test_per_note_jack(an, work):
     check(len(latencies) == 2 and None not in latencies and abs(latencies[0] - latencies[1]) <= 2,
           "one latency for both, frame-exact: %s frames (in -> out)" % latencies)
     check(grid and max(grid) <= 0.03,
-          "each bend on the 1 ms grid on the server's clock (worst %.3f ms off)"
-          % (max(grid) if grid else -1))
+          "each bend on the 1 ms grid on the server's clock (its step fitted: %s us; worst %.3f "
+          "ms off)" % (result.get("gridStepUs"), max(grid) if grid else -1))
     result.update({"latencyFrames": latencies, "worstSemitones": worst,
                    "gridMs": max(grid) if grid else None})
     return result
