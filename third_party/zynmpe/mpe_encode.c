@@ -41,6 +41,13 @@ void mpe_encode_set_voices(mpe_encoder* e, int voices) {
     e->voices = clamp_voices(voices);
 }
 
+int mpe_encode_set_zone(mpe_encoder* e, int zone) {
+    zone = zone == MPE_ENC_UPPER ? MPE_ENC_UPPER : MPE_ENC_LOWER;
+    int changed = zone != e->zone;
+    e->zone = zone;
+    return changed;
+}
+
 int mpe_encode_set_bend(mpe_encoder* e, int send, double member_range, double master_range) {
     double b[3] = {send ? 1.0 : 0.0, member_range, master_range};
     int changed = b[0] != e->bend[0] || (b[0] && (b[1] != e->bend[1] || b[2] != e->bend[2]));
@@ -60,17 +67,22 @@ static inline int msg3(mpe_msg* out, int n, uint8_t a, uint8_t b, uint8_t c) {
 int mpe_encode_setup(mpe_encoder* e, uint32_t req, mpe_msg* out) {
     int n = 0;
     e->served = req;
-    /* the MCM: the lower zone with a member channel per voice (RPN 6 on the master channel), then the null RPN */
-    n = msg3(out, n, 0xB0, 101, 0);
-    n = msg3(out, n, 0xB0, 100, 6);
-    n = msg3(out, n, 0xB0, 6, (uint8_t)e->voices);
-    n = msg3(out, n, 0xB0, 101, 127);
-    n = msg3(out, n, 0xB0, 100, 127);
+    /* the MCM: the zone with a member channel per voice (RPN 6 on its master channel: 1 lower, 16 upper), then the
+       null RPN */
+    uint8_t m = mpe_encode_master(e), ms = (uint8_t)(0xB0 | m);
+    n = msg3(out, n, ms, 101, 0);
+    n = msg3(out, n, ms, 100, 6);
+    n = msg3(out, n, ms, 6, (uint8_t)e->voices);
+    n = msg3(out, n, ms, 101, 127);
+    n = msg3(out, n, ms, 100, 127);
     if (e->bend[0]) {
         /* the pitch bend sensitivity (RPN 0: semitones, cents) on the master channel and each member channel, after
-           the MCM (which resets them to 2 and 48), then the null RPN */
-        for (int c = 0; c <= e->voices && c < 16; ++c) {
-            double range = c == 0 ? e->bend[2] : e->bend[1];
+           the MCM (which resets them to 2 and 48), then the null RPN (a 16th voice's channel is the master's) */
+        for (int v = -1; v < e->voices; ++v) {
+            uint8_t c = v < 0 ? m : mpe_encode_chan(e, v);
+            if (v >= 0 && c == m)
+                continue;
+            double range = c == m ? e->bend[2] : e->bend[1];
             range = range < 0.0 ? 0.0 : range > 96.0 ? 96.0 : range;
             int semis = (int)floor(range), cents = (int)lrint((range - semis) * 100.0);
             if (cents > 99) {
@@ -93,7 +105,7 @@ int mpe_encode_voice(mpe_encoder* e, const zm_voice_event* ev, int choke, mpe_ms
     int v = ev->voice, n = 0;
     if (v < 0 || v >= MPE_ENC_MAX_VOICES)
         return 0;
-    uint8_t ch = mpe_encode_chan(v);
+    uint8_t ch = mpe_encode_chan(e, v);
     if (ev->kind == ZM_VEV_OFF || ev->kind == ZM_VEV_KEYUP) {
         if (e->note[v] >= 0) {
             n = msg3(out, n, (uint8_t)(0x80 | ch), (uint8_t)e->note[v], ev->steal ? ZM_RELEASE_VEL : ev->rvel);
@@ -115,7 +127,7 @@ int mpe_encode_voice(mpe_encoder* e, const zm_voice_event* ev, int choke, mpe_ms
 int mpe_encode_end(mpe_encoder* e, mpe_msg* out) {
     int n = 0;
     for (int v = 0; v < e->voices; ++v) {
-        uint8_t ch = mpe_encode_chan(v);
+        uint8_t ch = mpe_encode_chan(e, v);
         if (e->note[v] >= 0)
             n = msg3(out, n, (uint8_t)(0x80 | ch), (uint8_t)(e->note[v] & 0x7F), ZM_RELEASE_VEL);
         n = msg3(out, n, (uint8_t)(0xE0 | ch), 0x00, 0x40);
