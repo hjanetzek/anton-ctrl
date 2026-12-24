@@ -79,12 +79,18 @@ uint32_t hostLaneReviseGen(void);
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <new>
 
 /* the host's (docs/mpe-plan.md A6; nullptr on the unit): an expression for
  * every note the context with tag sounds, how many; the notes sent with an
  * id so far (a new note gets the target's value) */
 int (*modulationSendExpressionAll)(uint8_t tag, uint8_t kind, float value, uint64_t micros64) = nullptr;
 uint64_t (*modulationNotesOut)(void) = nullptr;
+/* the host's (API 26): an expression for the note id wherever it sounds or
+ * last sounded (its ports, its source's tag), stamped (micros64 not 0: made
+ * ahead with the target's key and revision) or at once; how many ports */
+int (*modulationSendExpressionTo)(uint32_t id, uint8_t kind, float value, uint64_t micros64,
+                                  uint16_t key, uint32_t rev) = nullptr;
 
 namespace
 {
@@ -126,8 +132,29 @@ namespace
      * this much more (the main loop takes the pulses in: its own delays
      * under a preset's load) */
     constexpr double ClockLostSlackUs = 10000;
+    /* per-note modulations (API 26, docs/modulation.md "Per-note
+     * modulation"): the voices of one (a note each), the per-note
+     * modulations at once (their voices' keys of the made-ahead messages:
+     * 257 + pool * 16 + voice, after the targets' 1-256), the last sends a
+     * voice's target keeps (a revision goes on from the last it keeps) */
+    constexpr uint8_t MaxVoices = 16;
+    constexpr uint8_t MaxPerNote = 16;
+    constexpr uint16_t VoiceKeyBase = 1 + MaxModulations * MaxTargets;
+    constexpr uint8_t VoiceSentKept = 4;
+    /* a note's values start a tick after its note on's time (a note placed
+     * by its beat on the host's transport may land a few frames after the
+     * time it was made for: its expression must not come first) */
+    constexpr uint32_t PlaceMarginUs = 1000;
+    /* the notes the contexts sent (their times: the expression targets
+     * made ahead send to the notes sounding at each time), kept 2 s after
+     * their off */
+    constexpr uint16_t MaxNoteLines = 256;
+    constexpr uint64_t NoteLineKeepUs = 2000000;
 
     enum class Kind : uint8_t { lfo, envelope, steps };
+    /* the notes a per-note modulation follows: those that reach its
+     * context (and the thru forwards), those it sends, or both */
+    enum NotesFollowed : uint8_t { NotesIn = 1, NotesOut = 2, NotesBoth = 3 };
     enum class Shape : uint8_t {
         sine,
         triangle,
@@ -184,6 +211,9 @@ namespace
         float exprRange = 2;
         float exprLast = -1000;
         uint64_t exprNotes = 0;
+        /* made ahead (API 26): the values of the last sends (sentUs their
+         * times) */
+        float exprSent[SentKept] = {};
         /* callback */
         int ref = LUA_NOREF;
         uint32_t intervalMs = 50;
@@ -242,6 +272,44 @@ namespace
         }
     };
 
+    /* a note's own modulation (a per-note envelope's or LFO's voice): from
+     * its note on (startUs: the envelope's trigger, the LFO's phase origin)
+     * to its release's end; its values sent to its note only, from when
+     * its note on went out (placedUs) */
+    struct Voice {
+        bool used = false;
+        bool fromOut = false; /* a note the context sent (else one in) */
+        bool released = false;
+        uint8_t key = 0;
+        uint8_t channel = 0; /* 0-15 */
+        uint8_t velocity = 0;
+        uint32_t id = 0;
+        uint32_t seq = 0;
+        float peak = 1;
+        uint64_t startUs = 0;
+        uint64_t placedUs = 0; /* 0: not out yet */
+        uint64_t releaseUs = 0;
+        float releaseLevel = 0;
+        uint64_t endUs = UINT64_MAX; /* its last value's time */
+        /* made ahead: the last grid time made (0: none yet), its key's
+         * revision, a revision asked for (from that time, 0: none) */
+        uint64_t madeUs = 0;
+        uint32_t rev = 0;
+        volatile uint64_t reviseFromUs = 0;
+        /* per target: the value last sent (-1000: none) and when, the last
+         * sends kept */
+        float last[MaxTargets];
+        uint64_t lastUs[MaxTargets];
+        uint8_t sentCount[MaxTargets];
+        uint64_t sentUs[MaxTargets][VoiceSentKept];
+        float sentValue[MaxTargets][VoiceSentKept];
+    };
+
+    struct VoicePool {
+        Voice voices[MaxVoices];
+        uint32_t seq = 0;
+    };
+
     struct Modulation {
         bool used = false;
         PresetContext *owner = nullptr;
@@ -287,15 +355,54 @@ namespace
         /* the same for the parameter targets made ahead (T2), and the
          * transport's key they were made on (a synced one) */
         volatile uint64_t paramReviseFromUs = 0;
+        /* and for the expression targets made ahead (API 26): these and
+         * the context's notes sent (the notes they go to) */
+        volatile uint64_t exprReviseFromUs = 0;
         uint32_t paramLineKey = 0;
         bool lineKnown = false;
         SyncLine line;
         bool clockLost = false;
         Target targets[MaxTargets];
         uint8_t targetCount = 0;
+        /* per note (API 26): the notes followed, the voices (allocated at
+         * the making, the main loop's), their keys' pool (0-15) */
+        bool perNote = false;
+        uint8_t notesFollowed = NotesIn;
+        VoicePool *pool = nullptr;
+        int8_t poolIndex = -1;
     };
 
     Modulation modulations[MaxModulations];
+    /* the voices' key pools in use, a bit each */
+    uint16_t poolsUsed = 0;
+    /* the notes the contexts sent, with their times (the source's tag; on
+     * and off on transport_micros64's clock, off UINT64_MAX while it
+     * sounds) */
+    struct NoteLine {
+        bool used = false;
+        uint8_t tag = 0;
+        uint8_t channel = 0; /* 0-15 */
+        uint8_t key = 0;
+        uint32_t id = 0;
+        uint32_t seq = 0;
+        uint64_t onUs = 0;
+        uint64_t offUs = UINT64_MAX;
+    };
+    NoteLine noteLines[MaxNoteLines];
+    uint32_t noteLineSeq = 0;
+    /* the per-note figures: voices started, released, stolen (the pool
+     * full), freed (after their release); values sent to a voice's note,
+     * of them to no note (none sounding with its id), held back by the
+     * rate; the expression targets' values made ahead, their revisions */
+    volatile uint64_t voicesStarted = 0;
+    volatile uint64_t voicesReleased = 0;
+    volatile uint64_t voicesStolen = 0;
+    volatile uint64_t voicesFreed = 0;
+    volatile uint64_t voiceValues = 0;
+    volatile uint64_t voiceUnmatched = 0;
+    volatile uint64_t voiceRevisions = 0;
+    volatile uint64_t exprAhead = 0;
+    volatile uint64_t exprRevisions = 0;
     uint32_t lastId = 0;
     uint64_t nextTickUs = 0;
     /* the figures */
@@ -323,6 +430,12 @@ namespace
         uint8_t index;
         uint32_t id;
     };
+
+    /* the first time on the grid at or after @p us */
+    uint64_t gridCeil(uint64_t us)
+    {
+        return ((us + TickUs - 1) / TickUs * TickUs);
+    }
 
     /* --- the generators: pure functions of the parameters and the time --- */
 
@@ -426,24 +539,26 @@ namespace
         return (v);
     }
 
-    /* the envelope's level (0 .. 1, before the velocity) */
-    float envelopeLevel(const Modulation &m, uint64_t us)
+    /* an envelope's level (0 .. 1, before the velocity) at @p us: triggered
+     * at triggerUs from startLevel, released (when it was) at releaseUs
+     * from releaseLevel; the mono envelope's and each voice's */
+    float envelopeLevelAt(const Params &p, bool triggered, uint64_t triggerUs, float startLevel,
+                          bool released, uint64_t releaseUs, float releaseLevel, uint64_t us)
     {
-        if (!m.triggered) {
+        if (!triggered) {
             return (0);
         }
-        if (us < m.triggerUs) {
-            return (m.startLevel);
+        if (us < triggerUs) {
+            return (startLevel);
         }
-        const Params &p = m.p;
         const bool adsr = (p.sustain >= 0);
         const float target = adsr ? p.sustain : 0.0f;
-        double e = (double)(us - m.triggerUs) / 1000000.0;
+        double e = (double)(us - triggerUs) / 1000000.0;
         float level;
         /* the attack: from where it was to 1 at the slope 1 / attack */
-        const double rise = (p.attack > 0) ? p.attack * (1.0 - m.startLevel) : 0.0;
+        const double rise = (p.attack > 0) ? p.attack * (1.0 - startLevel) : 0.0;
         if (e < rise) {
-            level = (float)(m.startLevel + e / p.attack);
+            level = (float)(startLevel + e / p.attack);
         } else {
             e -= rise;
             if ((p.decay > 0) && (e < p.decay)) {
@@ -452,15 +567,27 @@ namespace
                 level = target;
             }
         }
-        if (adsr && m.released && (us >= m.releaseUs)) {
-            const double r = (double)(us - m.releaseUs) / 1000000.0;
+        if (adsr && released && (us >= releaseUs)) {
+            const double r = (double)(us - releaseUs) / 1000000.0;
             if ((p.release > 0) && (r < p.release)) {
-                level = (float)(m.releaseLevel * (1.0 - r / p.release));
+                level = (float)(releaseLevel * (1.0 - r / p.release));
             } else {
                 level = 0;
             }
         }
         return (level);
+    }
+
+    float envelopeLevel(const Modulation &m, uint64_t us)
+    {
+        return (envelopeLevelAt(m.p, m.triggered, m.triggerUs, m.startLevel, m.released, m.releaseUs,
+                                m.releaseLevel, us));
+    }
+
+    /* a voice's envelope level (from 0 at its note on) */
+    float voiceLevel(const Params &p, const Voice &v, uint64_t us)
+    {
+        return (envelopeLevelAt(p, true, v.startUs, 0.0f, v.released, v.releaseUs, v.releaseLevel, us));
     }
 
     /* the generator's value at @p us (an LFO's and an envelope's by
@@ -492,6 +619,53 @@ namespace
     float evaluate(const Modulation &m, uint64_t us, bool inInterrupt, const SyncLine *line = nullptr)
     {
         return (m.p.offset + m.p.depth * generate(m, us, inInterrupt, line));
+    }
+
+    /* a voice's generator value at @p us: the LFO's from its note's start
+     * (its phase 0 there), the envelope's from its note on, the velocity
+     * scaling its peak */
+    float voiceGenerate(const Modulation &m, const Voice &v, uint64_t us)
+    {
+        float g = 0;
+        if (m.kind == Kind::lfo) {
+            const double seconds = ((double)(int64_t)(us - v.startUs)) / 1000000.0;
+            g = lfoShape(m, m.p.rateHz * seconds + m.p.phase);
+            if (!m.p.bipolar) {
+                g = (g + 1.0f) * 0.5f;
+            }
+        } else {
+            g = voiceLevel(m.p, v, us) * v.peak;
+            if (m.p.bipolar) {
+                g = 2.0f * g - 1.0f;
+            }
+        }
+        return (g);
+    }
+
+    /* an expression target's value of the generator's @p g: pitch -1..1
+     * times the range in semitones (a unipolar generator mapped there),
+     * pressure and timbre 0..1 (a bipolar one mapped there), offset +
+     * depth * g, held to the kind's range */
+    float expressionValue(const Modulation &m, const Target &t, float g)
+    {
+        if (t.exprKind == 1) {
+            if ((m.kind != Kind::steps) && !m.p.bipolar) {
+                g = 2.0f * g - 1.0f;
+            }
+            const float v = (m.p.offset + m.p.depth * g) * t.exprRange;
+            return (std::max(-96.0f, std::min(96.0f, v)));
+        }
+        if ((m.kind != Kind::steps) && m.p.bipolar) {
+            g = (g + 1.0f) * 0.5f;
+        }
+        return (std::max(0.0f, std::min(1.0f, m.p.offset + m.p.depth * g)));
+    }
+
+    /* the smallest change sent: 0.005 semitones, a 254th of pressure and
+     * timbre */
+    float expressionStep(const Target &t)
+    {
+        return ((t.exprKind == 1) ? 0.005f : (1.0f / 254.0f));
     }
 
     bool outputBipolar(uint8_t output)
@@ -609,21 +783,9 @@ namespace
         if (!modulationSendExpressionAll) {
             return;
         }
-        float v;
-        if (t.exprKind == 1) {
-            if ((m.kind != Kind::steps) && !m.p.bipolar) {
-                g = 2.0f * g - 1.0f;
-            }
-            v = (m.p.offset + m.p.depth * g) * t.exprRange;
-            v = std::max(-96.0f, std::min(96.0f, v));
-        } else {
-            if ((m.kind != Kind::steps) && m.p.bipolar) {
-                g = (g + 1.0f) * 0.5f;
-            }
-            v = std::max(0.0f, std::min(1.0f, m.p.offset + m.p.depth * g));
-        }
+        const float v = expressionValue(m, t, g);
         const uint64_t notes = modulationNotesOut ? modulationNotesOut() : 0;
-        const float step = (t.exprKind == 1) ? 0.005f : (1.0f / 254.0f);
+        const float step = expressionStep(t);
         const bool changed = fabsf(v - t.exprLast) >= step;
         if (!changed && (notes == t.exprNotes)) {
             return;
@@ -902,6 +1064,434 @@ namespace
         return ((midiAheadHorizonUs && midiAheadSend) ? midiAheadHorizonUs(contextTag(*m.owner)) : 0);
     }
 
+    /* --- the expression targets made ahead (API 26) ---
+     *
+     * As the parameter targets: with a MIDI horizon for its context, a
+     * modulation's {expression = kind} values are made at each tick for the
+     * grid times up to the tick plus the horizon, each sent stamped with its
+     * grid time (the host places it at its frame) under the target's key
+     * (a mono one's) or the voice's (a per-note one's), revised by the
+     * events that change it. A value goes only to a note whose note on
+     * went out at or before it (a tick after: PlaceMarginUs), so that it
+     * never comes before its note. */
+
+    /* the notes the contexts sent, at their times (modulation_noteOut) */
+    bool noteLineSounds(const NoteLine &n, uint8_t tag, uint64_t us)
+    {
+        return (n.used && (n.tag == tag) && (us >= gridCeil(n.onUs + PlaceMarginUs)) && (us < n.offUs));
+    }
+
+    NoteLine *noteLineOf(uint32_t id)
+    {
+        NoteLine *best = nullptr;
+        for (NoteLine &n : noteLines) {
+            if (n.used && (n.id == id) && (!best || (int32_t)(n.seq - best->seq) > 0)) {
+                best = &n;
+            }
+        }
+        return (best);
+    }
+
+    void exprSentAhead(Target &t, uint64_t us, float v)
+    {
+        if (t.sentCount == Target::SentKept) {
+            for (uint8_t k = 1; k < Target::SentKept; k++) {
+                t.sentUs[k - 1] = t.sentUs[k];
+                t.exprSent[k - 1] = t.exprSent[k];
+            }
+            t.sentCount--;
+        }
+        t.sentUs[t.sentCount] = us;
+        t.exprSent[t.sentCount] = v;
+        t.sentCount++;
+        t.exprLast = v;
+        t.lastSentUs = us;
+    }
+
+    /* what a mono expression target made from @p fromUs on void, made
+     * again from there */
+    void reviseExprAhead(Modulation &m, uint8_t i, uint64_t fromUs)
+    {
+        Target &t = m.targets[i];
+        if ((t.aheadUs == 0) || (t.aheadUs < fromUs) || !midiAheadRevise) {
+            return;
+        }
+        t.aheadRev = midiAheadRevise(aheadKeyOf(m, i), fromUs);
+        exprRevisions = exprRevisions + 1;
+        t.aheadUs = fromUs - TickUs;
+        while ((t.sentCount > 0) && (t.sentUs[t.sentCount - 1] >= fromUs)) {
+            t.sentCount--;
+        }
+        if (t.sentCount > 0) {
+            t.exprLast = t.exprSent[t.sentCount - 1];
+            t.lastSentUs = t.sentUs[t.sentCount - 1];
+        } else {
+            t.exprLast = -1000;
+            t.lastSentUs = 0;
+        }
+    }
+
+    void endExprAhead(Modulation &m, uint8_t i, uint64_t fromUs)
+    {
+        Target &t = m.targets[i];
+        if (t.aheadUs != 0) {
+            reviseExprAhead(m, i, fromUs);
+        }
+        t.aheadUs = 0;
+        t.sentCount = 0;
+        t.exprLast = -1000;
+    }
+
+    /* the interrupt's: a mono expression target's values up to @p tick
+     * plus @p horizon to every note the context sounds at each time: when
+     * the value moved (a step) and the target's interval has passed, and a
+     * note's first value at its first time */
+    void driveExprAhead(Modulation &m, uint8_t i, uint64_t tick, uint32_t horizon, uint64_t reviseFrom)
+    {
+        Target &t = m.targets[i];
+        const uint16_t key = aheadKeyOf(m, i);
+        if (t.aheadUs == 0) {
+            t.aheadRev = midiAheadRevision ? midiAheadRevision(key) : 0;
+            t.sentCount = 0;
+            t.exprLast = -1000;
+            t.lastSentUs = 0;
+        } else if (reviseFrom != 0) {
+            reviseExprAhead(m, i, std::max(reviseFrom, tick));
+        }
+        const uint8_t tag = contextTag(*m.owner);
+        const uint64_t end = tick + (uint64_t)(horizon / TickUs) * TickUs;
+        const uint64_t start = std::max(t.aheadUs + TickUs, tick);
+        const float step = expressionStep(t);
+        for (uint64_t g = start; g <= end; g += TickUs) {
+            t.aheadUs = g;
+            const float v = expressionValue(m, t, generate(m, g, true));
+            const bool changed = fabsf(v - t.exprLast) >= step;
+            bool due = changed;
+            if (changed && (t.exprLast > -1000) && ((g - t.lastSentUs) < t.intervalUs)) {
+                due = false;
+                coalescedSamples = coalescedSamples + 1;
+            }
+            for (const NoteLine &n : noteLines) {
+                if (!noteLineSounds(n, tag, g)) {
+                    continue;
+                }
+                /* (its first time: the value as it is) */
+                if (due || (g == gridCeil(n.onUs + PlaceMarginUs))) {
+                    if (modulationSendExpressionTo
+                        && (modulationSendExpressionTo(n.id, t.exprKind, v, g, key, t.aheadRev) > 0)) {
+                        exprAhead = exprAhead + 1;
+                    }
+                }
+            }
+            if (due) {
+                exprSentAhead(t, g, v);
+            }
+        }
+    }
+
+    /* --- the voices (per-note modulations, API 26) --- */
+
+    uint16_t voiceKey(const Modulation &m, uint8_t v)
+    {
+        return ((uint16_t)(VoiceKeyBase + m.poolIndex * MaxVoices + v));
+    }
+
+    void voiceSent(Voice &v, uint8_t i, uint64_t us, float value)
+    {
+        if (v.sentCount[i] == VoiceSentKept) {
+            for (uint8_t k = 1; k < VoiceSentKept; k++) {
+                v.sentUs[i][k - 1] = v.sentUs[i][k];
+                v.sentValue[i][k - 1] = v.sentValue[i][k];
+            }
+            v.sentCount[i]--;
+        }
+        v.sentUs[i][v.sentCount[i]] = us;
+        v.sentValue[i][v.sentCount[i]] = value;
+        v.sentCount[i]++;
+        v.last[i] = value;
+        v.lastUs[i] = us;
+    }
+
+    /* what voice @p k made from @p fromUs on void (its key revised), made
+     * again from there */
+    void reviseVoice(Modulation &m, uint8_t k, uint64_t fromUs)
+    {
+        Voice &v = m.pool->voices[k];
+        if ((v.madeUs == 0) || (v.madeUs < fromUs) || !midiAheadRevise) {
+            return;
+        }
+        v.rev = midiAheadRevise(voiceKey(m, k), fromUs);
+        voiceRevisions = voiceRevisions + 1;
+        v.madeUs = fromUs - TickUs;
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            while ((v.sentCount[i] > 0) && (v.sentUs[i][v.sentCount[i] - 1] >= fromUs)) {
+                v.sentCount[i]--;
+            }
+            if (v.sentCount[i] > 0) {
+                v.last[i] = v.sentValue[i][v.sentCount[i] - 1];
+                v.lastUs[i] = v.sentUs[i][v.sentCount[i] - 1];
+            } else {
+                v.last[i] = -1000;
+                v.lastUs[i] = 0;
+            }
+        }
+    }
+
+    /* the voice's values at grid time @p g to its note (stamped with g when
+     * @p timed, else now) */
+    void makeVoice(Modulation &m, uint8_t k, uint64_t g, bool timed)
+    {
+        Voice &v = m.pool->voices[k];
+        const float gen = voiceGenerate(m, v, g);
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            const Target &t = m.targets[i];
+            if (t.kind != TargetKind::expression) {
+                continue;
+            }
+            const float value = expressionValue(m, t, gen);
+            if (fabsf(value - v.last[i]) < expressionStep(t)) {
+                continue;
+            }
+            if ((v.last[i] > -1000) && ((g - v.lastUs[i]) < t.intervalUs)) {
+                coalescedSamples = coalescedSamples + 1;
+                continue;
+            }
+            const int ports = modulationSendExpressionTo
+                                  ? modulationSendExpressionTo(v.id, t.exprKind, value, timed ? g : 0,
+                                                               timed ? voiceKey(m, k) : 0, v.rev)
+                                  : 0;
+            if (ports > 0) {
+                voiceValues = voiceValues + 1;
+            } else {
+                voiceUnmatched = voiceUnmatched + 1;
+            }
+            voiceSent(v, i, g, value);
+        }
+    }
+
+    /* the voice's last time on the grid (it is freed after it) */
+    uint64_t voiceEndGrid(const Voice &v)
+    {
+        return ((v.endUs == UINT64_MAX) ? UINT64_MAX : gridCeil(v.endUs));
+    }
+
+    /* the interrupt's: each voice's values to its note, made ahead up to
+     * @p tick plus @p horizon (0: the tick's, at once), from its note on's
+     * time out; a voice whose release has ended freed */
+    void driveVoices(Modulation &m, uint64_t tick, uint32_t horizon, bool reviseAll)
+    {
+        VoicePool &pool = *m.pool;
+        uint64_t newest = 0;
+        uint32_t newestSeq = 0;
+        float newestValue = 0;
+        for (uint8_t k = 0; k < MaxVoices; k++) {
+            Voice &v = pool.voices[k];
+            if (!v.used) {
+                continue;
+            }
+            const uint64_t last = voiceEndGrid(v);
+            if (tick > last) {
+                /* its release over: nothing of it ahead any more */
+                v.used = false;
+                voicesFreed = voicesFreed + 1;
+                continue;
+            }
+            if ((newest == 0) || ((int32_t)(v.seq - newestSeq) > 0)) {
+                newest = 1;
+                newestSeq = v.seq;
+                newestValue = m.p.offset + m.p.depth * voiceGenerate(m, v, tick);
+            }
+            if (v.placedUs == 0) {
+                continue; /* its note not out yet */
+            }
+            const uint64_t first = gridCeil(v.placedUs + PlaceMarginUs);
+            if (horizon > 0) {
+                if (v.madeUs == 0) {
+                    v.rev = midiAheadRevision ? midiAheadRevision(voiceKey(m, k)) : 0;
+                } else {
+                    uint64_t from = v.reviseFromUs;
+                    if (reviseAll) {
+                        from = (from == 0) ? tick : std::min(from, tick);
+                    }
+                    if (from != 0) {
+                        reviseVoice(m, k, std::max(from, tick));
+                    }
+                }
+                v.reviseFromUs = 0;
+                const uint64_t end = std::min(tick + (uint64_t)(horizon / TickUs) * TickUs, last);
+                const uint64_t start = std::max(std::max(v.madeUs + TickUs, tick), first);
+                for (uint64_t g = start; g <= end; g += TickUs) {
+                    makeVoice(m, k, g, true);
+                    v.madeUs = g;
+                }
+            } else {
+                if (v.madeUs != 0) {
+                    /* the horizon gone: what is still ahead void, at the
+                     * tick from here */
+                    if (midiAheadRevise) {
+                        midiAheadRevise(voiceKey(m, k), tick);
+                    }
+                    v.madeUs = 0;
+                }
+                v.reviseFromUs = 0;
+                if (tick >= first) {
+                    makeVoice(m, k, tick, false);
+                }
+            }
+        }
+        m.value = (newest != 0) ? newestValue : m.p.offset;
+    }
+
+    /* what every voice made ahead void from @p fromUs (a stop, a
+     * suspension, the end) */
+    void endVoices(Modulation &m, uint64_t fromUs)
+    {
+        if (!m.pool) {
+            return;
+        }
+        for (uint8_t k = 0; k < MaxVoices; k++) {
+            Voice &v = m.pool->voices[k];
+            if (v.madeUs != 0) {
+                if (midiAheadRevise && (v.madeUs >= fromUs)) {
+                    midiAheadRevise(voiceKey(m, k), fromUs);
+                }
+                v.madeUs = 0;
+            }
+        }
+    }
+
+    /* when a voice's values end: an LFO's at its note's off, an ADSR's at
+     * its release's end, an AD's after its decay (whatever the note does) */
+    uint64_t voiceEndOf(const Modulation &m, const Voice &v)
+    {
+        if (m.kind == Kind::envelope && (m.p.sustain < 0)) {
+            return (v.startUs + (uint64_t)llround(((double)m.p.attack + m.p.decay) * 1e6));
+        }
+        if (!v.released) {
+            return (UINT64_MAX);
+        }
+        if (m.kind == Kind::lfo) {
+            return (v.releaseUs);
+        }
+        return (v.releaseUs + (uint64_t)llround((double)m.p.release * 1e6));
+    }
+
+    Voice *voiceOf(Modulation &m, uint32_t id)
+    {
+        if (!m.pool || (id == 0)) {
+            return (nullptr);
+        }
+        for (Voice &v : m.pool->voices) {
+            if (v.used && (v.id == id)) {
+                return (&v);
+            }
+        }
+        return (nullptr);
+    }
+
+    /* whether a note of channel (1-16) and key starts a voice of @p m (its
+     * note and channel filters) */
+    bool voiceFilter(const Modulation &m, uint8_t channel, uint8_t key)
+    {
+        return (((m.noteChannel == 0) || (m.noteChannel == channel)) && ((m.note < 0) || (m.note == key)));
+    }
+
+    /* a voice for note @p id from @p startUs (its note on's time; placed:
+     * when it went out, 0 not yet): a free one, else the oldest released,
+     * else the oldest (stolen: what it made ahead void) */
+    void startVoice(Modulation &m, uint32_t id, uint8_t channel, uint8_t key, uint8_t velocity,
+                    uint64_t startUs, uint64_t placedUs, bool fromOut)
+    {
+        if (!m.pool || (id == 0) || voiceOf(m, id)) {
+            return;
+        }
+        const uint64_t now = transport_micros64();
+        __disable_irq();
+        VoicePool &pool = *m.pool;
+        int slot = -1, released = -1, oldest = -1;
+        for (uint8_t k = 0; k < MaxVoices; k++) {
+            const Voice &v = pool.voices[k];
+            if (!v.used) {
+                slot = k;
+                break;
+            }
+            if (v.released && ((released < 0) || ((int32_t)(v.seq - pool.voices[released].seq) < 0))) {
+                released = k;
+            }
+            if ((oldest < 0) || ((int32_t)(v.seq - pool.voices[oldest].seq) < 0)) {
+                oldest = k;
+            }
+        }
+        if (slot < 0) {
+            slot = (released >= 0) ? released : oldest;
+            Voice &old = pool.voices[slot];
+            if ((old.madeUs != 0) && midiAheadRevise && (old.madeUs >= gridCeil(now))) {
+                midiAheadRevise(voiceKey(m, (uint8_t)slot), gridCeil(now));
+            }
+            voicesStolen = voicesStolen + 1;
+        }
+        Voice &v = pool.voices[slot];
+        v = Voice();
+        v.used = true;
+        v.fromOut = fromOut;
+        v.id = id;
+        v.seq = ++pool.seq;
+        v.channel = (uint8_t)((channel - 1) & 0x0F);
+        v.key = key & 0x7F;
+        v.velocity = velocity;
+        v.peak = 1.0f - m.p.velocity + m.p.velocity * (velocity / 127.0f);
+        v.startUs = startUs;
+        v.placedUs = placedUs;
+        for (uint8_t i = 0; i < MaxTargets; i++) {
+            v.last[i] = -1000;
+        }
+        v.endUs = voiceEndOf(m, v);
+        voicesStarted = voicesStarted + 1;
+        __enable_irq();
+    }
+
+    /* its note off at @p atUs: the release from where it is then; what was
+     * made from then on made again */
+    void releaseVoice(Modulation &m, Voice &v, uint64_t atUs)
+    {
+        if (v.released) {
+            return;
+        }
+        __disable_irq();
+        v.releaseLevel = voiceLevel(m.p, v, atUs);
+        v.releaseUs = atUs;
+        v.released = true;
+        v.endUs = std::min(v.endUs, voiceEndOf(m, v));
+        const uint64_t from = gridCeil(atUs);
+        if ((v.reviseFromUs == 0) || (from < v.reviseFromUs)) {
+            v.reviseFromUs = from;
+        }
+        voicesReleased = voicesReleased + 1;
+        __enable_irq();
+    }
+
+    /* a mono expression target's notes changed at @p us: what it made
+     * from then on made again */
+    void askExprRevision(Modulation &m, uint64_t us)
+    {
+        const uint64_t from = gridCeil(us);
+        __disable_irq();
+        if ((m.exprReviseFromUs == 0) || (from < m.exprReviseFromUs)) {
+            m.exprReviseFromUs = from;
+        }
+        __enable_irq();
+    }
+
+    bool hasExpression(const Modulation &m)
+    {
+        for (uint8_t i = 0; i < m.targetCount; i++) {
+            if (m.targets[i].kind == TargetKind::expression) {
+                return (true);
+            }
+        }
+        return (false);
+    }
+
     /* --- the lane lookahead (ANTON_HOST; docs/lane-lookahead-plan.md) ---
      *
      * While the host asks for a lookahead (hostLaneLookaheadUs), each
@@ -915,11 +1505,6 @@ namespace
      * synced one) is a revision: a marker from its time (the first grid
      * time not reached), then the samples again from there. Without a
      * lookahead the samples go at their tick, as before. */
-
-    uint64_t gridCeil(uint64_t us)
-    {
-        return ((us + TickUs - 1) / TickUs * TickUs);
-    }
 
     bool hasPipe(const Modulation &m)
     {
@@ -967,6 +1552,17 @@ namespace
         }
         if ((m.paramReviseFromUs == 0) || (from < m.paramReviseFromUs)) {
             m.paramReviseFromUs = from;
+        }
+        if ((m.exprReviseFromUs == 0) || (from < m.exprReviseFromUs)) {
+            m.exprReviseFromUs = from;
+        }
+        if (m.pool) {
+            /* every voice: from the next grid time */
+            for (Voice &v : m.pool->voices) {
+                if (v.used && ((v.reviseFromUs == 0) || (from < v.reviseFromUs))) {
+                    v.reviseFromUs = from;
+                }
+            }
         }
         if (!masked) {
             __enable_irq();
@@ -1767,8 +2363,19 @@ namespace
         for (uint8_t i = 0; i < m.targetCount; i++) {
             if (m.targets[i].kind == TargetKind::parameter) {
                 endAhead(m, i, gridCeil(now));
+            } else if ((m.targets[i].kind == TargetKind::expression) && !m.perNote) {
+                endExprAhead(m, i, gridCeil(now));
             }
         }
+        /* and what its voices made ahead */
+        endVoices(m, gridCeil(now));
+        VoicePool *pool = m.pool;
+        if (m.poolIndex >= 0) {
+            poolsUsed = (uint16_t)(poolsUsed & ~(1u << m.poolIndex));
+        }
+        m.pool = nullptr;
+        m.poolIndex = -1;
+        m.perNote = false;
         m.used = false;
         m.points = nullptr;
         m.count = 0;
@@ -1778,6 +2385,7 @@ namespace
         }
         m.targetCount = 0;
         free(points);
+        free(pool);
         m.owner = nullptr;
     }
 
@@ -1902,7 +2510,38 @@ namespace
         bool started = false;
         double startMs = 0;
         readParams(L, 1, kind, scratch.p, rateChanged, started, startMs);
-        if (kind == Kind::envelope) {
+        /* per note (API 26): a voice for each note followed */
+        optBoolean(L, 1, "perNote", scratch.perNote);
+        lua_getfield(L, 1, "notes");
+        if (!lua_isnil(L, -1)) {
+            const char *name = luaL_checkstring(L, -1);
+            if (!scratch.perNote) {
+                luaL_error(L, "failed: notes is a per-note modulation's (perNote = true)");
+            }
+            scratch.notesFollowed = !strcmp(name, "in")     ? NotesIn
+                                    : !strcmp(name, "out")  ? NotesOut
+                                    : !strcmp(name, "both") ? NotesBoth
+                                                            : 0;
+            if (scratch.notesFollowed == 0) {
+                luaL_error(L, "failed: notes is \"in\", \"out\" or \"both\"");
+            }
+        }
+        lua_pop(L, 1);
+        if (scratch.perNote) {
+            if (kind == Kind::steps) {
+                luaL_error(L, "failed: per-note modulations are envelopes and LFOs");
+            }
+            if (scratch.p.syncBeats > 0) {
+                luaL_error(L, "failed: a per-note LFO runs from each note's start (no sync)");
+            }
+            if (scratch.p.legato) {
+                luaL_error(L, "failed: a per-note envelope has a voice a note (no legato)");
+            }
+            if (started) {
+                luaL_error(L, "failed: a per-note modulation starts at each note (no start)");
+            }
+        }
+        if ((kind == Kind::envelope) || scratch.perNote) {
             lua_getfield(L, 1, "note");
             if (lua_isboolean(L, -1)) {
                 scratch.note = lua_toboolean(L, -1) ? -1 : -2;
@@ -1930,6 +2569,38 @@ namespace
             return (lua_error(L));
         }
         lua_settop(L, top);
+        if (scratch.perNote) {
+            /* its targets each note's expressions; its voices and their
+             * keys */
+            const char *refused = nullptr;
+            for (uint8_t i = 0; i < scratch.targetCount; i++) {
+                if (scratch.targets[i].kind != TargetKind::expression) {
+                    refused = "failed: a per-note modulation's targets are {expression = kind}";
+                }
+            }
+            int index = -1;
+            for (int i = 0; (i < MaxPerNote) && !refused; i++) {
+                if (!(poolsUsed & (1u << i))) {
+                    index = i;
+                    break;
+                }
+            }
+            if (!refused && (index < 0)) {
+                refused = "failed: too many per-note modulations (16 in all)";
+            }
+            VoicePool *pool = refused ? nullptr : static_cast<VoicePool *>(calloc(1, sizeof(VoicePool)));
+            if (!refused && !pool) {
+                refused = "failed: no memory for the voices";
+            }
+            if (refused) {
+                dropScratch(L, scratch);
+                return (luaL_error(L, "%s", refused));
+            }
+            new (pool) VoicePool();
+            scratch.pool = pool;
+            scratch.poolIndex = (int8_t)index;
+            poolsUsed = (uint16_t)(poolsUsed | (1u << index));
+        }
 
         const uint64_t now = transport_micros64();
         Modulation &m = modulations[slot];
@@ -2000,7 +2671,7 @@ namespace
             active += m.used ? 1 : 0;
             own += (m.used && (m.owner == &context)) ? 1 : 0;
         }
-        lua_createtable(L, 0, 21);
+        lua_createtable(L, 0, 32);
         lua_pushinteger(L, 1000000 / TickUs);
         lua_setfield(L, -2, "rate");
         lua_pushinteger(L, own);
@@ -2029,6 +2700,25 @@ namespace
         lua_setfield(L, -2, "aheadSent");
         lua_pushinteger(L, (lua_Integer)aheadRevisions);
         lua_setfield(L, -2, "aheadRevisions");
+        /* API 26: the expression targets made ahead, the per-note voices */
+        lua_pushinteger(L, (lua_Integer)exprAhead);
+        lua_setfield(L, -2, "exprAhead");
+        lua_pushinteger(L, (lua_Integer)exprRevisions);
+        lua_setfield(L, -2, "exprRevisions");
+        lua_pushinteger(L, (lua_Integer)voicesStarted);
+        lua_setfield(L, -2, "voicesStarted");
+        lua_pushinteger(L, (lua_Integer)voicesReleased);
+        lua_setfield(L, -2, "voicesReleased");
+        lua_pushinteger(L, (lua_Integer)voicesStolen);
+        lua_setfield(L, -2, "voicesStolen");
+        lua_pushinteger(L, (lua_Integer)voicesFreed);
+        lua_setfield(L, -2, "voicesFreed");
+        lua_pushinteger(L, (lua_Integer)voiceValues);
+        lua_setfield(L, -2, "voiceValues");
+        lua_pushinteger(L, (lua_Integer)voiceUnmatched);
+        lua_setfield(L, -2, "voiceUnmatched");
+        lua_pushinteger(L, (lua_Integer)voiceRevisions);
+        lua_setfield(L, -2, "voiceRevisions");
         pattern_stats(L);
         /* stats(true): the patterns' lateUs (the most late a note went)
          * starts again from here */
@@ -2054,11 +2744,21 @@ namespace
             return (luaL_error(L, "failed: the targets are fixed (make a new modulation)"));
         }
         lua_pop(L, 1);
+        for (const char *fixed : { "perNote", "notes" }) {
+            lua_getfield(L, 2, fixed);
+            if (!lua_isnil(L, -1)) {
+                return (luaL_error(L, "failed: %s is fixed (make a new modulation)", fixed));
+            }
+            lua_pop(L, 1);
+        }
         Params p = m->p;
         bool rateChanged = false;
         bool started = false;
         double startMs = 0;
         readParams(L, 2, m->kind, p, rateChanged, started, startMs);
+        if (m->perNote && ((p.syncBeats > 0) || p.legato || started)) {
+            return (luaL_error(L, "failed: a per-note modulation takes no sync, legato or start"));
+        }
         uint16_t count = 0;
         float *points = nullptr;
         if (m->kind == Kind::lfo) {
@@ -2090,6 +2790,14 @@ namespace
             m->points = points;
             m->count = count;
         }
+        if (m->pool) {
+            /* the voices' ends by the times as they are now */
+            for (Voice &v : m->pool->voices) {
+                if (v.used) {
+                    v.endUs = voiceEndOf(*m, v);
+                }
+            }
+        }
         askRevision(*m, now, true);
         __enable_irq();
         free(old);
@@ -2119,7 +2827,16 @@ namespace
             return (1);
         }
         const uint64_t now = transport_micros64();
-        if (m->kind == Kind::envelope) {
+        if (m->perNote) {
+            /* a voice for the note id (one the preset sent: from when it
+             * went out), of channel and key (for the filters' sake none) */
+            const lua_Integer id = luaL_checkinteger(L, 3);
+            const NoteLine *n = noteLineOf((uint32_t)id);
+            const uint8_t vel = (uint8_t)lround(std::max(0.0, std::min(1.0, velocity)) * 127.0);
+            /* (its note not out yet: from when it goes out) */
+            startVoice(*m, (uint32_t)id, (uint8_t)(n ? n->channel + 1 : 1), n ? n->key : 0, vel,
+                       n ? n->onUs : now, n ? std::max(n->onUs, (uint64_t)1) : 0, true);
+        } else if (m->kind == Kind::envelope) {
             triggerEnvelope(*m, now, (float)std::max(0.0, std::min(1.0, velocity)));
         } else {
             /* the cycle (the sequence) from its start; a synced one stays
@@ -2138,7 +2855,24 @@ namespace
     {
         LUA_PAINT_PURITY(L, "modulation:release");
         Modulation *m = fromHandle(L, 1);
-        if (m && (m->kind == Kind::envelope)) {
+        if (m && m->perNote) {
+            /* the voice of the note id (every voice: none given) */
+            const uint64_t now = transport_micros64();
+            if (lua_isnoneornil(L, 2)) {
+                for (Voice &v : m->pool->voices) {
+                    if (v.used) {
+                        releaseVoice(*m, v, now);
+                    }
+                }
+            } else {
+                Voice *v = voiceOf(*m, (uint32_t)luaL_checkinteger(L, 2));
+                if (v) {
+                    releaseVoice(*m, *v, now);
+                }
+                lua_pushboolean(L, v != nullptr);
+                return (1);
+            }
+        } else if (m && (m->kind == Kind::envelope)) {
             releaseEnvelope(*m, transport_micros64());
         }
         lua_pushboolean(L, m != nullptr);
@@ -2170,7 +2904,70 @@ namespace
             lua_pushnil(L);
             return (1);
         }
+        if (m->perNote) {
+            /* a voice's (the note id's): its output at that time, nil for
+             * none */
+            const Voice *v = voiceOf(*m, (uint32_t)luaL_checkinteger(L, 3));
+            if (!v) {
+                lua_pushnil(L);
+                return (1);
+            }
+            lua_pushnumber(L, m->p.offset + m->p.depth * voiceGenerate(*m, *v, usFromMs(ms)));
+            return (1);
+        }
         lua_pushnumber(L, evaluate(*m, usFromMs(ms), false));
+        return (1);
+    }
+
+    /* m:voices(): the voices of a per-note modulation, oldest first: { id,
+     * channel, key, velocity, start (ms), placed (ms, nil: not out yet),
+     * released (ms, nil: held), value (now) } */
+    int m_voices(lua_State *L)
+    {
+        Modulation *m = fromHandle(L, 1);
+        if (!m || !m->pool) {
+            lua_newtable(L);
+            return (1);
+        }
+        const Voice *order[MaxVoices];
+        int n = 0;
+        for (const Voice &v : m->pool->voices) {
+            if (v.used) {
+                int at = n++;
+                while ((at > 0) && ((int32_t)(order[at - 1]->seq - v.seq) > 0)) {
+                    order[at] = order[at - 1];
+                    at--;
+                }
+                order[at] = &v;
+            }
+        }
+        const uint64_t now = transport_micros64();
+        lua_createtable(L, n, 0);
+        for (int i = 0; i < n; i++) {
+            const Voice &v = *order[i];
+            lua_createtable(L, 0, 8);
+            lua_pushinteger(L, (lua_Integer)v.id);
+            lua_setfield(L, -2, "id");
+            lua_pushinteger(L, v.channel + 1);
+            lua_setfield(L, -2, "channel");
+            lua_pushinteger(L, v.key);
+            lua_setfield(L, -2, "key");
+            lua_pushinteger(L, v.velocity);
+            lua_setfield(L, -2, "velocity");
+            lua_pushnumber(L, msFromUs(v.startUs));
+            lua_setfield(L, -2, "start");
+            if (v.placedUs != 0) {
+                lua_pushnumber(L, msFromUs(v.placedUs));
+                lua_setfield(L, -2, "placed");
+            }
+            if (v.released) {
+                lua_pushnumber(L, msFromUs(v.releaseUs));
+                lua_setfield(L, -2, "released");
+            }
+            lua_pushnumber(L, m->p.offset + m->p.depth * voiceGenerate(*m, v, now));
+            lua_setfield(L, -2, "value");
+            lua_rawseti(L, -2, i + 1);
+        }
         return (1);
     }
 
@@ -2215,6 +3012,20 @@ namespace
             lua_pushboolean(L, p.legato);
             lua_setfield(L, -2, "legato");
         }
+        lua_pushboolean(L, m->perNote);
+        lua_setfield(L, -2, "perNote");
+        if (m->perNote) {
+            lua_pushstring(L, (m->notesFollowed == NotesOut)    ? "out"
+                              : (m->notesFollowed == NotesBoth) ? "both"
+                                                                : "in");
+            lua_setfield(L, -2, "notes");
+            int voices = 0;
+            for (const Voice &v : m->pool->voices) {
+                voices += v.used ? 1 : 0;
+            }
+            lua_pushinteger(L, voices);
+            lua_setfield(L, -2, "voices");
+        }
         lua_pushinteger(L, m->targetCount);
         lua_setfield(L, -2, "targets");
         lua_pushinteger(L, m->samples);
@@ -2246,6 +3057,7 @@ namespace
                                  { "valueAt", m_valueAt },
                                  { "isRunning", m_isRunning },
                                  { "get", m_get },
+                                 { "voices", m_voices },
                                  { nullptr, nullptr } };
 
     const luaL_Reg functions[] = { { "lfo", modulation_lfo },
@@ -2311,19 +3123,25 @@ void modulation_tick(void)
                 for (uint8_t i = 0; i < m.targetCount; i++) {
                     if ((m.targets[i].kind == TargetKind::parameter) && m.targets[i].aheadUs) {
                         endAhead(m, i, tick);
+                    } else if ((m.targets[i].kind == TargetKind::expression) && m.targets[i].aheadUs) {
+                        endExprAhead(m, i, tick);
                     }
                 }
+                /* and its voices' (they go on when it resumes) */
+                endVoices(m, tick);
                 m.paramReviseFromUs = 0;
+                m.exprReviseFromUs = 0;
             }
             continue;
         }
-        /* the parameter targets made ahead (T2): the horizon, and what
-         * revises them this tick */
+        /* the parameter and expression targets made ahead (T2, API 26):
+         * the horizon, and what revises them this tick */
         bool hasParameter = false;
         for (uint8_t i = 0; i < m.targetCount; i++) {
             hasParameter = hasParameter || (m.targets[i].kind == TargetKind::parameter);
         }
-        const uint32_t horizon = hasParameter ? aheadHorizon(m) : 0;
+        const bool expressions = hasExpression(m);
+        const uint32_t horizon = (hasParameter || expressions) ? aheadHorizon(m) : 0;
         uint64_t paramFrom = 0;
         if (horizon > 0) {
             paramFrom = m.paramReviseFromUs;
@@ -2340,7 +3158,12 @@ void modulation_tick(void)
                 }
             }
         }
+        uint64_t exprFrom = paramFrom;
+        if ((horizon > 0) && (m.exprReviseFromUs != 0)) {
+            exprFrom = (exprFrom == 0) ? m.exprReviseFromUs : std::min(exprFrom, (uint64_t)m.exprReviseFromUs);
+        }
         m.paramReviseFromUs = 0;
+        m.exprReviseFromUs = 0;
         const float generated = generate(m, tick, true);
         const float value = m.p.offset + m.p.depth * generated;
         m.value = value;
@@ -2353,8 +3176,17 @@ void modulation_tick(void)
             if (t.kind == TargetKind::pipe) {
                 pipe_sampleOut(*m.owner, t.pipeIndex, t.pipeHandle, targetValue(m, t, generated),
                                (uint32_t)tick);
-            } else if (t.kind == TargetKind::expression) {
-                driveExpression(m, t, generated, tick);
+            } else if ((t.kind == TargetKind::expression) && !m.perNote) {
+                if (horizon > 0) {
+                    driveExprAhead(m, i, tick, horizon, exprFrom);
+                } else {
+                    if (t.aheadUs != 0) {
+                        /* the horizon gone: what is ahead void, at the
+                         * tick from here */
+                        endExprAhead(m, i, tick);
+                    }
+                    driveExpression(m, t, generated, tick);
+                }
             } else if (t.kind == TargetKind::parameter) {
                 if (horizon > 0) {
                     driveAhead(m, i, tick, horizon, paramFrom);
@@ -2368,6 +3200,9 @@ void modulation_tick(void)
                     driveParameter(m, t, value, tick);
                 }
             }
+        }
+        if (m.perNote && m.pool) {
+            driveVoices(m, tick, horizon, reviseAll);
         }
         if (hasPipe(m)) {
             publishLanes(m, tick, now, ahead, reviseAll, generated);
@@ -2473,7 +3308,18 @@ void modulation_onMidi(PresetContext &context,
         pattern_onMidi(context, channel, type, data1, data2);
         uint64_t now = 0;
         for (Modulation &m : modulations) {
-            if (!m.used || (m.owner != &context) || (m.kind != Kind::envelope) || (m.note == -2)
+            if (m.used && m.perNote && (m.owner == &context) && (m.notesFollowed & NotesIn)
+                && ((m.noteChannel == 0) || (m.noteChannel == channel))) {
+                /* the voices of the notes in on that channel released */
+                const uint64_t at = transport_micros64();
+                for (Voice &v : m.pool->voices) {
+                    if (v.used && !v.fromOut && (v.channel == ((channel - 1) & 0x0F))) {
+                        releaseVoice(m, v, at);
+                    }
+                }
+                continue;
+            }
+            if (!m.used || m.perNote || (m.owner != &context) || (m.kind != Kind::envelope) || (m.note == -2)
                 || ((m.noteChannel != 0) && (m.noteChannel != channel))) {
                 continue;
             }
@@ -2499,7 +3345,35 @@ void modulation_onMidi(PresetContext &context,
     }
     uint64_t now = 0;
     for (Modulation &m : modulations) {
-        if (!m.used || (m.owner != &context) || (m.kind != Kind::envelope) || (m.note == -2)) {
+        if (m.used && m.perNote && (m.owner == &context) && (m.notesFollowed & NotesIn)) {
+            /* a voice each note in (its id: the input's, which the thru
+             * keeps on the way out), from when its note went out (the
+             * thru's, if it has: else when it does) */
+            if ((midiInNoteId == 0) || !voiceFilter(m, channel, data1)) {
+                continue;
+            }
+            /* (at the note's arrival where it is known: the frame it came
+             * in at, not when the main loop took it) */
+            uint64_t at = transport_micros64();
+            if (midiInArrivalKnown) {
+                const uint32_t late = (uint32_t)at - midiInArrivalMicros;
+                if (late < 1000000) {
+                    at -= late;
+                }
+            }
+            if (on) {
+                const NoteLine *n = noteLineOf(midiInNoteId);
+                startVoice(m, midiInNoteId, channel, data1, data2, at,
+                           n ? std::max(n->onUs, (uint64_t)1) : 0, false);
+            } else {
+                Voice *v = voiceOf(m, midiInNoteId);
+                if (v && !v->fromOut) {
+                    releaseVoice(m, *v, at);
+                }
+            }
+            continue;
+        }
+        if (!m.used || m.perNote || (m.owner != &context) || (m.kind != Kind::envelope) || (m.note == -2)) {
             continue;
         }
         if ((m.noteChannel != 0) && (m.noteChannel != channel)) {
@@ -2546,6 +3420,98 @@ void modulation_onMidi(PresetContext &context,
     }
 }
 
+void modulation_noteOut(uint8_t tag, uint32_t id, uint8_t channel, uint8_t key, uint8_t velocity,
+                        bool own, uint64_t micros64)
+{
+    if (id == 0) {
+        return;
+    }
+    const uint64_t at = (micros64 != 0) ? micros64 : transport_micros64();
+    const bool on = velocity > 0;
+    __disable_irq();
+    /* the note's line: its on (once: a note sent to two ports is one), its
+     * off */
+    NoteLine *line = noteLineOf(id);
+    if (on && !(line && (line->offUs == UINT64_MAX))) {
+        NoteLine *slot = nullptr;
+        for (NoteLine &n : noteLines) {
+            if (!n.used || ((n.offUs != UINT64_MAX) && (n.offUs + NoteLineKeepUs < at))) {
+                slot = &n;
+                break;
+            }
+            if (!slot || ((int32_t)(n.seq - slot->seq) < 0)) {
+                slot = &n;
+            }
+        }
+        slot->used = true;
+        slot->tag = tag;
+        slot->channel = (uint8_t)(channel & 0x0F);
+        slot->key = (uint8_t)(key & 0x7F);
+        slot->id = id;
+        slot->seq = ++noteLineSeq;
+        slot->onUs = at;
+        slot->offUs = UINT64_MAX;
+    } else if (!on && line && (line->offUs == UINT64_MAX)) {
+        line->offUs = at;
+    } else {
+        __enable_irq();
+        return; /* (the same note on another port) */
+    }
+    for (Modulation &m : modulations) {
+        if (!m.used || !m.owner) {
+            continue;
+        }
+        if (m.perNote && m.pool) {
+            Voice *v = voiceOf(m, id);
+            if (on && v && (v->placedUs == 0)) {
+                /* a note in (or one Lua named) out now: its values from
+                 * here */
+                v->placedUs = std::max(at, (uint64_t)1);
+                continue;
+            }
+            if ((contextTag(*m.owner) != tag) || !(m.notesFollowed & NotesOut) || !own) {
+                continue;
+            }
+            if (on && !v && voiceFilter(m, (uint8_t)((channel & 0x0F) + 1), key)) {
+                startVoice(m, id, (uint8_t)((channel & 0x0F) + 1), key, velocity, at, std::max(at, (uint64_t)1),
+                           true);
+            } else if (!on && v && v->fromOut) {
+                releaseVoice(m, *v, at);
+            }
+        } else if ((contextTag(*m.owner) == tag) && hasExpression(m)) {
+            /* the notes a mono expression target goes to changed */
+            askExprRevision(m, at);
+        }
+    }
+    __enable_irq();
+}
+
+void modulation_channelOut(uint8_t tag, uint8_t channel, uint64_t micros64)
+{
+    const uint64_t at = (micros64 != 0) ? micros64 : transport_micros64();
+    __disable_irq();
+    for (NoteLine &n : noteLines) {
+        if (n.used && (n.tag == tag) && (n.channel == (channel & 0x0F)) && (n.offUs == UINT64_MAX)) {
+            n.offUs = at;
+        }
+    }
+    for (Modulation &m : modulations) {
+        if (!m.used || !m.owner || (contextTag(*m.owner) != tag)) {
+            continue;
+        }
+        if (m.perNote && m.pool && (m.notesFollowed & NotesOut)) {
+            for (Voice &v : m.pool->voices) {
+                if (v.used && v.fromOut && (v.channel == (channel & 0x0F))) {
+                    releaseVoice(m, v, at);
+                }
+            }
+        } else if (!m.perNote && hasExpression(m)) {
+            askExprRevision(m, at);
+        }
+    }
+    __enable_irq();
+}
+
 size_t modulation_describe(char *buffer, size_t size)
 {
     int active = 0;
@@ -2560,7 +3526,9 @@ size_t modulation_describe(char *buffer, size_t size)
                            "\"sent\":%llu,\"coalesced\":%llu,\"dropped\":%llu,\"callbacks\":%llu,"
                            "\"errors\":%llu,\"lookaheadUs\":%lu,\"ahead\":%llu,\"revisions\":%llu,"
                            "\"revisedRecords\":%llu,\"clockLosses\":%llu,\"aheadSent\":%llu,"
-                           "\"aheadRevisions\":%llu,%s}",
+                           "\"aheadRevisions\":%llu,\"exprAhead\":%llu,\"exprRevisions\":%llu,"
+                           "\"voices\":{\"started\":%llu,\"released\":%llu,\"stolen\":%llu,"
+                           "\"freed\":%llu,\"values\":%llu,\"unmatched\":%llu,\"revisions\":%llu},%s}",
                            (unsigned long)(1000000 / TickUs),
                            active,
                            (unsigned long long)totalSamples,
@@ -2577,6 +3545,15 @@ size_t modulation_describe(char *buffer, size_t size)
                            (unsigned long long)clockLosses,
                            (unsigned long long)aheadSent,
                            (unsigned long long)aheadRevisions,
+                           (unsigned long long)exprAhead,
+                           (unsigned long long)exprRevisions,
+                           (unsigned long long)voicesStarted,
+                           (unsigned long long)voicesReleased,
+                           (unsigned long long)voicesStolen,
+                           (unsigned long long)voicesFreed,
+                           (unsigned long long)voiceValues,
+                           (unsigned long long)voiceUnmatched,
+                           (unsigned long long)voiceRevisions,
                            patternFigures);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

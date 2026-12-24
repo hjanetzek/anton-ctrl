@@ -46,7 +46,7 @@ import os
 import struct
 
 # additions only: a library of this API or newer works (anton.h "Versions")
-ANTON_API_VERSION = 25
+ANTON_API_VERSION = 26
 # breaking changes: required exactly (a library without anton_abi_version is ABI 1)
 ANTON_ABI_VERSION = 1
 

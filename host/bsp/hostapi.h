@@ -441,13 +441,14 @@ static inline uint64_t midiAheadWord(uint16_t key, uint32_t rev)
 {
     return (1ull << 63) | ((uint64_t)key << 32) | rev;
 }
-/* the targets' revisions (key 1-256: a modulation's parameter target; 0:
- * midi.at's, never revised): what was made ahead for key from fromUs
+/* the targets' revisions (key 1-256: a modulation's parameter or expression
+ * target; 257-512: a per-note modulation's voice, API 26; 0: midi.at's,
+ * never revised): what was made ahead for key from fromUs
  * (CLOCK_MONOTONIC) on is void, the new revision's number returned (the
  * firmware thread's, one writer); and whether a message of key made in rev
  * for timeUs is void now (any thread: the audio thread before it places
  * one; no lock, nothing allocated) */
-static const int hostMidiAheadKeys = 257;
+static const int hostMidiAheadKeys = 513;
 uint32_t hostMidiAheadRevise(uint16_t key, uint64_t fromUs);
 uint32_t hostMidiAheadRevision(uint16_t key);
 bool hostMidiAheadDropped(uint16_t key, uint32_t rev, uint64_t timeUs);
@@ -477,6 +478,11 @@ bool hostNoteExpression(uint8_t tag, uint32_t id, uint8_t kind, float value, uin
 /* the same for every note the context sounds (the modulation's
  * {expression = kind} target): how many */
 int hostNoteExpressionAll(uint8_t tag, uint8_t kind, float value, uint64_t micros64);
+/* the same for the note id wherever it sounds, or sounded last (its ports,
+ * its source's tag: a per-note modulation's voice, API 26), stamped made
+ * ahead with key and rev (micros64 not 0) or at once: how many ports */
+int hostNoteExpressionTo(uint32_t id, uint8_t kind, float value, uint64_t micros64, uint16_t key,
+                         uint32_t rev);
 /* firmware thread: a message that came in without an id (the ports' bytes:
  * the standalone, ALSA, the control port) through the plain decoder, per
  * interface and port (hostnotes.h): its id, the expression it carries */

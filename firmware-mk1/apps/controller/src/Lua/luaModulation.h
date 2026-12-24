@@ -73,5 +73,15 @@ void modulation_onMidi(PresetContext &context,
                        MidiMessage::Type type,
                        uint8_t data1,
                        uint8_t data2);
+/** The host's (API 26): a note on (velocity 1-127) or off (0) with its
+ *  id reaching the output, sent by the context with @p tag (0: the
+ *  firmware's own, the router's thru), channel 0-15, own: an id Anton gave
+ *  at the send (not an input's the thru kept), at @p micros64
+ *  (transport_micros64's clock; 0: now): the per-note modulations' voices
+ *  and the expression targets' notes. */
+void modulation_noteOut(uint8_t tag, uint32_t id, uint8_t channel, uint8_t key, uint8_t velocity,
+                        bool own, uint64_t micros64);
+/** The host's: All Notes Off or All Sound Off out on channel 0-15. */
+void modulation_channelOut(uint8_t tag, uint8_t channel, uint64_t micros64);
 /** The engine's figures as a JSON object (anton_stats "modulation"). */
 size_t modulation_describe(char *buffer, size_t size);
