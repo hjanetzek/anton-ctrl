@@ -1,0 +1,115 @@
+# options: --load tests/fixtures/pernote/pernote.epr --slot 1
+# Per-note modulation (API 26, docs/modulation.md "Per-note modulation") in
+# the sim: modulation.envelope{perNote = true} and modulation.lfo{perNote =
+# true}, the refusals; a voice for each note in on Port 1 (two of one key:
+# two voices, each its id, its velocity's peak), m:voices(), m:valueAt(ms,
+# id) against the formula, each released by its own note off (FIFO: the
+# first's), freed after its release; the thru's notes on MIDI 1 with each
+# voice's pressure as poly pressure (the plain encoding, at the tick: no
+# timed output here); stealing (16 voices: the released one first, then the
+# oldest); notes = "out" (the preset's own notes, midi.sendNoteOn); a voice
+# by hand (m:trigger(velocity, id), m:release(id)); an LFO's phase from its
+# note's start; get(); the figures.
+expect log App initialisation completed
+wait 500
+expect log lua: PN ready true
+lua 1 function near(a, b, e) return a ~= nil and math.abs(a - b) <= (e or 0.01) end
+lua 1 function refused(f, o, text) local ok, m = pcall(f, o) return (not ok and tostring(m):find(text, 1, true) ~= nil) and "1" or "0" end
+# --- the refusals ---
+lua 1 print("PNERR " .. refused(modulation.steps, {perNote = true, values = {1}}, "envelopes and LFOs") .. refused(modulation.lfo, {perNote = true, sync = "1/4"}, "no sync") .. refused(modulation.envelope, {perNote = true, legato = true}, "no legato") .. refused(modulation.envelope, {perNote = true, target = {pipe = "x"}}, "targets are {expression") .. refused(modulation.envelope, {notes = "in"}, "perNote = true") .. refused(modulation.envelope, {perNote = true, notes = "sideways"}, "\"both\"") .. refused(modulation.lfo, {perNote = true, start = 0}, "no start"))
+expect log lua: PNERR 1111111
+# --- two notes of one key in: two voices ---
+lua 1 pn = modulation.envelope{perNote = true, attack = 0.1, decay = 0.2, sustain = 0.5, release = 0.3, velocity = 1, target = {expression = "pressure"}} local g = pn:get() print("PNGET " .. tostring(g.perNote) .. "," .. g.notes .. "," .. g.voices .. "," .. g.kind)
+expect log lua: PNGET true,in,0,envelope
+lua 1 refusedSet = refused(function(o) return pn:set(o) end, {perNote = false}, "perNote is fixed") .. refused(function(o) return pn:set(o) end, {notes = "out"}, "notes is fixed") print("PNSET " .. refusedSet)
+expect log lua: PNSET 11
+send port1 90 3C 7F
+wait 50
+send port1 90 3C 40
+wait 300
+lua 1 local v = pn:voices() print("PNV " .. rawlen(v) .. "," .. v[1].key .. "," .. v[1].channel .. "," .. v[1].velocity .. "," .. v[2].velocity .. "," .. tostring(v[1].id ~= v[2].id) .. "," .. tostring(v[1].placed ~= nil and v[2].placed ~= nil) .. "," .. tostring(v[1].released == nil))
+expect log lua: PNV 2,60,1,127,64,true,true,true
+# each its own curve (the formula: the attack to 1 in 0.1 s, the decay to
+# 0.5 in 0.2 s; the second's peak 64/127); an unknown id has none
+lua 1 local v = pn:voices() local a, b = v[1], v[2] pa, pb = a, b print("PNF " .. tostring(near(pn:valueAt(a.start + 50, a.id), 0.5)) .. tostring(near(pn:valueAt(a.start + 200, a.id), 0.75)) .. tostring(near(pn:valueAt(a.start + 400, a.id), 0.5)) .. tostring(near(pn:valueAt(b.start + 50, b.id), 0.5 * 64 / 127)) .. tostring(near(pn:valueAt(b.start + 500, b.id), 0.5 * 64 / 127)) .. tostring(pn:valueAt(a.start, 12345) == nil))
+expect log lua: PNF truetruetruetruetruetrue
+# the thru plays them on MIDI 1 (the input's ids), each its pressure as
+# poly pressure (plain)
+expect din1 90 3C 7F
+expect din1 90 3C 40
+expect count din1 10 1000 A0 3C
+# the first note's off (FIFO: the first's id) releases the first only
+send port1 80 3C 00
+wait 100
+lua 1 local v = pn:voices() print("PNR " .. rawlen(v) .. "," .. tostring(v[1].id == pa.id and v[1].released ~= nil) .. "," .. tostring(v[2].released == nil) .. "," .. tostring(near(pn:valueAt(v[1].released + 150, pa.id), 0.25)))
+expect log lua: PNR 2,true,true,true
+# freed after its release (0.3 s)
+wait 500
+lua 1 local v = pn:voices() print("PNFREE " .. rawlen(v) .. "," .. tostring(v[1].id == pb.id))
+expect log lua: PNFREE 1,true
+send port1 80 3C 00
+wait 500
+lua 1 print("PNEND " .. rawlen(pn:voices()))
+expect log lua: PNEND 0
+# --- stealing: 16 voices; the 17th note takes the released voice (44), the
+# 18th the oldest (40); All Notes Off releases them all (a modulation without a target: the sim's MIDI log
+# need not carry sixteen notes' values) ---
+lua 1 pn:stop() pn = modulation.envelope{perNote = true, attack = 0.1, decay = 0.2, sustain = 0.5, release = 2} stolen0 = modulation.stats().voicesStolen
+send port1 90 28 64
+send port1 90 29 64
+send port1 90 2A 64
+send port1 90 2B 64
+send port1 90 2C 64
+send port1 90 2D 64
+send port1 90 2E 64
+send port1 90 2F 64
+send port1 90 30 64
+send port1 90 31 64
+send port1 90 32 64
+send port1 90 33 64
+send port1 90 34 64
+send port1 90 35 64
+send port1 90 36 64
+send port1 90 37 64
+wait 100
+send port1 80 2C 00
+wait 50
+send port1 90 38 64
+send port1 90 39 64
+wait 100
+lua 1 local keys = {} for _, v in ipairs(pn:voices()) do keys[rawlen(keys) + 1] = v.key end print("PNSTEAL " .. table.concat(keys, " ") .. " / " .. (modulation.stats().voicesStolen - stolen0))
+expect log lua: PNSTEAL 41 42 43 45 46 47 48 49 50 51 52 53 54 55 56 57 / 2
+send port1 B0 7B 00
+wait 100
+lua 1 local n = 0 for _, v in ipairs(pn:voices()) do n = n + (v.released and 1 or 0) end print("PNALL " .. rawlen(pn:voices()) .. "," .. n) pn:stop()
+expect log lua: PNALL 16,16
+# --- notes = "out": the preset's own notes ---
+lua 1 po = modulation.envelope{perNote = true, notes = "out", attack = 0.05, sustain = 0.8, target = {expression = "pressure"}} midi.thru(false) sent = midi.sendNoteOn(PORT_1, 1, 70, 100)
+wait 100
+lua 1 local v = po:voices() print("PNOUT " .. rawlen(v) .. "," .. tostring(v[1] and v[1].id == sent) .. "," .. (v[1] and v[1].key or -1) .. "," .. tostring(v[1] and v[1].placed ~= nil))
+expect log lua: PNOUT 1,true,70,true
+# (the notes in are not its: none for them)
+send port1 90 3C 64
+wait 100
+lua 1 print("PNOUT2 " .. rawlen(po:voices()))
+expect log lua: PNOUT2 1
+send port1 80 3C 00
+lua 1 midi.sendNoteOff(PORT_1, 1, 70, 0)
+wait 100
+lua 1 local v = po:voices() print("PNOUT3 " .. tostring(v[1] and v[1].released ~= nil))
+expect log lua: PNOUT3 true
+lua 1 po:stop() midi.thru(true)
+# --- a voice by hand; an LFO from its note's start ---
+lua 1 pl = modulation.lfo{perNote = true, notes = "out", rate = 1} pl:trigger(1, 999) local v = pl:voices()[1] print("PNLFO " .. tostring(v.id == 999) .. "," .. tostring(v.placed == nil) .. "," .. tostring(near(pl:valueAt(v.start, 999), 0)) .. tostring(near(pl:valueAt(v.start + 250, 999), 1)) .. tostring(near(pl:valueAt(v.start + 750, 999), -1)) .. "," .. tostring(pl:release(999)) .. "," .. tostring(pl:release(998)))
+expect log lua: PNLFO true,true,truetruetrue,true,false
+wait 50
+lua 1 print("PNLFO2 " .. rawlen(pl:voices())) pl:stop()
+expect log lua: PNLFO2 0
+# --- 16 per-note modulations (every voice pool of a preset's 16), and
+# again once they ended ---
+lua 1 local made = {} for i = 1, 16 do made[i] = modulation.envelope{perNote = true} end print("PNMANY " .. refused(modulation.lfo, {perNote = true}, "too many") .. "," .. modulation.stats().active) modulation.stopAll() local again = modulation.lfo{perNote = true} print("PNAGAIN " .. tostring(again:isRunning())) again:stop()
+expect log lua: PNMANY 1,16
+expect log lua: PNAGAIN true
+# --- the figures ---
+lua 1 local s = modulation.stats() print("PNSTATS " .. tostring(s.voicesStarted >= 22) .. tostring(s.voicesReleased >= 20) .. tostring(s.voicesFreed >= 3) .. tostring(s.voicesStolen >= 2) .. tostring(s.voiceValues > 50))
+expect log lua: PNSTATS truetruetruetruetrue
