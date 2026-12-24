@@ -246,8 +246,9 @@ int hostMidiHorizonOption(void)
  * The firmware thread's. Every note on that reaches the sink gets an id:
  * the one its sender gave (midiSendNote: midi.sendNoteOn's, a pattern
  * step's), else a new one; a note off the one its sender gave, else its
- * key's oldest sounding (FIFO); poly pressure the newest; per source (the
- * tag) and sink port. A note given an id that leaves through the
+ * key's oldest sounding (FIFO); poly pressure the one its sender gave
+ * through the port's buffer (the router's thru), else the newest; per
+ * source (the tag) and sink port. A note given an id that leaves through the
  * firmware's port buffers (not stamped) is noted when it is sent
  * (midiNoteSentHook: pending) and met again here as its bytes come out
  * of each port it went to. */
@@ -261,7 +262,7 @@ HostNoteTable<1024> outNotes;
 struct PendingNote {
     bool used = false;
     uint8_t tag = 0;
-    uint8_t status = 0; /* 0x90, 0x80 */
+    uint8_t status = 0; /* 0x90, 0x80, 0xA0 (poly pressure: the router's thru) */
     uint8_t channel = 0; /* 0-15 */
     uint8_t key = 0;
     uint16_t expect = 0; /* the sink ports it goes to */
@@ -336,7 +337,7 @@ void notePending(uint8_t tag, uint8_t interface, uint8_t port, uint8_t status, u
 {
     const uint32_t nowMs = millis();
     expirePending(nowMs);
-    const uint8_t kind = (status & 0xF0) == 0x90 ? 0x90 : 0x80;
+    const uint8_t kind = (status & 0xF0) == 0x90 ? 0x90 : (status & 0xF0) == 0xA0 ? 0xA0 : 0x80;
     const uint8_t ch = (uint8_t)((channel - 1) & 0x0F);
     /* the same note again (all interfaces, then each of them: MidiAll's
      * send passes here for both): one entry, its ports together */
@@ -452,7 +453,11 @@ MidiNoteMeta noteMetaOut(uint8_t tag, int sinkPort, const uint8_t *m, size_t n,
         meta.id = from.id ? outNotes.offId(group, channel, key, from.id)
                           : outNotes.off(group, channel, key);
     } else if (type == 0xA0) {
-        meta.id = outNotes.newest(group, channel, key);
+        /* the note it was sent for through the port's buffer (the router's
+         * thru: the input's), else the key's newest */
+        MidiNoteMeta from = { 0, 0, 0 };
+        takePending(tag, sinkPort, 0xA0, channel, key, from);
+        meta.id = from.id ? from.id : outNotes.newest(group, channel, key);
     } else if (type == 0xB0 && (key == 123 || key == 120)) {
         outNotes.endChannel(group, channel);
     }

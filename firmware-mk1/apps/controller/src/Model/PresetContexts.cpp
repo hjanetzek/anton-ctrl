@@ -24,6 +24,21 @@ PresetContext &foregroundContext(void)
     return (presetContexts().foreground());
 }
 
+bool midiThruFor(uint8_t tag)
+{
+    const PresetContexts &contexts = presetContexts();
+    const PresetContext *context = nullptr;
+    if ((tag == 0) || (tag == midiTagTransport)) {
+        /* every context's: the screen's (the firmware's own output goes to
+         * the screen's source) */
+        context = contexts.foregroundIfAny();
+    } else if (tag <= 72) {
+        context = contexts.find((uint8_t)((tag - 1) / 12), (uint8_t)((tag - 1) % 12));
+    }
+    /* a suspended context plays nothing: the thru as by default */
+    return (!context || context->suspended || context->midiThru);
+}
+
 bool isPresetPinned(uint8_t presetId)
 {
     const PresetContext *context = presetContexts().find(presetId / 12, presetId % 12);

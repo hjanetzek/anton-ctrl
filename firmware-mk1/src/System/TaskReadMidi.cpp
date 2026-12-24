@@ -142,6 +142,15 @@ void readMidi(void)
         }
 
         MidiInput midiInput(message.getInterfaceType(), message.getPort());
+#ifdef ANTON_HOST
+        /* its id before the router: what the thru forwards is the same
+         * note (MidiRouter.h) */
+        hostInputNoteId(message);
+        MidiInNoteScope note(message.noteId, message.exprKind, message.exprValue);
+        /* (the thru for every context: the firmware's own, whatever the
+         * interrupt came into) */
+        MidiOwnerScope owner(message.tag);
+#endif
 
         if (!runRouteMessageCallback(midiInput, message)) {
             System::logger.write(LOG_ERROR, "skipping the message");
@@ -277,22 +286,9 @@ void processMidi(void)
             MidiInArrivalScope arrival(message.id);
             MidiOwnerScope owner(message.tag == midiTagTransport ? 0 : message.tag);
 #ifdef ANTON_HOST
-            /* its note's id: the host's input stage's, else the plain
-             * decoder's and the MPE decoder's here (docs/mpe-plan.md A2,
-             * B2: a member channel's bend, pressure, CC 74 its note's) */
-            const uint8_t status = (uint8_t)message.getType();
-            if ((message.noteId == 0) && (message.exprKind == 0) && (status >= 0x80)
-                && (status < 0xF0) && (status != 0xC0)) {
-                const uint8_t bytes[3] = { (uint8_t)(status | ((message.getChannel() - 1) & 0x0F)),
-                                           message.getData1(),
-                                           message.getData2() };
-                message.noteId = hostNoteIdsInput((uint8_t)message.getInterfaceType(),
-                                                  message.getPort(),
-                                                  bytes,
-                                                  3,
-                                                  &message.exprKind,
-                                                  &message.exprValue);
-            }
+            /* its note's id (given at reading, before the router, as a
+             * rule: hostInputNoteId) */
+            hostInputNoteId(message);
 #endif
             MidiInNoteScope note(message.noteId, message.exprKind, message.exprValue);
             /* a Start or Continue tells where the transport is: to every
@@ -327,6 +323,32 @@ void processMidi(void)
 
 /** Call optional callback function if it is linked.
  */
+#ifdef ANTON_HOST
+void hostInputNoteId(MidiMessageTransport &message)
+{
+    /* its note's id: the host's input stage's, else the plain decoder's and
+     * the MPE decoder's here (docs/mpe-plan.md A2, B2: a member channel's
+     * bend, pressure, CC 74 its note's); once */
+    if (message.noteDecoded) {
+        return;
+    }
+    message.noteDecoded = true;
+    const uint8_t status = (uint8_t)message.getType();
+    if ((message.noteId == 0) && (message.exprKind == 0) && (status >= 0x80) && (status < 0xF0)
+        && (status != 0xC0)) {
+        const uint8_t bytes[3] = { (uint8_t)(status | ((message.getChannel() - 1) & 0x0F)),
+                                   message.getData1(),
+                                   message.getData2() };
+        message.noteId = hostNoteIdsInput((uint8_t)message.getInterfaceType(),
+                                          message.getPort(),
+                                          bytes,
+                                          3,
+                                          &message.exprKind,
+                                          &message.exprValue);
+    }
+}
+#endif
+
 bool runRouteMessageCallback(MidiInput &midiInput, MidiMessage &midiMessage)
 {
     if (MidiInputCallback::routeMessageCallback) {

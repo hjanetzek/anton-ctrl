@@ -63,6 +63,13 @@ public:
     /** The window: the foreground's delegate. */
     MainDelegate *foregroundDelegate = nullptr;
 
+    /** @brief The context on screen, or nullptr while there is none (not
+     *  made). */
+    const PresetContext *foregroundIfAny(void) const
+    {
+        return (foregroundContext);
+    }
+
     /** @brief The live context of a slot (0-based), or nullptr. */
     PresetContext *find(uint8_t bank, uint8_t slot) const;
 

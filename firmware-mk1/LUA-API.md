@@ -667,6 +667,7 @@ follows it. docs/mpe-plan.md and docs/note-ids-plan.md in the host build. Check 
 | `sendMessage(...)` | a note on answers its id the same way |
 | `sendExpression(id, kind, value)` | an expression for a note the preset sent: `kind` `"pitch"` (`"bend"`; semitones off its key, -96..96), `"pressure"` or `"timbre"` (0..1), clamped; `true` when the note sounds (or is on its way out), `false` when not. `midi.at` holds it as a message |
 | `parent(id [, { replay = true }])` | the notes sent after it are made from note `id` (a received note's, a sent one's), until `parent()`: each note on carries it as its parent. Without `replay` the note takes its parent's modulation as it is during the parent's life (an arpeggio's step); with it, the parent's from its start, shifted to the note's start (an echo) |
+| `thru([on])` | (API 25) the unit's MIDI router's thru for this preset: `false` forwards none of the channel messages meant for it (notes, poly pressure, control and program changes, pitch bend, channel pressure), `true` (the default) as the unit's router settings say. The clock, Start, Stop, Song Position, the other system messages and SysEx are forwarded either way. Answers the setting it had; without an argument only that. Back to `true` when the script ends. For a preset that plays the notes itself from what comes in (an echo, an arpeggiator): with the thru on the next device would get the input's notes too |
 
 | Callback | |
 | --- | --- |
@@ -681,7 +682,9 @@ ring for the source (anton.h `anton_source_note_rings`, API 23: the router's own
 zynseq's 1, ...), each note off and poly pressure the id of its own note (two sources' notes of
 one key stay apart); elsewhere, and for what reaches the port another way, the host's stand-ins
 (Anton's origin, the counter's bit 27 set); a preset's own notes get theirs at the send, its patterns' at each
-note on (each ratchet, each pass; a tie keeps the note). How the notes leave is the host's: the
+note on (each ratchet, each pass; a tie keeps the note). What the router's thru forwards (API 25)
+is the input's note on the way out: its note on, off and poly pressure keep the input's id (no
+new id, no parent); `midi.thru(false)` stops it for a preset that plays the notes itself. How the notes leave is the host's: the
 port map's encoding per output (include/anton.h `anton_source_ports`): plain MIDI (pressure as poly
 pressure, pitch and timbre dropped), zynthian's note ring with each note's id and parent, MPE
 (each note on a member channel of a zone, its pitch, pressure and timbre as that channel's bend,
@@ -693,8 +696,9 @@ port map's `"inputs"`, the standalone's `--mpe-in`). A note on a member channel 
 (its id, its off); the channel's pitch bend, channel pressure and CC 74 are that note's
 expressions (`onNoteExpression`; two notes on one channel: the newest's), the bend in semitones
 over the channel's range (48 by default; RPN 0 on a member sets it for the zone). The master
-channel's (1 or 16) are the zone's, no note's: they come as the messages they are. Without an MCM
-nothing changes.
+channel's (1 or 16) are the zone's, no note's: they come as the messages they are. All Notes Off
+and All Sound Off on a member channel end that channel's notes, on the master the zone's. Without
+an MCM nothing changes.
 
 ```lua
 function midi.onNoteOn(midiInput, channel, note, velocity, id)

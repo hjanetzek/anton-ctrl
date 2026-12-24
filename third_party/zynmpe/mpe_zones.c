@@ -120,6 +120,28 @@ int mpe_zones_mcm(mpe_zones* z, uint8_t chan, int members) {
     return was[0] != z->zones || was[1] != z->lower_members || was[2] != z->upper_members;
 }
 
+/* RPN 0's data entry on channel c: semis (CC 6), else the cents of the range it has (CC 38, cents >= 0). On a member
+   channel every member channel of its zone gets it (MPE 1.0, MMA RP-053 §2.4: "Channels within the same Zone are
+   not permitted to have different Pitch Bend Sensitivity values. A receiver must apply the last Pitch Bend
+   Sensitivity message received on any Member Channel to all Member Channels in the Zone"); on a master (its zone's
+   master range, the same section) or plain channel only that channel. Returns MPE_CC_RANGE if a range changed */
+static int bend_range_rpn(mpe_zones* z, int c, int semis, int cents) {
+    double r = semis >= 0 ? (double)semis : floor(z->bend_range[c]) + cents / 100.0;
+    int changed = 0;
+    if (z->role[c] != MPE_ROLE_MEMBER) {
+        changed = z->bend_range[c] != r;
+        z->bend_range[c] = r;
+    } else {
+        int zone = mpe_zones_zone_of(z, (uint8_t)c);
+        for (int k = 0; k < 16; ++k)
+            if (z->role[k] == MPE_ROLE_MEMBER && mpe_zones_zone_of(z, (uint8_t)k) == zone) {
+                changed |= z->bend_range[k] != r;
+                z->bend_range[k] = r;
+            }
+    }
+    return changed ? MPE_CC_RANGE : 0;
+}
+
 int mpe_zones_cc(mpe_zones* z, uint8_t chan, uint8_t cc, uint8_t value) {
     int c = chan & 0x0F;
     value &= 0x7F;
@@ -136,16 +158,24 @@ int mpe_zones_cc(mpe_zones* z, uint8_t chan, uint8_t cc, uint8_t value) {
         return MPE_CC_RPN;
     case 6:
         if (z->rpn_msb[c] == 0 && z->rpn_lsb[c] == 6) {
-            if (z->learn && (c == 0 || c == 15))
-                mpe_zones_mcm(z, (uint8_t)c, value);
-            return MPE_CC_MCM;
+            int r = MPE_CC_MCM;
+            if (z->learn && (c == 0 || c == 15)) {
+                /* (an MCM sets the ranges again, MPE 1.0 §2.4, even one that leaves the zones as they are) */
+                double was[16];
+                memcpy(was, z->bend_range, sizeof was);
+                if (mpe_zones_mcm(z, (uint8_t)c, value))
+                    r |= MPE_CC_ZONES;
+                if (memcmp(was, z->bend_range, sizeof was))
+                    r |= MPE_CC_RANGE;
+            }
+            return r;
         }
         if (z->rpn_msb[c] == 0 && z->rpn_lsb[c] == 0)
-            z->bend_range[c] = (double)value;
+            return MPE_CC_RPN | bend_range_rpn(z, c, value, 0);
         return MPE_CC_RPN;
     case 38:
         if (z->rpn_msb[c] == 0 && z->rpn_lsb[c] == 0)
-            z->bend_range[c] = floor(z->bend_range[c]) + value / 100.0;
+            return MPE_CC_RPN | bend_range_rpn(z, c, -1, value);
         return MPE_CC_RPN;
     default:
         return MPE_CC_OTHER;

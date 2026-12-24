@@ -12,16 +12,17 @@
  * pressure and CC 74 become an expression of the newest note sounding on
  * that channel (pitch in semitones over the channel's bend range, pressure
  * and timbre 0..1); a master channel's stay the channel's (zone-wide, no
- * note's); plain channels as before. Two things zynmpe does that Anton
- * reads otherwise, done here around it (docs/mpe-plan.md "As built (phase
- * B)"): RPN 0 on a member channel sets the bend range of every member
- * channel of its zone (MPE 1.0 §2.4), and All Notes Off / All Sound Off end
- * only their channel's notes.
+ * note's); plain channels as before. zynmpe's readings as they are (MPE
+ * 1.0): RPN 0 on a member channel sets the bend range of every member
+ * channel of its zone (§2.4), All Notes Off / All Sound Off end their
+ * channel's notes (a zone master's: the zone's), MPE_EV_ZONES says when an
+ * MCM changed the zones.
  *
  * HostMpeEncoder (B3): an output's notes onto member channels of one zone
  * (lower: master channel 1, members 2..; upper: master 16, members 15
- * down), zynmpe's allocator (release tails, stealing) and encoder (the MCM
- * and RPN 0 setup, per-voice bend, pressure, CC 74); the messages it makes
+ * down: mpe_encode_set_zone), zynmpe's allocator (release tails, stealing)
+ * and encoder (the MCM and RPN 0 setup on the zone's master, per-voice
+ * bend, pressure, CC 74); the messages it makes
  * returned to the caller, who places them at the frame of what made them.
  */
 #pragma once
@@ -164,31 +165,12 @@ struct HostMpeDecoder {
         }
         const uint8_t type = data[0] & 0xF0;
         const uint8_t chan = data[0] & 0x0F;
-        if (type == 0xB0 && length >= 3 && (data[1] == 120 || data[1] == 123)) {
-            /* the channel's notes ended, the others' kept (zynmpe forgets
-             * every channel's) */
-            endChannel(chan);
-            return false;
-        }
         const bool member = mpe_zones_role(&d.zones, chan) == MPE_ROLE_MEMBER;
-        /* RPN 0 on a member: its data entry sets the zone's members' range */
-        const bool memberRange = member && type == 0xB0 && length >= 3
-                                 && (data[1] == 6 || data[1] == 38) && d.zones.rpn_msb[chan] == 0
-                                 && d.zones.rpn_lsb[chan] == 0;
-        const int zonesBefore = mpe_zones_get(&d.zones);
         mpe_event events[MPE_DEC_MAX_EVENTS];
         const int n = mpe_decode(&d, data, (uint32_t)length, id, events, nullptr);
-        if (mpe_zones_get(&d.zones) != zonesBefore) {
-            zoneChanges++;
-        }
-        if (memberRange) {
-            const int zone = mpe_zones_zone_of(&d.zones, chan);
-            const double range = d.zones.bend_range[chan];
-            for (int c = 0; c < 16; c++) {
-                if (mpe_zones_role(&d.zones, (uint8_t)c) == MPE_ROLE_MEMBER
-                    && mpe_zones_zone_of(&d.zones, (uint8_t)c) == zone) {
-                    d.zones.bend_range[c] = range;
-                }
+        for (int i = 0; i < n; i++) {
+            if (events[i].kind == MPE_EV_ZONES && (events[i].changed & MPE_CC_ZONES)) {
+                zoneChanges++;
             }
         }
         if (!member || (type != 0xE0 && type != 0xD0 && type != 0xB0)) {
@@ -206,23 +188,6 @@ struct HostMpeDecoder {
             }
         }
         return false;
-    }
-
-private:
-    void endChannel(uint8_t chan)
-    {
-        int to = 0;
-        for (int i = 0; i < d.n_notes; i++) {
-            if (d.n_chan[i] == chan) {
-                continue;
-            }
-            d.n_id[to] = d.n_id[i];
-            d.n_chan[to] = d.n_chan[i];
-            d.n_key[to] = d.n_key[i];
-            d.n_released[to] = d.n_released[i];
-            to++;
-        }
-        d.n_notes = to;
     }
 };
 
@@ -308,7 +273,7 @@ struct HostMpeEncoder {
             v[0] = v[1] = v[2] = -1;
         }
         setups++;
-        return mirror(out, n);
+        return n;
     }
 
     /* the voices whose tails have ended by frame now: free */
@@ -404,14 +369,14 @@ struct HostMpeEncoder {
         int q = 0;
         mpe_msg m;
         m.size = (uint8_t)mpe_encode_expr(kinds[dim], MPE_TIMBRE_CC, value, s.memberCents / 100.0,
-                                          mpe_encode_chan(v), m.data, &q);
+                                          mpe_encode_chan(&enc, v), m.data, &q);
         if (sent[v][dim] == q) {
             return 0; /* (what the channel has) */
         }
         sent[v][dim] = q;
         expressions++;
         out[0] = m;
-        return mirror(out, 1);
+        return 1;
     }
 
     /* every sounding note off and the bends centred (into out) */
@@ -424,18 +389,17 @@ struct HostMpeEncoder {
         for (auto &v : sent) {
             v[0] = 8192;
         }
-        return mirror(out, n);
+        return n;
     }
 
     /* the member channel (0-15) of a voice, the master channel */
     uint8_t channelOf(int voice) const
     {
-        const uint8_t c = mpe_encode_chan(voice);
-        return s.upper ? (uint8_t)(15 - c) : c;
+        return mpe_encode_chan(&enc, voice);
     }
     uint8_t master(void) const
     {
-        return s.upper ? 15 : 0;
+        return mpe_encode_master(&enc);
     }
 
 private:
@@ -447,6 +411,7 @@ private:
         /* (the request served carried on: a setup is due when asked) */
         const uint32_t served = enc.served;
         mpe_encode_init(&enc, s.members);
+        mpe_encode_set_zone(&enc, s.upper ? MPE_ENC_UPPER : MPE_ENC_LOWER);
         enc.served = served;
         mpe_encode_set_bend(&enc, s.sendBend, s.memberCents / 100.0, s.masterCents / 100.0);
         for (auto &v : sent) {
@@ -455,23 +420,9 @@ private:
         memset(tailEnd, 0, sizeof tailEnd);
     }
 
-    /* the upper zone: the lower zone's channels mirrored (1 <-> 16) */
-    int mirror(mpe_msg *out, int n) const
-    {
-        if (s.upper) {
-            for (int i = 0; i < n; i++) {
-                if (out[i].size && out[i].data[0] >= 0x80 && out[i].data[0] < 0xF0) {
-                    out[i].data[0] = (uint8_t)((out[i].data[0] & 0xF0) | (15 - (out[i].data[0] & 0x0F)));
-                }
-            }
-        }
-        return n;
-    }
-
     int toMaster(const uint8_t *data, size_t length, mpe_msg *out) const
     {
-        out[0].size = (uint8_t)mpe_pass_master(data, (uint32_t)length, out[0].data);
-        out[0].data[0] = (uint8_t)((out[0].data[0] & 0xF0) | master());
+        out[0].size = (uint8_t)mpe_pass_master(data, (uint32_t)length, master(), out[0].data);
         return 1;
     }
 
@@ -494,7 +445,7 @@ private:
                 if (!e.legato) {
                     /* the member channel at rest before its new note: bend
                      * centred (unknown too), pressure 0, CC 74 centred */
-                    const uint8_t ch = mpe_encode_chan(v);
+                    const uint8_t ch = mpe_encode_chan(&enc, v);
                     if (sent[v][0] != 8192) {
                         out[n].data[0] = (uint8_t)(0xE0 | ch);
                         out[n].data[1] = 0;
@@ -519,7 +470,7 @@ private:
             }
             n += mpe_encode_voice(&enc, &e, s.choke, out + n);
         }
-        return mirror(out, n);
+        return n;
     }
 
 public:

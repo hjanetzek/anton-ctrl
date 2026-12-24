@@ -345,7 +345,7 @@ int luaopen_midi(lua_State *L)
         if (!strcmp(function->name, "sendSysex") || !strcmp(function->name, "flush")
             || !strcmp(function->name, "at") || !strcmp(function->name, "getPending")
             || !strcmp(function->name, "portName") || !strcmp(function->name, "portRoute")
-            || !strcmp(function->name, "parent")) {
+            || !strcmp(function->name, "parent") || !strcmp(function->name, "thru")) {
             continue;
         }
         lua_pushcfunction(L, function->func);
@@ -493,6 +493,30 @@ int midi_parent(lua_State *L)
     /* (host/bsp/hostnotes.h hostNoteFlagReplay) */
     context.midiParentFlags = (id != 0 && replay) ? 0x20 : 0;
     return (0);
+}
+
+/*
+ * midi.thru([on]) (Anton's, API 25; LUA-API.md "Anton extensions"): the
+ * router's thru (the unit's MIDI router: USB DEV, MIDI IO and USB HOST
+ * forwarding their input to each other as the unit's settings say) for the
+ * MIDI meant for this context. false: none of its channel messages are
+ * forwarded (notes, poly pressure, control and program changes, pitch
+ * bend, channel pressure: a preset that plays the notes itself, from what
+ * comes in, sends what it wants); system messages (the clock, Start,
+ * Stop, Song Position) and SysEx still are. true (the default) as the unit.
+ * Answers what it was; without an argument only that. Back to true when
+ * the preset's script ends.
+ */
+int midi_thru(lua_State *L)
+{
+    PresetContext &context = ctx(L);
+    const bool was = context.midiThru;
+    if (!lua_isnoneornil(L, 1)) {
+        luaL_checktype(L, 1, LUA_TBOOLEAN);
+        context.midiThru = lua_toboolean(L, 1);
+    }
+    lua_pushboolean(L, was);
+    return (1);
 }
 #endif
 

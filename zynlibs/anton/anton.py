@@ -46,7 +46,7 @@ import os
 import struct
 
 # additions only: a library of this API or newer works (anton.h "Versions")
-ANTON_API_VERSION = 24
+ANTON_API_VERSION = 25
 # breaking changes: required exactly (a library without anton_abi_version is ABI 1)
 ANTON_ABI_VERSION = 1
 
@@ -547,8 +547,10 @@ class anton:
 		one it reads (API 23, N2: the router's output ring of the source's
 		chain, its records Port 1's messages with zynthian's ids, their port
 		copies dropped); None for none. Returns once no cycle uses an old
-		ring (the in ring's cursor given back). Raises AntonError (EINVAL)
-		for something that is not such a ring."""
+		ring (the in ring's cursor given back). The rings are the slot's:
+		source_unload and source_load keep them until replaced; detach with
+		None before freeing them. Raises AntonError (EINVAL) for something
+		that is not such a ring."""
 		def address(ring):
 			if ring is None:
 				return None

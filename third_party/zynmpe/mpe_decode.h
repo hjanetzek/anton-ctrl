@@ -17,7 +17,8 @@
  *   ones sounding), and every channel or master expression also becomes MPE_EV_NOTE_EXPR per note it applies to (the
  *   channel's notes; a master's: its zone's), with the note's id; a note on is followed by its starting expression
  *   (the channel's, a member's zone master's: replayed). Poly pressure: the note of its id, else the key's newest.
- * - The rest: the sustain pedal (MPE_EV_SUSTAIN), all notes / sound off (MPE_EV_ALL_OFF); what a caller should pass
+ * - The rest: the sustain pedal (MPE_EV_SUSTAIN), all notes / sound off (MPE_EV_ALL_OFF: a channel's notes, a zone
+ *   master's the zone's), the zones or bend ranges changed (MPE_EV_ZONES: an MCM, RPN 0); what a caller should pass
  *   on (mpe_decode's pass: the output's master channel, or unchanged), RPN / NRPN traffic only from a master, an MCM
  *   never (it configures the decoder, not the synth).
  *
@@ -82,7 +83,10 @@ enum {
     MPE_EV_NOTE_EXPR = 6,   /* MPE_DEC_NOTES: a note's expression: chan, note, id, dim, value, master (its zone
                                master's part), start (a note on's starting value) */
     MPE_EV_SUSTAIN = 7,     /* the sustain pedal: chan, on */
-    MPE_EV_ALL_OFF = 8      /* all notes off / all sound off (CC 123, 120): chan */
+    MPE_EV_ALL_OFF = 8,     /* all notes off / all sound off (CC 123, 120): chan; master 1 (a zone master's): its whole
+                               zone, zone; else that channel's notes only */
+    MPE_EV_ZONES = 9        /* the input's zones or bend ranges changed (an MCM, RPN 0's data entry): chan, changed
+                               (MPE_CC_ZONES, MPE_CC_RANGE bits); the zones now in mpe_decoder.zones */
 };
 /* What to pass on of the message (mpe_decode's pass) */
 enum {
@@ -102,10 +106,11 @@ typedef struct {
     uint8_t note;           /* NOTE_ON, NOTE_OFF, POLY_PRESSURE, NOTE_EXPR */
     uint8_t velocity;       /* NOTE_ON; NOTE_OFF: the release velocity */
     uint8_t dim;            /* EXPR, MASTER, NOTE_EXPR: MPE_DIM_* */
-    uint8_t zone;           /* MASTER, NOTE_EXPR (master): 0 lower, 1 upper */
-    uint8_t master;         /* NOTE_EXPR: the zone master's part */
+    uint8_t zone;           /* MASTER, NOTE_EXPR (master), ALL_OFF (master): 0 lower, 1 upper */
+    uint8_t master;         /* NOTE_EXPR: the zone master's part; ALL_OFF: the whole zone (a master's) */
     uint8_t on;             /* SUSTAIN: down; NOTE_EXPR: a note on's starting value */
     uint8_t reset;          /* EXPR, MASTER, NOTE_EXPR: back to rest by reset all controllers (CC 121) */
+    uint8_t changed;        /* ZONES: MPE_CC_ZONES (the zones), MPE_CC_RANGE (a bend range) bits */
     uint32_t id;
     double value;
 } mpe_event;
@@ -137,9 +142,10 @@ int mpe_decode(mpe_decoder* d, const uint8_t* msg, uint32_t size, uint32_t id, m
 /* A new note's starting expression on a channel: its channel's values into ch (MPE_DIMS), its zone master's into
    master (a zone's channel: returns 1; a plain channel 0, master untouched) */
 int mpe_decode_note_start(const mpe_decoder* d, uint8_t chan, double* ch, double* master);
-/* The message to pass on the output's master channel (channel 1): out (3 bytes), its size returned (channel pressure
-   2, pitch bend and control changes 3, the rest as it came, at most 3) */
-int mpe_pass_master(const uint8_t* msg, uint32_t size, uint8_t* out);
+/* The message to pass on the output's master channel master (0..15: 0 a lower zone's, 15 an upper's;
+   mpe_encode_master): out (3 bytes), its size returned (channel pressure 2, pitch bend and control changes 3, the
+   rest as it came, at most 3) */
+int mpe_pass_master(const uint8_t* msg, uint32_t size, uint8_t master, uint8_t* out);
 /* The next stand-in id of a counter (skipping 0 when it wraps) */
 static inline uint32_t mpe_standin_id(uint32_t* counter, uint32_t origin) {
     *counter = (*counter + 1) & MPE_ID_COUNTER_MASK;

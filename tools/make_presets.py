@@ -712,7 +712,8 @@ def mpe_arp():
         "description": "The notes held on Port 1, arpeggiated (up, down or as pressed, over "
                        "1-4 octaves). Each note of the arp is made from the held note it plays "
                        "(its parent, during the parent's life), and the held note's pressure "
-                       "and pitch follow onto it while it sounds.",
+                       "and pitch follow onto it while it sounds. Only the arp's notes go on: "
+                       "the unit's thru forwards none of the held ones (Anton's midi.thru).",
         "devices": [("Controls", 1), ("Notes", 1)],
         "grid": grid, "labels": labels, "header": MPE_HEADER,
     }
@@ -732,7 +733,9 @@ def echo():
         "description": "Each note on Port 1 plays at once and again 1-4 times, Time ms apart, "
                        "each echo softer by Feedback. Each echo is made from the note it echoes "
                        "from that note's start (replay): the note's expressions (pressure, "
-                       "pitch) are replayed onto every echo, shifted to its start.",
+                       "pitch) are replayed onto every echo, shifted to its start. The note "
+                       "goes on once, as Echo's: the unit's thru forwards none of the input's "
+                       "notes (Anton's midi.thru).",
         "devices": [("Controls", 1), ("Notes", 1)],
         "grid": grid, "labels": labels, "header": MPE_HEADER,
     }

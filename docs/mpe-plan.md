@@ -152,7 +152,8 @@ there.
 ## As built (phase B, API 24; 2026-12-23)
 
 **B1, zynmpe vendored.** `third_party/zynmpe/` holds zynthian-ui's `zynlibs/zynmpe/*.c|*.h` at
-commit 8e79c5ba3 (`git show`, byte for byte; never edited here), built into the board layer
+commit 67c70ced9 (`git show`, byte for byte; never edited here; first 8e79c5ba3, re-vendored for
+zynmpe's fixes of the findings below), built into the board layer
 (CMakeLists.txt `ZYNMPE_SOURCES`, `-w`). `tests/vendored_test.py` compares them with that commit
 when the zynthian-ui checkout has it (else its working tree) and says so when the working tree has
 moved on. The glue is `host/bsp/hostmpe.h` (`HostMpeDecoder`, `HostMpeEncoder`, the settings
@@ -184,10 +185,12 @@ packed in a word so that one atomic store hands them to the audio thread).
   `"both"` (7 + 7), or `{"lower": n, "upper": n, "learn": bool, "bendRange": st,
   "masterBendRange": st}`; the standalone's `--mpe-in`. Without an MCM and with the default nothing
   changes.
-- **Around zynmpe** (two readings Anton needs otherwise, done in the glue without editing it):
-  RPN 0 on a member channel sets the bend range of every member channel of its zone (MPE 1.0;
-  zynmpe sets that channel's only; `mcm_changes.json`'s case), and All Notes Off / All Sound Off end
-  their channel's notes (zynmpe forgets every channel's).
+- **zynmpe's readings, as they are** (since 67c70ced9; the glue's workarounds of 8e79c5ba3 are
+  gone): RPN 0 on a member channel sets the bend range of every member channel of its zone (MPE
+  1.0 §2.4; `mcm_changes.json`'s case), All Notes Off / All Sound Off on a member or plain channel
+  end that channel's notes, on a zone's master the zone's (the decoder is fed them now), and the
+  `zoneChanges` count is the decoder's `MPE_EV_ZONES` with `MPE_CC_ZONES` (no comparing the zones
+  before and after). `tests/mpe.sim` checks a member's and the master's All Notes Off.
 - **Tests:** `tests/mpe_test.py` (ctest, CI arch and alpine) feeds each `tests/fixtures/mpe/*.json`
   stream into Port 1 of `tests/fixtures/mpethru` through a host-I/O port, at its frames and at real
   time, and compares what Lua gets with the fixture: the notes (key, channel, velocity) in order,
@@ -207,7 +210,8 @@ output's messages stay in frame order:
   0-96, "masterBendRange": 0-96, "sendBendRange": bool, "choke": bool, "release": ms}`, defaults
   lower, 15, 48, 2, true, false, 500; the standalone's `--mpe-out NAME[:SPEC]`. midi_out (the chain's)
   takes the settings of the lowest port encoded mpe. The upper zone is zynmpe's lower-zone encoding
-  with its channels mirrored (1 <-> 16): `mpe_encode` has only the lower zone.
+  is zynmpe's (`mpe_encode_set_zone`: the MCM on 16, voice v on channel 15 - v; the master's
+  messages through `mpe_pass_master` onto `mpe_encode_master`), no mirroring in the glue.
 - **The setup:** at the first cycle an output encodes mpe (the encoding turned on, a client
   started) and after a change of zone, voices or bend ranges: the MCM and the null RPN, then RPN 0
   (semitones, cents, null RPN) on the master and each member channel, at frame 0, before the
@@ -317,15 +321,9 @@ an Arch VM of the zynthian image (arch-zynthian-20261222, 4 vCPUs, jackd2's dumm
   two MPE streams merged onto one output.
 - Expressions over the note ring (N3) and MPE into zynthian's expander (phase C) unchanged.
 
-**For zynmpe (zynthian-ui `zynlibs/zynmpe`, to change there):**
-
-- `mpe_zones_cc`: RPN 0 on a member channel sets only that channel's range; MPE 1.0 (§2.4, "Pitch
-  Bend Sensitivity") applies a member's to every member channel of its zone. Anton sets the zone's
-  members after the call.
-- `mpe_decode` with `MPE_DEC_NOTES`: CC 120 / 123 on one channel forgets every channel's notes
-  (`n_notes = 0`); only that channel's (a master's: its zone's?) would match the MIDI spec. Anton
-  removes the channel's notes itself and does not feed it those two CCs.
-- `mpe_encode`: only the lower zone (MCM on channel 1, members 2..); an upper-zone option (or a
-  channel map) in `mpe_encode_init`. Anton mirrors the channels.
-- A "zones changed" result from `mpe_decode` (an MCM applied) would spare comparing
-  `mpe_zones_get` before and after.
+**For zynmpe (zynthian-ui `zynlibs/zynmpe`):** the four findings of phase B (a member's RPN 0
+for its zone, CC 120 / 123 per channel, an upper-zone encoder, a "zones changed" result) are
+zynmpe's since zynthian-ui 67c70ced9 (c0c552b07), vendored here; Anton's workarounds for them are
+removed. Left as zynmpe has it (zynthian-ui docs/zynmpe.md "Later"): one sustain pedal for the
+decoder, a member's CC 120 / 123 still passed onto the master (`MPE_PASS_MASTER`; Anton does not
+use the decoder's pass).

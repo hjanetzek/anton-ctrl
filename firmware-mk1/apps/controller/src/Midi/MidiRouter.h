@@ -4,6 +4,10 @@
 #include "MidiMessage.h"
 #include "Config/Router.h"
 #include "InstanceCallback.h"
+#ifdef ANTON_HOST
+#include "MidiOwner.h"
+#include "luaContext.h"
+#endif
 
 typedef bool (*router_callback_t)(MidiInput &midiInput,
                                   MidiMessage &midiMessage);
@@ -55,6 +59,43 @@ public:
     /** Messages the router could not forward to a DIN port because the
      *  port's buffer was full. See forwardToMidiIo(). */
     static uint32_t droppedToMidiIo;
+    /** The host's: channel messages not forwarded for a context that
+     *  turned the thru off (midi.thru(false)). */
+    static uint32_t thruStopped;
+
+    /* A message forwarded. On the host it is the same note as the one that
+     * came in (docs/note-ids-plan.md "The thru"): a note on, its note off
+     * and its poly pressure carry the input message's id (midiInNoteId: the
+     * router's when it came from zynthian's ring, else the input stage's
+     * stand-in), so the host's output knows it again past the port's buffer
+     * (midiNoteSentHook) and gives it no id of its own and no parent. */
+    static void forward(MidiInterface::Type interface,
+                        uint8_t port,
+                        MidiMessage &midiMessage)
+    {
+#ifdef ANTON_HOST
+        const MidiMessage::Type type = midiMessage.getType();
+        const bool note = (type == MidiMessage::Type::NoteOn)
+                          || (type == MidiMessage::Type::NoteOff)
+                          || (type == MidiMessage::Type::AfterTouchPoly);
+        const uint32_t id = note ? midiInNoteId : 0;
+        MidiSendNoteScope scope(id, 0, 0);
+        if ((id != 0) && midiNoteSentHook) {
+            midiNoteSentHook(midiOwnerTag,
+                             (uint8_t)interface,
+                             port,
+                             (uint8_t)type,
+                             midiMessage.getChannel(),
+                             midiMessage.getData1());
+        }
+#endif
+        MidiOutput::send(interface,
+                         port,
+                         midiMessage.getType(),
+                         midiMessage.getChannel(),
+                         midiMessage.getData1(),
+                         midiMessage.getData2());
+    }
 
     /* This runs on the timer interrupt, and a DIN port is a 31250 baud line
      * behind a small buffer. Writing to it when the buffer is full waits a
@@ -67,12 +108,7 @@ public:
     void forwardToMidiIo(uint8_t port, MidiMessage &midiMessage)
     {
         if (MidiOutput::canSend(MidiInterface::Type::MidiIo, port, 3)) {
-            MidiOutput::send(MidiInterface::Type::MidiIo,
-                             port,
-                             midiMessage.getType(),
-                             midiMessage.getChannel(),
-                             midiMessage.getData1(),
-                             midiMessage.getData2());
+            forward(MidiInterface::Type::MidiIo, port, midiMessage);
         } else {
             droppedToMidiIo++;
         }
@@ -87,36 +123,33 @@ public:
             return (true);
         }
 
+#ifdef ANTON_HOST
+        /* midi.thru(false) (LUA-API.md "Anton extensions"): the context the
+         * message is meant for plays the notes itself; its channel
+         * messages are not forwarded (system messages are: the clock,
+         * the transport) */
+        const uint8_t status = (uint8_t)midiMessage.getType();
+        if ((status >= 0x80) && (status < 0xF0) && !midiThruFor(midiOwnerTag)) {
+            thruStopped++;
+            return (true);
+        }
+#endif
+
         if (midiInput.getInterfaceType() == MidiInterface::Type::MidiUsbDev) {
             if (routerConfig.usbDevToMidiIo) {
                 forwardToMidiIo(midiInput.getPort(), midiMessage);
             }
             if (routerConfig.usbDevToUsbHost) {
-                MidiOutput::send(MidiInterface::Type::MidiUsbHost,
-                                 midiInput.getPort(),
-                                 midiMessage.getType(),
-                                 midiMessage.getChannel(),
-                                 midiMessage.getData1(),
-                                 midiMessage.getData2());
+                forward(MidiInterface::Type::MidiUsbHost, midiInput.getPort(), midiMessage);
             }
         }
 
         if (midiInput.getInterfaceType() == MidiInterface::Type::MidiIo) {
             if (routerConfig.midiIoToUsbDev) {
-                MidiOutput::send(MidiInterface::Type::MidiUsbDev,
-                                 midiInput.getPort(),
-                                 midiMessage.getType(),
-                                 midiMessage.getChannel(),
-                                 midiMessage.getData1(),
-                                 midiMessage.getData2());
+                forward(MidiInterface::Type::MidiUsbDev, midiInput.getPort(), midiMessage);
             }
             if (routerConfig.midiIoToUsbHost) {
-                MidiOutput::send(MidiInterface::Type::MidiUsbHost,
-                                 midiInput.getPort(),
-                                 midiMessage.getType(),
-                                 midiMessage.getChannel(),
-                                 midiMessage.getData1(),
-                                 midiMessage.getData2());
+                forward(MidiInterface::Type::MidiUsbHost, midiInput.getPort(), midiMessage);
             }
         }
 
@@ -125,12 +158,7 @@ public:
                 forwardToMidiIo(midiInput.getPort(), midiMessage);
             }
             if (routerConfig.usbHostToUsbDev) {
-                MidiOutput::send(MidiInterface::Type::MidiUsbDev,
-                                 midiInput.getPort(),
-                                 midiMessage.getType(),
-                                 midiMessage.getChannel(),
-                                 midiMessage.getData1(),
-                                 midiMessage.getData2());
+                forward(MidiInterface::Type::MidiUsbDev, midiInput.getPort(), midiMessage);
             }
         }
 

@@ -180,6 +180,11 @@ Notes:
   parent's lanes and expression (during the parent's life, or replayed from its start). With
   plain MIDI the presets do it themselves: MPE Arp sends the held note's expression to its arp
   notes, Echo replays the note's onto its echoes.
+- **The thru:** MPE Arp and Echo play the input's notes themselves, so they turn the unit's
+  router thru off for their notes (`midi.thru(false)`, API 25; the clock still passes): the next
+  device or zynthian's chain gets the arp's notes, or Echo's dry note (made from the input) and
+  its echoes, not the input's notes besides. Where the thru is on, a forwarded note keeps the
+  input's id (no new id, no parent).
 - **Ids that come in** are the host's stand-ins (per port and channel, a note off the key's
   oldest), or zynthian's own where Anton reads its router's ring (docs/note-ids-plan.md N2).
 - **With MPE** (tests/mpe_test.py, tests/mpe_jack_test.py): Expressive Steps' glides, swells

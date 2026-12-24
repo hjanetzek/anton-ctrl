@@ -57,9 +57,9 @@ int mpe_decode_note_start(const mpe_decoder* d, uint8_t chan, double* ch, double
     return 1;
 }
 
-int mpe_pass_master(const uint8_t* msg, uint32_t size, uint8_t* out) {
+int mpe_pass_master(const uint8_t* msg, uint32_t size, uint8_t master, uint8_t* out) {
     uint8_t type = msg[0] & 0xF0;
-    out[0] = type;
+    out[0] = (uint8_t)(type | (master & 0x0F));
     out[1] = size > 1 ? msg[1] & 0x7F : 0;
     out[2] = size > 2 ? msg[2] & 0x7F : 0;
     if (type == 0xD0) {
@@ -112,6 +112,19 @@ static int note_of_key(const mpe_decoder* d, uint8_t chan, uint8_t key, uint32_t
         if (d->n_chan[i] == chan && d->n_key[i] == key)
             return i;
     return -1;
+}
+
+/* All notes / sound off on channel c: its notes (MIDI 1.0: a channel mode message is its channel's; MPE 1.0 Table 1:
+   a receiver "cannot be expected to respond" on a member channel, so it may: ending the channel's notes keeps none
+   hanging, and a member channel's CC 120 is an encoder's choke, mpe_encode), a zone master's the zone's (MPE 1.0
+   §1.3: the master channel "conveys messages that apply to the entire Zone"; Table 1: CC 120 at the zone level) */
+static void notes_off(mpe_decoder* d, uint8_t c, int master) {
+    int zone = master ? mpe_zones_zone_of(&d->zones, c) : 0;
+    for (int i = d->n_notes - 1; i >= 0; --i) {
+        uint8_t nc = d->n_chan[i];
+        if (master ? mpe_zones_in_zone(&d->zones, nc) && mpe_zones_zone_of(&d->zones, nc) == zone : nc == c)
+            note_remove(d, i);
+    }
 }
 
 /* ---- Events ---- */
@@ -275,16 +288,24 @@ int mpe_decode(mpe_decoder* d, const uint8_t* msg, uint32_t size, uint32_t id, m
             break;
         case 120:
         case 123:
-            ev(out, &n, MPE_EV_ALL_OFF, c);
-            d->n_notes = 0;
+            e = ev(out, &n, MPE_EV_ALL_OFF, c);
+            e->master = (uint8_t)master;
+            e->zone = (uint8_t)(master ? mpe_zones_zone_of(&d->zones, c) : 0);
+            if (notes)
+                notes_off(d, c, master);
             p = MPE_PASS_MASTER;
             break;
         case 121:
             reset_expr(d, c, master, out, &n);
             p = MPE_PASS_MASTER;
             break;
-        default:
-            switch (mpe_zones_cc(&d->zones, c, d1, d2)) {
+        default: {
+            int r = mpe_zones_cc(&d->zones, c, d1, d2);
+            if (MPE_CC_CHANGES(r)) {
+                e = ev(out, &n, MPE_EV_ZONES, c);
+                e->changed = (uint8_t)MPE_CC_CHANGES(r);
+            }
+            switch (MPE_CC_KIND(r)) {
             case MPE_CC_MCM:
                 /* (never passed: the decoder's, not the synth's) */
                 break;
@@ -297,6 +318,7 @@ int mpe_decode(mpe_decoder* d, const uint8_t* msg, uint32_t size, uint32_t id, m
                 break;
             }
             break;
+        }
         }
         break;
     default:

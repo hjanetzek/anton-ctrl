@@ -123,12 +123,18 @@ send port1 80 43 00
 wait 300
 lua 1 print("ARPOFF " .. arp.describe())
 expect log lua: ARPOFF held= steps=[0-9]+ forwarded=[0-9]+ sounding=$
-# --- Echo: two echoes 100 ms apart, the note's pressure replayed onto each ---
+lua 1 print("ARPTHRU " .. tostring(midi.thru()))
+expect log lua: ARPTHRU false
+# --- Echo: two echoes 100 ms apart, the note's pressure replayed onto each;
+# the router's thru off (midi.thru(false), API 25): MIDI 1 (din1) gets
+# Echo's notes, not the input's besides ---
 load presets/MPE/Echo.eproj 1
 expect log preset loaded: name='Echo'
 wait 300
-lua 1 parameterMap.set(1, PT_VIRTUAL, 1, 50) parameterMap.set(1, PT_VIRTUAL, 2, 1)
+lua 1 parameterMap.set(1, PT_VIRTUAL, 1, 50) parameterMap.set(1, PT_VIRTUAL, 2, 1) print("ECHOTHRU " .. tostring(midi.thru()))
+expect log lua: ECHOTHRU false
 wait 50
+expect count din1 0 100000 ..
 send port1 90 3C 64
 wait 30
 send port1 A0 3C 40
@@ -146,6 +152,9 @@ expect port1 80 3C 00
 expect port1 80 3C 00
 lua 1 print("ECHO " .. echoState.describe())
 expect log lua: ECHO notes=1 echoes=2 replayed=2 pending=0
+expect count din1 1 1 90 3C 64
+expect count din1 1 1 90 3C 46
+expect count din1 3 3 80 3C
 # --- MPE in (B2): the standalone's input decoded at the firmware's delivery
 # (zynmpe, the zones learned from the MCM): a member channel's bend,
 # pressure and CC 74 its note's expression; the master's no note's; RPN 0
@@ -186,3 +195,22 @@ send port1 83 43 00
 wait 200
 lua 1 print("MPE4 " .. monitor.describe())
 expect log lua: MPE4 on=3 off=3 expr=5 unknown=0 sounding=0
+# All Notes Off (zynmpe since 67c70ced9): on a member channel that channel's
+# notes end (its bend no note's then), the other's keep theirs; on the
+# zone's master the zone's
+send port1 91 3C 64
+send port1 92 40 64
+wait 50
+send port1 B1 7B 00
+send port1 E1 00 50
+send port1 E2 00 50
+wait 200
+lua 1 print("MPE5 " .. monitor.describe())
+expect log lua: MPE5 on=5 off=3 expr=6 unknown=0
+send port1 B0 7B 00
+send port1 E2 00 30
+wait 200
+lua 1 print("MPE6 " .. monitor.describe())
+expect log lua: MPE6 on=5 off=3 expr=6 unknown=0
+send port1 81 3C 00
+send port1 82 40 00

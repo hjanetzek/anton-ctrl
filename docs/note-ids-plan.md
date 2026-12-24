@@ -250,3 +250,50 @@ held notes' `id` (whenNotes); anton.py's `ANTON_API_VERSION` 23.
 - The JACK path is the same code (`MidiCycle::cycle`) but tested only through the host-I/O port
   here; a JACK test with zynthian's real router waits for N1z in the VM.
 
+
+## As built: the thru (API 25; 2026-12-24)
+
+**The finding** (zynthian's tests with the real router): an Anton chain got every input note
+twice, ~33 frames apart. The firmware's MIDI router (firmware-mk1/apps/controller/src/Midi/
+MidiRouter.h: USB DEV, MIDI IO and USB HOST input forwarded to each other as the unit's settings
+say; Port 1 in to MIDI 1 and USB HOST 1 by default) sent the input note through the normal send
+path, so the host's output gave it a new Anton id with no parent: a second note beside the
+preset's own (Echo's dry note), not the input's.
+
+**The thru's ids.** A message the router forwards is the input's on the way out:
+
+- the id is given at reading, before the router (`hostInputNoteId`, TaskReadMidi.cpp; the tagged
+  input in hostmiditag.cpp, the standalone's ports in readMidi): the input stage's (a ring
+  record's: zynthian's id; else the audio thread's stand-in) or, where the bytes came another
+  way, the firmware's plain and MPE decoders' (once: `MidiMessageTransport::noteDecoded`; the
+  delivery no longer decodes it again);
+- the router forwards under `MidiInNoteScope` and `MidiSendNoteScope(id)`: a note on, its note
+  off and its poly pressure are noted pending (`midiNoteSentHook`) and met again past the port's
+  buffer (hostmidi.cpp `noteMetaOut`, poly pressure now too), so each carries the input's id,
+  no parent and no flags; one note on per id on each output (an output's table keys the id);
+- in the note ring the forwarded note is one record per note on with the input's id; on an
+  output encoded mpe it is one voice (zynmpe's allocator keys the id).
+
+**`midi.thru([on])`** (Lua, LUA-API.md "Anton extensions"; `PresetContext::midiThru`): false
+stops the router's thru of the **channel messages** meant for the context (notes, poly pressure,
+control and program changes, pitch bend, channel pressure: a preset that plays the notes itself
+also handles their expression, and a member channel's bend passed unchanged would bend its notes;
+it forwards what else it wants). **System messages** (the clock, Start, Stop, Song Position) and
+SysEx still pass, so a device after it keeps time. The context is the message's tag (the
+source's, libanton); the untagged input (the standalone's ports) the foreground's. A suspended
+context thrus as by default; the setting goes back to true when the context's Lua state closes
+(an unload, a reload). Answers the setting it had. Echo and MPE Arp (presets/MPE) turn it off in
+`preset.onReady`: the chain gets Echo's dry note (parent = the input, during its life) and its
+echoes (REPLAY), the arp's notes with their parents, not the input's besides.
+
+**Tests.** `build/thru_ids_test` (ctest; tests/thru_ids_test.c): two host-I/O chains with a fake
+router and a fake reader of Anton's ring, midi1 to the chain: a thru-only preset
+(tests/fixtures/thruids) - a port-only note one note on with the stand-in, a router note one note
+on with the router's id (its poly pressure and off the same), thru off none of note, poly
+pressure or CC, on again the id, encoded mpe one voice; Echo - four note ons of the key (the dry
+note and three echoes, each its own id, made from the input), no fifth. Without the change it
+counts five for Echo and new ids for the thru. `tests/noteids.sim` (the standalone: the thru on
+din1, off, the clock still, the error, a load turns it on), `tests/mpe.sim` (Echo and MPE Arp
+with the thru off, din1 has Echo's note once).
+
+**Not covered:** the router's SysEx thru (unchanged); per-port-map-output note rings.
