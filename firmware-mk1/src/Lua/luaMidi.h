@@ -131,6 +131,8 @@ int midi_portRoute(lua_State *L);
 /* note ids and per-note expression (API 22) */
 int midi_sendExpression(lua_State *L);
 int midi_parent(lua_State *L);
+/* the router's thru for the context (API 25) */
+int midi_thru(lua_State *L);
 /* "pitch" ("bend"), "pressure", "timbre": 1, 2, 3; 0 none */
 uint8_t midi_expressionKind(const char *name);
 #endif
@@ -214,6 +216,8 @@ static const luaL_Reg midi_functions[] = {
     /* Anton's: note ids and per-note expression (luaMidi.cpp) */
     { "sendExpression", midi_sendExpression },
     { "parent", midi_parent },
+    /* Anton's: the router's thru for this context (luaMidi.cpp) */
+    { "thru", midi_thru },
 #endif
     { NULL, NULL }
 };

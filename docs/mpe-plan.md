@@ -190,7 +190,7 @@ packed in a word so that one atomic store hands them to the audio thread).
   1.0 §2.4; `mcm_changes.json`'s case), All Notes Off / All Sound Off on a member or plain channel
   end that channel's notes, on a zone's master the zone's (the decoder is fed them now), and the
   `zoneChanges` count is the decoder's `MPE_EV_ZONES` with `MPE_CC_ZONES` (no comparing the zones
-  before and after).
+  before and after). `tests/mpe.sim` checks a member's and the master's All Notes Off.
 - **Tests:** `tests/mpe_test.py` (ctest, CI arch and alpine) feeds each `tests/fixtures/mpe/*.json`
   stream into Port 1 of `tests/fixtures/mpethru` through a host-I/O port, at its frames and at real
   time, and compares what Lua gets with the fixture: the notes (key, channel, velocity) in order,

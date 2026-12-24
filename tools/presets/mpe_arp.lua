@@ -201,5 +201,10 @@ local function paintArp(c)
 end
 
 function preset.onReady()
+    -- only the arp's notes go on, not the held ones too: the unit's router
+    -- forwards none of the input's (Anton's midi.thru, API 25)
+    if midi.thru then
+        midi.thru(false)
+    end
     startWidgets({ WIDGET }, paintArp)
 end

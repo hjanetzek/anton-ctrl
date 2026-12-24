@@ -14,7 +14,25 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API 24 (this version; ABI 1: additive only): MPE in and out
+ * API 25 (this version; ABI 1: additive only): the router's thru and
+ * note ids (docs/note-ids-plan.md "The thru"). A message the firmware's
+ * MIDI router forwards (USB DEV, MIDI IO and USB HOST input to each other,
+ * as the unit's settings say) is the input's note on the way out: its
+ * note on, note off and poly pressure keep the input message's id (the
+ * router's record's, else the input stage's stand-in), no id of their own
+ * and no parent ("Note ids" below). Lua: midi.thru([on]) (firmware-mk1/
+ * LUA-API.md "Anton extensions"): false stops the router's thru of the
+ * channel messages meant for the preset's context (a preset that plays the
+ * notes itself: presets/MPE Echo and MPE Arp do), the clock, the other
+ * system messages and SysEx still pass; true (the default) as before; back
+ * to true when the script ends. Behaviour: a forwarded note carries the
+ * input's id rather than a new one; nothing else changes for a preset
+ * that does not call midi.thru. zynmpe re-vendored (zynthian-ui
+ * 67c70ced9): a member's RPN 0 for its zone, CC 120 / 123 on a zone's
+ * master end the zone's notes (on another channel that channel's).
+ * Wrappers: anton.py's ANTON_API_VERSION.
+ *
+ * API 24 (ABI 1: additive only): MPE in and out
  * (docs/mpe-plan.md phase B, "As built (phase B)"), on zynthian's zynmpe
  * (third_party/zynmpe, vendored byte for byte). Decoding: a source's input
  * stage (its JACK client's, its host-I/O port's audio thread) decodes each
@@ -385,6 +403,16 @@
  *   (FIFO, per source, port and channel); poly pressure belongs to the
  *   newest. A note made from another (midi.parent) carries its parent, and
  *   with REPLAY the parent's modulation from its start.
+ *   The thru (API 25): what the firmware's MIDI router forwards from an
+ *   input to the other interfaces (Port 1 in to MIDI 1 and USB HOST 1, as
+ *   the unit's router settings say) is the input's note, not a new one:
+ *   its note on, note off and poly pressure carry the input message's id
+ *   (a router record's on Port 1, else the input stage's stand-in), no
+ *   parent, one note on per id on each output it reaches. A preset that
+ *   plays the notes itself turns the thru off for its context
+ *   (midi.thru(false): none of its channel messages forwarded; the clock
+ *   and the other system messages still), so that the chain gets only the
+ *   preset's notes (Echo's dry note, made from the input, and its echoes).
  *   Expressions (pitch in semitones, pressure and timbre 0..1) go with a
  *   note's id to each output it sounds on, where the output's encoding
  *   (the port map's "encoding", anton_source_ports) makes them what it
@@ -511,7 +539,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 24
+#define ANTON_API_VERSION 25
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -773,13 +801,16 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
  * output encoded "ids" (or the default), at its frame (jack_last_frame_time
  * + offset), only while a cursor is live: the note's id (0 for channel
  * messages and stray note offs), its parent (midi.parent), the flags
- * (0x20, ANTON_ZYNRING_MIDI_REPLAY: the parent's modulation from its
- * start; zynring.h has no name for it yet), zmip and zmop 0xFF, the
+ * (0x20, ANTON_ZYNRING_MIDI_REPLAY, zynring.h's ZYNRING_MIDI_REPLAY: the
+ * parent's modulation from its start), zmip and zmop 0xFF, the
  * source channel and key; a note's pressure as a poly pressure record,
  * its pitch and timbre not yet (no record kind). Once a cycle it calls
  * zynring_watchdog. Not from the audio thread: it returns when no cycle
  * uses the old ring any more (the caller may free it then; the in ring's
- * cursor given back). ANTON_EINVAL:
+ * cursor given back). The rings are the slot's, not the source's:
+ * anton_source_unload and anton_source_load keep them (a host-I/O port
+ * goes on writing and reading them), until they are replaced; detach with
+ * NULLs before freeing them. ANTON_EINVAL:
  * not such a ring, a slot out of range. */
 #define ANTON_ZYNRING_MIDI_REPLAY 0x20
 #define ANTON_NOTE_ID_ORIGIN 4

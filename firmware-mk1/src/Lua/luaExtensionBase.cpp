@@ -186,6 +186,8 @@ void closeLua(PresetContext &context)
         lua_close(context.L);
         context.L = nullptr;
     }
+    /* (the script that turned the thru off is gone) */
+    context.midiThru = true;
 
     sysexBlock_releaseAll(context);
 }

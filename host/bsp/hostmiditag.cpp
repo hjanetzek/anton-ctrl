@@ -348,10 +348,15 @@ void hostReadTaggedMidi(void)
                 continue;
             }
             MidiInput midiInput(message.getInterfaceType(), message.getPort());
-            /* the router's thru is sent for the context it was meant for */
+            /* the router's thru is sent for the context it was meant for,
+             * with the message's note id (MidiRouter.h) */
             MidiOwnerScope owner(batch[i].tag == midiTagTransport ? 0 : batch[i].tag);
-            if (!runRouteMessageCallback(midiInput, message)) {
-                continue;
+            hostInputNoteId(message);
+            {
+                MidiInNoteScope note(message.noteId, message.exprKind, message.exprValue);
+                if (!runRouteMessageCallback(midiInput, message)) {
+                    continue;
+                }
             }
             incomingQueueL2.push(message);
         }

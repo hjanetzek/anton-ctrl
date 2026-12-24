@@ -78,6 +78,11 @@ struct PresetContext {
      * with the record's flags (REPLAY: from the parent's start) */
     uint32_t midiParent = 0;
     uint8_t midiParentFlags = 0;
+    /* midi.thru(on) (the host's, LUA-API.md "Anton extensions"): false, the
+     * router's thru forwards none of the channel messages meant for this
+     * context (the script plays the notes itself); true again when its
+     * Lua state closes */
+    bool midiThru = true;
 };
 
 /** @brief The context of a Lua state (a coroutine shares its main state's). */
@@ -127,6 +132,12 @@ inline lua_State *foregroundLua(void)
 {
     return (foregroundContext().L);
 }
+
+/** @brief Whether the router's thru forwards the channel messages meant
+ *  for the context with @p tag (MidiOwner.h; 0: every one, the foreground's
+ *  setting): midi.thru, true but for a running context that turned it off
+ *  (made by the application). */
+bool midiThruFor(uint8_t tag);
 
 /** @brief Calls @p call for every context in memory (made by the
  *  application); the callback must not end a context. */

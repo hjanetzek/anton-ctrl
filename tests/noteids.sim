@@ -5,8 +5,9 @@
 # the arp generator's steps carry the held note's id as their parent, a
 # pattern's and a step's parent (an option and a step field, p:get,
 # p:render), a parent let go when its note ends, a note-triggered envelope
-# released only by the note that triggered it. Zynthian's ids through the
-# ring: build/note_ring_in_test.
+# released only by the note that triggered it; the router's thru and
+# midi.thru (API 25). Zynthian's ids through the ring:
+# build/note_ring_in_test, the thru's ids: build/thru_ids_test.
 expect log App initialisation completed
 wait 300
 load tests/fixtures/noteids/noteids.epr 1
@@ -67,3 +68,44 @@ lua 1 nidWhen = schedule.whenNotes({62}, function(device, held, match) print("WH
 send port1 90 3E 64
 expect log lua: WHEN true true
 send port1 80 3E 00
+# --- the router's thru (API 25): Port 1 in forwarded to MIDI 1 (din1; USB
+# HOST 1 has no device here) as it came (channel 6: the preset plays
+# nothing of it);
+# midi.thru(false) stops the channel messages for this preset, not the
+# clock; midi.thru(true) as before; a load starts with it on ---
+lua 1 print("THRU0 " .. tostring(midi.thru()))
+expect log lua: THRU0 true
+send port1 95 40 64
+wait 100
+expect din1 95 40 64
+send port1 85 40 00
+expect din1 85 40 00
+lua 1 print("THRU1 " .. tostring(midi.thru(false)) .. " " .. tostring(midi.thru()))
+expect log lua: THRU1 true false
+send port1 95 41 64
+send port1 A5 41 30
+send port1 B5 01 10
+send port1 F8
+wait 100
+send port1 85 41 00
+wait 100
+expect log NID on 6 65 100
+expect no din1 95 41
+expect no din1 A5 41
+expect no din1 B5 01
+expect no din1 85 41
+expect din1 F8
+lua 1 local ok, e = pcall(midi.thru, "off") print("THRU2 " .. tostring(midi.thru(true)) .. " " .. tostring(midi.thru()) .. " " .. tostring(ok))
+expect log lua: THRU2 false true false
+send port1 95 42 64
+expect din1 95 42 64
+send port1 85 42 00
+expect din1 85 42 00
+lua 1 midi.thru(false)
+load tests/fixtures/noteids/noteids.epr 1
+wait 300
+lua 1 print("THRU3 " .. tostring(midi.thru()))
+expect log lua: THRU3 true
+send port1 95 43 64
+expect din1 95 43 64
+send port1 85 43 00

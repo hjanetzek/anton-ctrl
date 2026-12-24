@@ -16,6 +16,7 @@
 #include "MiniLayout.h"
 
 uint32_t MidiRouter::droppedToMidiIo = 0;
+uint32_t MidiRouter::thruStopped = 0;
 
 void Controller::initialise(void)
 {

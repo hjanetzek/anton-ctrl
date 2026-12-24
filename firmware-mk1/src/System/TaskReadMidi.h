@@ -39,6 +39,13 @@ void readMidi(void);
 extern uint8_t readMidiUsbDevBudget;
 void processMidi(void);
 bool runRouteMessageCallback(MidiInput &midiInput, MidiMessage &midiMessage);
+#ifdef ANTON_HOST
+struct MidiMessageTransport;
+/** The host's: an incoming message's note id (and MPE expression) from the
+ *  firmware's decoders where the host gave none, once (noteDecoded); at
+ *  reading, before the router, so that the thru forwards the same note. */
+void hostInputNoteId(MidiMessageTransport &message);
+#endif
 void runOptionalCallbacks(MidiInput midiInput,
                           uint8_t channel,
                           MidiMessage::Type type,

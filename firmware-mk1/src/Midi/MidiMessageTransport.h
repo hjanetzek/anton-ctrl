@@ -87,4 +87,7 @@ public:
     uint32_t noteId = 0;
     uint8_t exprKind = 0;
     float exprValue = 0;
+    /* in, the host's: the firmware's delivery has given it its id already
+     * (hostInputNoteId, before the router: the thru keeps it) */
+    bool noteDecoded = false;
 };

@@ -643,6 +643,15 @@ an.source_unload(0); an.read_log(); an.destroy()
   `tests/mpe_test.py` (ctest, CI: `tests/fixtures/mpe` decoded and round-tripped, the settings,
   Expressive Steps and Echo encoded mpe), `tests/note_ring_in_test.c`, `tests/mpe.sim` and
   `tests/mpe_jack_test.py --jack` (the VM's `mpe` suite: JACK, and Surge XT as the MPE synth).
+- **The thru's note ids, `midi.thru` (API 25; `docs/note-ids-plan.md` "The thru"):** what the
+  firmware's MIDI router forwards (Port 1 in to MIDI 1 and USB HOST 1, ...) keeps the input's
+  note id (a forwarded note on, its off and poly pressure: no new id, no parent, one note on per
+  id); `midi.thru(false)` stops the router's thru of a preset's channel messages (the clock
+  still), for presets that play the notes themselves (Echo and MPE Arp do). zynmpe re-vendored
+  (zynthian-ui 67c70ced9: a member's RPN 0 zone-wide, CC 120 / 123 per channel, the upper zone's
+  encoder, `MPE_EV_ZONES`), Anton's workarounds gone. Tested in `tests/thru_ids_test.c` (ctest,
+  CI: a fake router, a thru-only preset and Echo, the note ons per key and id counted),
+  `tests/noteids.sim`, `tests/mpe.sim`.
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a

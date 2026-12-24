@@ -125,5 +125,11 @@ local function paintEcho(c)
 end
 
 function preset.onReady()
+    -- it plays the input's notes itself (the dry note, made from the
+    -- input): the unit's router forwards none of them (Anton's midi.thru,
+    -- API 25), so the next device gets each note once, not twice
+    if midi.thru then
+        midi.thru(false)
+    end
     startWidgets({ WIDGET }, paintEcho)
 end

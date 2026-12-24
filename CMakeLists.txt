@@ -575,6 +575,14 @@ if(TARGET libanton)
 	target_compile_options(note_ring_in_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(note_ring_in_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(note_ring_in_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# the router's thru keeps the input's note ids, midi.thru (API 25): a fake
+	# router, a thru-only preset and Echo (tests/thru_ids_test.c)
+	add_executable(thru_ids_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/thru_ids_test.c")
+	target_include_directories(thru_ids_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(thru_ids_test PRIVATE libanton Threads::Threads)
+	target_compile_options(thru_ids_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(thru_ids_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(thru_ids_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
 # --- tests: ctest --test-dir build (no JACK, no VM: the --jack variants and the
@@ -603,6 +611,9 @@ if(PYTHON3)
 			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
 		add_test(NAME note_ring_in_test COMMAND "$<TARGET_FILE:note_ring_in_test>"
 			--preset "${T}/fixtures/noteids/noteids.epr")
+		add_test(NAME thru_ids_test COMMAND "$<TARGET_FILE:thru_ids_test>"
+			--thru "${T}/fixtures/thruids/thruids.epr"
+			--echo "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
 		# under a host locale with a decimal comma (de_DE.UTF-8; a skip without one);
 		# anton.lv2's part when it is built
 		add_test(NAME locale_test COMMAND "${PYTHON3}" "${T}/locale_test.py"
