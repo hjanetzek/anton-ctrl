@@ -652,6 +652,22 @@ an.source_unload(0); an.read_log(); an.destroy()
   encoder, `MPE_EV_ZONES`), Anton's workarounds gone. Tested in `tests/thru_ids_test.c` (ctest,
   CI: a fake router, a thru-only preset and Echo, the note ons per key and id counted),
   `tests/noteids.sim`, `tests/mpe.sim`.
+- **Per-note modulation, expression targets made ahead (API 26; `docs/modulation.md`
+  "Per-note modulation"):** `modulation.envelope{ perNote = true }` and `modulation.lfo{
+  perNote = true }` keep a voice for each note (16 a modulation, keyed by the note's id: the
+  notes in, `notes = "in"`, the thru keeping their ids, or those the preset sends, `"out"`, or
+  both), each triggered by its note's on with its velocity, released by its own off, freed after
+  its release, the pool's oldest released voice stolen first; its values go to its note only,
+  as `{expression = kind}` (an MPE member channel's CC 74, pressure or bend; plain: pressure as
+  poly pressure). The `{expression}` targets, mono and per-note, are made ahead to the MIDI
+  horizon and placed at frames (T2's way), a note's values never before its note on; the MPE
+  encoder holds an expression that comes before its note's on for it (a note placed by its beat
+  lands a few frames after its time), sends a released note's in its tail, and drops a dropped
+  note's (Expressive Steps: unmatched 11 % -> 0). The preset `presets/MPE/Per_Note_Envelope`.
+  anton_stats "modulation" `exprAhead`, `exprRevisions`, `"voices"`; a source's
+  `expressionOrphaned`, `"mpe"` `"out"` `"waited"`. Tested in `tests/pernote.sim`,
+  `tests/mpe_test.py` (ctest, CI), `tests/pernote_rt_test.c` (ctest, CI: no allocation or lock
+  inside the cycle) and `tests/mpe_jack_test.py --jack` (the VM's `mpe` suite, Surge XT).
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a

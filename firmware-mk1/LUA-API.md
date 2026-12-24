@@ -479,7 +479,7 @@ makes it again at its load. Design and figures: docs/modulation.md in the host b
 | `steps(options)` | a step sequence: `values` (1-256), one a step, `glide` into each |
 | `stopAll()` | ends every modulation of the preset; answers how many |
 | `position()` | the preset's transport: beats (quarter notes), rolling, tempo (BPM) |
-| `stats()` | `rate`, `active` (the preset's), `allActive`, `samples`, `missed`, `sent`, `coalesced`, `dropped`, `errors`; on the host also `ahead` (samples published ahead of their time: the lane lookahead, anton.h) , `revisions` (its revision markers), `revisedRecords` (the samples they made again), `aheadSent` (parameter messages made ahead for a timed output) and `aheadRevisions` (their revisions) |
+| `stats()` | `rate`, `active` (the preset's), `allActive`, `samples`, `missed`, `sent`, `coalesced`, `dropped`, `errors`; on the host also `ahead` (samples published ahead of their time: the lane lookahead, anton.h) , `revisions` (its revision markers), `revisedRecords` (the samples they made again), `aheadSent` (parameter messages made ahead for a timed output) and `aheadRevisions` (their revisions), `exprAhead` (expression values made ahead, API 26) and `exprRevisions`, and the per-note voices' `voicesStarted`, `voicesReleased`, `voicesStolen`, `voicesFreed`, `voiceValues` (sent to their notes), `voiceUnmatched` (no such note), `voiceRevisions` |
 | `RATE` | 1000, samples a second |
 
 Options (each optional):
@@ -502,6 +502,8 @@ Options (each optional):
 | `legato` | envelope from notes: a note on while another of its notes is held does not start a new attack, the envelope goes on where it is (attack, decay or sustain); only the last held note's note off releases it. A note number counts once whatever its channel. `:trigger()` and `:release()` are unaffected | `false` |
 | `velocity` | envelope: the trigger's velocity scales the peak; a number 0-1 is how much (the peak `1 - v + v * velocity`; `true` is 1) | `false` |
 | `target` | one target table or a list of up to four (below) | none |
+| `perNote` | envelope, LFO (the host's, API 26): a voice for each note (below, "Per-note modulation"); its targets `{ expression = kind }` only | `false` |
+| `notes` | `perNote`: the notes it follows: `"in"` (those reaching the preset; the unit's thru keeps their ids on the way out), `"out"` (those the preset sends: its patterns', its script's), `"both"` | `"in"` |
 
 Targets:
 
@@ -520,11 +522,12 @@ Methods of a `Modulation`:
 | --- | --- |
 | `set(options)` | changes any option but `target` (a new rate goes on from the current phase); `true`, `false` when it has ended |
 | `stop()` | ends it; `true`, `false` when it had ended already |
-| `trigger([velocity])` | envelope: attack from where it is (velocity 0-1); LFO, steps: the cycle (sequence) from its start |
-| `release()` | envelope: release from where it is |
-| `value()` | the latest sample and its time (ms); nil when it has ended |
-| `valueAt(ms)` | the value at a time on the `schedule.now()` clock (for a synced one, near now) |
-| `get()` | its options: `kind`, `shape`, `rate`, `sync`, `phase`, `depth`, `offset`, `bipolar`, `width`, `legato` (an envelope's), `targets`, `samples` |
+| `trigger([velocity])` | envelope: attack from where it is (velocity 0-1); LFO, steps: the cycle (sequence) from its start. Per note: `trigger(velocity, id)`, a voice for the note `id` (one the preset sent: from when it went out) |
+| `release()` | envelope: release from where it is. Per note: `release([id])`, the voice of note `id` (`false`: none), every voice without one |
+| `value()` | the latest sample and its time (ms); nil when it has ended. Per note: the newest voice's |
+| `valueAt(ms)` | the value at a time on the `schedule.now()` clock (for a synced one, near now). Per note: `valueAt(ms, id)`, the voice of note `id` (nil: none) |
+| `voices()` | per note: its voices, oldest first, each `{ id, channel, key, velocity, start, placed, released, value }` (`start`: its note on's time, ms; `placed`: when its note on went out, nil not yet; `released`: its note off's time, nil while held; `value`: now) |
+| `get()` | its options: `kind`, `shape`, `rate`, `sync`, `phase`, `depth`, `offset`, `bipolar`, `width`, `legato` (an envelope's), `perNote` (and per note `notes`, `voices`: how many), `targets`, `samples` |
 | `isRunning()` | whether it has not ended |
 
 At most 16 modulations a preset (64 for all of them). Bad options raise ("failed: ..."); the
@@ -647,11 +650,37 @@ A modulation target for the notes, too: `{ expression = "pitch" | "pressure" | "
 modulation's value as that expression: pressure and timbre 0..1 (a bipolar LFO's -1..1 mapped
 there, then `offset + depth`), pitch `offset + depth * generator` times `range` semitones (default
 2; a unipolar generator mapped to -1..1). Sent when it changes, at most `rate` times a second
-(200 on the host), and to a note that starts at once. It is sent at the tick (not made ahead to the
-MIDI horizon as the parameter targets are).
+(200 on the host), and to a note that starts at once. On a timed output (API 26) made ahead to
+the MIDI horizon as the parameter targets are: each value at its time to the notes sounding then
+(from a millisecond after a note's on, before its off), placed at its frame; without one at the
+tick.
 
 ```lua
 modulation.lfo{ rate = 5, depth = 0.3, target = { expression = "pitch", range = 1 } }   -- vibrato
+```
+
+**Per-note modulation** (the host's, API 26; docs/modulation.md "Per-note modulation"): with
+`perNote = true` an envelope or an LFO keeps a voice for each note it follows (`notes`; `note`
+and `channel` filter them, as a note-triggered envelope's), up to 16, keyed by the note's id: the
+note's on starts it (an envelope's attack from 0, its peak by the note's velocity as `velocity`
+says; an LFO's phase 0 at the note's start), its own note off releases it, and it ends after its
+release (an ADSR's `release`, an AD's decay, an LFO's at the off); the pool full, a new note takes
+the oldest released voice, else the oldest. Its targets are `{ expression = kind }` only, each
+voice's value going to its own note (pitch, pressure, timbre: on an MPE output the note's member
+channel's bend, channel pressure, CC 74; plain MIDI only pressure, as poly pressure), through its
+release too; made ahead to the MIDI horizon on a timed output, never before the note's on.
+`sync`, `start` and `legato` are refused; at most 16 per-note modulations in all. An output encoded
+MPE keeps a released note's channel for its tail (the port map's `"mpe": {"release": ms}`, 500 by
+default): longer than the release, or the release's end finds no voice.
+
+```lua
+if modulation and modulation.stats().voicesStarted then       -- API 26
+    env = modulation.envelope{ perNote = true, attack = 0.02, decay = 0.4, sustain = 0.5,
+                               release = 0.4, velocity = 0.7, target = { expression = "timbre" } }
+    vib = modulation.lfo{ perNote = true, rate = 5, depth = 0.2,
+                          target = { expression = "pitch", range = 1 } }   -- each note's own vibrato
+end
+-- env:voices()[1].value, env:valueAt(schedule.now() + 50, id)
 ```
 
 ### Note ids and per-note expression — `src/Lua/luaMidi.cpp`
