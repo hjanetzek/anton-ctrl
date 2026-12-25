@@ -420,3 +420,28 @@ docs/modulation.md "Parents followed", docs/note-ids-plan.md "As built: one note
   record per note on, off and poly pressure), `tests/follow_rt_test.c`, `tests/follow.sim` (the
   Lua API), `tests/mpe.sim` (MPE Arp on the engine in the standalone), `tests/mpe_jack_test.py
   --jack` (the VM).
+- **The VM's figures** (`tools/vm-test.sh`, the quick set: Arch, arch-zynthian-20261222, 4 vCPUs,
+  jackd2's dummy driver at 48 kHz, 256 frames; every suite passed): MPE Arp encoded mpe over a
+  held A4 gliding 4 semitones (a bend every 10 ms): 16 arp notes on member channels, 21 of the held
+  note's bends on the arp notes sounding, each the parent's value exactly, every one the parent's
+  frame + 256 (one latency for all: the JACK graph's period between jacktest's output and its
+  input, the audio thread adding none), each arp note starting with the held note's bend (16 of
+  16); Surge XT (surge-xt-lv2 1.3.4 under zynthian's jalv) played by MPE Arp over a held A4
+  gliding an octave up (a 24-semitone member range): its notes at **440.0 / 440.1 Hz** before
+  the glide and **879.7-879.8 Hz** after it; no xrun, no MPE message without room. The other
+  figures as before (Expressive Steps worst 3.00 frames, Echo 250.001 / 249.978 ms, Per-Note
+  Envelope 786 / 784 frames within the dummy driver's drift, Surge XT 666.9 / 601.3 Hz).
+
+**Open (parents followed):**
+
+- The standalone (its JACK client, ALSA) and the sims do not follow: their input ids are given
+  at the firmware's delivery, which the audio thread does not see. The library's sources (JACK
+  clients, host-I/O ports) do.
+- On the "ids" encoding the followed values are plain's (poly pressure); zynthian's per-note
+  UMP expression records are N3.
+- A free-running pattern's step made within the lookahead (30 ms) before it stops has gone out:
+  MPE Arp can play one note on and its off at one frame just after the last held note's release.
+- MPE Arp's steps are filled again by its script when the held notes change (a millisecond or two
+  after the note, on the firmware thread); the steps' times are the engine's. A pattern mode
+  reading the held notes itself (the plan's live arpeggiator) is not built.
+
