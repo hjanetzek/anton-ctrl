@@ -2601,7 +2601,8 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              ",\"dedupe\":{\"ons\":%llu,\"offs\":%llu,\"expressions\":%llu,\"evicted\":%llu},"
              "\"follow\":{\"parents\":%llu,\"evicted\":%llu,\"children\":%llu,\"full\":%llu,"
              "\"starts\":%llu,\"passed\":%llu,\"overflow\":%llu,\"sounding\":%d,"
-             "\"soundingChildren\":%d,\"afterEnd\":%llu,\"afterEndOffs\":%llu}",
+             "\"soundingChildren\":%d,\"afterEnd\":%llu,\"afterEndOffs\":%llu,"
+             "\"wide\":%llu,\"wideEvicted\":%llu}",
              (unsigned long long)stats.dupOns, (unsigned long long)stats.dupOffs,
              (unsigned long long)stats.dupExpressions, (unsigned long long)stats.dupEvicted,
              (unsigned long long)stats.followParents, (unsigned long long)stats.followEvicted,
@@ -2609,7 +2610,8 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              (unsigned long long)stats.followStarts, (unsigned long long)stats.followPassed,
              (unsigned long long)stats.followOverflow, stats.followSounding,
              stats.followSoundingChildren, (unsigned long long)stats.followAfterEnd,
-             (unsigned long long)stats.followAfterEndOffs);
+             (unsigned long long)stats.followAfterEndOffs, (unsigned long long)stats.followWide,
+             (unsigned long long)stats.followGroupsEvicted);
     return out + text;
 }
 

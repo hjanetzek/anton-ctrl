@@ -120,6 +120,22 @@ struct HostMpeOutSettings {
 
 /* --- decoding (B2) --- */
 
+/* a channel-wide expression (API 28, hostfollow.h): a zone master's bend,
+ * pressure or CC 74 (MPE 1.0: the whole zone's), or a plain channel's; its
+ * group (hostMpeGroupOf), kind (HostExpr*) and value (pitch in semitones
+ * over that channel's bend range) */
+struct HostMpeWide {
+    uint8_t group;
+    uint8_t kind;
+    float value;
+};
+/* the groups: a plain channel 0-15, the lower zone, the upper */
+static const uint8_t hostMpeGroupLower = 16;
+static const uint8_t hostMpeGroupUpper = 17;
+static const int hostMpeGroups = 18;
+/* at most per message (CC 121: all three) */
+static const int hostMpeMaxWide = 3;
+
 struct HostMpeDecoder {
     mpe_decoder d;
     bool on = true;
@@ -127,6 +143,8 @@ struct HostMpeDecoder {
     /* the expressions given notes, the zone changes learned, the channels
      * whose role a record's flags set (marked) */
     uint64_t expressions = 0, zoneChanges = 0, marked = 0;
+    /* (API 28) the channel-wide expressions given (decode's wide) */
+    uint64_t wides = 0;
 
     HostMpeDecoder()
     {
@@ -184,19 +202,38 @@ struct HostMpeDecoder {
         }
     }
 
+    /* the group of a note or message on chan (0-15): its zone's (a member
+     * or master channel: hostMpeGroupLower, hostMpeGroupUpper), else the
+     * plain channel's own (0-15) */
+    uint8_t groupOf(uint8_t chan) const
+    {
+        chan &= 0x0F;
+        if (mpe_zones_role(&d.zones, chan) == MPE_ROLE_PLAIN) {
+            return chan;
+        }
+        return mpe_zones_zone_of(&d.zones, chan) ? hostMpeGroupUpper : hostMpeGroupLower;
+    }
+
     /* a channel message (1-3 bytes) of the input with its note's id (0
      * none) and its record's flags (0: none, or not from a ring): the
      * expression it gives a note (a member channel's bend, pressure, CC 74:
      * the newest note on the channel), its id, kind (HostExpr*) and value;
-     * false none */
+     * false none. wide (hostMpeMaxWide, may be null): the channel-wide
+     * expressions it gives (a zone master's: its zone's; a plain
+     * channel's: that channel's, with decoding off too), their number into
+     * *wideCount */
     bool decode(const uint8_t *data, size_t length, uint32_t id, uint32_t *noteId, uint8_t *kind,
-                float *value, uint8_t flags = 0)
+                float *value, uint8_t flags = 0, HostMpeWide *wide = nullptr,
+                int *wideCount = nullptr)
     {
+        if (wideCount) {
+            *wideCount = 0;
+        }
         if (length < 2 || data[0] < 0x80 || data[0] >= 0xF0) {
             return false;
         }
         const bool flagged = (flags & (hostNoteFlagMpe | hostNoteFlagMaster)) != 0;
-        if (!on && !flagged) {
+        if (!on && !flagged && !wide) {
             return false;
         }
         const uint8_t type = data[0] & 0xF0;
@@ -204,12 +241,27 @@ struct HostMpeDecoder {
         if (flagged) {
             mark(chan, (flags & hostNoteFlagMaster) != 0);
         }
-        const bool member = mpe_zones_role(&d.zones, chan) == MPE_ROLE_MEMBER;
+        /* (decoding off: no zones, every channel plain; decoded for the
+         * channels' own values and bend ranges only) */
+        const bool member = (on || flagged) && mpe_zones_role(&d.zones, chan) == MPE_ROLE_MEMBER;
         mpe_event events[MPE_DEC_MAX_EVENTS];
         const int n = mpe_decode(&d, data, (uint32_t)length, id, events, nullptr);
         for (int i = 0; i < n; i++) {
-            if (events[i].kind == MPE_EV_ZONES && (events[i].changed & MPE_CC_ZONES)) {
+            const mpe_event &e = events[i];
+            if (e.kind == MPE_EV_ZONES && (e.changed & MPE_CC_ZONES)) {
                 zoneChanges++;
+            }
+            const bool plain = e.kind == MPE_EV_EXPR
+                               && mpe_zones_role(&d.zones, e.chan) == MPE_ROLE_PLAIN;
+            if (wide && wideCount && *wideCount < hostMpeMaxWide
+                && (e.kind == MPE_EV_MASTER || plain) && e.dim < 3) {
+                HostMpeWide &w = wide[(*wideCount)++];
+                w.group = e.kind == MPE_EV_MASTER
+                              ? (e.zone ? hostMpeGroupUpper : hostMpeGroupLower)
+                              : (uint8_t)(e.chan & 0x0F);
+                w.kind = (uint8_t)(HostExprPitch + e.dim);
+                w.value = (float)e.value;
+                wides++;
             }
         }
         if (!member || (type != 0xE0 && type != 0xD0 && type != 0xB0)) {

@@ -56,7 +56,22 @@
  * "follow" {"afterEnd","afterEndOffs"} (note ons and their note offs not
  * placed, an output each), "mpe" "in" "marked" (channels whose role a mark
  * set); "modulation" "afterParent" (steps not made, notes made and not
- * sent dropped: their step's parent ended).
+ * sent dropped: their step's parent ended). Channel-wide expression
+ * followed (docs/modulation.md "Parents followed"): a parent's zone
+ * master's bend, channel pressure and CC 74 (its input decoding MPE: a
+ * member note or one on the master channel; MPE 1.0, the whole zone's;
+ * the router's MASTER-flagged records) or, the input not MPE there, its
+ * own plain channel's pass on to its children with its per-note ones:
+ * pitch the bend in semitones (the channel's range: the port map's
+ * "masterBendRange", 2 by default, or RPN 0 on the channel) added to the
+ * parent's per-note pitch, pressure and timbre the parent's per-note value
+ * if it has one, else the channel-wide one; times the amount, in the
+ * starting values too, to every sounding child of every parent of the zone
+ * or channel at its frame, through the same encoders. anton_stats: a
+ * source's "jack" and "hostio" "follow" {"wide" (channel-wide values taken
+ * in), "wideEvicted" (zones or channels let go, the table of 16 full)}.
+ * Behaviour: a keygrid in channel mode under zynthian and a plain
+ * keyboard's pitch wheel bend MPE Arp's notes; midi.thru(false) as before.
  *
  * API 27 (ABI 1: additive only): parents followed, one note
  * on per id, MPE Arp on the engine's arp (docs/modulation.md "Parents
@@ -1815,8 +1830,10 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * passed on, a child and output each), "overflow" (beyond 256 a cycle),
  * "sounding", "soundingChildren" (now); API 28: "afterEnd" note ons of
  * children not placed at or after their parent's end, "afterEndOffs"
- * their note offs; "mpe" "in" "marked" channels whose MPE role a ring
- * record's mark set),
+ * their note offs, "wide" channel-wide values taken in (a zone master's
+ * bend, pressure, CC 74; a plain channel's), "wideEvicted" zones or
+ * channels let go (16 kept); "mpe" "in" "marked" channels whose MPE role a
+ * ring record's mark set),
  * and "ports" "outputs"[ID]."mpe", "inputs"[ID]."mpe": the settings); "jack"'s transport fields are the host's
  * transport's from either backend ("client" "hostio:SLOT" when a host-I/O
  * port runs the follower). "jack" is the runtime's: its

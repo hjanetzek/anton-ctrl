@@ -615,6 +615,17 @@ if(TARGET libanton)
 	target_compile_options(note_expr_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(note_expr_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(note_expr_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# (API 28) channel-wide expression followed: MPE Arp under a zone master's and a
+	# plain channel's bend, pressure, CC 74, the ring and encoded mpe
+	# (tests/follow_wide_test.c; docs/modulation.md "Parents followed")
+	add_executable(follow_wide_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/follow_wide_test.c"
+		"${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_ump.c")
+	target_include_directories(follow_wide_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+		"${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynring" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe")
+	target_link_libraries(follow_wide_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS} m)
+	target_compile_options(follow_wide_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(follow_wide_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(follow_wide_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 	set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_ump.c"
 		PROPERTIES COMPILE_OPTIONS "-w")
 	# the router's thru keeps the input's note ids, midi.thru (API 25): a fake
@@ -659,6 +670,8 @@ if(PYTHON3)
 			--preset "${T}/fixtures/noteids/noteids.epr")
 		add_test(NAME ringexpr_unit_test COMMAND "$<TARGET_FILE:ringexpr_unit_test>")
 		add_test(NAME follow_unit_test COMMAND "$<TARGET_FILE:follow_unit_test>")
+		add_test(NAME follow_wide_test COMMAND "$<TARGET_FILE:follow_wide_test>"
+			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/MPE_Arp.eproj")
 		add_test(NAME note_expr_test COMMAND "$<TARGET_FILE:note_expr_test>"
 			--preset "${T}/fixtures/noteexpr/noteexpr.epr")
 		add_test(NAME thru_ids_test COMMAND "$<TARGET_FILE:thru_ids_test>"
