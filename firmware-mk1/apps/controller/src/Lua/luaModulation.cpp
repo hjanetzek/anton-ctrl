@@ -3518,7 +3518,7 @@ size_t modulation_describe(char *buffer, size_t size)
     for (const Modulation &m : modulations) {
         active += m.used ? 1 : 0;
     }
-    char patternFigures[256];
+    char patternFigures[512];
     pattern_describe(patternFigures, sizeof patternFigures);
     const int n = snprintf(buffer,
                            size,

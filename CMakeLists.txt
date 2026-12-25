@@ -597,6 +597,13 @@ if(TARGET libanton)
 	target_compile_options(ringexpr_unit_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(ringexpr_unit_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(ringexpr_unit_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# a parent's end and its children around it (host/bsp/hostfollow.h;
+	# tests/follow_unit_test.cpp)
+	add_executable(follow_unit_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/follow_unit_test.cpp")
+	target_include_directories(follow_unit_test PRIVATE "${HOST}/bsp")
+	target_compile_options(follow_unit_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(follow_unit_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(follow_unit_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 	# N3 (API 28): a note's expression as a UMP record in the note rings, both
 	# ways, against zynthian's own helpers (zynring.h, zynmpe's mpe_ump.c) as a
 	# fake router and reader (tests/note_expr_test.c; note-ids-plan "As built (N3)")
@@ -651,6 +658,7 @@ if(PYTHON3)
 		add_test(NAME note_ring_in_test COMMAND "$<TARGET_FILE:note_ring_in_test>"
 			--preset "${T}/fixtures/noteids/noteids.epr")
 		add_test(NAME ringexpr_unit_test COMMAND "$<TARGET_FILE:ringexpr_unit_test>")
+		add_test(NAME follow_unit_test COMMAND "$<TARGET_FILE:follow_unit_test>")
 		add_test(NAME note_expr_test COMMAND "$<TARGET_FILE:note_expr_test>"
 			--preset "${T}/fixtures/noteexpr/noteexpr.epr")
 		add_test(NAME thru_ids_test COMMAND "$<TARGET_FILE:thru_ids_test>"

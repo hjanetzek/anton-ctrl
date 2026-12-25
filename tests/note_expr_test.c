@@ -33,6 +33,13 @@
  * - a free-running pattern's step glide and pressure, a per-note pitch
  *   envelope on a note out: every record after its note's on, none after its
  *   off (the envelope's release counted "ended");
+ * - the release (docs/note-ids-plan.md "As built: children after their
+ *   parent's end"): a free-running pattern (32 steps a second) of children
+ *   of a router note following its pitch 2.0, the note released after
+ *   holds that sweep across the step (24 of them): no child with its note
+ *   on and note off record at one frame, every child's pitch record 2.0
+ *   right after its note on, the children made past the release dropped
+ *   (none of their records on the ring) and counted;
  * - every record of Anton's ring in frame order;
  * - no allocation and no lock inside the cycle (tests/rt_inside.h; glibc
  *   only, not under a sanitizer).
@@ -829,6 +836,75 @@ int main(int argc, char **argv)
               "note's id after its on (peak 12)");
         check(off >= 0 && beyond == 0 && RING("ended") - ended0 > 0,
               "none after its note off: the release's values not written (ring ended)");
+    }
+
+    /* --- the release: children after their parent's end --- */
+    {
+        const int rec0 = atomic_load(&recordCount);
+        const int l0 = lineCount;
+        const long long after0 = statOf("\"follow\":{", "afterEnd");
+        const long long offs0 = statOf("\"follow\":{", "afterEndOffs");
+        uint32_t parents[24];
+        for (int i = 0; i < 24; i++) {
+            parents[i] = routerId(300 + (uint32_t)i);
+            const uint32_t frame = (uint32_t)(i * 37) % FRAMES;
+            route1(msg(0x95, 60, 100, parents[i], TO_BOTH, frame));
+            route1(expr(MPE_DIM_PITCH, 5, 60, 2.0, parents[i], frame));
+            usleep((useconds_t)(110000 + (i * 1300) % 31250));
+            route1(msg(0x85, 60, 0, parents[i], TO_BOTH, (frame + 101) % FRAMES));
+            usleep(80000);
+        }
+        usleep(200000);
+        const int to = atomic_load(&recordCount);
+        int children = 0, zero = 0, started = 0, unended = 0, foreign = 0;
+        for (int i = rec0; i < to; i++) {
+            const zynring_midi *m = &records[i].r;
+            if (!isOn(m) || m->data[0] != 0x95 || m->data[1] != 72) {
+                continue;
+            }
+            int ours = 0;
+            for (int k = 0; k < 24; k++) {
+                ours += m->parent == parents[k];
+            }
+            if (!ours) {
+                foreign++;
+                continue;
+            }
+            children++;
+            const int off = offIndex(i, m->id);
+            if (off < 0) {
+                unended++;
+            } else if (records[off].r.frame == m->frame) {
+                zero++;
+            }
+            int idx[16], dim[16];
+            double val[16];
+            const int n = exprsOf(i, m->id, idx, dim, val, 16);
+            int start = 0;
+            for (int k = 0; k < n && k < 16; k++) {
+                start += dim[k] == MPE_DIM_PITCH && fabs(val[k] - 2.0) < 1e-6
+                         && records[idx[k]].r.frame == m->frame;
+            }
+            started += start > 0;
+        }
+        printf("(the release: %d note ons on channel 6 into Lua)\n",
+               linesLike(l0, "NEX on 6 60 100", 24, 2000, NULL));
+        const long long dropped = statOf("\"follow\":{", "afterEnd") - after0;
+        const long long droppedOffs = statOf("\"follow\":{", "afterEndOffs") - offs0;
+        char what[320];
+        snprintf(what, sizeof what,
+                 "the release: %d children over 24 holds, %d with their note on and off record "
+                 "at one frame, %d starting at the parent's pitch 2.0 at their note on's frame, "
+                 "%d without a note off, %d not ours",
+                 children, zero, started, unended, foreign);
+        check(children > 24 * 2 && zero == 0 && started == children && unended == 0
+                  && foreign == 0,
+              what);
+        snprintf(what, sizeof what,
+                 "the release: %lld children made past their parent's end not placed (%lld note "
+                 "offs with them; the ring has none of them)",
+                 dropped, droppedOffs);
+        check(dropped > 0 && droppedOffs == dropped, what);
     }
 
     /* --- every record in frame order --- */

@@ -151,6 +151,10 @@ namespace
          * 0xFF: the pattern's; and the part of them, < 0: the pattern's */
         uint8_t follow = 0xFF;
         float amount = -1;
+        /* its own parent's note ended (pattern_parentEnded): a rest until
+         * the step is set again (an arpeggiator's step of a note let go,
+         * until the script fills the steps again) */
+        bool parentGone = false;
     };
 
     struct Pattern {
@@ -259,6 +263,9 @@ namespace
     /* note ons with a parent; parents let go as their note ended */
     volatile uint64_t parentNotes = 0;
     uint64_t parentsEnded = 0;
+    /* steps not made, and note ons made but not sent dropped, as their
+     * step's own parent had ended */
+    volatile uint64_t afterParent = 0;
     /* the longest the interrupt went without running (a stall of the
      * firmware thread), since the last stats(true) */
     volatile uint32_t gapMaxUs = 0;
@@ -733,6 +740,11 @@ namespace
         const double msB = 1000.0 / t.usPerBeat;
         const int note = clampNote((int)s.note + p.transpose + 12 * p.octave);
         bool plays = s.active && !p.mute && (note >= 0);
+        if (plays && s.parentGone) {
+            /* made from a note that has ended: not made */
+            plays = false;
+            afterParent = afterParent + 1;
+        }
         if (plays && (s.probability < 1.0f)) {
             plays = hash01(p.seed, k, 1) < (double)s.probability;
         }
@@ -1346,6 +1358,8 @@ namespace
     void readStep(lua_State *L, int index, Step &s, const Defaults &d, bool fresh)
     {
         index = lua_absindex(L, index);
+        /* (set again: it plays) */
+        s.parentGone = false;
         if (fresh) {
             s = Step();
             s.note = d.note;
@@ -2729,6 +2743,20 @@ void pattern_parentEnded(PresetContext &context, uint32_t id)
         return;
     }
     __disable_irq();
+    /* the notes made from a step's own parent and not sent yet: not
+     * played (the step's own parent ends its notes; a pattern's parent
+     * leaves them playing on without one, below) */
+    for (size_t e = 0; e < eventCount;) {
+        const auto &ev = events[e];
+        const Pattern &p = patterns[ev.pattern];
+        if ((ev.kind == KindOn) && (ev.parent == id) && (p.owner == &context) && (ev.step >= 0)
+            && (ev.step < MaxSteps) && (p.steps[ev.step].parent == id)) {
+            removeEventAt(e);
+            afterParent = afterParent + 1;
+        } else {
+            e++;
+        }
+    }
     for (Pattern &p : patterns) {
         if (!p.used || (p.owner != &context)) {
             continue;
@@ -2740,6 +2768,8 @@ void pattern_parentEnded(PresetContext &context, uint32_t id)
         for (Step &s : p.steps) {
             if (s.parent == id) {
                 s.parent = 0;
+                /* (its steps from now on not made) */
+                s.parentGone = true;
                 parentsEnded++;
             }
         }
@@ -2788,6 +2818,8 @@ void pattern_stats(lua_State *L)
     lua_setfield(L, -2, "parents");
     lua_pushinteger(L, (lua_Integer)parentsEnded);
     lua_setfield(L, -2, "parentsEnded");
+    lua_pushinteger(L, (lua_Integer)afterParent);
+    lua_setfield(L, -2, "afterParent");
     lua_pushinteger(L, (lua_Integer)lateMaxUs);
     lua_setfield(L, -2, "lateUs");
     lua_pushinteger(L, (lua_Integer)lateNotes);
@@ -2819,7 +2851,7 @@ size_t pattern_describe(char *buffer, size_t size)
                            "\"patterns\":%d,\"notes\":%llu,\"noteOffs\":%llu,\"timedNotes\":%llu,"
                            "\"lateUs\":%lu,\"gapUs\":%lu,\"lateNotes\":%llu,\"skippedSteps\":%llu,"
                            "\"droppedEvents\":%llu,\"expressions\":%llu,\"parents\":%llu,"
-                           "\"parentsEnded\":%llu",
+                           "\"parentsEnded\":%llu,\"afterParent\":%llu",
                            active,
                            (unsigned long long)notesOn,
                            (unsigned long long)notesOff,
@@ -2831,6 +2863,7 @@ size_t pattern_describe(char *buffer, size_t size)
                            (unsigned long long)droppedEvents,
                            (unsigned long long)exprSent,
                            (unsigned long long)parentNotes,
-                           (unsigned long long)parentsEnded);
+                           (unsigned long long)parentsEnded,
+                           (unsigned long long)afterParent);
     return ((n < 0) ? 0 : std::min((size_t)n, size - 1));
 }

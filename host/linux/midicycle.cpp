@@ -191,6 +191,8 @@ struct CycleEvent {
     /* (N3) an expression without a message (length 0): its note's channel
      * and key */
     uint8_t exprChannel, exprKey;
+    /* a note ring's record's flags (0 none): MPE, MASTER for the decoder */
+    uint8_t ringFlags;
 };
 const size_t maxCycleEvents = 1024;
 /* the note ring's records taken a cycle (more: the rest the next cycle) */
@@ -291,6 +293,58 @@ struct MidiCycle::Impl {
         }
         return false;
     }
+    void rememberDroppedOn(int p, uint32_t id)
+    {
+        droppedOns[p][droppedOnsNext[p]] = id;
+        droppedOnsNext[p] = (uint8_t)((droppedOnsNext[p] + 1) % droppedOnsKept);
+    }
+    /* the audio thread's: the ids of the children whose note on was not
+     * placed on output p because their parent had ended at or before it
+     * (afterParentEnd), so that their note offs and poly pressure are not
+     * placed either */
+    uint32_t afterEndIds[outPorts + 1][droppedOnsKept] = {};
+    uint8_t afterEndNext[outPorts + 1] = {};
+    uint64_t afterEndOns = 0, afterEndOffs = 0;
+    std::atomic<uint64_t> followAfterEnd{ 0 }, followAfterEndOffs{ 0 };
+    /* a note message for output p made "during the parent's life" (a parent,
+     * no REPLAY flag) at frame of this cycle (its own: before any clamping)
+     * whose parent's note off came in at or before that frame (the parent's
+     * end on the outputs' timeline: where a message the firmware sent at the
+     * note off's time lands): true, not to be placed; its note off and poly
+     * pressure after it the same (docs/note-ids-plan.md "As built: children
+     * after their parent's end") */
+    bool afterParentEnd(int p, const uint8_t *data, uint32_t length, uint32_t id,
+                        uint32_t parent, uint8_t flags, int64_t frame, uint64_t cycleStart,
+                        uint64_t latency)
+    {
+        if (length < 2 || !id || p < 0 || p > outPorts) {
+            return false;
+        }
+        const uint8_t type = data[0] & 0xF0;
+        if (type == 0x90 && length >= 3 && data[2] > 0) {
+            if (!follow.afterEnd(parent, flags, frame, cycleStart, latency, rate)) {
+                return false; /* made in its life (or none, or a replay): plays */
+            }
+            afterEndIds[p][afterEndNext[p]] = id;
+            afterEndNext[p] = (uint8_t)((afterEndNext[p] + 1) % droppedOnsKept);
+            /* (its expressions not placed either) */
+            rememberDroppedOn(p, id);
+            afterEndOns++;
+            return true;
+        }
+        if (type != 0x80 && type != 0x90 && type != 0xA0) {
+            return false;
+        }
+        for (int k = 0; k < droppedOnsKept; k++) {
+            if (afterEndIds[p][k] == id) {
+                if (type != 0xA0) {
+                    afterEndOffs++;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
     std::atomic<uint64_t> ringRecords{ 0 };
     std::atomic<uint64_t> ringDropped{ 0 };
     std::atomic<uint64_t> ringNoReader{ 0 };
@@ -321,6 +375,7 @@ struct MidiCycle::Impl {
     HostMpeEncoder mpeOut[outPorts + 1];
     mpe_msg mpeMessages[hostMpeMaxMessages];
     uint64_t framesRun = 0; /* the frames of the cycles so far (the tails' clock) */
+    std::atomic<uint64_t> mpeMarked{ 0 };
     std::atomic<uint64_t> mpeExpressionsIn{ 0 }, mpeZoneChanges{ 0 }, mpeNotes{ 0 },
         mpeSteals{ 0 }, mpeSetups{ 0 }, mpeExpressionsOut{ 0 }, mpeUnmatched{ 0 }, mpeEnds{ 0 },
         mpeFreed{ 0 }, mpeDropped{ 0 }, mpeWaited{ 0 };
@@ -396,7 +451,8 @@ struct MidiCycle::Impl {
      * id, 0 none) or a stand-in, and the expression it carries: the plain
      * decoder (poly pressure as pressure) */
     void addEvent(uint64_t timeUs, uint32_t frame, uint8_t port, const uint8_t *data,
-                  uint32_t length, bool fromRing = false, uint32_t ringId = 0)
+                  uint32_t length, bool fromRing = false, uint32_t ringId = 0,
+                  uint8_t ringFlags = 0)
     {
         if (cycleCount >= maxCycleEvents) {
             droppedIn++;
@@ -410,6 +466,7 @@ struct MidiCycle::Impl {
         e.data = data;
         e.length = length;
         e.exprChannel = e.exprKey = 0;
+        e.ringFlags = fromRing ? ringFlags : 0;
         if (fromRing && ringId != 0) {
             /* the record's id; its poly pressure that note's pressure. The
              * input stage's table keeps only the notes that came without
@@ -454,6 +511,7 @@ struct MidiCycle::Impl {
         e.exprValue = value;
         e.exprChannel = channel;
         e.exprKey = key;
+        e.ringFlags = 0;
     }
     /* the audio thread, at the cycle's start: the note ring read (claimed,
      * resumed, let go as asked) and this cycle's records into ringIn */
@@ -823,6 +881,7 @@ void MidiCycle::Impl::addOwn(uint64_t timeUs, uint8_t tag, uint8_t b0, int b1, i
         e.length = 3;
     }
     e.data = nullptr;
+    e.ringFlags = 0;
     e.noteId = 0;
     e.exprKind = 0;
     e.exprValue = 0;
@@ -1317,14 +1376,16 @@ void MidiCycle::Impl::mpeCount(void)
     mpeEnds.store(sums[5], std::memory_order_relaxed);
     mpeFreed.store(sums[6], std::memory_order_relaxed);
     mpeWaited.store(sums[7], std::memory_order_relaxed);
-    uint64_t expressions = 0, changes = 0;
+    uint64_t expressions = 0, changes = 0, marked = 0;
     for (int q = 0; q < boardPorts; q++) {
         expressions += mpeIn[q].expressions;
+        marked += mpeIn[q].marked;
         changes += mpeIn[q].zoneChanges;
         mpeZones[q].store(mpeIn[q].zones(), std::memory_order_relaxed);
     }
     mpeExpressionsIn.store(expressions, std::memory_order_relaxed);
     mpeZoneChanges.store(changes, std::memory_order_relaxed);
+    mpeMarked.store(marked, std::memory_order_relaxed);
     uint64_t dup[4] = {};
     for (const auto &d : dedupe) {
         dup[0] += d.ons;
@@ -1345,6 +1406,8 @@ void MidiCycle::Impl::mpeCount(void)
     followOverflow.store(follow.overflow, std::memory_order_relaxed);
     followSounding.store(follow.sounding(), std::memory_order_relaxed);
     followSoundingChildren.store(follow.childrenNow(), std::memory_order_relaxed);
+    followAfterEnd.store(afterEndOns, std::memory_order_relaxed);
+    followAfterEndOffs.store(afterEndOffs, std::memory_order_relaxed);
 }
 
 /* (the client's state is the host's, not the firmware's heap: the dedupe
@@ -1402,6 +1465,9 @@ bool MidiCycle::start(const MidiCycleOptions &requested)
         d = HostIdDedupe<256>();
     }
     self->follow = HostFollow();
+    memset(self->afterEndIds, 0, sizeof self->afterEndIds);
+    memset(self->afterEndNext, 0, sizeof self->afterEndNext);
+    self->afterEndOns = self->afterEndOffs = 0;
     /* MPE afresh (the settings asked stay) */
     for (int q = 0; q < boardPorts; q++) {
         self->mpeIn[q] = HostMpeDecoder();
@@ -1616,7 +1682,7 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
             continue;
         }
         const size_t before = self->cycleCount;
-        self->addEvent(at, r.frame, (uint8_t)ringInPort, r.data, r.size, true, r.id);
+        self->addEvent(at, r.frame, (uint8_t)ringInPort, r.data, r.size, true, r.id, r.flags);
         if (r.expr && self->cycleCount > before) {
             /* (a pressure record with its port copy: the record's value) */
             self->cycleEvents[before].exprValue = r.value;
@@ -1679,7 +1745,8 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                     uint32_t id = 0;
                     uint8_t kind = 0;
                     float value = 0;
-                    if (self->mpeIn[e.port].decode(e.data, e.length, e.noteId, &id, &kind, &value)
+                    if (self->mpeIn[e.port].decode(e.data, e.length, e.noteId, &id, &kind, &value,
+                                                   e.ringFlags)
                         && e.exprKind == 0) {
                         header.noteId = id;
                         header.exprKind = kind;
@@ -1694,7 +1761,7 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                     if (type == 0x90 && e.data[2] > 0) {
                         self->follow.inputNoteOn(header.noteId);
                     } else if (type == 0x80 || type == 0x90) {
-                        self->follow.inputNoteOff(header.noteId);
+                        self->follow.inputNoteOff(header.noteId, e.timeUs);
                     }
                     if (header.exprKind != 0) {
                         self->follow.inputExpression(e.frame, header.noteId, header.exprKind,
@@ -1741,9 +1808,7 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                         hostTransportPlace(position, head.beats, head.gen, head.noteOn != 0);
                     if (at == HostPlaceDrop) {
                         if (head.noteOn && head.noteId) {
-                            self->droppedOns[p][self->droppedOnsNext[p]] = head.noteId;
-                            self->droppedOnsNext[p] =
-                                (uint8_t)((self->droppedOnsNext[p] + 1) % Impl::droppedOnsKept);
+                            self->rememberDroppedOn(p, head.noteId);
                         }
                         ring->pop(head);
                         continue;
@@ -1823,6 +1888,13 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                         }
                         self->aheadPlaced++;
                     }
+                    continue;
+                }
+                /* a child whose parent ended at or before its note on: not
+                 * placed, nor its note off */
+                if (self->afterParentEnd(p, e.data, e.length, e.noteId, e.parent, e.noteFlags,
+                                         stagedFrame, cycleStart, latency)) {
+                    listNext++;
                     continue;
                 }
                 /* (API 27) a copy of a note this output has (one note on
@@ -1917,11 +1989,20 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                 }
                 continue;
             }
-            if (header.length <= 3 && self->dedupes(p, header.port)) {
-                /* (API 27) a copy of a note this output has: not placed */
+            if (header.length <= 3 && header.noteId) {
                 uint8_t bytes[3];
                 ring.data(header, bytes);
-                if (self->noteCopy(p, header.port, bytes, header.length, header.noteId, offset)) {
+                /* a child whose parent ended at or before its note on: not
+                 * placed, nor its note off */
+                if (self->afterParentEnd(p, bytes, header.length, header.noteId, header.parent,
+                                         header.noteFlags, frame, cycleStart, latency)) {
+                    ring.pop(header);
+                    continue;
+                }
+                /* (API 27) a copy of a note this output has: not placed */
+                if (self->dedupes(p, header.port)
+                    && self->noteCopy(p, header.port, bytes, header.length, header.noteId,
+                                      offset)) {
                     ring.pop(header);
                     continue;
                 }
@@ -1981,7 +2062,8 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
         }
     }
     self->framesRun += nframes;
-    self->follow.endCycle();
+    /* (the outputs' time at the cycle's end: the firmware's timeline) */
+    self->follow.endCycle(cycleStart - latency + (uint64_t)nframes * 1000000 / rate);
     self->mpeCount();
 }
 
@@ -2218,6 +2300,7 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.ringInUnknown = impl->ringInUnknown;
     stats.mpeExpressionsIn = impl->mpeExpressionsIn;
     stats.mpeZoneChanges = impl->mpeZoneChanges;
+    stats.mpeMarked = impl->mpeMarked;
     for (int q = 0; q < boardPorts; q++) {
         stats.mpeZones[q] = impl->mpeZones[q];
     }
@@ -2244,6 +2327,8 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.followOverflow = impl->followOverflow;
     stats.followSounding = impl->followSounding;
     stats.followSoundingChildren = impl->followSoundingChildren;
+    stats.followAfterEnd = impl->followAfterEnd;
+    stats.followAfterEndOffs = impl->followAfterEndOffs;
     stats.pulses = pulses;
     stats.bpm = impl->options.transport ? transportBpm.load() : 0.0f;
     stats.rolling = impl->options.transport && transportRolling;

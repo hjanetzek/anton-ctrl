@@ -2585,12 +2585,12 @@ std::string noteCycleJson(const MidiCycleStats &stats)
     /* MPE (API 24): the input stage's decoding, the outputs' encoding */
     snprintf(text, sizeof text,
              ",\"mpe\":{\"in\":{\"expressions\":%llu,\"zoneChanges\":%llu,"
-             "\"zones\":[%d,%d,%d,%d,%d]},\"out\":{\"active\":%u,\"notes\":%llu,\"steals\":%llu,"
+             "\"zones\":[%d,%d,%d,%d,%d],\"marked\":%llu},\"out\":{\"active\":%u,\"notes\":%llu,\"steals\":%llu,"
              "\"setups\":%llu,\"expressions\":%llu,\"unmatched\":%llu,\"ends\":%llu,"
              "\"freed\":%llu,\"dropped\":%llu,\"waited\":%llu}}",
              (unsigned long long)stats.mpeExpressionsIn, (unsigned long long)stats.mpeZoneChanges,
              stats.mpeZones[0], stats.mpeZones[1], stats.mpeZones[2], stats.mpeZones[3],
-             stats.mpeZones[4], stats.mpeActive, (unsigned long long)stats.mpeNotes,
+             stats.mpeZones[4], (unsigned long long)stats.mpeMarked, stats.mpeActive, (unsigned long long)stats.mpeNotes,
              (unsigned long long)stats.mpeSteals, (unsigned long long)stats.mpeSetups,
              (unsigned long long)stats.mpeExpressionsOut, (unsigned long long)stats.mpeUnmatched,
              (unsigned long long)stats.mpeEnds, (unsigned long long)stats.mpeFreed,
@@ -2601,14 +2601,15 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              ",\"dedupe\":{\"ons\":%llu,\"offs\":%llu,\"expressions\":%llu,\"evicted\":%llu},"
              "\"follow\":{\"parents\":%llu,\"evicted\":%llu,\"children\":%llu,\"full\":%llu,"
              "\"starts\":%llu,\"passed\":%llu,\"overflow\":%llu,\"sounding\":%d,"
-             "\"soundingChildren\":%d}",
+             "\"soundingChildren\":%d,\"afterEnd\":%llu,\"afterEndOffs\":%llu}",
              (unsigned long long)stats.dupOns, (unsigned long long)stats.dupOffs,
              (unsigned long long)stats.dupExpressions, (unsigned long long)stats.dupEvicted,
              (unsigned long long)stats.followParents, (unsigned long long)stats.followEvicted,
              (unsigned long long)stats.followChildren, (unsigned long long)stats.followFull,
              (unsigned long long)stats.followStarts, (unsigned long long)stats.followPassed,
              (unsigned long long)stats.followOverflow, stats.followSounding,
-             stats.followSoundingChildren);
+             stats.followSoundingChildren, (unsigned long long)stats.followAfterEnd,
+             (unsigned long long)stats.followAfterEndOffs);
     return out + text;
 }
 

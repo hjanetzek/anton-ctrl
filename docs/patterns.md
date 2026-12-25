@@ -247,7 +247,11 @@ context's input (`pattern_parentEnded`, from `schedule_onMidiMessage` before the
 the message: a note off's id; All Sound Off, All Notes Off and the mode messages: the ids held on
 that channel of the input; a System Reset: the input's): the pattern's and the steps' parents of
 that id go to 0, and so do the events made from it and not sent; counted (`parentsEnded`;
-`parents` counts the note ons sent with one). Ambiguity: a step made from a number held by two
+`parents` counts the note ons sent with one). API 28: a step whose **own** parent ended (the
+arp's steps) is a rest from then on (`Step::parentGone`) until it is set again (`fill`, `step`),
+and the note ons made from it and not sent yet are dropped (`afterParent`, both): an arpeggiator
+makes no steps of a note let go; a pattern's own `parent` (a transposed pattern) plays on without
+one. Ambiguity: a step made from a number held by two
 notes (two sources, overlapping notes) is made from the first press; a pattern triggered by a
 chord gets the parent its script gives (`whenNotes`' held notes carry `id`: of a number held
 twice, the newest press's).
@@ -258,7 +262,10 @@ three, 1) carries both with its id (`MidiSendNoteScope(id, parent, 0, follow, am
 host's audio thread passes the parent's expressions as they come in (an MPE member channel's
 bend, pressure, CC 74, poly pressure) on to the note while both sound, at the parent's frames;
 the parent's values as they are at the note's start right after its note on. A note made after
-its parent ended (`parentsEnded`) carries no parent and follows nothing. `p:get()`'s `follow`
+its parent ended (`parentsEnded`) carries no parent and follows nothing; one handed to the host
+ahead before the firmware took the parent's note off, whose note on comes at or after the
+parent's end, is not placed by the host, nor its note off (API 28, docs/modulation.md "Parents
+followed"). `p:get()`'s `follow`
 (a list of kinds, or `false`) and `amount`, `p:get(i)`'s when the step has them; `modulation.arp`'s
 steps have them.
 
@@ -272,7 +279,9 @@ frames by time, gen 0). `set{rate = r2}` (or a new `division`) while it plays go
 next step at the time it was due (the steps made before stay); `p:stop()` ends its notes, a
 suspension stops it and it starts again at step 1 when resumed. `position()` and `onStep` follow its own
 steps. A step made within the lookahead (30 ms on a timed output) before a `stop()` has gone out
-already: its note off follows at once (a note on and its off at one frame). MPE Arp (presets/MPE)
+already: its note off follows at once (a note on and its off at one frame), unless it was made
+from a parent that ended before it (an arp's held note: API 28, not placed with its note off,
+docs/note-ids-plan.md "As built: children after their parent's end"). MPE Arp (presets/MPE)
 is a free-running pattern over `modulation.arp`'s steps: the script fills them again when the held
 notes change, starts the pattern at the first note held and stops it at the last off; the engine
 plays every step.

@@ -16,7 +16,17 @@
  * - no allocation and no lock inside the cycle; the arp's notes each on
  *   their own member channel (no member with two notes at once: the copies
  *   dropped), their bends and pressure (the held notes' passed on),
- *   anton_stats "follow" and "dedupe" counting, nothing beyond the table.
+ *   anton_stats "follow" and "dedupe" counting, nothing beyond the table;
+ * - the release (docs/note-ids-plan.md "As built: children after their
+ *   parent's end"): one held note gliding (+2 semitones) on a member
+ *   channel, released after a hold that moves the release across the
+ *   arp's step (36 holds, the release a step before, on or after an arp
+ *   step made ahead): no arp note with its note on and off at one frame
+ *   (zynthian's scenario 101), every arp note placed starting at the held
+ *   note's pitch (its bend right after its note on), the children made
+ *   ahead past the release dropped with their note offs and counted
+ *   ("follow" "afterEnd", "afterEndOffs"), the firmware's steps of the
+ *   ended note not made ("modulation" "afterParent").
  *
  *   build/follow_rt_test [--preset presets/MPE/MPE_Arp.eproj]
  */
@@ -73,6 +83,10 @@ static struct {
     uint8_t bytes[3];
 } ins[MAX_IN];
 static atomic_int inWritten = 0, inRead = 0;
+/* the note offs in: their frames (the process thread's) */
+#define MAX_OFFS 256
+static uint64_t offFrames[MAX_OFFS];
+static atomic_int offCount = 0;
 
 static anton_hostio *io;
 static anton_runtime *rt;
@@ -105,6 +119,10 @@ static void *process(void *arg)
             in[n].port = ANTON_PORT_PORT1;
             in[n].size = (ins[k].bytes[0] & 0xF0) == 0xD0 ? 2 : 3;
             in[n].data = ins[k].bytes;
+            if ((ins[k].bytes[0] & 0xF0) == 0x80 && atomic_load(&offCount) < MAX_OFFS) {
+                offFrames[atomic_load(&offCount)] = framesRun + (uint64_t)n;
+                atomic_fetch_add(&offCount, 1);
+            }
             n++;
             atomic_fetch_add(&inRead, 1);
         }
@@ -236,6 +254,22 @@ static void play(int seconds)
     }
 }
 
+/* the release: one note held on member channel 2 (key 64), gliding to +2
+ * semitones right after its note on, released after a hold that sweeps
+ * across the arp's step (32 a second: 31.25 ms), rounds times */
+static const int releaseBend = 8192 + 341; /* +2 semitones over 48 */
+static void releases(int rounds)
+{
+    for (int i = 0; i < rounds; i++) {
+        noteIn(0x91, 64, 100);
+        noteIn(0xE1, (uint8_t)(releaseBend & 0x7F), (uint8_t)(releaseBend >> 7));
+        /* 120 ms and a part of the step that grows by 0.9 ms a round */
+        usleep((useconds_t)(120000 + (i * 900) % 31250));
+        noteIn(0x81, 64, 0);
+        usleep(90000);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *preset = "presets/MPE/MPE_Arp.eproj";
@@ -303,6 +337,18 @@ int main(int argc, char **argv)
 
     atomic_store(&stopLoads, 1);
     pthread_join(l, NULL);
+    /* the first part's output and figures */
+    usleep(100000);
+    const int n = atomic_load(&outCount);
+    char *json = NULL;
+    anton_stats(rt, &json);
+    /* the release */
+    const int offsBefore = atomic_load(&offCount);
+    releases(36);
+    usleep(300000);
+    const int n2 = atomic_load(&outCount);
+    char *json2 = NULL;
+    anton_stats(rt, &json2);
     atomic_store(&stopProcess, 1);
     pthread_join(p, NULL);
 
@@ -326,7 +372,6 @@ int main(int argc, char **argv)
 
     /* the arp's notes on member channels, none with two at once; their
      * bends and pressure */
-    const int n = atomic_load(&outCount);
     int ons = 0, clash = 0, bends = 0, press = 0;
     int sounding[16] = { 0 };
     for (int i = 0; i < n; i++) {
@@ -353,8 +398,6 @@ int main(int argc, char **argv)
              ons, clash, bends, press);
     check(ons > 100 && clash == 0 && bends > 500 && press > 500, line);
 
-    char *json = NULL;
-    anton_stats(rt, &json);
     const long long passed = json ? statOf(json, "\"follow\"", "passed") : -1;
     const long long children = json ? statOf(json, "\"follow\"", "children") : -1;
     const long long starts = json ? statOf(json, "\"follow\"", "starts") : -1;
@@ -363,7 +406,6 @@ int main(int argc, char **argv)
     const long long dupOns = json ? statOf(json, "\"dedupe\"", "ons") : -1;
     const long long dupOffs = json ? statOf(json, "\"dedupe\"", "offs") : -1;
     const long long dropped = json ? statOf(json, "\"out\":{\"active\"", "dropped") : -1;
-    anton_free(json);
     snprintf(line, sizeof line,
              "follow: %lld children, %lld starting values, %lld passed on, %lld beyond the "
              "cycle's table, %lld refused; dedupe: %lld note ons and %lld offs dropped; %lld "
@@ -372,6 +414,85 @@ int main(int argc, char **argv)
     check(children > 100 && starts > 100 && passed > 500 && overflow == 0 && full == 0
               && dupOns >= ons - 2 && dupOffs >= ons - 2 && dropped == 0,
           line);
+
+    /* the release: the arp notes after the first part, each channel's note
+     * on and off (none at one frame), its bend right after its note on */
+    {
+        int relOns = 0, zero = 0, started = 0, wrongStart = 0, orphanOffs = 0;
+        int64_t onFrame[16];
+        for (int c = 0; c < 16; c++) {
+            onFrame[c] = -1;
+        }
+        /* the last placed note on before each release, off the release's
+         * end on the outputs (the input's frame + two periods: the firmware
+         * path), in frames: [-64, 0), [0, 64), else */
+        int lastBefore = 0, lastNear = 0;
+        int offIndex = offsBefore;
+        int64_t lastOn = -1;
+        for (int i = n; i < n2; i++) {
+            const uint8_t *b = outs[i].bytes;
+            const int ch = b[0] & 15;
+            if (outs[i].size != 3) {
+                continue;
+            }
+            while (offIndex < atomic_load(&offCount)
+                   && (int64_t)offFrames[offIndex] + 2 * FRAMES <= (int64_t)outs[i].frame
+                   && lastOn >= 0) {
+                const int64_t d = lastOn - ((int64_t)offFrames[offIndex] + 2 * FRAMES);
+                lastBefore += (d >= -64 && d < 0) ? 1 : 0;
+                lastNear += (d >= 0 && d < 64) ? 1 : 0;
+                offIndex++;
+                lastOn = -1;
+            }
+            if ((b[0] & 0xF0) == 0x90 && b[2] > 0) {
+                relOns++;
+                onFrame[ch] = (int64_t)outs[i].frame;
+                lastOn = (int64_t)outs[i].frame;
+                /* its starting bend: the last bend on its channel at its frame */
+                int bend = -1;
+                for (int j = i + 1; j < n2 && outs[j].frame == outs[i].frame; j++) {
+                    if (outs[j].size == 3 && outs[j].bytes[0] == (0xE0 | ch)) {
+                        bend = outs[j].bytes[1] | (outs[j].bytes[2] << 7);
+                    }
+                }
+                if (bend >= 0 && abs(bend - releaseBend) <= 1) {
+                    started++;
+                } else {
+                    wrongStart++;
+                    printf("   an arp note at %llu on channel %d starting at bend %d\n",
+                           (unsigned long long)outs[i].frame, ch + 1, bend);
+                }
+            } else if ((b[0] & 0xF0) == 0x80 || (b[0] & 0xF0) == 0x90) {
+                if (onFrame[ch] < 0) {
+                    orphanOffs++;
+                } else if (onFrame[ch] == (int64_t)outs[i].frame) {
+                    zero++;
+                }
+                onFrame[ch] = -1;
+            }
+        }
+        snprintf(line, sizeof line,
+                 "the release: %d arp notes over 36 holds, %d with their note on and off at "
+                 "one frame, %d starting at the held note's +2 semitones (%d not), %d note offs "
+                 "without a note on",
+                 relOns, zero, started, wrongStart, orphanOffs);
+        check(relOns > 36 * 3 && zero == 0 && wrongStart == 0 && orphanOffs == 0, line);
+        printf("   the last arp note before a release's end: %d within 64 frames before it, "
+               "%d within 64 frames after it (none: dropped)\n",
+               lastBefore, lastNear);
+        const long long after1 = json ? statOf(json, "\"follow\"", "afterEnd") : -1;
+        const long long after2 = json2 ? statOf(json2, "\"follow\"", "afterEnd") : -1;
+        const long long offs2 = json2 ? statOf(json2, "\"follow\"", "afterEndOffs") : -1;
+        const long long offs1 = json ? statOf(json, "\"follow\"", "afterEndOffs") : -1;
+        const long long gone2 = json2 ? statOf(json2, "\"modulation\"", "afterParent") : -1;
+        snprintf(line, sizeof line,
+                 "the release: %lld note ons made after their parent's end dropped (%lld note "
+                 "offs with them); the firmware's steps of an ended note not made: %lld",
+                 after2 - after1, offs2 - offs1, gone2);
+        check(after2 - after1 > 0 && offs2 - offs1 == after2 - after1 && gone2 >= 0, line);
+    }
+    anton_free(json);
+    anton_free(json2);
 
     anton_hostio_close(io, 10000);
     anton_destroy(rt);

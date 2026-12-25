@@ -186,7 +186,10 @@ packed in a word so that one atomic store hands them to the audio thread).
   `"inputs".ID."mpe"`: `"learn"`, `"off"` (plain MIDI only), `"lower"` / `"upper"` (15 members),
   `"both"` (7 + 7), or `{"lower": n, "upper": n, "learn": bool, "bendRange": st,
   "masterBendRange": st}`; the standalone's `--mpe-in`. Without an MCM and with the default nothing
-  changes.
+  changes. Since API 28 also from zynthian's router's marks on the note ring's records
+  (`ZYNRING_MIDI_MPE`: a member channel's message, `ZYNRING_MIDI_MASTER`: a zone master's), which
+  win over the port map where they say something (docs/note-ids-plan.md "As built: MPE zones from
+  the router's marks").
 - **zynmpe's readings, as they are** (since 67c70ced9; the glue's workarounds of 8e79c5ba3 are
   gone): RPN 0 on a member channel sets the bend range of every member channel of its zone (MPE
   1.0 §2.4; `mcm_changes.json`'s case), All Notes Off / All Sound Off on a member or plain channel
@@ -318,7 +321,9 @@ an Arch VM of the zynthian image (arch-zynthian-20261222, 4 vCPUs, jackd2's dumm
   unaffected; a bend sent before the note on reaches Lua as the channel's `onPitchBend` only.
 - The library's port map is per source; zynthian's chains reach Anton through Port 1 with the
   router's own MPE handling (fixed zones in a chain return, docs/note-ids-plan.md §1): MPE into an
-  Anton chain decodes as above when the router passes the member channels unchanged.
+  Anton chain decodes as above when the router passes the member channels unchanged; since API 28
+  the router's marks on its ring records (MPE, MASTER) give the zones without a port-map
+  setting.
 - midi_out with two ports encoded mpe shares one encoder (one allocator, the lowest port's zone):
   two MPE streams merged onto one output.
 - Expressions over the note ring: N3 (API 28, docs/note-ids-plan.md "As built (N3)"); MPE into
@@ -440,8 +445,12 @@ docs/modulation.md "Parents followed", docs/note-ids-plan.md "As built: one note
   clients, host-I/O ports) do.
 - ~~On the "ids" encoding the followed values are plain's~~: UMP expression records since N3
   (API 28).
-- A free-running pattern's step made within the lookahead (30 ms) before it stops has gone out:
-  MPE Arp can play one note on and its off at one frame just after the last held note's release.
+- ~~A free-running pattern's step made within the lookahead (30 ms) before it stops has gone out:
+  MPE Arp can play one note on and its off at one frame just after the last held note's release.~~
+  Fixed (API 28, docs/note-ids-plan.md "As built: children after their parent's end"): the audio
+  thread does not place a child whose note on comes at or after its parent's end (nor its note
+  off); a child before the end gets the parent's starting values though the note off came in
+  cycles before; the engine makes no more steps of an ended held note.
 - MPE Arp's steps are filled again by its script when the held notes change (a millisecond or two
   after the note, on the firmware thread); the steps' times are the engine's. A pattern mode
   reading the held notes itself (the plan's live arpeggiator) is not built.

@@ -27,6 +27,12 @@
  * - the producer's watchdog evicting Anton's cursor while Anton's cycles
  *   stall, zynring_resume taking it up again (anton_stats "ringIn"
  *   "resumes"), the ids again after;
+ * - MPE zones from the router's marks (the records' ZYNRING_MIDI_MPE and
+ *   ZYNRING_MIDI_MASTER flags), no zone set or learned: an unmarked
+ *   member-channel bend no note's expression; marked MPE, a member
+ *   channel's note and its bend, pressure and CC 74 the note's pitch,
+ *   pressure, timbre; a bend marked MASTER the zone's (no note's), the
+ *   lower zone known from it (anton_stats "mpe" "in" "zones", "marked");
  * - MPE (API 24): a member channel's bend, pressure, CC 74 its note's
  *   expression, the router's id or a stand-in; the master's no note's; the
  *   chain's output encoded mpe: the setup, the notes on member channels,
@@ -97,6 +103,7 @@ typedef struct {
     uint8_t zmip;
     int to;
     int copies; /* port copies (1, 2) */
+    uint8_t flags; /* the record's flags besides STANDIN (MPE, MASTER) */
 } RouterEvent;
 
 #define MAX_PENDING 16
@@ -184,7 +191,7 @@ static void *process(void *arg)
                     meta.id = e->id;
                     meta.zmip = e->zmip;
                     meta.zmop = 5;
-                    meta.flags = e->id ? 0 : ZYNRING_MIDI_STANDIN;
+                    meta.flags = (uint8_t)((e->id ? 0 : ZYNRING_MIDI_STANDIN) | e->flags);
                     meta.src_chan = e->bytes[0] & 0x0F;
                     meta.src_key = e->bytes[1];
                     zynring_midi_push(r, &meta, e->bytes, e->size);
@@ -791,6 +798,112 @@ int main(int argc, char **argv)
           "the router's ids again");
     route1(0x80, 67, 0, r7, TO_BOTH);
     usleep(100000);
+
+    /* --- MPE zones from the router's marks: no zone set or learned yet --- */
+    {
+        long long zones0 = -1, marked0 = -1;
+        {
+            char *json = stats();
+            const char *m = json ? strstr(json, "\"mpe\":{\"in\":{") : NULL;
+            const char *z = m ? strstr(m, "\"zones\":[") : NULL;
+            const char *k = m ? strstr(m, "\"marked\":") : NULL;
+            zones0 = z ? atoll(z + strlen("\"zones\":[")) : -1;
+            marked0 = k ? atoll(k + strlen("\"marked\":")) : -1;
+            anton_free(json);
+        }
+        check(zones0 == 0 && marked0 == 0, "marks: no zone on Port 1 yet, nothing marked");
+        /* unmarked: channel 8 a plain channel, its bend no note's */
+        const uint32_t ra = routerId(120);
+        l0 = lineCount;
+        route1(0x97, 65, 100, ra, TO_BOTH);
+        check(linesLike(l0, "NID on 8 65 100", 1, 2000, NULL) == 1, "marks: an unmarked note");
+        route1(0xE7, 0x00, 0x48, ra, TO_BOTH);
+        usleep(100000);
+        check(linesLike(l0, "NID expr", 1, 0, NULL) == 0,
+              "marks: an unmarked bend on its channel no note's (no zone)");
+        route1(0x87, 65, 0, ra, TO_BOTH);
+        /* marked MPE: a member channel's note and expression */
+        const uint32_t rb = routerId(121);
+        l0 = lineCount;
+        RouterEvent on = ev(0x97, 66, 100, rb, TO_BOTH);
+        on.flags = ZYNRING_MIDI_MPE;
+        route(&on, 1);
+        check(linesLike(l0, "NID on 8 66 100", 1, 2000, &at) == 1 && lastNumber(lines[at]) == rb,
+              "marks: a note marked MPE with the router's id");
+        RouterEvent memberExpr[3] = { ev(0xE7, 0x00, 0x48, rb, TO_BOTH),
+                                      ev(0xD7, 0x40, 0, rb, TO_BOTH),
+                                      ev(0xB7, 74, 127, rb, TO_BOTH) };
+        memberExpr[1].size = 2;
+        for (int i = 0; i < 3; i++) {
+            memberExpr[i].flags = ZYNRING_MIDI_MPE;
+            memberExpr[i].frame = 40 + (uint32_t)i * 20;
+        }
+        route(memberExpr, 3);
+        char want[64];
+        snprintf(want, sizeof want, "NID expr %u pitch 6.000", rb);
+        check(linesLike(l0, want, 1, 2000, NULL) == 1,
+              "marks: a member-channel bend marked MPE its note's pitch (6 semitones over the "
+              "members' 48)");
+        snprintf(want, sizeof want, "NID expr %u pressure 0.504", rb);
+        check(linesLike(l0, want, 1, 2000, NULL) == 1,
+              "marks: its channel pressure marked MPE the note's pressure");
+        snprintf(want, sizeof want, "NID expr %u timbre 1.000", rb);
+        check(linesLike(l0, want, 1, 2000, NULL) == 1,
+              "marks: its CC 74 marked MPE the note's timbre");
+        /* a master's bend: the zone's, no note's */
+        const int l1 = lineCount;
+        RouterEvent master = ev(0xE0, 0x00, 0x60, 0, TO_BOTH);
+        master.flags = ZYNRING_MIDI_MPE | ZYNRING_MIDI_MASTER;
+        route(&master, 1);
+        usleep(100000);
+        check(linesLike(l1, "NID expr", 1, 0, NULL) == 0,
+              "marks: a bend marked MASTER on channel 1 the zone's, no note's");
+        long long zones1 = -1, marked1 = -1;
+        {
+            char *json = stats();
+            const char *m = json ? strstr(json, "\"mpe\":{\"in\":{") : NULL;
+            const char *z = m ? strstr(m, "\"zones\":[") : NULL;
+            const char *k = m ? strstr(m, "\"marked\":") : NULL;
+            zones1 = z ? atoll(z + strlen("\"zones\":[")) : -1;
+            marked1 = k ? atoll(k + strlen("\"marked\":")) : -1;
+            anton_free(json);
+        }
+        {
+            char line[160];
+            snprintf(line, sizeof line,
+                     "marks: the lower zone known from the master's mark (Port 1's zones %lld: 15 "
+                     "members), %lld channels marked",
+                     zones1, marked1);
+            check(zones1 == 15 && marked1 == 2, line);
+        }
+        RouterEvent off = ev(0x87, 66, 0, rb, TO_BOTH);
+        off.flags = ZYNRING_MIDI_MPE;
+        route(&off, 1);
+        usleep(50000);
+        /* the marks win over the port map: decoding off, a marked note's
+         * bend still its pitch */
+        check(anton_source_ports(rt, 0, "{\"inputs\": {\"usbdev1\": {\"mpe\": \"off\"}}}", 2000)
+                  == ANTON_OK,
+              "marks: the port map's MPE decoding off on Port 1");
+        waitCycles(4);
+        const uint32_t rc = routerId(122);
+        l0 = lineCount;
+        RouterEvent offOn[2] = { ev(0x98, 67, 100, rc, TO_BOTH), ev(0xE8, 0x00, 0x50, rc, TO_BOTH) };
+        offOn[0].flags = offOn[1].flags = ZYNRING_MIDI_MPE;
+        offOn[1].frame = 80;
+        route(offOn, 2);
+        snprintf(want, sizeof want, "NID expr %u pitch 12.000", rc);
+        check(linesLike(l0, want, 1, 2000, NULL) == 1,
+              "marks: with the port map's decoding off, a marked member bend its note's pitch "
+              "(the router's marks win)");
+        RouterEvent off2 = ev(0x88, 67, 0, rc, TO_BOTH);
+        off2.flags = ZYNRING_MIDI_MPE;
+        route(&off2, 1);
+        check(anton_source_ports(rt, 0, "{\"inputs\": {\"usbdev1\": {\"mpe\": \"learn\"}}}",
+                                 2000) == ANTON_OK,
+              "marks: the port map's MPE decoding back to learning");
+        waitCycles(4);
+    }
 
     /* --- MPE (API 24, mpe-plan B2, B3): a record's id wins, the decoder
      * gives it the member channel's expression; out encoded mpe --- */
