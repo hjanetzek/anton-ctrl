@@ -2,12 +2,15 @@
 """vendored_test.py - the headers and libraries vendored from zynthian-ui,
 byte for byte as there (docs/mpe-plan.md A8, B1; docs/note-ids-plan.md §4):
 
-- third_party/zynring/zynring.h is zynthian-ui's zynlibs/zynring.h;
+- third_party/zynring/zynring.h is zynthian-ui's zynlibs/zynring.h at the
+  commit its README names (API 28: a branch commit, "commit **HASH**");
 - third_party/zynmpe/ (every file but README.md) is zynthian-ui's
-  zynlibs/zynmpe/, file by file, at the commit its README names
-  ("commit **HASH**": git show HASH:zynlibs/zynmpe/FILE when the checkout
-  has it; else its working tree). A working tree that has moved on past
-  that commit is told (not a failure: a newer zynmpe to vendor).
+  zynlibs/zynmpe/, file by file, at the commit its README names.
+
+Each at its commit (git show HASH:PATH) when the checkout has it, else
+zynthian-ui's working tree. A working tree that differs from the pinned
+commit is told (not a failure: a newer copy to vendor, or a branch not
+merged yet: the pins of API 28 are zynthian-ui branch n3's, not dev's).
 
 The zynthian-ui checkout: $ZYNTHIAN_UI, else ~/bastel/github/zynthian-ui,
 else zynthian-ui beside this repository (the main checkout's). Without one
@@ -59,9 +62,31 @@ def main():
               % ", ".join(str(c) for c in candidates if c))
         return 77
     print("(zynthian-ui: %s)" % ui)
+    def pin(readme):
+        text = readme.read_text(encoding="utf-8")
+        m = re.search(r"commit \*\*([0-9a-f]{7,40})\*\*", text)
+        return m.group(1) if m else None
+
+    def show(commit, path):
+        if not commit:
+            return None
+        r = subprocess.run(["git", "-C", str(ui), "show", "%s:%s" % (commit, path)],
+                           capture_output=True)
+        return r.stdout if r.returncode == 0 else None
+
     ours = REPO / "third_party" / "zynring" / "zynring.h"
-    check(ours.read_bytes() == (ui / "zynlibs" / "zynring.h").read_bytes(),
-          "third_party/zynring/zynring.h is zynthian-ui's zynlibs/zynring.h byte for byte")
+    ring_commit = pin(REPO / "third_party" / "zynring" / "README.md")
+    pinned_ring = show(ring_commit, "zynlibs/zynring.h")
+    current_ring = (ui / "zynlibs" / "zynring.h").read_bytes()
+    print("(zynring.h: %s)" % ("commit %s" % ring_commit if pinned_ring is not None else
+                               "the working tree (commit %s not in the checkout)" % ring_commit
+                               if ring_commit else "the working tree"))
+    check(ours.read_bytes() == (pinned_ring if pinned_ring is not None else current_ring),
+          "third_party/zynring/zynring.h is zynthian-ui's zynlibs/zynring.h%s byte for byte"
+          % (" at %s" % ring_commit if pinned_ring is not None else ""))
+    if pinned_ring is not None and current_ring != ours.read_bytes():
+        print("(note: zynthian-ui's working tree has another zynring.h: the pinned commit "
+              "not merged there yet, or a newer one to vendor)")
     vendored = sorted(p for p in (REPO / "third_party" / "zynmpe").glob("*")
                       if p.is_file() and p.name != "README.md")
     theirs = ui / "zynlibs" / "zynmpe"
