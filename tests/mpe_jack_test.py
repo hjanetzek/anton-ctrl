@@ -404,8 +404,15 @@ def test_per_note_jack(an, work):
     check(len(worst) == 2 and max(worst) <= 0.02 + 12 / (PNE_ENV[0] * run.rate),
           "each note's own pitch envelope against the formula at the frames of its bends (worst "
           "%s semitones)" % ["%.3f" % w for w in worst])
-    check(len(latencies) == 2 and None not in latencies and abs(latencies[0] - latencies[1]) <= 2,
-          "one latency for both, frame-exact: %s frames (in -> out)" % latencies)
+    # (the values are made on CLOCK_MONOTONIC, the frames are the dummy
+    # driver's: its drift over the second between the two notes, the grid
+    # step's fitted off 1 ms, on top of the two frames)
+    steps = result.get("gridStepUs") or [1000.0]
+    drift = abs(1.0 - sum(steps) / len(steps) / 1000.0) * abs(played[1][0] - played[0][0])
+    check(len(latencies) == 2 and None not in latencies
+          and abs(latencies[0] - latencies[1]) <= 2 + drift,
+          "one latency for both, frame-exact: %s frames (in -> out; within 2 and the driver's "
+          "drift over the notes' distance, %.1f frames)" % (latencies, drift))
     check(grid and max(grid) <= 0.03,
           "each bend on the 1 ms grid on the server's clock (its step fitted: %s us; worst %.3f "
           "ms off)" % (result.get("gridStepUs"), max(grid) if grid else -1))
@@ -448,11 +455,23 @@ def test_arp_jack(an, work):
     # the latency in -> out: the held note's on to its first arp note's
     # on is the firmware's; the bends' must be one, the same for all
     pbends = [(f, d[1] | d[2] << 7) for f, d in played if d[0] == 0xE1]
-    lat = []
-    missing = 0
+    # the latency: the most common distance from a parent bend to the same
+    # value on an arp note's channel (then each bend whose frame plus it
+    # falls inside an arp note is looked for)
+    dist = {}
     for f, v in pbends:
         for i, ch, on, off in kids:
-            if off is None or not (on < f + 0 and f < off):
+            for e in run.events[i + 1:]:
+                if (e["data"][0] == 0xE0 | ch and (e["data"][1] | e["data"][2] << 7) == v
+                        and 0 <= e["frame"] - f <= 4096 and on <= e["frame"] < (off or 0)):
+                    dist[e["frame"] - f] = dist.get(e["frame"] - f, 0) + 1
+                    break
+    L = max(dist, key=dist.get) if dist else 0
+    lat = []
+    unfound = []
+    for f, v in pbends:
+        for i, ch, on, off in kids:
+            if off is None or not (on < f + L < off):
                 continue
             hits = [e["frame"] - f for e in run.events[i + 1:]
                     if e["data"][0] == 0xE0 | ch and (e["data"][1] | e["data"][2] << 7) == v
@@ -460,12 +479,20 @@ def test_arp_jack(an, work):
             if hits:
                 lat.append(hits[0])
             else:
-                missing += 1
+                unfound.append((i, ch, f, v))
     ls = sorted(set(lat))
-    check(len(lat) >= 20 and len(ls) == 1 and missing <= 2,
+    # (a value the child's channel has already is not sent again: its last
+    # bend before the parent's frame + the latency the same)
+    missing = []
+    for i, ch, f, v in unfound:
+        before = [e["data"][1] | e["data"][2] << 7 for e in run.events[i + 1:]
+                  if e["data"][0] == 0xE0 | ch and e["frame"] < f + L]
+        if (before[-1] if before else 8192) != v:
+            missing.append(f)
+    check(len(lat) >= 12 and len(ls) == 1 and not missing,
           "the held note's bends on the arp notes sounding: %d, each its parent's frame + %s "
-          "frames (one latency for all: frame-accurate; %d not found: a value the channel had)"
-          % (len(lat), ls, missing))
+          "frames (one latency for all: frame-accurate; %d not sent: the value the channel had; "
+          "missing %s)" % (len(lat), ls, len(unfound) - len(missing), missing[:3]))
     starts = []
     for i, ch, on, off in kids:
         if held_off is not None and on >= held_off:

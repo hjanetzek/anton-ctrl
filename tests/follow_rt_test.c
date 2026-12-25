@@ -79,6 +79,8 @@ static anton_runtime *rt;
 static atomic_int stopProcess = 0;
 static unsigned long cycles = 0, cycleErrors = 0;
 static uint64_t framesRun = 0;
+/* the cycles' own time (us): their sum and the longest */
+static uint64_t cycleUsSum = 0, cycleUsMax = 0;
 
 static void *process(void *arg)
 {
@@ -116,9 +118,15 @@ static void *process(void *arg)
         args.out_max = 1024;
         args.out_bytes = outBytes;
         args.out_bytes_size = sizeof outBytes;
+        const uint64_t t0 = nowUs();
         inside = 1;
         const int result = anton_hostio_cycle(io, &args);
         inside = 0;
+        const uint64_t took = nowUs() - t0;
+        cycleUsSum += took;
+        if (took > cycleUsMax) {
+            cycleUsMax = took;
+        }
         cycles++;
         if (result != ANTON_OK) {
             cycleErrors++;
@@ -302,6 +310,9 @@ int main(int argc, char **argv)
     snprintf(line, sizeof line, "%lu cycles, %lu errors, %d presets loaded into slot 1 meanwhile",
              cycles, cycleErrors, atomic_load(&loadsDone));
     check(cycles > 1000 && cycleErrors == 0, line);
+    printf("   the cycle: %.1f us on average, %llu us at most (a period: %d us)\n",
+           cycles ? (double)cycleUsSum / cycles : 0.0, (unsigned long long)cycleUsMax,
+           (int)(1e6 * FRAMES / RATE));
 #if COUNT_INSIDE
     snprintf(line, sizeof line, "no allocation (%lu) and no lock (%lu) inside the cycle",
              atomic_load(&allocationsInside) - allocBefore, atomic_load(&locksInside) - locksBefore);
