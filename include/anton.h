@@ -14,7 +14,38 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API 26 (this version; ABI 1: additive only): per-note modulation and
+ * API 27 (this version; ABI 1: additive only): parents followed, one note
+ * on per id, MPE Arp on the engine's arp (docs/modulation.md "Parents
+ * followed", docs/note-ids-plan.md "As built: one note on per id",
+ * docs/mpe-plan.md "As built (parents followed)"). A note a source sends
+ * made from a note that came in, with a follow option, takes that note's
+ * expressions (an MPE member channel's bend, pressure and CC 74 decoded,
+ * poly pressure) while both sound: passed on by the source's audio thread
+ * (JACK client, host-I/O port) at the parent's frames, the parent's values
+ * right after the note's on, by an amount (0-1); with the note's own
+ * per-note expression pitch adds, its own pressure and timbre win; through
+ * the output's encoding (MPE: the note's member channel; plain: pressure as
+ * poly pressure, the rest dropped and counted; "ids": as plain). A table of
+ * 16 parents with 16 children each per source. Lua (firmware-mk1/LUA-API.md
+ * "Anton extensions"): midi.parent(id, {follow = true | {kinds}, amount =
+ * a}) (not with replay), modulation.arp{follow, amount} (its steps follow
+ * all three by default), a pattern's and a step's follow and amount, a
+ * pattern's rate (free running: steps a second, no transport). One note on
+ * per id: an output writing the note ring, encoded "ids" on midi_out or
+ * encoded MPE drops a note on whose id it has already (one input note the
+ * router forwards to two outputs that both feed the chain), each later note
+ * off of that id, and an expression the same as the last of its id and
+ * kind within a millisecond (poly pressure too). anton_stats: a source's
+ * "jack" and "hostio" "dedupe" {"ons","offs","expressions","evicted"},
+ * "follow" {"parents","evicted","children","full","starts","passed",
+ * "overflow","sounding","soundingChildren"}. Behaviour: a note made from a
+ * note in with follow gets its expressions (MPE Arp's notes by default:
+ * the preset no longer forwards them from Lua); copies of one id into one
+ * chain's note ring or MPE encoder are dropped; nothing else changes.
+ * presets/MPE MPE_Arp.eproj rebuilt (free-running pattern, its controls as
+ * they were). Wrappers: anton.py's ANTON_API_VERSION.
+ *
+ * API 26 (ABI 1: additive only): per-note modulation and
  * the expression targets made ahead (docs/modulation.md "Per-note
  * modulation", docs/mpe-plan.md "As built (per-note modulation)"). Lua
  * (firmware-mk1/LUA-API.md "Anton extensions"): modulation.envelope{
@@ -562,7 +593,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 26
+#define ANTON_API_VERSION 27
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -1704,7 +1735,14 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * "expressions","unmatched","ends","freed","dropped"}}, in "jack" too
  * (API 26: "out" "waited", expressions that came before their note's on
  * and went after it; the source's "expressionOrphaned", those of a note
- * whose on was dropped at placing),
+ * whose on was dropped at placing; API 27: "dedupe" {"ons","offs",
+ * "expressions","evicted"}: the copies dropped by the outputs that keep
+ * one note on per id (the note ring's, midi_out encoded "ids", an MPE
+ * encoder's), ids let go while their note sounded; "follow" {"parents"
+ * taken in, "evicted" while in use, "children" followed, "full" (17 or more
+ * a parent), "starts" (starting values sent), "passed" (parent expressions
+ * passed on, a child and output each), "overflow" (beyond 256 a cycle),
+ * "sounding", "soundingChildren" (now)}),
  * and "ports" "outputs"[ID]."mpe", "inputs"[ID]."mpe": the settings); "jack"'s transport fields are the host's
  * transport's from either backend ("client" "hostio:SLOT" when a host-I/O
  * port runs the follower). "jack" is the runtime's: its

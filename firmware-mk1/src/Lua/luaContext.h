@@ -78,6 +78,11 @@ struct PresetContext {
      * with the record's flags (REPLAY: from the parent's start) */
     uint32_t midiParent = 0;
     uint8_t midiParentFlags = 0;
+    /* (API 27) midi.parent(id, {follow = ..., amount = a}): the kinds of
+     * the parent's expressions the host passes on to those notes live
+     * (MidiOwner.h MidiNoteMeta::follow), and the part of them */
+    uint8_t midiParentFollow = 0;
+    float midiParentAmount = 1.0f;
     /* midi.thru(on) (the host's, LUA-API.md "Anton extensions"): false, the
      * router's thru forwards none of the channel messages meant for this
      * context (the script plays the notes itself); true again when its

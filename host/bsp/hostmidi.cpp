@@ -539,6 +539,14 @@ uint32_t hostMidiOutputNote(uint32_t *parent, uint8_t *flags)
     return sinkNote.id;
 }
 
+uint8_t hostMidiOutputFollow(float *amount)
+{
+    if (amount) {
+        *amount = sinkNote.follow ? sinkNote.amount : 1.0f;
+    }
+    return sinkNote.follow;
+}
+
 void hostMidiSetExpressionSink(HostExpressionSink sink)
 {
     expressionSink = sink;

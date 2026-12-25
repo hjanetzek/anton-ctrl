@@ -427,7 +427,9 @@ int midi_portRoute(lua_State *L)
  * false when not. midi.parent(id [, {replay = true}]): the notes sent after
  * it are made from note id (a received one's, or a sent one's) until
  * midi.parent(); replay: they take its modulation from its start (an echo)
- * rather than its present (an arpeggio's step).
+ * rather than its present (an arpeggio's step); follow (API 27): the
+ * parent's expressions (true, or a list of kinds) passed on to them live by
+ * the host's audio thread, amount the part of them (0-1).
  */
 uint8_t midi_expressionKind(const char *name)
 {
@@ -470,12 +472,65 @@ int midi_sendExpression(lua_State *L)
     return (1);
 }
 
+/* a follow option (API 27): true (pitch, pressure and timbre), false
+ * (none), or a list of "pitch", "pressure", "timbre": the bits 1 << kind
+ * (MidiOwner.h MidiNoteMeta::follow); raises on anything else */
+uint8_t midi_followMask(lua_State *L, int index, const char *who)
+{
+    index = lua_absindex(L, index);
+    if (lua_isboolean(L, index)) {
+        return (lua_toboolean(L, index) ? 0x0E : 0);
+    }
+    if (lua_type(L, index) == LUA_TSTRING) {
+        const uint8_t kind = midi_expressionKind(lua_tostring(L, index));
+        if (kind == 0) {
+            luaL_error(L, "%s: follow is true, false or a list of \"pitch\", \"pressure\", \"timbre\"", who);
+        }
+        return ((uint8_t)(1u << kind));
+    }
+    if (!lua_istable(L, index)) {
+        luaL_error(L, "%s: follow is true, false or a list of \"pitch\", \"pressure\", \"timbre\"", who);
+    }
+    uint8_t mask = 0;
+    const lua_Integer n = (lua_Integer)lua_rawlen(L, index);
+    for (lua_Integer i = 1; i <= n; i++) {
+        lua_rawgeti(L, index, i);
+        const uint8_t kind = (lua_type(L, -1) == LUA_TSTRING) ? midi_expressionKind(lua_tostring(L, -1)) : 0;
+        lua_pop(L, 1);
+        if (kind == 0) {
+            luaL_error(L, "%s: follow is true, false or a list of \"pitch\", \"pressure\", \"timbre\"", who);
+        }
+        mask |= (uint8_t)(1u << kind);
+    }
+    return (mask);
+}
+
+/* the follow option's kinds as a list (none: false) */
+void midi_pushFollow(lua_State *L, uint8_t mask)
+{
+    if (mask == 0) {
+        lua_pushboolean(L, 0);
+        return;
+    }
+    static const char *const names[4] = { nullptr, "pitch", "pressure", "timbre" };
+    lua_createtable(L, 3, 0);
+    int n = 0;
+    for (uint8_t kind = 1; kind <= 3; kind++) {
+        if (mask & (1u << kind)) {
+            lua_pushstring(L, names[kind]);
+            lua_rawseti(L, -2, ++n);
+        }
+    }
+}
+
 int midi_parent(lua_State *L)
 {
     PresetContext &context = ctx(L);
     if (lua_isnoneornil(L, 1)) {
         context.midiParent = 0;
         context.midiParentFlags = 0;
+        context.midiParentFollow = 0;
+        context.midiParentAmount = 1.0f;
         return (0);
     }
     const lua_Integer id = luaL_checkinteger(L, 1);
@@ -483,15 +538,39 @@ int midi_parent(lua_State *L)
         return (luaL_error(L, "midi.parent: %d is not a note's id", (int)id));
     }
     bool replay = false;
+    uint8_t follow = 0;
+    float amount = 1.0f;
     if (!lua_isnoneornil(L, 2)) {
         luaL_checktype(L, 2, LUA_TTABLE);
         lua_getfield(L, 2, "replay");
         replay = lua_toboolean(L, -1);
         lua_pop(L, 1);
+        /* (API 27) the parent's expressions passed on to its children
+         * live, by the host's audio thread: not for a replay (an echo
+         * takes the parent's modulation from its start, not as it is) */
+        lua_getfield(L, 2, "follow");
+        if (!lua_isnil(L, -1)) {
+            follow = midi_followMask(L, -1, "midi.parent");
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "amount");
+        if (!lua_isnil(L, -1)) {
+            const lua_Number a = luaL_checknumber(L, -1);
+            if (!(a >= 0 && a <= 1)) {
+                return (luaL_error(L, "midi.parent: amount %f is out of range (0-1)", (double)a));
+            }
+            amount = (float)a;
+        }
+        lua_pop(L, 1);
+        if (replay && (follow != 0)) {
+            return (luaL_error(L, "midi.parent: a replay does not follow (follow or replay)"));
+        }
     }
     context.midiParent = (uint32_t)id;
     /* (host/bsp/hostnotes.h hostNoteFlagReplay) */
     context.midiParentFlags = (id != 0 && replay) ? 0x20 : 0;
+    context.midiParentFollow = (id != 0) ? follow : 0;
+    context.midiParentAmount = amount;
     return (0);
 }
 
@@ -598,7 +677,8 @@ void midi_sendDue(uint32_t now)
         const uint8_t tag = message.owner ? contextTag(*message.owner) : 0;
         bool gone = false;
         /* the note it is for (the host's ids) */
-        MidiSendNoteScope note(message.note.id, message.note.parent, message.note.flags);
+        MidiSendNoteScope note(message.note.id, message.note.parent, message.note.flags,
+                               message.note.follow, message.note.amount);
 #ifdef ANTON_HOST
         if (message.exprKind != 0) {
             /* a held midi.sendExpression: stamped within the horizon, else
@@ -762,7 +842,8 @@ void midi_resetPending(PresetContext &context)
      * for, a little. */
     for (size_t i = 0; i < offCount; i++) {
         const HeldMessage &message = offs[i];
-        MidiSendNoteScope note(message.note.id, message.note.parent, message.note.flags);
+        MidiSendNoteScope note(message.note.id, message.note.parent, message.note.flags,
+                               message.note.follow, message.note.amount);
         for (uint8_t attempt = 0; attempt < 50; attempt++) {
             if (sendEndOff(context,
                            message.interface,
@@ -838,7 +919,8 @@ int midi_sendMessage(lua_State *L)
         if (data2 > 0) {
             PresetContext &context = ctx(L);
             const uint32_t id = hostNoteIdOut();
-            MidiSendNoteScope note(id, context.midiParent, context.midiParentFlags);
+            MidiSendNoteScope note(id, context.midiParent, context.midiParentFlags,
+                                   context.midiParentFollow, context.midiParentAmount);
             MidiOutput::sendNoteOn(interface, port, channel, data1, data2);
             lua_pushinteger(L, (lua_Integer)id);
             return (1);
@@ -975,7 +1057,8 @@ int midi_sendNoteOn(lua_State *L)
     if (velocity > 0) {
         PresetContext &context = ctx(L);
         const uint32_t id = hostNoteIdOut();
-        MidiSendNoteScope note(id, context.midiParent, context.midiParentFlags);
+        MidiSendNoteScope note(id, context.midiParent, context.midiParentFlags,
+                                   context.midiParentFollow, context.midiParentAmount);
         MidiOutput::sendNoteOn(static_cast<MidiInterface::Type>(interface),
                                port,
                                channel,
