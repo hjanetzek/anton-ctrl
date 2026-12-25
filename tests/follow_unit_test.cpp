@@ -16,7 +16,14 @@
  * - a REPLAY child: never dropped; a child without a parent, or of a
  *   parent never ended: plays;
  * - the parent's slot let go once the outputs' time is hostFollowHoldUs
- *   past its end (no children); an id that comes again is not ended.
+ *   past its end (no children); an id that comes again is not ended;
+ * - channel-wide expression (API 28): a group's (a zone master's, a plain
+ *   channel's) bend added to a parent's per-note pitch, its pressure and
+ *   timbre the parent's when it has none of its own, in the starting
+ *   values and passed on at their frames to every child of every parent of
+ *   the group (none of another group), kept across cycles, times the
+ *   amount; a group's value before any parent; the table's oldest group
+ *   let go when full (counted).
  *
  *   build/follow_unit_test
  */
@@ -170,6 +177,126 @@ int main(void)
     f.inputNoteOff(parent, end2 + 50000);
     check(f.endedAt(parent, at) && at == end2, "a second note off: the first's end kept");
     f.endCycle(startOf(k) - period + 5333);
+
+    /* --- channel-wide expression (API 28) --- */
+    {
+        HostFollow w;
+        struct Out {
+            uint32_t id;
+            uint8_t kind;
+            float value;
+            uint32_t frame;
+        } outs[64];
+        int outCount = 0;
+        auto sendW = [&](uint8_t port, uint32_t id, uint8_t channel, uint8_t key, uint8_t kind,
+                         float value, uint32_t frame) {
+            (void)port, (void)channel, (void)key;
+            if (outCount < 64) {
+                outs[outCount++] = { id, kind, value, frame };
+            }
+        };
+        auto got = [&](uint32_t id, uint8_t kind, float &value) {
+            for (int i = outCount - 1; i >= 0; i--) {
+                if (outs[i].id == id && outs[i].kind == kind) {
+                    value = outs[i].value;
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto near = [](float a, float b) { return fabsf(a - b) < 1e-5f; };
+        const uint16_t zone = hostFollowGroup(0, 16), plain1 = hostFollowGroup(0, 0),
+                       other = hostFollowGroup(1, 16);
+        const uint32_t pa = 0x10000101u, pb = 0x10000102u, pc = 0x10000103u;
+        const uint32_t ca = 0x20000101u, cb = 0x20000102u, cc = 0x20000103u, cd = 0x20000104u;
+        float v = 0;
+        /* cycle 0: the zone master's bend +1 before any note */
+        w.beginCycle();
+        w.inputWide(5, zone, HostExprPitch, 1.0f);
+        w.endCycle(1000);
+        /* cycle 1: a note on the master channel (pa), a member's (pb, its
+         * own bend +0.5), a note of another port's zone (pc) */
+        w.beginCycle();
+        w.inputNoteOn(pa, zone);
+        w.inputNoteOn(pb, zone);
+        w.inputExpression(3, pb, HostExprPitch, 0.5f);
+        w.inputNoteOn(pc, other);
+        w.childOn(0, pa, ca, 0, 1, 60, hostFollowAll, 1.0f, 10, sendW);
+        check(outCount == 1 && got(ca, HostExprPitch, v) && near(v, 1.0f),
+              "channel-wide: a child of a note on the master channel starts at the master's "
+              "bend (+1, a cycle before)");
+        outCount = 0;
+        w.childOn(0, pb, cb, 0, 2, 62, hostFollowAll, 0.5f, 10, sendW);
+        check(outCount == 1 && got(cb, HostExprPitch, v) && near(v, 0.75f),
+              "  a member note's child: its per-note +0.5 and the master's +1, times 0.5");
+        outCount = 0;
+        w.childOn(0, pc, cc, 0, 3, 64, hostFollowAll, 1.0f, 10, sendW);
+        check(outCount == 0, "  another zone's parent: nothing (no value there)");
+        /* the master's bend -2 at frame 20, pressure 0.4 and timbre 0.3 at
+         * 30; pb's own pressure 0.7 at 25 */
+        w.inputWide(20, zone, HostExprPitch, -2.0f);
+        w.inputExpression(25, pb, HostExprPressure, 0.7f);
+        w.inputWide(30, zone, HostExprPressure, 0.4f);
+        w.inputWide(30, zone, HostExprTimbre, 0.3f);
+        outCount = 0;
+        w.apply(0, 19, sendW);
+        check(outCount == 1 && got(cb, HostExprPitch, v) && near(v, 0.75f) && outs[0].frame == 3,
+              "  before the master's frame only the member's own bend (+0.5, the master's +1 "
+              "with it, x 0.5)");
+        w.applyAll(0, sendW);
+        bool ok = false;
+        for (int i = 0; i < outCount; i++) {
+            ok = ok || (outs[i].id == ca && outs[i].kind == HostExprPitch && outs[i].frame == 20
+                        && near(outs[i].value, -2.0f));
+        }
+        check(ok, "  the master's bend -2 at its frame to the master-channel note's child");
+        check(got(cb, HostExprPitch, v) && near(v, (0.5f - 2.0f) * 0.5f),
+              "  to the member note's child added to its own +0.5, times 0.5");
+        check(got(ca, HostExprPressure, v) && near(v, 0.4f) && got(ca, HostExprTimbre, v)
+                  && near(v, 0.3f),
+              "  pressure and timbre: the master's to a parent without its own");
+        int cbPressure = 0;
+        for (int i = 0; i < outCount; i++) {
+            cbPressure += outs[i].id == cb && outs[i].kind == HostExprPressure;
+        }
+        check(got(cb, HostExprPressure, v) && near(v, 0.35f) && cbPressure == 1
+                  && got(cb, HostExprTimbre, v) && near(v, 0.15f),
+              "  a parent's own pressure (0.7 x 0.5) wins, the master's not passed; its "
+              "timbre the master's x 0.5");
+        check(!got(cc, HostExprPitch, v), "  none to another zone's children");
+        w.endCycle(2000);
+        /* cycle 2: a new child of pb starts at the last values */
+        w.beginCycle();
+        outCount = 0;
+        w.childOn(0, pb, cd, 0, 4, 66, hostFollowAll, 1.0f, 0, sendW);
+        check(got(cd, HostExprPitch, v) && near(v, -1.5f) && got(cd, HostExprPressure, v)
+                  && near(v, 0.7f) && got(cd, HostExprTimbre, v) && near(v, 0.3f),
+              "  a later child's starting values: pitch -1.5 (+0.5 - 2), its parent's "
+              "pressure 0.7, the master's timbre 0.3");
+        /* the child's own pitch (a per-note envelope): the parent's added */
+        check(near(w.own(cd, HostExprPitch, 0.25f, 0), 0.25f - 1.5f),
+              "  a child's own pitch: the parent's and the master's added to it");
+        /* a plain channel's bend: its parents only */
+        w.inputNoteOn(0x10000104u, plain1);
+        outCount = 0;
+        w.childOn(0, 0x10000104u, 0x20000105u, 0, 0, 67, hostFollowAll, 1.0f, 1, sendW);
+        w.inputWide(4, plain1, HostExprPitch, 0.25f);
+        outCount = 0;
+        w.applyAll(0, sendW);
+        check(outCount == 1 && got(0x20000105u, HostExprPitch, v) && near(v, 0.25f),
+              "a plain channel's bend: to its parents' children only");
+        w.endCycle(3000);
+        check(w.widesIn == 5 && w.groupsEvicted == 0, "  the channel-wide values counted");
+        /* full: the oldest group let go */
+        w.beginCycle();
+        for (int g = 0; g < hostFollowGroups; g++) {
+            w.inputWide(1, hostFollowGroup(2 + (uint8_t)(g / 18), (uint8_t)(g % 18)),
+                        HostExprPitch, 1.0f);
+        }
+        w.endCycle(4000);
+        check(w.groupsEvicted == 2 && w.findGroup(zone) < 0 && w.findGroup(plain1) < 0,
+              "the groups' table full: the oldest let go (counted)");
+    }
 
     printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

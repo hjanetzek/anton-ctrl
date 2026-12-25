@@ -37,6 +37,19 @@
  * note on comes at or after its parent's end (docs/note-ids-plan.md "As
  * built: children after their parent's end").
  *
+ * Channel-wide expression (API 28): a parent belongs to a group, given
+ * with its note on: its input's MPE zone (a member channel's note, or one
+ * on the zone's master channel) or, the input not MPE there, its plain
+ * channel (port and channel: hostFollowGroup). The input stage hands in a
+ * group's channel-wide values at their frames (inputWide: a zone master's
+ * bend, pressure and CC 74, MPE 1.0: the whole zone's; a plain channel's),
+ * kept per group (hostFollowGroups, the oldest let go when full, counted)
+ * across cycles as a channel's state is. A parent's value of a kind is
+ * then: pitch its own per-note pitch plus its group's bend (semitones, each
+ * 0 when there is none); pressure and timbre its own per-note value once it
+ * has one, else its group's. A group's value passes on to every child of
+ * every parent in the group at its frame, and starting values include it.
+ *
  * Combining with a child's own expression (a per-note envelope on the
  * notes out, API 26): pitch adds (the parent's bend in semitones, times the
  * amount, on top of the child's own pitch); pressure and timbre are the
@@ -66,6 +79,15 @@ static const int hostFollowEnded = 64;
 /* an ended parent's slot (its values) kept this long past its end on the
  * outputs' timeline (a child made before the end and placed late) */
 static const uint64_t hostFollowHoldUs = 20000;
+/* the groups (zones, plain channels) whose channel-wide values are kept */
+static const int hostFollowGroups = 16;
+
+/* a group's key: input port (0-) and group there (hostmpe.h's: a plain
+ * channel 0-15, 16 the lower zone, 17 the upper); 0 none */
+static inline uint16_t hostFollowGroup(uint8_t port, uint8_t group)
+{
+    return (uint16_t)(1 + (unsigned)port * 18u + (group < 18 ? group : 17));
+}
 
 /* the frame of the cycle (frame 0 at cycleStart - latency on the firmware's
  * timeline, as MidiCycle places what the firmware sent) that a message the
@@ -95,6 +117,7 @@ struct HostFollow {
         bool sounding = false;
         uint32_t id = 0;
         uint32_t seq = 0;
+        uint16_t group = 0; /* its group (hostFollowGroup; 0 none) */
         uint8_t has = 0; /* bits: the kinds it has a value of */
         uint64_t endUs = 0; /* ended (not sounding): its note off's time */
         float value[hostExprKinds] = {};
@@ -102,12 +125,23 @@ struct HostFollow {
         Child children[hostFollowChildren];
     };
 
+    /* a parent's per-note expression (parent its slot, group none), or a
+     * group's channel-wide one (parent none, group its slot, key its key) */
     struct Event {
         uint32_t frame;
         uint32_t id;
         uint8_t parent;
         uint8_t kind;
         float value;
+        uint8_t group;
+        uint16_t key;
+    };
+
+    struct Group {
+        uint16_t key = 0; /* 0: unused */
+        uint8_t has = 0;
+        uint32_t seq = 0;
+        float value[hostExprKinds] = {};
     };
 
     struct Recent {
@@ -130,6 +164,8 @@ struct HostFollow {
     int recentNext = 0;
     Ended ended[hostFollowEnded] = {};
     int endedNext = 0;
+    Group groups[hostFollowGroups];
+    uint32_t groupSeq = 0;
 
     /* counts: parents taken in, of them evicted while sounding or with
      * children; children followed, refused (16 sounding); starting values
@@ -137,6 +173,8 @@ struct HostFollow {
      * output one); a cycle's expressions beyond the table */
     uint64_t parentsIn = 0, evicted = 0, childrenIn = 0, full = 0, starts = 0, passed = 0,
              overflow = 0;
+    /* (API 28) channel-wide expressions taken in; groups let go (full) */
+    uint64_t widesIn = 0, groupsEvicted = 0;
 
     void clear(void)
     {
@@ -149,6 +187,19 @@ struct HostFollow {
         memset(recent, 0, sizeof recent);
         memset(ended, 0, sizeof ended);
         endedNext = 0;
+        for (Group &g : groups) {
+            g = Group();
+        }
+    }
+
+    int findGroup(uint16_t key) const
+    {
+        for (int g = 0; key && g < hostFollowGroups; g++) {
+            if (groups[g].key == key) {
+                return g;
+            }
+        }
+        return -1;
     }
 
     int find(uint32_t id) const
@@ -169,8 +220,9 @@ struct HostFollow {
         memset(next, 0, sizeof next);
     }
 
-    /* a note on that came in: a parent (its values afresh) */
-    int inputNoteOn(uint32_t id)
+    /* a note on that came in: a parent (its values afresh) of group
+     * (hostFollowGroup; 0 none) */
+    int inputNoteOn(uint32_t id, uint16_t group = 0)
     {
         if (id == 0) {
             return -1;
@@ -184,6 +236,9 @@ struct HostFollow {
         int i = find(id);
         if (i >= 0) {
             parents[i].sounding = true;
+            if (group) {
+                parents[i].group = group;
+            }
             return i;
         }
         int slot = -1, idle = -1, ended = -1, oldest = -1;
@@ -217,6 +272,7 @@ struct HostFollow {
         p.sounding = true;
         p.id = id;
         p.seq = ++seq;
+        p.group = group;
         p.has = 0;
         p.count = 0;
         parentsIn++;
@@ -289,10 +345,86 @@ struct HostFollow {
             overflow++;
             return;
         }
-        events[eventCount++] = { frame, id, (uint8_t)i, kind, value };
+        events[eventCount++] = { frame, id, (uint8_t)i, kind, value, none, 0 };
+    }
+
+    /* a channel-wide expression of group (hostFollowGroup) at frame of the
+     * cycle: a zone master's (the zone's) or a plain channel's */
+    void inputWide(uint32_t frame, uint16_t group, uint8_t kind, float value)
+    {
+        if (!group || kind == HostExprNone || kind >= hostExprKinds) {
+            return;
+        }
+        int g = findGroup(group);
+        if (g < 0) {
+            int oldest = 0;
+            for (int k = 0; k < hostFollowGroups; k++) {
+                if (!groups[k].key) {
+                    g = k;
+                    break;
+                }
+                if ((int32_t)(groups[k].seq - groups[oldest].seq) < 0) {
+                    oldest = k;
+                }
+            }
+            if (g < 0) {
+                g = oldest;
+                groupsEvicted++;
+            }
+            groups[g] = Group();
+            groups[g].key = group;
+        }
+        groups[g].seq = ++groupSeq;
+        widesIn++;
+        if (eventCount >= hostFollowEvents) {
+            overflow++;
+            return;
+        }
+        events[eventCount++] = { frame, 0, none, kind, value, (uint8_t)g, group };
     }
 
     /* --- the outputs' placing --- */
+
+    /* group's channel-wide value of kind as it is at frame (as valueAt) */
+    bool groupAt(uint16_t key, uint8_t kind, uint32_t frame, float &out) const
+    {
+        const int g = findGroup(key);
+        if (g < 0) {
+            return false;
+        }
+        for (int e = eventCount - 1; e >= 0; e--) {
+            const Event &ev = events[e];
+            if (ev.parent == none && ev.group == g && ev.key == key && ev.kind == kind
+                && ev.frame <= frame) {
+                out = ev.value;
+                return true;
+            }
+        }
+        if (groups[g].has & (1u << kind)) {
+            out = groups[g].value[kind];
+            return true;
+        }
+        return false;
+    }
+
+    /* parent i's value of kind at frame with its group's channel-wide one:
+     * pitch the two added, pressure and timbre its own, else its group's;
+     * false: neither */
+    bool effectiveAt(int i, uint8_t kind, uint32_t frame, float &out) const
+    {
+        float own = 0, wide = 0;
+        const bool hasOwn = valueAt(i, kind, frame, own);
+        if (hasOwn && kind != HostExprPitch) {
+            out = own;
+            return true;
+        }
+        const bool hasWide = groupAt(parents[i].group, kind, frame, wide);
+        if (!hasOwn && !hasWide) {
+            return false;
+        }
+        out = (hasOwn ? own : 0.0f) + (hasWide ? wide : 0.0f);
+        return true;
+    }
 
     /* the parent's value of kind as it is at frame (this cycle's
      * expressions up to it, else the last cycle's); false: none */
@@ -344,17 +476,46 @@ struct HostFollow {
         }
         for (; next[o] < eventCount && events[next[o]].frame <= frame; next[o]++) {
             const Event &ev = events[next[o]];
+            if (ev.parent == none) {
+                /* a group's: every parent of it, its own value with it */
+                for (int i = 0; ev.key && i < hostFollowParents; i++) {
+                    const Parent &p = parents[i];
+                    if (!p.used || p.group != ev.key || p.count == 0) {
+                        continue;
+                    }
+                    float own = 0, pv = ev.value;
+                    const bool hasOwn = valueAt(i, ev.kind, ev.frame, own);
+                    if (ev.kind == HostExprPitch) {
+                        pv += hasOwn ? own : 0.0f;
+                    } else if (hasOwn) {
+                        continue; /* (its own per-note value stands) */
+                    }
+                    passOn(o, p, ev.kind, pv, ev.frame, send);
+                }
+                continue;
+            }
             Parent &p = parents[ev.parent];
             if (!p.used || p.id != ev.id) {
                 continue;
             }
-            for (int k = 0; k < p.count; k++) {
-                const Child &c = p.children[k];
-                float v;
-                if (c.port[o] != none && combine(c, ev.kind, ev.value, v)) {
-                    passed++;
-                    send(c.port[o], c.id, c.channel, c.key, ev.kind, v, ev.frame);
-                }
+            float pv = ev.value, wide;
+            if (ev.kind == HostExprPitch && groupAt(p.group, ev.kind, ev.frame, wide)) {
+                pv += wide;
+            }
+            passOn(o, p, ev.kind, pv, ev.frame, send);
+        }
+    }
+
+    /* parent p's value pv of kind at frame to its children on output o */
+    template <typename Send>
+    void passOn(int o, const Parent &p, uint8_t kind, float pv, uint32_t frame, Send &send)
+    {
+        for (int k = 0; k < p.count; k++) {
+            const Child &c = p.children[k];
+            float v;
+            if (c.port[o] != none && combine(c, kind, pv, v)) {
+                passed++;
+                send(c.port[o], c.id, c.channel, c.key, kind, v, frame);
             }
         }
     }
@@ -413,7 +574,7 @@ struct HostFollow {
         c->key = key & 0x7F;
         for (uint8_t kind = HostExprPitch; kind < hostExprKinds; kind++) {
             float pv, v;
-            if (valueAt(i, kind, frame, pv) && combine(*c, kind, pv, v)) {
+            if (effectiveAt(i, kind, frame, pv) && combine(*c, kind, pv, v)) {
                 starts++;
                 send(port, id, c->channel, c->key, kind, v, frame);
             }
@@ -469,7 +630,7 @@ struct HostFollow {
                 c.own |= bit;
                 c.ownValue[kind] = value;
                 float pv;
-                if (kind == HostExprPitch && (c.follow & bit) && valueAt(i, kind, frame, pv)) {
+                if (kind == HostExprPitch && (c.follow & bit) && effectiveAt(i, kind, frame, pv)) {
                     return value + pv * c.amount;
                 }
                 return value;
@@ -489,6 +650,14 @@ struct HostFollow {
     {
         for (int e = 0; e < eventCount; e++) {
             const Event &ev = events[e];
+            if (ev.parent == none) {
+                Group &g = groups[ev.group];
+                if (g.key == ev.key) {
+                    g.value[ev.kind] = ev.value;
+                    g.has |= (uint8_t)(1u << ev.kind);
+                }
+                continue;
+            }
             Parent &p = parents[ev.parent];
             if (p.used && p.id == ev.id) {
                 p.value[ev.kind] = ev.value;

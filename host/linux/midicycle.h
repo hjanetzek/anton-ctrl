@@ -139,6 +139,9 @@ struct MidiCycleStats {
      * at or after their parent's end: note ons not placed, their note offs
      * not placed (an output each) */
     uint64_t followAfterEnd = 0, followAfterEndOffs = 0;
+    /* (API 28) channel-wide expressions taken in (a zone master's, a plain
+     * channel's), groups (zones, plain channels) let go, the table full */
+    uint64_t followWide = 0, followGroupsEvicted = 0;
     float bpm = 0;
     bool rolling = false;
 };

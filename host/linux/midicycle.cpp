@@ -398,7 +398,8 @@ struct MidiCycle::Impl {
     HostFollow follow;
     std::atomic<uint64_t> dupOns{ 0 }, dupOffs{ 0 }, dupExpressions{ 0 }, dupEvicted{ 0 };
     std::atomic<uint64_t> followParents{ 0 }, followEvicted{ 0 }, followChildren{ 0 },
-        followFull{ 0 }, followStarts{ 0 }, followPassed{ 0 }, followOverflow{ 0 };
+        followFull{ 0 }, followStarts{ 0 }, followPassed{ 0 }, followOverflow{ 0 },
+        followWide{ 0 }, followGroupsEvicted{ 0 };
     std::atomic<int> followSounding{ 0 }, followSoundingChildren{ 0 };
     /* the note ring read (N2): the one the cycle holds a cursor on (or is
      * to claim one on: inCursor -1) and its cursor, both the audio
@@ -1404,6 +1405,8 @@ void MidiCycle::Impl::mpeCount(void)
     followStarts.store(follow.starts, std::memory_order_relaxed);
     followPassed.store(follow.passed, std::memory_order_relaxed);
     followOverflow.store(follow.overflow, std::memory_order_relaxed);
+    followWide.store(follow.widesIn, std::memory_order_relaxed);
+    followGroupsEvicted.store(follow.groupsEvicted, std::memory_order_relaxed);
     followSounding.store(follow.sounding(), std::memory_order_relaxed);
     followSoundingChildren.store(follow.childrenNow(), std::memory_order_relaxed);
     followAfterEnd.store(afterEndOns, std::memory_order_relaxed);
@@ -1740,17 +1743,26 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                 header.exprKey = e.exprKey;
                 /* MPE (B2), in time order: a member channel's bend, pressure
                  * and CC 74 its newest note's expression; every channel
-                 * message fed (with its id: the ring's, else the stand-in) */
+                 * message fed (with its id: the ring's, else the stand-in).
+                 * (API 28) a zone master's and a plain channel's the
+                 * follow table's channel-wide values (its zone's, that
+                 * channel's) */
+                HostMpeWide wide[hostMpeMaxWide];
+                int wideCount = 0;
                 if (self->options.tagged && e.port < boardPorts && e.length > 0 && e.length <= 3) {
                     uint32_t id = 0;
                     uint8_t kind = 0;
                     float value = 0;
                     if (self->mpeIn[e.port].decode(e.data, e.length, e.noteId, &id, &kind, &value,
-                                                   e.ringFlags)
+                                                   e.ringFlags, wide, &wideCount)
                         && e.exprKind == 0) {
                         header.noteId = id;
                         header.exprKind = kind;
                         header.exprValue = value;
+                    }
+                    for (int w = 0; w < wideCount; w++) {
+                        self->follow.inputWide(e.frame, hostFollowGroup(e.port, wide[w].group),
+                                               wide[w].kind, wide[w].value);
                     }
                 }
                 /* (API 27) the parents followed: the notes that came in
@@ -1759,7 +1771,10 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                 if (self->options.tagged && e.port < boardPorts && header.noteId) {
                     const uint8_t type = e.length >= 3 ? (e.data[0] & 0xF0) : 0;
                     if (type == 0x90 && e.data[2] > 0) {
-                        self->follow.inputNoteOn(header.noteId);
+                        /* (its group: its MPE zone, else its plain channel) */
+                        self->follow.inputNoteOn(
+                            header.noteId,
+                            hostFollowGroup(e.port, self->mpeIn[e.port].groupOf(e.data[0] & 0x0F)));
                     } else if (type == 0x80 || type == 0x90) {
                         self->follow.inputNoteOff(header.noteId, e.timeUs);
                     }
@@ -2325,6 +2340,8 @@ MidiCycleStats MidiCycle::stats(void) const
     stats.followStarts = impl->followStarts;
     stats.followPassed = impl->followPassed;
     stats.followOverflow = impl->followOverflow;
+    stats.followWide = impl->followWide;
+    stats.followGroupsEvicted = impl->followGroupsEvicted;
     stats.followSounding = impl->followSounding;
     stats.followSoundingChildren = impl->followSoundingChildren;
     stats.followAfterEnd = impl->followAfterEnd;
