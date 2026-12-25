@@ -1140,13 +1140,23 @@ void MidiCycle::Impl::mpeCount(void)
     followSoundingChildren.store(follow.childrenNow(), std::memory_order_relaxed);
 }
 
-MidiCycle::MidiCycle() : impl(new Impl)
+/* (the client's state is the host's, not the firmware's heap: the dedupe
+ * tables and the follow table, ~150 KiB, would count against the presets'
+ * memory, API 27) */
+static MidiCycle::Impl *newImpl(void)
+{
+    HostHeapUncounted host;
+    return new MidiCycle::Impl;
+}
+
+MidiCycle::MidiCycle() : impl(newImpl())
 {
 }
 
 MidiCycle::~MidiCycle()
 {
     stop();
+    HostHeapUncounted host;
     delete impl;
 }
 
