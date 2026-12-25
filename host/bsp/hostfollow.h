@@ -26,6 +26,17 @@
  * At the end of the cycle (endCycle) the parents' values are the cycle's
  * last.
  *
+ * A parent's end (its note off's time on the firmware's timeline, the time
+ * the input stage gives it: inputNoteOff) is kept in two places: the
+ * parent's slot, which stays (with its values) until the outputs' time has
+ * passed it by hostFollowHoldUs, so a child made before the end that is
+ * placed after the input stage took the note off (a firmware period or two
+ * later: the firmware path's latency) still gets its starting values; and
+ * a ring of the latest hostFollowEnded ended parents (endedAt), from which
+ * the outputs' placing drops a child made "during the parent's life" whose
+ * note on comes at or after its parent's end (docs/note-ids-plan.md "As
+ * built: children after their parent's end").
+ *
  * Combining with a child's own expression (a per-note envelope on the
  * notes out, API 26): pitch adds (the parent's bend in semitones, times the
  * amount, on top of the child's own pitch); pressure and timbre are the
@@ -35,6 +46,7 @@
 
 #include "hostnotes.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -49,6 +61,21 @@ static const uint8_t hostFollowAll = (1u << HostExprPitch) | (1u << HostExprPres
 static const int hostFollowEvents = 256;
 /* own values seen for notes not (yet) children: kept for their note on */
 static const int hostFollowRecent = 32;
+/* the ended parents remembered (their ids and end times) */
+static const int hostFollowEnded = 64;
+/* an ended parent's slot (its values) kept this long past its end on the
+ * outputs' timeline (a child made before the end and placed late) */
+static const uint64_t hostFollowHoldUs = 20000;
+
+/* the frame of the cycle (frame 0 at cycleStart - latency on the firmware's
+ * timeline, as MidiCycle places what the firmware sent) that a message the
+ * firmware sends at us lands on: the nearest (negative: an earlier cycle's) */
+static inline int64_t hostFollowFrameOf(uint64_t us, uint64_t cycleStart, uint64_t latency,
+                                        uint32_t rate)
+{
+    return (int64_t)floor(((double)((int64_t)(us + latency) - (int64_t)cycleStart) * rate) / 1e6
+                          + 0.5);
+}
 
 struct HostFollow {
     static const uint8_t none = 0xFF;
@@ -69,6 +96,7 @@ struct HostFollow {
         uint32_t id = 0;
         uint32_t seq = 0;
         uint8_t has = 0; /* bits: the kinds it has a value of */
+        uint64_t endUs = 0; /* ended (not sounding): its note off's time */
         float value[hostExprKinds] = {};
         uint8_t count = 0;
         Child children[hostFollowChildren];
@@ -88,6 +116,11 @@ struct HostFollow {
         float value;
     };
 
+    struct Ended {
+        uint32_t id;
+        uint64_t endUs;
+    };
+
     Parent parents[hostFollowParents];
     uint32_t seq = 0;
     Event events[hostFollowEvents];
@@ -95,6 +128,8 @@ struct HostFollow {
     int next[hostFollowOutputs] = {}; /* each output's events passed on so far */
     Recent recent[hostFollowRecent] = {};
     int recentNext = 0;
+    Ended ended[hostFollowEnded] = {};
+    int endedNext = 0;
 
     /* counts: parents taken in, of them evicted while sounding or with
      * children; children followed, refused (16 sounding); starting values
@@ -112,6 +147,8 @@ struct HostFollow {
         eventCount = 0;
         memset(next, 0, sizeof next);
         memset(recent, 0, sizeof recent);
+        memset(ended, 0, sizeof ended);
+        endedNext = 0;
     }
 
     int find(uint32_t id) const
@@ -138,8 +175,15 @@ struct HostFollow {
         if (id == 0) {
             return -1;
         }
+        /* (an id that comes again: not ended) */
+        for (Ended &e : ended) {
+            if (e.id == id) {
+                e.id = 0;
+            }
+        }
         int i = find(id);
         if (i >= 0) {
+            parents[i].sounding = true;
             return i;
         }
         int slot = -1, idle = -1, ended = -1, oldest = -1;
@@ -179,14 +223,55 @@ struct HostFollow {
         return slot;
     }
 
-    /* its note off came in: ended (let go at the cycle's end once its
-     * children have ended) */
-    void inputNoteOff(uint32_t id)
+    /* its note off came in, at endUs on the firmware's timeline (the time
+     * the input stage gives the message): ended, remembered; its slot let
+     * go at a cycle's end once its children have ended and the outputs'
+     * time has passed endUs by hostFollowHoldUs */
+    void inputNoteOff(uint32_t id, uint64_t endUs)
     {
-        const int i = find(id);
-        if (i >= 0) {
-            parents[i].sounding = false;
+        if (id == 0) {
+            return;
         }
+        const int i = find(id);
+        if (i >= 0 && parents[i].sounding) {
+            parents[i].sounding = false;
+            parents[i].endUs = endUs;
+        }
+        for (const Ended &e : ended) {
+            if (e.id == id) {
+                return; /* (the first note off ends it) */
+            }
+        }
+        ended[endedNext] = { id, endUs };
+        endedNext = (endedNext + 1) % hostFollowEnded;
+    }
+
+    /* a note on made from parent (with flags: its record's) whose own
+     * frame in the cycle is frame: whether it comes at or after its
+     * parent's end ("during the parent's life" only: a REPLAY child plays
+     * after its parent by design), not to be placed. The parent's end is
+     * the frame its note off's time lands on (hostFollowFrameOf): what the
+     * firmware sent before it comes before */
+    bool afterEnd(uint32_t parent, uint8_t flags, int64_t frame, uint64_t cycleStart,
+                  uint64_t latency, uint32_t rate) const
+    {
+        uint64_t endUs = 0;
+        if (!parent || (flags & hostNoteFlagReplay) || !endedAt(parent, endUs)) {
+            return false;
+        }
+        return frame >= hostFollowFrameOf(endUs, cycleStart, latency, rate);
+    }
+
+    /* whether parent id has ended, and when (its note off's time) */
+    bool endedAt(uint32_t id, uint64_t &endUs) const
+    {
+        for (int i = 0; id && i < hostFollowEnded; i++) {
+            if (ended[i].id == id) {
+                endUs = ended[i].endUs;
+                return true;
+            }
+        }
+        return false;
     }
 
     /* an expression of a note that came in, at frame of the cycle */
@@ -396,9 +481,11 @@ struct HostFollow {
         return value;
     }
 
-    /* the cycle's end: the parents' values its last, the ended ones
-     * without children let go */
-    void endCycle(void)
+    /* the cycle's end (nowUs: the outputs' time at its end, on the
+     * firmware's timeline): the parents' values its last, the ended ones
+     * without children let go once nowUs has passed their end by
+     * hostFollowHoldUs */
+    void endCycle(uint64_t nowUs)
     {
         for (int e = 0; e < eventCount; e++) {
             const Event &ev = events[e];
@@ -411,7 +498,7 @@ struct HostFollow {
         eventCount = 0;
         memset(next, 0, sizeof next);
         for (Parent &p : parents) {
-            if (p.used && !p.sounding && p.count == 0) {
+            if (p.used && !p.sounding && p.count == 0 && nowUs >= p.endUs + hostFollowHoldUs) {
                 p.used = false;
             }
         }

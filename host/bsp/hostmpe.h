@@ -18,6 +18,16 @@
  * channel's notes (a zone master's: the zone's), MPE_EV_ZONES says when an
  * MCM changed the zones.
  *
+ * The router's marks (a note ring's record's flags, zynring.h
+ * ZYNRING_MIDI_MPE, ZYNRING_MIDI_MASTER: the router knows its device): a
+ * message flagged MASTER is its zone's master's (mpe_zones_mark: the zone
+ * becomes known, 15 members or what the other zone leaves), one flagged MPE
+ * a member channel's (the channel becomes a member, with the members' bend
+ * range); both before the message is decoded, on top of the zones set or
+ * learned, and even with decoding off: the marks win where they say
+ * something. A channel keeps its role after (unflagged messages on it as
+ * the zones are then); a reconfiguration sets the zones afresh.
+ *
  * HostMpeEncoder (B3): an output's notes onto member channels of one zone
  * (lower: master channel 1, members 2..; upper: master 16, members 15
  * down: mpe_encode_set_zone), zynmpe's allocator (release tails, stealing)
@@ -114,8 +124,9 @@ struct HostMpeDecoder {
     mpe_decoder d;
     bool on = true;
     uint64_t applied = ~0ull;
-    /* the expressions given notes, the zone changes learned */
-    uint64_t expressions = 0, zoneChanges = 0;
+    /* the expressions given notes, the zone changes learned, the channels
+     * whose role a record's flags set (marked) */
+    uint64_t expressions = 0, zoneChanges = 0, marked = 0;
 
     HostMpeDecoder()
     {
@@ -153,18 +164,46 @@ struct HostMpeDecoder {
         return mpe_zones_get(&d.zones);
     }
 
-    /* a channel message (1-3 bytes) of the input with its note's id (0
-     * none): the expression it gives a note (a member channel's bend,
-     * pressure, CC 74: the newest note on the channel), its id, kind
-     * (HostExpr*) and value; false none */
-    bool decode(const uint8_t *data, size_t length, uint32_t id, uint32_t *noteId, uint8_t *kind,
-                float *value)
+    /* the router's mark of a message on chan (0-15): its zone's master's
+     * (master), else a member channel's */
+    void mark(uint8_t chan, bool master)
     {
-        if (!on || length < 2 || data[0] < 0x80 || data[0] >= 0xF0) {
+        chan &= 0x0F;
+        const int role = mpe_zones_role(&d.zones, chan);
+        if (master) {
+            /* (MPE's masters are channels 1 and 16) */
+            if (role != MPE_ROLE_MASTER && (chan == 0 || chan == 15)) {
+                mpe_zones_mark(&d.zones, chan, 1);
+                marked++;
+            }
+        } else if (role != MPE_ROLE_MEMBER) {
+            /* (the router's word over a master the port map set) */
+            d.zones.role[chan] = MPE_ROLE_MEMBER;
+            d.zones.bend_range[chan] = d.zones.member_range;
+            marked++;
+        }
+    }
+
+    /* a channel message (1-3 bytes) of the input with its note's id (0
+     * none) and its record's flags (0: none, or not from a ring): the
+     * expression it gives a note (a member channel's bend, pressure, CC 74:
+     * the newest note on the channel), its id, kind (HostExpr*) and value;
+     * false none */
+    bool decode(const uint8_t *data, size_t length, uint32_t id, uint32_t *noteId, uint8_t *kind,
+                float *value, uint8_t flags = 0)
+    {
+        if (length < 2 || data[0] < 0x80 || data[0] >= 0xF0) {
+            return false;
+        }
+        const bool flagged = (flags & (hostNoteFlagMpe | hostNoteFlagMaster)) != 0;
+        if (!on && !flagged) {
             return false;
         }
         const uint8_t type = data[0] & 0xF0;
         const uint8_t chan = data[0] & 0x0F;
+        if (flagged) {
+            mark(chan, (flags & hostNoteFlagMaster) != 0);
+        }
         const bool member = mpe_zones_role(&d.zones, chan) == MPE_ROLE_MEMBER;
         mpe_event events[MPE_DEC_MAX_EVENTS];
         const int n = mpe_decode(&d, data, (uint32_t)length, id, events, nullptr);

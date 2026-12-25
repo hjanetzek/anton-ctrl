@@ -5,6 +5,10 @@
 -- their expressions reach the chain with the router's ids).
 --   channel 2's notes in: a child an octave up on channel 2 made from each,
 --      following its expressions (midi.parent(id, {follow = true}))
+--   channel 6's notes in: a free-running pattern on channel 6 (32 steps a
+--      second, gate 0.5) of one step an octave up made from the note (its
+--      parent, followed), started at the note on and stopped at its off, as
+--      MPE Arp does (the release: children after their parent's end)
 --   CC 1 on channel 16, a command:
 --      1  a note (channel 3, key 64) and at once its pitch 3.5, pressure
 --         0.25, timbre 0.75, pitch 3.5 again (a copy), pitch 60 (beyond the
@@ -21,6 +25,7 @@
 local sent = 0
 local pattern = nil
 local env = nil
+local rel = nil
 
 function midi.onNoteOn(midiInput, channel, key, velocity, id)
     print(string.format("NEX on %d %d %d %d", channel, key, velocity, id or -1))
@@ -28,6 +33,15 @@ function midi.onNoteOn(midiInput, channel, key, velocity, id)
         midi.parent(id, { follow = true })
         midi.sendNoteOn(PORT_1, 2, key + 12, velocity)
         midi.parent()
+    elseif channel == 6 then
+        -- (made at the first: command 7 stops every modulation)
+        rel = rel or modulation.pattern{ steps = 1, rate = 32, channel = 6, playing = false,
+                                         target = { port = PORT_1 } }
+        rel:fill({ { note = key + 12, velocity = velocity, gate = 0.5, parent = id,
+                     follow = true } })
+        if not rel:isPlaying() then
+            rel:start()
+        end
     end
 end
 
@@ -35,6 +49,10 @@ function midi.onNoteOff(midiInput, channel, key, velocity, id)
     print(string.format("NEX off %d %d %d", channel, key, id or -1))
     if channel == 2 then
         midi.sendNoteOff(PORT_1, 2, key + 12, 0)
+    elseif channel == 6 and rel then
+        schedule.after(0, function()
+            rel:stop()
+        end)
     end
 end
 
@@ -78,6 +96,7 @@ local function command(value)
     elseif value == 7 then
         modulation.stopAll()
         env = nil
+        rel = nil
     end
 end
 

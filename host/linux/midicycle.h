@@ -114,6 +114,9 @@ struct MidiCycleStats {
      * sent, those without a voice, ends: every note off at a change, voices
      * freed after their tail, messages without room) */
     uint64_t mpeExpressionsIn = 0, mpeZoneChanges = 0;
+    /* (API 28) the channels whose role a ring record's flags set (MPE: a
+     * member, MASTER: its zone's master) */
+    uint64_t mpeMarked = 0;
     int mpeZones[5] = {};
     uint64_t mpeNotes = 0, mpeSteals = 0, mpeSetups = 0, mpeExpressionsOut = 0,
              mpeUnmatched = 0, mpeEnds = 0, mpeFreed = 0, mpeDropped = 0;
@@ -132,6 +135,10 @@ struct MidiCycleStats {
     uint64_t followParents = 0, followEvicted = 0, followChildren = 0, followFull = 0,
              followStarts = 0, followPassed = 0, followOverflow = 0;
     int followSounding = 0, followSoundingChildren = 0;
+    /* (API 28) children made "during the parent's life" whose note on came
+     * at or after their parent's end: note ons not placed, their note offs
+     * not placed (an output each) */
+    uint64_t followAfterEnd = 0, followAfterEndOffs = 0;
     float bpm = 0;
     bool rolling = false;
 };

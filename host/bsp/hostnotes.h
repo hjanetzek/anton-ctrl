@@ -41,7 +41,11 @@ enum : uint8_t {
 };
 static const int hostExprKinds = 4;
 
-/* the flags of a note's record (zynring_midi's, REPLAY among them) */
+/* the flags of a note's record (zynring_midi's, REPLAY among them); MPE
+ * and MASTER: the router's marks of an MPE device's message (a member
+ * channel's, a zone master's) */
+static const uint8_t hostNoteFlagMpe = 0x01;
+static const uint8_t hostNoteFlagMaster = 0x02;
 static const uint8_t hostNoteFlagDerived = 0x04;
 static const uint8_t hostNoteFlagStandin = 0x08;
 static const uint8_t hostNoteFlagReplay = 0x20;
