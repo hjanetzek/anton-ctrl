@@ -279,8 +279,9 @@ decides when MIDI leaves). Which notes follow, and how much, is the sender's: th
   ids the firmware and Lua see), each with its latest pitch (semitones), pressure and timbre and
   up to 16 sounding children (each its outputs, the port it went out on there, its channel and
   key, the kinds it follows, its amount, its own latest values). A parent comes with its note on
-  (or its first expression), ends with its note off and is let go once its children have ended
-  too; full, the oldest ended one without children goes, else the oldest ended, else the oldest
+  (or its first expression), ends with its note off (at that message's time) and is let go once
+  its children have ended too and the outputs' time is 20 ms past its end (API 28: a child the
+  firmware made before the end reaches the outputs a firmware path later); full, the oldest ended one without children goes, else the oldest ended, else the oldest
   (counted `evicted`). A 17th child of one parent is not followed (`full`). At most 256 parent
   expressions a cycle (more: `overflow`).
 - **In the cycle:** the input stage hands each parent expression in at its frame (an MPE member
@@ -290,6 +291,20 @@ decides when MIDI leaves). Which notes follow, and how much, is the sender's: th
   note on placed (with a parent and `follow`, not REPLAY) becomes a child (`childOn`) and gets
   the parent's values as they are at its frame, right after its note on (`starts`); its note off
   ends it there (`childOff`).
+- **Children after the parent's end** (API 28, docs/note-ids-plan.md "As built: children after
+  their parent's end"): a note on with a parent, not REPLAY, whose frame is at or after the
+  frame its parent's note off time lands on at the outputs is not placed, nor its note off, poly
+  pressure or expressions (`afterEnd`, `afterEndOffs`): a step a free-running pattern made ahead
+  past the release. Every child placed before its parent's end gets the parent's starting
+  values. The engine's steps of an ended held note are not made (docs/patterns.md "Parents").
+- **Timing:** a parent's expression is passed on at its own input frame, in the cycle it comes
+  in, to the children sounding on the outputs then; the children's notes (and the thru's
+  forwarded messages) come from the firmware a firmware path later (two periods and the
+  firmware's delay). So a parent's movement reaches its sounding children with no added latency,
+  ahead of the firmware's view; a child's starting values are the parent's as the input has them
+  at the child's placed frame (the newest, not the ones at the time the firmware made it). A
+  child's expression never goes before its note on: only children whose note on an output has
+  placed are passed values, their starting values right after it.
 - **Combining** with the child's own expression (a per-note envelope on the notes out, API 26):
   pitch adds (the child's own value plus the parent's bend in semitones times the amount), as its
   own values come and as the parent's do; pressure and timbre are the child's own once it has
@@ -307,7 +322,7 @@ decides when MIDI leaves). Which notes follow, and how much, is the sender's: th
   values before a note: not delivered, docs/mpe-plan.md "Open (phase B)").
 - **Figures:** anton_stats, each source's "jack" and "hostio" `"follow": {"parents",
   "evicted", "children", "full", "starts", "passed", "overflow", "sounding",
-  "soundingChildren"}`.
+  "soundingChildren", "afterEnd", "afterEndOffs"}`.
 
 **Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
 `stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,
@@ -400,8 +415,11 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
   bends at its frames and its values at their start, the Lua and pattern options, `amount`, none
   by default and none for a replay, a per-note pitch envelope adding, its own pressure winning,
   plain), `tests/follow_rt_test.c` (ctest: no allocation or lock in the cycle, MPE Arp over
-  gliding chords, every copy of its notes dropped) and `tests/mpe_jack_test.py --jack` (the VM:
-  one latency for every passed-on bend, Surge XT at the held note's pitch).
+  gliding chords, every copy of its notes dropped; API 28: the release swept across the step, no
+  note on and off at one frame, every arp note at the held note's pitch),
+  `tests/follow_unit_test.cpp` (ctest: a parent's end frame by frame), `tests/note_expr_test.c`
+  (ctest: the release through the note ring) and `tests/mpe_jack_test.py --jack` (the VM: one
+  latency for every passed-on bend, Surge XT at the held note's pitch).
 - `tests/lane_lookahead_test.py` (ctest; no JACK: the transport and the notes through a host-I/O
   port) and `tests/lane_tryread_test.c` (ctest): the lane lookahead, see `docs/lane-lookahead-plan.md`
   "As built".

@@ -597,8 +597,13 @@ modulation as it is meanwhile, as `midi.parent(id)` without `replay`). A parent 
 note ends on the preset's input: its note off (by its id), All Notes Off, All Sound Off or the mode
 messages on its channel, a System Reset; the pattern's and the steps' `parent` become none and the
 notes made and not yet sent carry none either (a script filling from `arp` again gets the notes
-still held). `p:get()` and `p:get(i)` give `parent`, `p:render` lists it on a note's on.
-`modulation.stats()` adds `parents` (note ons with one) and `parentsEnded`.
+still held). A step whose own `parent` ended is a rest until it is set again (API 28: the arp's
+steps of a note let go are not made; their notes made and not sent are dropped); the pattern's
+own `parent` ended, it plays on without one. On the host a note handed ahead whose note on comes
+at or after its parent's end is not played (nor its note off). `p:get()` and `p:get(i)` give
+`parent`, `p:render` lists it on a note's on. `modulation.stats()` adds `parents` (note ons with
+one), `parentsEnded` and `afterParent` (API 28: steps not made and notes dropped, their step's
+parent ended).
 
 **Parents followed** (the host's, API 27; docs/modulation.md "Parents followed"): a note made
 from a note that came in with `follow` (the arp's steps by default; a pattern's or a step's

@@ -193,7 +193,9 @@ Lua's trailing id (midi.onNoteOn, onNoteOff, onAfterTouchPoly), `midi.onNoteExpr
   messages: the ids held on that channel of the input; System Reset: the input's. The patterns'
   and steps' parents of that id go to 0, and the events made from it and not yet sent carry
   none; a pattern that plays on after its parent ended makes notes without a parent (there is no
-  parent life to follow).
+  parent life to follow). Since "As built: children after their parent's end" (API 28): a step
+  whose own parent ended is a rest until it is set again, and the note ons made from it and not
+  sent are dropped; the pattern's own parent as here.
 - Note offs, FIFO and the output's ids unchanged (N1).
 
 **Stats** (anton_stats): each source's "jack" and "hostio" `"ringIn": {attached, live, records,
@@ -467,3 +469,113 @@ note's pitch and timbre are written (they were dropped).
 
 **Open (N3).** A pitch, timbre or pressure-only expression into the standalone or the sims (no
 ring there: no change); the expander's REPLAY history for Anton's records is zynthian's.
+
+## As built: children after their parent's end (API 28; 2026-12-25)
+
+**The finding** (zynthian's end-to-end tests of master 444d61f, scenario 101): when the key MPE
+Arp holds is released, an arp step at or just after the release still went out, either as a note
+on and its note off at one frame (a new id, the held note its parent: a synth still strikes it),
+or as a short note without the held note's pitch. The cause: a free-running pattern's steps go to
+the host up to 30 ms ahead (the timed output's lookahead), so the steps made before the firmware
+took the note off were the audio thread's already; the pattern's stop then sent their note offs
+at once, stamped no earlier than the last stamp (the step's own time: one frame). And the follow
+table let an ended parent go at the end of the cycle its note off came in, while the children the
+firmware had made before that note off reach the outputs a firmware path later (two periods and
+the firmware's own delay, ~530-650 frames at 256): they found no parent and started without its
+values.
+
+**The rule** (the audio thread, at placing; host/bsp/hostfollow.h `HostFollow::afterEnd`,
+host/linux/midicycle.cpp `afterParentEnd`):
+
+- **The parent's end** is its note off's time on the firmware's timeline, the time the input stage
+  gives the message (`inputNoteOff(id, timeUs)`), mapped onto the cycle the child is placed in as
+  the outputs map what the firmware sends (`hostFollowFrameOf`: frame 0 at cycleStart - latency):
+  the frame a message the firmware sent at the note off's time lands on.
+- **Not placed:** a note on with a parent and the "during the parent's life" mode (no REPLAY
+  flag) whose own frame (its time's, before any clamping to the output's last frame) is **at or
+  after** its parent's end. Its paired note off and any poly pressure of its id on that output are
+  not placed either, nor its expressions (as a note on dropped for a transport position left, API
+  26: `expressionOrphaned`). Each output decides for itself (the same answer: the same times).
+  Before the dedupe, so a dropped child takes no id there.
+- **Exempt:** a REPLAY child (an echo: made to play after its parent), a note without a parent,
+  a child of a parent the source has not seen end (any parent that is not a note that came in on
+  its tagged input: the standalone's and the sims' notes, a note the preset sent).
+- **Alive before its end** (b): an ended parent's slot (its latest values) stays in the table
+  until the outputs' time has passed its end by `hostFollowHoldUs` (20 ms) and it has no children,
+  so a child placed before the end gets the parent's starting values even when the note off was
+  taken cycles before (or in the same cycle). The ends of the latest 64 ended parents are kept
+  apart from the slots (a ring), for the rule above after a slot went; a note on of the same id
+  again un-ends it.
+- **The firmware's side** (c; firmware-mk1/apps/controller/src/Lua/luaPattern.cpp
+  `pattern_parentEnded`): a step whose **own** parent ended (the arp's steps) is a rest
+  (`Step::parentGone`) until it is set again (`fill`, `step`: MPE Arp's script fills the steps
+  again a millisecond later), and the note ons made from it and not sent yet are dropped; a
+  pattern's own `parent` (a transposed pattern) plays on without one, as before. What the firmware
+  handed to the host ahead before it took the note off is the audio thread's to drop.
+
+**Stats:** anton_stats, a source's "jack" and "hostio" `"follow"` `"afterEnd"` (note ons not
+placed, an output each), `"afterEndOffs"` (their note offs); "modulation" (and
+`modulation.stats()`) `"afterParent"` (steps not made and note ons not sent, their step's parent
+ended).
+
+**API 28** (unreleased; no new number): the stats' members above. Behaviour: such children are
+not placed (they were, as on-off pairs at one frame or without the parent's values).
+
+**Tests.**
+
+- `build/follow_unit_test` (ctest; tests/follow_unit_test.cpp): `HostFollow` alone, frame by
+  frame: a note off at cycle 10 frame 100, its end at cycle 12 frame 100 on the outputs; a child
+  one frame before it plays and starts at the parent's pitch (the note off taken two cycles
+  before), one exactly at it and one a frame after are not placed, a later cycle's neither; a
+  REPLAY child, a note without a parent, a parent not ended: placed; the slot let go 20 ms past
+  the end; the end still known after; the id again not ended; a second note off keeps the first.
+- `build/follow_rt_test` (ctest): after the stress, MPE Arp (32 steps a second, encoded mpe, two
+  outputs into the chain) over one held note gliding to +2 semitones, released after 36 holds
+  that sweep the release across the step: no arp note with its note on and off at one frame,
+  every arp note's bend right after its note on the held note's (8533), no note off without its
+  note on, the dropped ones counted with their offs, "afterParent" reported. Without the change:
+  18 on-off pairs at one frame and 36 notes without the pitch.
+- `build/note_expr_test` (ctest): the same through the note ring: a free-running pattern
+  (tests/fixtures/noteexpr, channel 6: one step an octave up made from the router note, following
+  it, started at its note on and stopped at its off) over 24 router notes with a pitch record
+  2.0, the holds sweeping the step: no child with its note on and off record at one frame, every
+  child's pitch record 2.0 at its note on's frame, a note off for each, the dropped ones counted
+  (none of their records on the ring). Without the change: 9 pairs at one frame, 22 children
+  without the pitch.
+
+## As built: MPE zones from the router's marks (API 28; 2026-12-25)
+
+zynthian's router marks the note ring's records of an MPE device: `ZYNRING_MIDI_MPE` (the source
+is an MPE device: a member channel's message) and `ZYNRING_MIDI_MASTER` (a zone's master
+channel's: it applies to all its notes). Anton's input decoder (host/bsp/hostmpe.h
+`HostMpeDecoder`, the audio thread's input stage) takes them, so an MPE device behind zynthian's
+router decodes with no port-map zone setting and no MCM:
+
+- a record flagged **MASTER** (with MPE or alone) on channel 1 or 16: its zone becomes known
+  (zynmpe's `mpe_zones_mark`: 15 members, or what the other zone leaves); its bend, pressure and
+  CCs are the zone's, no note's (the message as it is, as for any zone master);
+- a record flagged **MPE** (not MASTER): its channel becomes a member channel (the members' bend
+  range, 48 semitones by default), before the message is decoded; its note ons are member notes,
+  its bend, channel pressure and CC 74 the expression of the channel's newest note (that note's id:
+  the record's);
+- the marks are taken before the message decodes, from the record whose port copy pairs with the
+  JACK event (N2's duplicate rule) or the record alone; a port event without a record carries none.
+
+**Which wins:** the router's marks, where they say something (the router knows its device): a
+marked channel takes its role on top of the port map's zones (`"inputs".ID."mpe"`) or a learned
+MCM, and even with the port map's decoding `"off"`. Unmarked messages follow the zones as they
+are then (a channel keeps the role a mark gave it); a change of the port map's settings sets the
+zones afresh.
+
+**Stats:** anton_stats, a source's "jack" and "hostio" `"mpe"` `"in"` `"marked"` (the channels
+whose role a mark set).
+
+**Tests:** `build/note_ring_in_test` (ctest), before any zone is set or learned: an unmarked
+member-channel bend no note's expression; marked MPE, a note on channel 8 with the router's id and
+its bend (+6 over 48), channel pressure and CC 74 the note's pitch, pressure, timbre in
+`midi.onNoteExpression`; a bend marked MASTER on channel 1 no note's, the lower zone known from it
+(`"zones"` 15, `"marked"` 2); with the port map's `"mpe": "off"`, a marked note's bend still its
+pitch (+12).
+
+**For zynthian's side:** mark every record of an MPE device (MPE on its member channels' records,
+MASTER on its master's): Anton needs no zone in its port map for a chain fed by the router.

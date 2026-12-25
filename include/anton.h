@@ -39,6 +39,24 @@
  * "unknown"}. Behaviour: on the ring a note's pressure is a UMP record, its
  * pitch and timbre are written (they were dropped and counted in
  * "expressionDropped"). Wrappers: anton.py's ANTON_API_VERSION.
+ * Also in API 28 (docs/note-ids-plan.md "As built: children after their
+ * parent's end", "As built: MPE zones from the router's marks"): a note
+ * made "during the parent's life" (a parent, no REPLAY flag) whose note
+ * on comes at or after its parent's end (the frame its note off's time
+ * lands on at the outputs) is not placed, nor its note off, poly pressure
+ * or expressions (MPE Arp's step made ahead past the release, which went
+ * out as a note on and off at one frame); a child placed before the end
+ * gets the parent's starting values though the note off came in cycles
+ * before; the engine makes no more steps of an ended step parent. The
+ * router's marks on the in ring's records (ZYNRING_MIDI_MPE: a member
+ * channel's message; ZYNRING_MIDI_MASTER: a zone master's, the zone
+ * known) set the channel's MPE role before it decodes, with no port-map
+ * zone; they win over the port map's "inputs".ID."mpe" (even "off") where
+ * they say something. anton_stats: a source's "jack" and "hostio"
+ * "follow" {"afterEnd","afterEndOffs"} (note ons and their note offs not
+ * placed, an output each), "mpe" "in" "marked" (channels whose role a mark
+ * set); "modulation" "afterParent" (steps not made, notes made and not
+ * sent dropped: their step's parent ended).
  *
  * API 27 (ABI 1: additive only): parents followed, one note
  * on per id, MPE Arp on the engine's arp (docs/modulation.md "Parents
@@ -1795,7 +1813,10 @@ int anton_state_set(anton_runtime *rt, int slot, const char *path, int timeout_m
  * taken in, "evicted" while in use, "children" followed, "full" (17 or more
  * a parent), "starts" (starting values sent), "passed" (parent expressions
  * passed on, a child and output each), "overflow" (beyond 256 a cycle),
- * "sounding", "soundingChildren" (now)}),
+ * "sounding", "soundingChildren" (now); API 28: "afterEnd" note ons of
+ * children not placed at or after their parent's end, "afterEndOffs"
+ * their note offs; "mpe" "in" "marked" channels whose MPE role a ring
+ * record's mark set),
  * and "ports" "outputs"[ID]."mpe", "inputs"[ID]."mpe": the settings); "jack"'s transport fields are the host's
  * transport's from either backend ("client" "hostio:SLOT" when a host-I/O
  * port runs the follower). "jack" is the runtime's: its
