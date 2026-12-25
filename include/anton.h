@@ -14,7 +14,33 @@
  * anton_lane_sample and anton_lane_slim are fixed: growing one is an ABI
  * change. A library without anton_abi_version (API <= 18) is ABI 1.
  *
- * API 27 (this version; ABI 1: additive only): parents followed, one note
+ * API 28 (this version; ABI 1: additive only): N3, a note's expression as
+ * its own record in the note rings (docs/note-ids-plan.md "As built (N3)";
+ * zynring.h "Per-note expression", vendored from zyncoder f8159a4 /
+ * zynthian-ui n3 1b31ade16). A zynring v2 record with ZYNRING_MIDI_UMP
+ * carries one 64-bit MIDI 2.0 UMP message (size 8) addressed by its id:
+ * pitch a per-note pitch bend over +-48 semitones (ZYNRING_UMP_BEND_SEMITONES,
+ * the offset from the note's key), pressure a UMP poly pressure, timbre
+ * registered per-note controller 74. Out: on the note ring's output every
+ * expression for a note with an id (Lua's midi.sendExpression and poly
+ * pressure, a pattern's step expression, the {expression} targets mono and
+ * per note, a followed parent's values) is such a record at its frame,
+ * after its note's on (one that comes before it waits, 10 ms at most), none
+ * after its note's off; pitch clamped to +-48 (counted); the API 27 dedupe
+ * first; no poly pressure records for a note's pressure any more; the JACK
+ * port MIDI 1.0 as before (pressure as poly pressure). In: the router's
+ * expression records for a note whose note on the ring read gave (else
+ * dropped, counted) reach midi.onNoteExpression with the router's id, the
+ * follow table's parents and the thru (passed on where the note went); a
+ * pressure record pairs with the port's poly pressure of its frame, channel
+ * and key (that message with the router's id and the record's value).
+ * anton_stats: a source's "jack" and "hostio" "ring" {"expressions",
+ * "clamped","waited","unmatched","ended"}, "ringIn" {"expressions",
+ * "unknown"}. Behaviour: on the ring a note's pressure is a UMP record, its
+ * pitch and timbre are written (they were dropped and counted in
+ * "expressionDropped"). Wrappers: anton.py's ANTON_API_VERSION.
+ *
+ * API 27 (ABI 1: additive only): parents followed, one note
  * on per id, MPE Arp on the engine's arp (docs/modulation.md "Parents
  * followed", docs/note-ids-plan.md "As built: one note on per id",
  * docs/mpe-plan.md "As built (parents followed)"). A note a source sends
@@ -445,7 +471,7 @@
  *   Not from the host: text a script draws itself (Key Zones' destination
  *   names are a table in its Lua) keeps the unit's names.
  *
- * Note ids (API 22, 23; docs/mpe-plan.md phase A, docs/note-ids-plan.md N1, N2)
+ * Note ids (API 22, 23, 28; docs/mpe-plan.md phase A, docs/note-ids-plan.md N1-N3)
  *   Every note a source sends or hears has an id, zynthian's form (zynring.h:
  *   origin << 28 | counter, bit 31 clear, counter not 0), Anton's origin 4
  *   (ANTON_NOTE_ID_ORIGIN). The notes a source sends get theirs on the
@@ -471,11 +497,13 @@
  *   note's id to each output it sounds on, where the output's encoding
  *   (the port map's "encoding", anton_source_ports) makes them what it
  *   can: plain MIDI a note's pressure as poly pressure, its pitch and
- *   timbre dropped (counted); the note ring the same as records; MPE
- *   (API 24) its member channel's bend, pressure and CC 74. What comes
+ *   timbre dropped (counted); the note ring (API 28) each a UMP
+ *   expression record of the note's id (below), the JACK port as plain's;
+ *   MPE (API 24) its member channel's bend, pressure and CC 74. What comes
  *   in: poly pressure is that note's pressure (the plain decoder); an MPE
  *   member channel's bend, pressure and CC 74 its newest note's (API 24,
- *   the input's zones: the port map's "inputs".ID."mpe").
+ *   the input's zones: the port map's "inputs".ID."mpe"); the ring read's
+ *   UMP expression records their notes' (API 28).
  *   The note ring (anton_source_note_rings): the audio thread writes a
  *   record for each message it places on midi_out (the chain's) from an
  *   output encoded "ids" (the default with a ring), at the message's frame
@@ -485,9 +513,20 @@
  *   (0: channel messages, a note off with none sounding), parent, zmip and
  *   zmop ZYNRING_MIDI_NO_ZMIP/NO_ZMOP, flags (ANTON_ZYNRING_MIDI_REPLAY),
  *   size and data (1-3 bytes; no SysEx), src_chan and src_key the
- *   message's. No record kind for an expression yet (zynthian's N3): a
- *   note's pressure is a poly pressure record with its id, its pitch and
- *   timbre are not written.
+ *   message's. A note's expression (API 28, N3; zynring.h "Per-note
+ *   expression") is a record of its own: flags ZYNRING_MIDI_UMP, size 8,
+ *   one MIDI 2.0 UMP message in two native-order words
+ *   (zynring_ump_expr_encode: pitch a per-note pitch bend over +-48
+ *   semitones, the offset from the note's key; pressure UMP poly pressure;
+ *   timbre registered per-note controller 74; 0..1 over 32 bits), the
+ *   note's id, parent 0, src_chan and src_key the note's channel and key;
+ *   after the note's on in the ring and at its frame or later (an
+ *   expression that comes before its note's on is held for it, 10 ms at
+ *   most, the latest value of each kind, then written right after it at
+ *   its frame: "waited"; else "unmatched"), none for a note whose off the
+ *   ring has ("ended"); pitch beyond +-48 written as +-48 ("clamped"). A
+ *   note's pressure is never a poly pressure record (a poly pressure
+ *   without an id is, as a channel message).
  *   The ring read (in_ring, API 23: zynthian's router output ring of the
  *   source's chain, zmop_get_out_ring): the audio thread claims a cursor at
  *   its first cycle with the ring (live from then on; ZYNRING_READERS per
@@ -506,8 +545,17 @@
  *   291ae38b3), so both sides tell the router's copies apart alike. At one
  *   frame the ring's messages come first. A record with id 0 (a note off
  *   none sounded for) takes the stand-in table's id of its key, as a port
- *   event would. Records of 0 or more than 3 bytes, UMP, SysEx: skipped
- *   (counted). The parent, zmip and flags of a record are not passed on
+ *   event would. Records of 0 or more than 3 bytes, SysEx, a UMP message
+ *   other than N3's three kinds, ZYNRING_MIDI_PARAM: skipped (counted). A
+ *   UMP expression record (API 28) is its id's expression when the ring
+ *   read has given that id's note on and not its off (else dropped,
+ *   "unknown"): a pressure record with the port's poly pressure of its
+ *   frame, its note's channel and key as that message (the port's copy
+ *   dropped) with the router's id and the record's value; the rest as an
+ *   expression without a message, to midi.onNoteExpression in its place
+ *   among the source's messages, and passed on by the router's thru where
+ *   its note went (unless midi.thru(false)); every one the follow table's
+ *   parent expression at its frame. The parent, zmip and flags of a record are not passed on
  *   (the ids keep two sources' notes of one key apart). Detached or
  *   replaced (anton_source_note_rings, not the audio thread): the cursor
  *   is given back before the call returns.
@@ -522,10 +570,13 @@
  *   "hostio": idsIn (the input stage's), expressionPlaced (as poly
  *   pressure), expressionDropped, "ring" {attached, records, dropped (the
  *   ring full), noReader (none live: not written), evicted (cursors its
- *   watchdog evicted)}, "ringIn" {attached, live (the cursor claimed and
- *   live), records (taken), stale, duplicates (port events dropped as a
- *   record's copy), portOnly (Port 1's channel messages without a record
- *   while it reads: stand-ins), skipped, resumes, refused, detaches}. anton.lv2 attaches no ring (LV2's MIDI carries no
+ *   watchdog evicted; API 28: expressions (UMP records written, among the
+ *   records), clamped, waited, unmatched, ended)}, "ringIn" {attached,
+ *   live (the cursor claimed and live), records (taken), stale, duplicates
+ *   (port events dropped as a record's copy), portOnly (Port 1's channel
+ *   messages without a record while it reads: stand-ins), skipped,
+ *   resumes, refused, detaches; API 28: expressions (UMP records taken),
+ *   unknown (for an id without a note on there: dropped)}. anton.lv2 attaches no ring (LV2's MIDI carries no
  *   ids): its notes' ids stay inside Anton.
  *
  * Transport (ANTON_TRANSPORT_JACK)
@@ -593,7 +644,7 @@
 extern "C" {
 #endif
 
-#define ANTON_API_VERSION 27
+#define ANTON_API_VERSION 28
 #define ANTON_ABI_VERSION 1
 
 /* --- error codes --- */
@@ -840,7 +891,9 @@ int anton_source_ports(anton_runtime *rt, int slot, const char *json, int timeou
  *            takes the settings of the lowest output encoded "mpe";
  *   "ids"    plain, and what goes to the chain (midi_out) also into the
  *            source's note ring with each note's id and parent
- *            (anton_source_note_rings); plain without a ring;
+ *            (anton_source_note_rings), each note's pitch, pressure and
+ *            timbre a UMP expression record of its id there (API 28, N3;
+ *            the JACK port plain's); plain without a ring;
  *   null     the default: "ids" when a note ring is attached, else plain.
  * (ANTON_EINVAL for another value.) */
 

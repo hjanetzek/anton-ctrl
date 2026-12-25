@@ -117,6 +117,15 @@ namespace
     }
 } // namespace
 
+#ifdef ANTON_HOST
+/* (N3) a note's expression without a message (TaskReadMidi.cpp processMidi:
+ * a note ring's UMP record), in the scopes of the message being handled */
+void midiNoteExpressionIn(void)
+{
+    noteExpression();
+}
+#endif
+
 void assignLuaCallbacks(lua_State *L)
 {
     uint32_t handlers = 0;

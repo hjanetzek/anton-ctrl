@@ -368,6 +368,18 @@ bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int ta
     return ok;
 }
 
+bool midiExpressionInTagged(int port, int tag, const char *source, uint64_t monotonicUs,
+                            uint32_t noteId, uint8_t channel, uint8_t key, uint8_t exprKind,
+                            float exprValue)
+{
+    (void)source;
+    if (tag < 0 || tag > 72 || port < 0 || port >= hostMidiPorts || noteId == 0) {
+        return true;
+    }
+    return hostMidiInTaggedExpression(port, tag, monotonicUs, noteId, channel, key, exprKind,
+                                      exprValue);
+}
+
 void midiFromTransport(int port, const uint8_t *bytes, size_t length)
 {
     if (midiTrace) {

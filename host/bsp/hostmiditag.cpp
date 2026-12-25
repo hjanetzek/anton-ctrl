@@ -29,6 +29,15 @@
  * the handlers would keep it aside, without its tag): it waits for the
  * next interrupt, and the messages behind it with it.
  *
+ * A note's expression without a message (N3, API 28: a note ring's UMP
+ * record; hostMidiInTaggedExpression): a record of its own in the same
+ * ring, so it keeps its place among the source's messages; the interrupt
+ * passes it on where its note went (the thru: hostNoteExpressionTo, unless
+ * the context turned the thru off) and queues it as a message of no type
+ * (MidiMessage::InvalidType, the note's channel and key) carrying the
+ * id and the expression, which processMidi hands to midi.onNoteExpression
+ * only (midiNoteExpressionIn).
+ *
  * Producers: any thread (the clients' delivery threads); a lock around
  * fixed rings, held to copy a record in or out.
  */
@@ -38,6 +47,7 @@
 #include "MidiInputCallback.h"
 #include "TaskReadMidi.h"
 #include "System.h"
+#include "luaContext.h"
 
 #define CIRCULAR_BUFFER_INT_SAFE
 #include "CircularBuffer.h"
@@ -70,6 +80,9 @@ struct Tagged {
     uint32_t noteId;
     uint8_t exprKind;
     float exprValue;
+    /* (N3) an expression without a message: bytes[0] its note's channel,
+     * bytes[1] its key */
+    bool exprOnly;
 };
 
 const size_t ringSize = 1024;
@@ -142,6 +155,20 @@ bool toTransport(const Tagged &in, MidiMessageTransport &out)
     uint8_t data2 = (in.length > 2) ? in.bytes[2] : 0;
     MidiMessage::Type type;
 
+    if (in.exprOnly) {
+        out = MidiMessageTransport(interface, port, (uint8_t)((in.bytes[0] & 0x0F) + 1),
+                                   MidiMessage::Type::InvalidType, (uint8_t)(in.bytes[1] & 0x7F),
+                                   0);
+        out.tag = in.tag;
+        out.noteId = in.noteId;
+        out.exprKind = in.exprKind;
+        out.exprValue = in.exprValue;
+        out.noteDecoded = true;
+        if (in.timed) {
+            out.id = in.micros;
+        }
+        return (true);
+    }
     if (status < 0x80) {
         return (false);
     }
@@ -228,6 +255,37 @@ static bool inTagged(int port, const uint8_t *bytes, size_t length, int tag, boo
         record.bytes[i] = bytes[i];
     }
     if (timed) {
+        record.timed = true;
+        record.micros = (uint32_t)hostMicrosFromMonotonic(monotonicUs);
+    }
+    record.noteId = noteId;
+    record.exprKind = exprKind;
+    record.exprValue = exprValue;
+    std::lock_guard<std::mutex> guard(lock);
+    if (count == ringSize) {
+        dropped++;
+        return (false);
+    }
+    ring[(head + count) % ringSize] = record;
+    count++;
+    return (true);
+}
+
+bool hostMidiInTaggedExpression(int port, int tag, uint64_t monotonicUs, uint32_t noteId,
+                                uint8_t channel, uint8_t key, uint8_t exprKind, float exprValue)
+{
+    if ((port < 0) || (port >= hostMidiPorts) || (tag < 0) || (tag > 72) || (noteId == 0)
+        || (exprKind == 0)) {
+        return (false);
+    }
+    Tagged record = {};
+    record.port = (uint8_t)port;
+    record.tag = (uint8_t)tag;
+    record.length = 2; /* (not 0: a SysEx's marker) */
+    record.bytes[0] = (uint8_t)(channel & 0x0F);
+    record.bytes[1] = (uint8_t)(key & 0x7F);
+    record.exprOnly = true;
+    if (monotonicUs != 0) {
         record.timed = true;
         record.micros = (uint32_t)hostMicrosFromMonotonic(monotonicUs);
     }
@@ -351,6 +409,17 @@ void hostReadTaggedMidi(void)
             /* the router's thru is sent for the context it was meant for,
              * with the message's note id (MidiRouter.h) */
             MidiOwnerScope owner(batch[i].tag == midiTagTransport ? 0 : batch[i].tag);
+            if (batch[i].exprOnly) {
+                /* (N3) the thru of a note's expression: where its note
+                 * went (the thru's note keeps the input's id); then to
+                 * the application */
+                if (midiThruFor(batch[i].tag)) {
+                    hostNoteExpressionTo(message.noteId, message.exprKind, message.exprValue, 0,
+                                         0, 0);
+                }
+                incomingQueueL2.push(message);
+                continue;
+            }
             hostInputNoteId(message);
             {
                 MidiInNoteScope note(message.noteId, message.exprKind, message.exprValue);

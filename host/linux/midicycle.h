@@ -86,6 +86,12 @@ struct MidiCycleStats {
     uint64_t expressionOrphaned = 0;
     bool ringAttached = false;
     uint64_t ringRecords = 0, ringDropped = 0, ringNoReader = 0, ringEvicted = 0;
+    /* (N3, API 28) the notes' expressions as UMP records in the note ring
+     * (among the records): written, of them clamped (pitch beyond +-48),
+     * written after their note's on (they came before it), never matched
+     * (10 ms without their note's on), not written (their note ended) */
+    uint64_t ringExpressions = 0, ringClamped = 0, ringWaited = 0, ringUnmatched = 0,
+             ringEnded = 0;
     /* the note ring read (N2, docs/note-ids-plan.md "As built (N2)"): one
      * attached, the cursor live now; its records taken (each a message
      * with zynthian's id), of them before their cycle (at frame 0); the
@@ -97,6 +103,10 @@ struct MidiCycleStats {
     bool ringInAttached = false, ringInLive = false;
     uint64_t ringInRecords = 0, ringInStale = 0, ringInDuplicates = 0, ringInPortOnly = 0,
              ringInSkipped = 0, ringInResumes = 0, ringInRefused = 0, ringInDetaches = 0;
+    /* (N3, API 28) the read ring's UMP expression records taken (among the
+     * records), those for an id without a note on there (none, or ended:
+     * dropped) */
+    uint64_t ringInExpressions = 0, ringInUnknown = 0;
     /* MPE (API 24, docs/mpe-plan.md B2, B3): the input stage's decoding
      * (expressions given notes, zone changes learned from MCM, each input
      * port's zones now: lower | upper << 8), the outputs' encoding (notes
@@ -141,7 +151,9 @@ enum MidiCycleEncoding {
                                 of a zone (setMpeOut), expressions as their
                                 bend, pressure and CC 74 */
     MidiEncodingIds = 3,     /* plain, and on midi_out each message into the
-                                note ring with its id (N1); plain without one */
+                                note ring with its id (N1), each note's pitch,
+                                pressure and timbre a UMP record (N3); plain
+                                without one */
 };
 
 /* a message that came in during a cycle, at its frame (in frame order per

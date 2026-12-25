@@ -572,6 +572,14 @@ bool hostMidiInTaggedAt(int port, const uint8_t *bytes, size_t length, int tag,
 bool hostMidiInTaggedNote(int port, const uint8_t *bytes, size_t length, int tag,
                           uint64_t monotonicUs, uint32_t noteId, uint8_t exprKind,
                           float exprValue);
+/* (N3, API 28) a note's expression without a message (a note ring's UMP
+ * record): kind HostExpr* and value for note id (channel 0-15, key: the
+ * note's), meant for the context of tag: to midi.onNoteExpression in the
+ * firmware's order of what came in, and passed on where the note went
+ * (hostNoteExpressionTo: the thru's note keeps the input's id) unless the
+ * context turned the thru off (midi.thru(false)) */
+bool hostMidiInTaggedExpression(int port, int tag, uint64_t monotonicUs, uint32_t noteId,
+                                uint8_t channel, uint8_t key, uint8_t exprKind, float exprValue);
 /* micros() (64 bits: the firmware's transport_micros64) and CLOCK_MONOTONIC
  * (us), the one from the other (hostcore.cpp: micros() counts from the
  * host's first look at the clock) */

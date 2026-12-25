@@ -579,7 +579,7 @@ if(TARGET libanton)
 	# fake reader (tests/note_ring_test.c; docs/mpe-plan.md A4, N1)
 	add_executable(note_ring_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/note_ring_test.c")
 	target_include_directories(note_ring_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-	target_link_libraries(note_ring_test PRIVATE libanton Threads::Threads)
+	target_link_libraries(note_ring_test PRIVATE libanton Threads::Threads m)
 	target_compile_options(note_ring_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(note_ring_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(note_ring_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -591,6 +591,25 @@ if(TARGET libanton)
 	target_compile_options(note_ring_in_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(note_ring_in_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(note_ring_in_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# N3's tables alone (host/bsp/hostringexpr.h; tests/ringexpr_unit_test.cpp)
+	add_executable(ringexpr_unit_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/ringexpr_unit_test.cpp")
+	target_include_directories(ringexpr_unit_test PRIVATE "${HOST}/bsp")
+	target_compile_options(ringexpr_unit_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(ringexpr_unit_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(ringexpr_unit_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# N3 (API 28): a note's expression as a UMP record in the note rings, both
+	# ways, against zynthian's own helpers (zynring.h, zynmpe's mpe_ump.c) as a
+	# fake router and reader (tests/note_expr_test.c; note-ids-plan "As built (N3)")
+	add_executable(note_expr_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/note_expr_test.c"
+		"${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_ump.c")
+	target_include_directories(note_expr_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include"
+		"${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynring" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe")
+	target_link_libraries(note_expr_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS} m)
+	target_compile_options(note_expr_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(note_expr_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(note_expr_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/third_party/zynmpe/mpe_ump.c"
+		PROPERTIES COMPILE_OPTIONS "-w")
 	# the router's thru keeps the input's note ids, midi.thru (API 25): a fake
 	# router, a thru-only preset and Echo (tests/thru_ids_test.c)
 	add_executable(thru_ids_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/thru_ids_test.c")
@@ -631,6 +650,9 @@ if(PYTHON3)
 			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
 		add_test(NAME note_ring_in_test COMMAND "$<TARGET_FILE:note_ring_in_test>"
 			--preset "${T}/fixtures/noteids/noteids.epr")
+		add_test(NAME ringexpr_unit_test COMMAND "$<TARGET_FILE:ringexpr_unit_test>")
+		add_test(NAME note_expr_test COMMAND "$<TARGET_FILE:note_expr_test>"
+			--preset "${T}/fixtures/noteexpr/noteexpr.epr")
 		add_test(NAME thru_ids_test COMMAND "$<TARGET_FILE:thru_ids_test>"
 			--thru "${T}/fixtures/thruids/thruids.epr"
 			--echo "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")

@@ -11,7 +11,8 @@
  * - a thru-only preset (tests/fixtures/thruids: it plays no notes): one
  *   input note -> exactly one note on in Anton's ring and on the port, with
  *   the input's id (the router's, or the input stage's stand-in), no parent;
- *   its poly pressure and its note off the same id;
+ *   its pressure (N3: a UMP poly pressure record) and its note off the
+ *   same id;
  * - midi.thru(false) (the preset, by a CC): no note, poly pressure or
  *   control change of the input forwarded; midi.thru(true):
  *   forwarded again with the input's id;
@@ -251,11 +252,28 @@ static int recordsOf(int c, int from, uint8_t kind, uint8_t key, const zynring_m
     const int to = atomic_load(&recordCount);
     for (int i = from; i < to; i++) {
         const zynring_midi *m = &records[i].r;
-        if (records[i].chain != c || m->size < 2 || m->data[1] != key) {
+        if (records[i].chain != c) {
+            continue;
+        }
+        if (m->flags & ZYNRING_MIDI_UMP) {
+            /* (N3, API 28) a note's pressure: a UMP poly pressure record */
+            uint8_t note = 0xFF;
+            if (kind == 0xA0
+                && zynring_ump_expr_decode(m->data, &note, NULL) == ZYNRING_EXPR_PRESSURE
+                && note == key && m->src_key == key) {
+                if (n < max) {
+                    out[n] = m;
+                }
+                n++;
+            }
+            continue;
+        }
+        if (m->size < 2 || m->data[1] != key) {
             continue;
         }
         const int match = kind == 0x90   ? isOn(m->data, m->size)
                           : kind == 0x80 ? isOff(m->data, m->size)
+                          : kind == 0xA0 ? 0 /* (no poly pressure records, N3) */
                                          : (m->data[0] & 0xF0) == kind;
         if (match) {
             if (n < max) {

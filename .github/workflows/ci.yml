@@ -123,6 +123,10 @@ jobs:
         run: build/note_ring_in_test --preset tests/fixtures/noteids/noteids.epr
       - name: "build/thru_ids_test (the router's thru keeps the input's note ids, midi.thru: a fake router, a thru-only preset and Echo)"
         run: build/thru_ids_test --thru tests/fixtures/thruids/thruids.epr --echo presets/MPE/Echo.eproj
+      - name: "build/note_expr_test (N3: a note's expression as UMP records in the note rings, both ways, zynthian's helpers; no allocation or lock)"
+        run: build/note_expr_test --preset tests/fixtures/noteexpr/noteexpr.epr
+      - name: "build/ringexpr_unit_test (N3's tables)"
+        run: build/ringexpr_unit_test
       - name: "tests/mpe_test.py (MPE in and out through a host-I/O port: tests/fixtures/mpe decoded, round trips, zones, the MPE presets encoded mpe, per-note modulation, parents followed, one note on per id)"
         run: tests/mpe_test.py
       - name: "build/pernote_rt_test (per-note modulation encoded MPE through a host-I/O port: the cycle without allocation or lock, every value its voice's)"
@@ -230,6 +234,10 @@ jobs:
         run: build/note_ring_in_test --preset tests/fixtures/noteids/noteids.epr
       - name: "build/thru_ids_test (the router's thru keeps the input's note ids, midi.thru: a fake router, a thru-only preset and Echo)"
         run: build/thru_ids_test --thru tests/fixtures/thruids/thruids.epr --echo presets/MPE/Echo.eproj
+      - name: "build/note_expr_test (N3: a note's expression as UMP records in the note rings, both ways, zynthian's helpers; no allocation or lock)"
+        run: build/note_expr_test --preset tests/fixtures/noteexpr/noteexpr.epr
+      - name: "build/ringexpr_unit_test (N3's tables)"
+        run: build/ringexpr_unit_test
       - name: "tests/mpe_test.py (MPE in and out through a host-I/O port: tests/fixtures/mpe decoded, round trips, zones, the MPE presets encoded mpe, per-note modulation, parents followed, one note on per id)"
         run: tests/mpe_test.py
       - name: "build/pernote_rt_test (per-note modulation encoded MPE through a host-I/O port: the cycle without allocation or lock, every value its voice's)"
