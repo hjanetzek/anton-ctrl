@@ -110,6 +110,18 @@ struct MidiCycleStats {
     /* (API 26) expressions that came before their note's on, sent after it */
     uint64_t mpeWaited = 0;
     unsigned mpeActive = 0; /* bit p: output p (7 midi_out) encodes MPE */
+    /* (API 27, docs/note-ids-plan.md "As built: one note on per id") the
+     * copies dropped on the outputs that keep one note on per id (the note
+     * ring's, an MPE encoder's): note ons, their note offs, expressions;
+     * ids let go while their note sounded (the table full) */
+    uint64_t dupOns = 0, dupOffs = 0, dupExpressions = 0, dupEvicted = 0;
+    /* (API 27, host/bsp/hostfollow.h) the parents followed: taken in, let
+     * go while in use (full); children followed, refused (16 a parent);
+     * starting values sent, expressions passed on; a cycle's expressions
+     * beyond the table; parents and children now */
+    uint64_t followParents = 0, followEvicted = 0, followChildren = 0, followFull = 0,
+             followStarts = 0, followPassed = 0, followOverflow = 0;
+    int followSounding = 0, followSoundingChildren = 0;
     float bpm = 0;
     bool rolling = false;
 };

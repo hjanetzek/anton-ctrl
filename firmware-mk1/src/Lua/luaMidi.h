@@ -135,6 +135,10 @@ int midi_parent(lua_State *L);
 int midi_thru(lua_State *L);
 /* "pitch" ("bend"), "pressure", "timbre": 1, 2, 3; 0 none */
 uint8_t midi_expressionKind(const char *name);
+/* (API 27) a follow option at index (true, false, a kind, a list of kinds)
+ * as MidiNoteMeta::follow's bits (raises with who's name); and back */
+uint8_t midi_followMask(lua_State *L, int index, const char *who);
+void midi_pushFollow(lua_State *L, uint8_t mask);
 #endif
 /** Sends the held messages that are due (millis()), from the timer
  *  interrupt (SystemTasks::timerMidiClock). */

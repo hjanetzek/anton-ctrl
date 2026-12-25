@@ -3,7 +3,8 @@
 Status: plan (2026-12-23); N1 built with docs/mpe-plan.md phase A (API 22: its "As built";
 the output ring, ids and parents, FIFO note offs, REPLAY, flag 0x20, in zynring.h since
 zynthian-ui dd089e48e). N2 built (API 23, branch `wip/note-ids-n2`: "As built (N2)" below). N3,
-N4 open. The zynthian side: zynthian-stuff
+N4 open. One note on per id and parents followed in Anton's audio thread: API 27 ("As built: one
+note on per id", "As built: parents followed" below). The zynthian side: zynthian-stuff
 `research/2026-12-22-note-ids-design.md` (its Q10: Anton, origin 4) and its phase 3 (branch
 `note-ids-phase3`, not on dev yet; zynthian-ui docs/architecture.md "Chain-to-chain MIDI" once it
 lands). Builds on docs/native-timing-plan.md T1/T2 (stamped messages placed at frames by the audio
@@ -297,3 +298,57 @@ din1, off, the clock still, the error, a load turns it on), `tests/mpe.sim` (Ech
 with the thru off, din1 has Echo's note once).
 
 **Not covered:** the router's SysEx thru (unchanged); per-port-map-output note rings.
+
+## As built: one note on per id (API 27; 2026-12-25)
+
+**The finding** (zynthian's contract: one note on per id per stream): one input note the
+firmware's router forwards to two outputs that both feed one chain (a port map routing `usbhost1`
+to `"chain"` as well as `midi1`, `"merge": true`) reached the chain twice with the input's id (the
+thru keeps it, API 25): two note ons of one id in the note ring, two voices on an MPE output. A
+preset's sends on all interfaces of a port (a device's default, the patterns' too) that reach two
+such outputs did the same with its own ids.
+
+**The rule** (host/bsp/hostnotes.h `HostIdDedupe`, per output, the audio thread's, at placing):
+on an output that keeps one note on per id - midi_out writing the note ring (encoded `"ids"`, or
+the default with a ring attached), midi_out encoded `"ids"` without one, any output encoded
+`"mpe"` (one voice per id) -
+
+- a note on whose id the output has already is a copy: not placed (`"dedupe"` `"ons"`); nor are
+  the note offs of that id after the first (the copy's: `"offs"`), so the first note off ends the
+  note;
+- an expression (a firmware expression record or poly pressure) the same (id, kind, value) as the
+  last placed for that id and kind within a millisecond is the copy's (`"expressions"`), so each
+  id's expressions go once a frame;
+- messages without an id pass; the bytes are not placed either (the router pairs the ring's
+  records with the JACK edge's events by frame and bytes, so a copy left on the port would come
+  in as a stand-in);
+- a table of 256 ids an output, kept after their off (a late copy's on and off still dropped)
+  until reused: the oldest done one first, else the oldest (`"evicted"`).
+
+Plain outputs are left as they are (a MIDI 1.0 stream: two note ons of a key are the receiver's
+to handle). anton_stats: each source's "jack" and "hostio" `"dedupe": {"ons", "offs",
+"expressions", "evicted"}`.
+
+**Tests:** `build/thru_ids_test` (ctest): the thru-only preset with `midi1` and `usbhost1` both to
+the chain: one record per note on with the router's id, one note off, one poly pressure, the
+copies counted; `tests/mpe_test.py`: the same encoded mpe, one voice (one note on, one off),
+plain both copies; `build/follow_rt_test`: MPE Arp's notes on all interfaces of port 1, two of
+them to the chain encoded mpe, every copy dropped, no member channel with two notes.
+
+## As built: parents followed (API 27; 2026-12-25)
+
+§7's mode 1 ("during the parent's life") in Anton itself, for its own outputs (MPE, plain): the
+source's audio thread passes a parent's expressions (a note that came in: its MPE member
+channel's bend, pressure, CC 74, its poly pressure) on to the notes made from it that ask for it
+(`follow`), at the parent's frames, and gives each such note its parent's values right after its
+note on. docs/modulation.md "Parents followed" (the table: 16 parents, 16 children each; the
+combining rules with a child's own per-note expression), docs/patterns.md (the arp's and the
+patterns' `follow`, free-running patterns), LUA-API.md (`midi.parent(id, {follow = ...})`). A
+REPLAY child (mode 2, an echo) does not follow live: Echo keeps its Lua replay.
+
+**For zynthian's side:** the ring's records are unchanged (the parent and the REPLAY flag as
+before); the followed values go out as expressions through the encodings ("ids": as plain, poly
+pressure only, until N3's per-note UMP expression records; the expressions already reach
+`placeExpression` with the child's id and frame, where N3 writes its records). In an instrument
+chain whose expander follows parents itself, a preset can leave `follow` off (patterns and Lua do
+by default; the arp's steps: `modulation.arp{follow = false}`).

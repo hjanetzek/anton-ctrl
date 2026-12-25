@@ -2590,6 +2590,20 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              (unsigned long long)stats.mpeExpressionsOut, (unsigned long long)stats.mpeUnmatched,
              (unsigned long long)stats.mpeEnds, (unsigned long long)stats.mpeFreed,
              (unsigned long long)stats.mpeDropped, (unsigned long long)stats.mpeWaited);
+    out += text;
+    /* (API 27) one note on per id, the parents followed */
+    snprintf(text, sizeof text,
+             ",\"dedupe\":{\"ons\":%llu,\"offs\":%llu,\"expressions\":%llu,\"evicted\":%llu},"
+             "\"follow\":{\"parents\":%llu,\"evicted\":%llu,\"children\":%llu,\"full\":%llu,"
+             "\"starts\":%llu,\"passed\":%llu,\"overflow\":%llu,\"sounding\":%d,"
+             "\"soundingChildren\":%d}",
+             (unsigned long long)stats.dupOns, (unsigned long long)stats.dupOffs,
+             (unsigned long long)stats.dupExpressions, (unsigned long long)stats.dupEvicted,
+             (unsigned long long)stats.followParents, (unsigned long long)stats.followEvicted,
+             (unsigned long long)stats.followChildren, (unsigned long long)stats.followFull,
+             (unsigned long long)stats.followStarts, (unsigned long long)stats.followPassed,
+             (unsigned long long)stats.followOverflow, stats.followSounding,
+             stats.followSoundingChildren);
     return out + text;
 }
 

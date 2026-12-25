@@ -1,0 +1,436 @@
+/*
+ * hostfollow.h - native parent following (API 27; docs/note-ids-plan.md "As
+ * built: parents followed", docs/modulation.md "Parents followed"): the
+ * expressions of a note that came in (its parent: an arpeggiator's held
+ * note) passed on to the notes made from it while they sound, by the audio
+ * thread, at the parent's frames. Fixed size, no allocation, no lock: one
+ * thread (the cycle of a source, MidiCycle::cycle).
+ *
+ * The table: hostFollowParents parents (the notes that came in: their ids,
+ * as the input stage gave them, and their latest pitch, pressure and
+ * timbre), each with up to hostFollowChildren sounding children (the notes
+ * the source sends with that parent and a follow option: each one's
+ * outputs, its channel and key there, the kinds it follows, its amount, its
+ * own latest values). A parent comes with its note on (or its first
+ * expression), ends with its note off, and is let go once its children
+ * have ended too; full, the oldest ended parent without children goes,
+ * else the oldest ended, else the oldest (counted). A child beyond 16 is
+ * not followed (counted).
+ *
+ * Per cycle: the input stage hands the parents' expressions in at their
+ * frames (inputExpression: kept for the cycle, in frame order); each
+ * output's placing then passes them on in frame order with the messages
+ * it places (apply): each child following that kind on that output gets
+ * the parent's value at the parent's frame. A child's note on (childOn)
+ * takes its parent's values as they are at its frame, sent right after it.
+ * At the end of the cycle (endCycle) the parents' values are the cycle's
+ * last.
+ *
+ * Combining with a child's own expression (a per-note envelope on the
+ * notes out, API 26): pitch adds (the parent's bend in semitones, times the
+ * amount, on top of the child's own pitch); pressure and timbre are the
+ * child's own once it has one, else the parent's times the amount.
+ */
+#pragma once
+
+#include "hostnotes.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+static const int hostFollowParents = 16;
+static const int hostFollowChildren = 16;
+static const int hostFollowOutputs = 8;
+/* the follow bits (MidiNoteMeta::follow): 1 << kind */
+static const uint8_t hostFollowAll = (1u << HostExprPitch) | (1u << HostExprPressure)
+                                     | (1u << HostExprTimbre);
+/* a cycle's parent expressions kept (more: the rest not followed, counted) */
+static const int hostFollowEvents = 256;
+/* own values seen for notes not (yet) children: kept for their note on */
+static const int hostFollowRecent = 32;
+
+struct HostFollow {
+    static const uint8_t none = 0xFF;
+
+    struct Child {
+        uint32_t id = 0;
+        uint8_t port[hostFollowOutputs]; /* the port it was sent on, per output (none: not there) */
+        uint8_t channel = 0, key = 0;
+        uint8_t follow = 0; /* bits 1 << kind */
+        uint8_t own = 0;    /* bits: the kinds it has a value of its own of */
+        float amount = 1;
+        float ownValue[hostExprKinds] = {};
+    };
+
+    struct Parent {
+        bool used = false;
+        bool sounding = false;
+        uint32_t id = 0;
+        uint32_t seq = 0;
+        uint8_t has = 0; /* bits: the kinds it has a value of */
+        float value[hostExprKinds] = {};
+        uint8_t count = 0;
+        Child children[hostFollowChildren];
+    };
+
+    struct Event {
+        uint32_t frame;
+        uint32_t id;
+        uint8_t parent;
+        uint8_t kind;
+        float value;
+    };
+
+    struct Recent {
+        uint32_t id;
+        uint8_t kind;
+        float value;
+    };
+
+    Parent parents[hostFollowParents];
+    uint32_t seq = 0;
+    Event events[hostFollowEvents];
+    int eventCount = 0;
+    int next[hostFollowOutputs] = {}; /* each output's events passed on so far */
+    Recent recent[hostFollowRecent] = {};
+    int recentNext = 0;
+
+    /* counts: parents taken in, of them evicted while sounding or with
+     * children; children followed, refused (16 sounding); starting values
+     * sent; parent expressions passed on to children (each child and
+     * output one); a cycle's expressions beyond the table */
+    uint64_t parentsIn = 0, evicted = 0, childrenIn = 0, full = 0, starts = 0, passed = 0,
+             overflow = 0;
+
+    void clear(void)
+    {
+        for (Parent &p : parents) {
+            p.used = false;
+            p.count = 0;
+        }
+        eventCount = 0;
+        memset(next, 0, sizeof next);
+        memset(recent, 0, sizeof recent);
+    }
+
+    int find(uint32_t id) const
+    {
+        for (int i = 0; id && i < hostFollowParents; i++) {
+            if (parents[i].used && parents[i].id == id) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /* --- the input stage --- */
+
+    void beginCycle(void)
+    {
+        eventCount = 0;
+        memset(next, 0, sizeof next);
+    }
+
+    /* a note on that came in: a parent (its values afresh) */
+    int inputNoteOn(uint32_t id)
+    {
+        if (id == 0) {
+            return -1;
+        }
+        int i = find(id);
+        if (i >= 0) {
+            return i;
+        }
+        int slot = -1, idle = -1, ended = -1, oldest = -1;
+        for (int k = 0; k < hostFollowParents; k++) {
+            const Parent &p = parents[k];
+            if (!p.used) {
+                slot = k;
+                break;
+            }
+            auto older = [&](int other) {
+                return other < 0 || (int32_t)(p.seq - parents[other].seq) < 0;
+            };
+            if (!p.sounding && p.count == 0 && older(idle)) {
+                idle = k;
+            }
+            if (!p.sounding && older(ended)) {
+                ended = k;
+            }
+            if (older(oldest)) {
+                oldest = k;
+            }
+        }
+        if (slot < 0) {
+            slot = idle >= 0 ? idle : ended >= 0 ? ended : oldest;
+            if (idle < 0) {
+                evicted++;
+            }
+        }
+        Parent &p = parents[slot];
+        p.used = true;
+        p.sounding = true;
+        p.id = id;
+        p.seq = ++seq;
+        p.has = 0;
+        p.count = 0;
+        parentsIn++;
+        return slot;
+    }
+
+    /* its note off came in: ended (let go at the cycle's end once its
+     * children have ended) */
+    void inputNoteOff(uint32_t id)
+    {
+        const int i = find(id);
+        if (i >= 0) {
+            parents[i].sounding = false;
+        }
+    }
+
+    /* an expression of a note that came in, at frame of the cycle */
+    void inputExpression(uint32_t frame, uint32_t id, uint8_t kind, float value)
+    {
+        if (id == 0 || kind == HostExprNone || kind >= hostExprKinds) {
+            return;
+        }
+        int i = find(id);
+        if (i < 0) {
+            /* (its note on came before: a parent from now on) */
+            i = inputNoteOn(id);
+        }
+        if (eventCount >= hostFollowEvents) {
+            overflow++;
+            return;
+        }
+        events[eventCount++] = { frame, id, (uint8_t)i, kind, value };
+    }
+
+    /* --- the outputs' placing --- */
+
+    /* the parent's value of kind as it is at frame (this cycle's
+     * expressions up to it, else the last cycle's); false: none */
+    bool valueAt(int i, uint8_t kind, uint32_t frame, float &out) const
+    {
+        const Parent &p = parents[i];
+        for (int e = eventCount - 1; e >= 0; e--) {
+            const Event &ev = events[e];
+            if (ev.parent == i && ev.id == p.id && ev.kind == kind && ev.frame <= frame) {
+                out = ev.value;
+                return true;
+            }
+        }
+        if (p.has & (1u << kind)) {
+            out = p.value[kind];
+            return true;
+        }
+        return false;
+    }
+
+    /* what a child of parent i sends for kind given the parent's value pv
+     * (false: nothing, its own value stands) */
+    static bool combine(const Child &c, uint8_t kind, float pv, float &out)
+    {
+        const uint8_t bit = (uint8_t)(1u << kind);
+        if (!(c.follow & bit)) {
+            return false;
+        }
+        if (kind == HostExprPitch) {
+            out = ((c.own & bit) ? c.ownValue[kind] : 0.0f) + pv * c.amount;
+            return true;
+        }
+        if (c.own & bit) {
+            return false;
+        }
+        float v = pv * c.amount;
+        out = v < 0 ? 0 : v > 1 ? 1 : v;
+        return true;
+    }
+
+    /* output o's placing at frame: the parents' expressions up to it
+     * passed on, each child there following its kind: send(port, id,
+     * channel, key, kind, value, frame) */
+    template <typename Send>
+    void apply(int o, uint32_t frame, Send send)
+    {
+        if (o < 0 || o >= hostFollowOutputs) {
+            return;
+        }
+        for (; next[o] < eventCount && events[next[o]].frame <= frame; next[o]++) {
+            const Event &ev = events[next[o]];
+            Parent &p = parents[ev.parent];
+            if (!p.used || p.id != ev.id) {
+                continue;
+            }
+            for (int k = 0; k < p.count; k++) {
+                const Child &c = p.children[k];
+                float v;
+                if (c.port[o] != none && combine(c, ev.kind, ev.value, v)) {
+                    passed++;
+                    send(c.port[o], c.id, c.channel, c.key, ev.kind, v, ev.frame);
+                }
+            }
+        }
+    }
+
+    /* the rest of the cycle's expressions on output o (its last frame) */
+    template <typename Send>
+    void applyAll(int o, Send send)
+    {
+        apply(o, 0xFFFFFFFFu, send);
+    }
+
+    /* a note on placed on output o (sent on port, channel 0-15, key) made
+     * from parent following kinds (bits) by amount: a child; its parent's
+     * values at frame sent after it (send as for apply) */
+    template <typename Send>
+    void childOn(int o, uint32_t parent, uint32_t id, uint8_t port, uint8_t channel, uint8_t key,
+                 uint8_t follow, float amount, uint32_t frame, Send send)
+    {
+        follow &= hostFollowAll;
+        if (o < 0 || o >= hostFollowOutputs || !id || !follow) {
+            return;
+        }
+        const int i = find(parent);
+        if (i < 0) {
+            return;
+        }
+        Parent &p = parents[i];
+        Child *c = nullptr;
+        for (int k = 0; k < p.count; k++) {
+            if (p.children[k].id == id) {
+                c = &p.children[k];
+            }
+        }
+        if (!c) {
+            if (p.count >= hostFollowChildren) {
+                full++;
+                return;
+            }
+            c = &p.children[p.count++];
+            *c = Child();
+            memset(c->port, none, sizeof c->port);
+            c->id = id;
+            c->follow = follow;
+            c->amount = amount < 0 ? 0 : amount > 1 ? 1 : amount;
+            /* its own values that came before its note on */
+            for (const Recent &r : recent) {
+                if (r.id == id && r.kind != HostExprNone && r.kind < hostExprKinds) {
+                    c->own |= (uint8_t)(1u << r.kind);
+                    c->ownValue[r.kind] = r.value;
+                }
+            }
+            childrenIn++;
+        }
+        c->port[o] = port;
+        c->channel = channel & 0x0F;
+        c->key = key & 0x7F;
+        for (uint8_t kind = HostExprPitch; kind < hostExprKinds; kind++) {
+            float pv, v;
+            if (valueAt(i, kind, frame, pv) && combine(*c, kind, pv, v)) {
+                starts++;
+                send(port, id, c->channel, c->key, kind, v, frame);
+            }
+        }
+    }
+
+    /* a note off of id on output o: the child ended there */
+    void childOff(int o, uint32_t id)
+    {
+        if (o < 0 || o >= hostFollowOutputs || !id) {
+            return;
+        }
+        for (Parent &p : parents) {
+            if (!p.used) {
+                continue;
+            }
+            for (int k = 0; k < p.count; k++) {
+                Child &c = p.children[k];
+                if (c.id != id) {
+                    continue;
+                }
+                c.port[o] = none;
+                bool anywhere = false;
+                for (uint8_t q : c.port) {
+                    anywhere = anywhere || q != none;
+                }
+                if (!anywhere) {
+                    p.children[k] = p.children[--p.count];
+                }
+                return;
+            }
+        }
+    }
+
+    /* the child's own expression (its sender's: a per-note envelope) of
+     * kind placed at frame: what goes out (pitch: the parent's added) */
+    float own(uint32_t id, uint8_t kind, float value, uint32_t frame)
+    {
+        if (!id || kind == HostExprNone || kind >= hostExprKinds) {
+            return value;
+        }
+        for (int i = 0; i < hostFollowParents; i++) {
+            Parent &p = parents[i];
+            if (!p.used) {
+                continue;
+            }
+            for (int k = 0; k < p.count; k++) {
+                Child &c = p.children[k];
+                if (c.id != id) {
+                    continue;
+                }
+                const uint8_t bit = (uint8_t)(1u << kind);
+                c.own |= bit;
+                c.ownValue[kind] = value;
+                float pv;
+                if (kind == HostExprPitch && (c.follow & bit) && valueAt(i, kind, frame, pv)) {
+                    return value + pv * c.amount;
+                }
+                return value;
+            }
+        }
+        /* not a child (yet): kept for its note on */
+        recent[recentNext] = { id, kind, value };
+        recentNext = (recentNext + 1) % hostFollowRecent;
+        return value;
+    }
+
+    /* the cycle's end: the parents' values its last, the ended ones
+     * without children let go */
+    void endCycle(void)
+    {
+        for (int e = 0; e < eventCount; e++) {
+            const Event &ev = events[e];
+            Parent &p = parents[ev.parent];
+            if (p.used && p.id == ev.id) {
+                p.value[ev.kind] = ev.value;
+                p.has |= (uint8_t)(1u << ev.kind);
+            }
+        }
+        eventCount = 0;
+        memset(next, 0, sizeof next);
+        for (Parent &p : parents) {
+            if (p.used && !p.sounding && p.count == 0) {
+                p.used = false;
+            }
+        }
+    }
+
+    int sounding(void) const
+    {
+        int n = 0;
+        for (const Parent &p : parents) {
+            n += p.used ? 1 : 0;
+        }
+        return n;
+    }
+    int childrenNow(void) const
+    {
+        int n = 0;
+        for (const Parent &p : parents) {
+            n += p.used ? p.count : 0;
+        }
+        return n;
+    }
+};

@@ -668,6 +668,22 @@ an.source_unload(0); an.read_log(); an.destroy()
   `expressionOrphaned`, `"mpe"` `"out"` `"waited"`. Tested in `tests/pernote.sim`,
   `tests/mpe_test.py` (ctest, CI), `tests/pernote_rt_test.c` (ctest, CI: no allocation or lock
   inside the cycle) and `tests/mpe_jack_test.py --jack` (the VM's `mpe` suite, Surge XT).
+- **Parents followed, one note on per id, MPE Arp on the engine (API 27;
+  `docs/modulation.md` "Parents followed", `docs/note-ids-plan.md` "As built: one note on per
+  id"):** a note made from a note that came in takes that note's pitch, pressure and timbre live,
+  passed on by the source's audio thread at the parent's frames (a table of 16 parents, 16
+  children each), its parent's values right after its note on; `modulation.arp`'s steps follow
+  all three by default, a pattern's or a step's `follow` / `amount` and Lua's `midi.parent(id,
+  { follow = ..., amount = a })` on request; pitch adds to a child's own per-note pitch, its own
+  pressure and timbre win; a replay's note does not follow (Echo keeps its Lua replay). Patterns
+  run free (`rate`, steps a second, no transport). MPE Arp (presets/MPE) is the engine's arp now
+  (a free-running pattern of `modulation.arp`'s steps; no Lua per step, no Lua forwarding).
+  zynthian's contract, one note on per id per stream: an output writing the note ring or
+  encoding MPE drops a second note on whose id it has (one input note forwarded to two outputs
+  that both feed the chain), the copy's note off and its expressions. anton_stats a source's
+  `"follow"` and `"dedupe"`. Tested in `tests/follow.sim`, `tests/mpe.sim`, `tests/mpe_test.py`,
+  `tests/thru_ids_test.c`, `tests/follow_rt_test.c` (ctest, CI: no allocation or lock inside the
+  cycle) and `tests/mpe_jack_test.py --jack` (the VM's `mpe` suite, Surge XT).
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a

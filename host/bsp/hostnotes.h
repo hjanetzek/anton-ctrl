@@ -209,3 +209,134 @@ HostNoteDecoded hostNoteDecodePlain(HostNoteTable<N> &table, uint16_t group, con
     }
     return out;
 }
+
+/*
+ * HostIdDedupe (API 27, docs/note-ids-plan.md "As built: one note on per
+ * id"): zynthian's contract on a stream of ids (the note ring, an MPE
+ * encoder's voices) is one note on per id. One input note the firmware's
+ * router forwards to two outputs that both feed the chain (a port map
+ * routing usbhost1 to "chain" as well as midi1), or a preset's send on all
+ * interfaces reaching two such outputs, arrives on one output twice with
+ * the same id. Per output: a note on whose id is already known there is a
+ * copy (dropped), and so is each note off of that id after the first (the
+ * copy's); an expression the same (id, kind, value) as the last one placed
+ * for that id within a millisecond (window frames) is the copy's
+ * (dropped). Notes without an id pass. Fixed size; an id is kept after its
+ * note off (a late copy's on and off are still dropped) until its entry is
+ * reused: the oldest done one first, else the oldest (evicted). One thread
+ * (the audio thread's placing).
+ */
+template <size_t N>
+struct HostIdDedupe {
+    struct Entry {
+        uint32_t id = 0;
+        uint32_t seq = 0;
+        uint16_t ons = 0;
+        uint16_t offs = 0;
+        uint64_t exprFrame[hostExprKinds] = {};
+        float exprValue[hostExprKinds] = {};
+        uint8_t exprSeen = 0;
+    };
+    Entry entries[N];
+    uint32_t seq = 0;
+    /* the copies dropped, entries reused while their note sounded */
+    uint64_t ons = 0, offs = 0, expressions = 0, evicted = 0;
+
+    void clear(void)
+    {
+        for (Entry &e : entries) {
+            e = Entry();
+        }
+    }
+
+    Entry *find(uint32_t id)
+    {
+        for (Entry &e : entries) {
+            if (e.id == id) {
+                return &e;
+            }
+        }
+        return nullptr;
+    }
+
+    /* a note on of id: true to place it, false a copy */
+    bool noteOn(uint32_t id)
+    {
+        if (id == 0) {
+            return true;
+        }
+        Entry *e = find(id);
+        if (e) {
+            e->ons++;
+            e->seq = ++seq;
+            ons++;
+            return false;
+        }
+        Entry *slot = nullptr;
+        Entry *oldestDone = nullptr;
+        Entry *oldest = nullptr;
+        for (Entry &x : entries) {
+            if (x.id == 0) {
+                slot = &x;
+                break;
+            }
+            if (x.offs >= x.ons && (!oldestDone || (int32_t)(x.seq - oldestDone->seq) < 0)) {
+                oldestDone = &x;
+            }
+            if (!oldest || (int32_t)(x.seq - oldest->seq) < 0) {
+                oldest = &x;
+            }
+        }
+        if (!slot) {
+            slot = oldestDone ? oldestDone : oldest;
+            if (!oldestDone) {
+                evicted++;
+            }
+        }
+        *slot = Entry();
+        slot->id = id;
+        slot->ons = 1;
+        slot->seq = ++seq;
+        return true;
+    }
+
+    /* a note off of id: true to place it (the first), false a copy's */
+    bool noteOff(uint32_t id)
+    {
+        if (id == 0) {
+            return true;
+        }
+        Entry *e = find(id);
+        if (!e) {
+            return true;
+        }
+        e->offs++;
+        if (e->offs == 1) {
+            return true;
+        }
+        offs++;
+        return false;
+    }
+
+    /* an expression of id at frame (a running count): true to place it */
+    bool expression(uint32_t id, uint8_t kind, float value, uint64_t frame, uint64_t window)
+    {
+        if (id == 0 || kind == HostExprNone || kind >= hostExprKinds) {
+            return true;
+        }
+        Entry *e = find(id);
+        if (!e) {
+            return true;
+        }
+        const uint8_t bit = (uint8_t)(1u << kind);
+        if ((e->exprSeen & bit) && e->exprValue[kind] == value
+            && frame - e->exprFrame[kind] <= window) {
+            expressions++;
+            return false;
+        }
+        e->exprSeen |= bit;
+        e->exprValue[kind] = value;
+        e->exprFrame[kind] = frame;
+        return true;
+    }
+};

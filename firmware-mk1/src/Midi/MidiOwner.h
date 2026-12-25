@@ -134,6 +134,12 @@ struct MidiNoteMeta {
     uint32_t id;
     uint32_t parent;
     uint8_t flags;
+    /* (API 27) a note on made from parent: the parent's expressions its
+     * audio thread passes on to it while both sound (bits 1 << kind: 0x02
+     * pitch, 0x04 pressure, 0x08 timbre; 0 none), and the part of them it
+     * takes (0..1) */
+    uint8_t follow;
+    float amount;
 };
 extern MidiNoteMeta midiSendNote;
 extern uint32_t midiInNoteId;
@@ -149,11 +155,15 @@ extern void (*midiNoteSentHook)(uint8_t tag, uint8_t interface, uint8_t port, ui
 class MidiSendNoteScope
 {
 public:
-    MidiSendNoteScope(uint32_t id, uint32_t parent, uint8_t flags) : saved(midiSendNote)
+    MidiSendNoteScope(uint32_t id, uint32_t parent, uint8_t flags, uint8_t follow = 0,
+                      float amount = 1.0f)
+        : saved(midiSendNote)
     {
         midiSendNote.id = id;
         midiSendNote.parent = parent;
         midiSendNote.flags = flags;
+        midiSendNote.follow = (parent != 0) ? follow : 0;
+        midiSendNote.amount = amount;
     }
     ~MidiSendNoteScope()
     {

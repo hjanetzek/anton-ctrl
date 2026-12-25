@@ -462,6 +462,10 @@ uint32_t hostNoteIdIn(void);
 /* while a sink has a message: its note's id (0: none), its parent and the
  * record's flags (hostnotes.h hostNoteFlag*) */
 uint32_t hostMidiOutputNote(uint32_t *parent, uint8_t *flags);
+/* (API 27) the same note on's follow (MidiNoteMeta::follow: the parent's
+ * expressions the cycle passes on to it, bits 1 << kind; 0 none) and the
+ * part of them (amount) */
+uint8_t hostMidiOutputFollow(float *amount);
 /* an expression for a note (kind HostExpr*: pitch in semitones, pressure,
  * timbre 0..1) on a sink port the note sounds on (channel 0-15 and key: the
  * note's); hostMidiOutputOwner, hostMidiOutputTime and

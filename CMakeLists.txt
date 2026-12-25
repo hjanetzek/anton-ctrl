@@ -561,6 +561,14 @@ if(TARGET libanton)
 	target_compile_options(pernote_rt_test PRIVATE -Wall ${SANITIZE_FLAGS})
 	target_link_options(pernote_rt_test PRIVATE ${SANITIZE_FLAGS})
 	set_target_properties(pernote_rt_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+	# parents followed and one note on per id through a host-I/O port, encoded
+	# MPE, the cycle without allocation or lock (tests/follow_rt_test.c; API 27)
+	add_executable(follow_rt_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/follow_rt_test.c")
+	target_include_directories(follow_rt_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+	target_link_libraries(follow_rt_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS} m)
+	target_compile_options(follow_rt_test PRIVATE -Wall ${SANITIZE_FLAGS})
+	target_link_options(follow_rt_test PRIVATE ${SANITIZE_FLAGS})
+	set_target_properties(follow_rt_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 	add_executable(timing_rt_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/timing_rt_test.c")
 	target_include_directories(timing_rt_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 	target_link_libraries(timing_rt_test PRIVATE libanton Threads::Threads ${CMAKE_DL_LIBS} m)
@@ -617,6 +625,8 @@ if(PYTHON3)
 			--fixture "${T}/fixtures/timing/timing.epr")
 		add_test(NAME pernote_rt_test COMMAND "$<TARGET_FILE:pernote_rt_test>"
 			--fixture "${T}/fixtures/pernote/pernote.epr")
+		add_test(NAME follow_rt_test COMMAND "$<TARGET_FILE:follow_rt_test>"
+			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/MPE_Arp.eproj")
 		add_test(NAME note_ring_test COMMAND "$<TARGET_FILE:note_ring_test>"
 			--preset "${CMAKE_CURRENT_SOURCE_DIR}/presets/MPE/Echo.eproj")
 		add_test(NAME note_ring_in_test COMMAND "$<TARGET_FILE:note_ring_in_test>"

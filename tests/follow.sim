@@ -1,0 +1,39 @@
+# Parents followed (API 27, docs/modulation.md "Parents followed") in the
+# sim: the Lua API only (the following itself is the host's audio thread:
+# tests/mpe_test.py, build/follow_rt_test). midi.parent(id, {follow, amount})
+# and its errors; a pattern's follow, amount and rate (free running) and a
+# step's follow and amount (get, the errors); modulation.arp's steps follow
+# all three by default; a free-running pattern plays without a transport,
+# a step every 1 / rate seconds from its start, and stops.
+expect log App initialisation completed
+wait 300
+load tests/fixtures/follow/follow.epr 1
+expect log FL ready true
+wait 300
+# --- midi.parent's options ---
+lua 1 midi.parent(5, {follow = true}) midi.parent(5, {follow = {"pitch", "timbre"}, amount = 0.25}) midi.parent(5, {follow = "pressure"}) midi.parent(5, {follow = false}) midi.parent(5, {replay = true}) midi.parent() print("PARENTOK")
+expect log lua: PARENTOK
+lua 1 local a, e1 = pcall(midi.parent, 5, {follow = {"pitch", "loud"}}) local b, e2 = pcall(midi.parent, 5, {follow = 3}) local c, e3 = pcall(midi.parent, 5, {amount = 2}) local d, e4 = pcall(midi.parent, 5, {follow = true, replay = true}) print("PARENTERR " .. tostring(a) .. tostring(b) .. tostring(c) .. tostring(d) .. " " .. e1:match("follow is [^,]*") .. " | " .. e3:match("amount [^)]*") .. " | " .. e4:match("a replay does not follow"))
+expect log lua: PARENTERR falsefalsefalsefalse follow is true.* \| amount 2.0 is out of range \(0-1 \| a replay does not follow$
+# --- a pattern's follow, amount, rate; a step's ---
+lua 1 local p = modulation.pattern{steps = {60, {note = 62, follow = {"pressure"}, amount = 0.5}}, follow = true, amount = 0.75, rate = 4, playing = false} local g = p:get() print("PAT " .. table.concat(g.follow, ",") .. " " .. g.amount .. " " .. g.rate .. " " .. tostring(p:get(1).follow) .. " " .. table.concat(p:get(2).follow, ",") .. " " .. p:get(2).amount) p:set{follow = false, rate = false} g = p:get() print("PAT2 " .. tostring(g.follow) .. " " .. tostring(g.rate)) p:remove()
+expect log lua: PAT pitch,pressure,timbre 0.75 4.0 nil pressure 0.5
+expect log lua: PAT2 false false
+lua 1 local p = modulation.pattern{steps = 1, playing = false} local a, e1 = pcall(p.set, p, {rate = 1000}) local b, e2 = pcall(p.set, p, {follow = {"x"}}) local c, e3 = pcall(p.set, p, {amount = -1}) local d, e4 = pcall(p.set, p, {step = 1, follow = 7}) print("PATERR " .. tostring(a) .. tostring(b) .. tostring(c) .. tostring(d) .. " " .. e1:match("rate [^)]*") .. " | " .. e2:match("failed: follow is true") .. " | " .. e3:match("failed: [^,]*")) p:remove()
+expect log lua: PATERR falsefalsefalsefalse rate 1000 is out of range \(0.1-100 steps a second \| failed: follow is true \| failed: amount -1 is out of range
+# --- modulation.arp: its steps follow by default ---
+send port1 90 3C 64
+wait 50
+lua 1 local s = modulation.arp{} local n = modulation.arp{follow = false, amount = 0.3} local q = modulation.arp{notes = {60, 64}} print("ARP " .. table.concat(s[1].follow, ",") .. " " .. s[1].amount .. " " .. tostring(s[1].parent ~= nil) .. " " .. tostring(n[1].follow) .. " " .. n[1].amount .. " " .. tostring(q[1].follow) .. " " .. tostring(q[1].parent))
+expect log lua: ARP pitch,pressure,timbre 1.0 true false 0.3 nil nil
+send port1 80 3C 00
+wait 50
+# --- a free-running pattern: no transport, 10 steps a second from its
+# start, its notes off when it stops ---
+lua 1 freeP = modulation.pattern{steps = {72}, rate = 10, gate = 0.5, channel = 1, target = {port = PORT_1}} modulation.noteLog() print("FREE started")
+expect log lua: FREE started
+wait 1050
+lua 1 freeP:stop() local log = modulation.noteLog() local ons, offs, gaps, last = 0, 0, {}, nil for _, e in ipairs(log) do if e.velocity > 0 then ons = ons + 1 if last then table.insert(gaps, e.at - last) end last = e.at else offs = offs + 1 end end local worst = 0 for _, g in ipairs(gaps) do worst = math.max(worst, math.abs(g - 100)) end print(string.format("FREE ons=%s offs=%s worst=%.2f playing=%s step=%s", tostring(ons >= 10 and ons <= 12), tostring(offs == ons), worst, tostring(freeP:isPlaying()), tostring(freeP:position() ~= nil)))
+expect log lua: FREE ons=true offs=true worst=0.[0-9][0-9] playing=false step=true
+expect port1 90 48 64
+expect port1 80 48 00

@@ -68,6 +68,9 @@
 #include "MidiOutput.h"
 #include "MidiOwner.h"
 #include "System.h"
+#ifdef ANTON_HOST
+#include "luaMidi.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -143,6 +146,11 @@ namespace
          * generator's held note, a script's; docs/note-ids-plan.md N2), 0:
          * the pattern's parent */
         uint32_t parent = 0;
+        /* (API 27) the parent's expressions its notes take live (the
+         * host's audio thread: MidiOwner.h MidiNoteMeta::follow's bits),
+         * 0xFF: the pattern's; and the part of them, < 0: the pattern's */
+        uint8_t follow = 0xFF;
+        float amount = -1;
     };
 
     struct Pattern {
@@ -169,6 +177,16 @@ namespace
          * or transposed it: docs/note-ids-plan.md N2), 0 none; a step's own
          * comes first */
         uint32_t parent = 0;
+        /* (API 27) the parent's expressions its notes take live (a step's
+         * own first), the part of them */
+        uint8_t follow = 0;
+        float amount = 1.0f;
+        /* (API 27) free running: steps a second from its start, not the
+         * transport (0: the transport); its line (the interrupt's): at
+         * freeAtUs it is at freeBeats */
+        double rate = 0;
+        uint64_t freeAtUs = 0;
+        double freeBeats = 0;
         /* the interrupt's */
         bool synced = false;
         bool fromEpoch = false;
@@ -213,8 +231,11 @@ namespace
         /* KindExpr: the expression for the note sounding (1-3) and its value */
         uint8_t exprKind;
         float exprValue;
-        /* KindOn: the note it is made from (0 none) */
+        /* KindOn: the note it is made from (0 none), the parent's
+         * expressions it follows and the part (API 27) */
         uint32_t parent;
+        uint8_t follow;
+        float amount;
     };
 
     Pattern patterns[MaxPatterns];
@@ -342,13 +363,15 @@ namespace
                  uint64_t stamp,
                  double beats = -1,
                  uint32_t gen = 0,
-                 uint32_t parent = 0)
+                 uint32_t parent = 0,
+                 uint8_t follow = 0,
+                 float amount = 1.0f)
     {
         const uint8_t tag = contextTag(*p.owner);
         MidiOwnerScope owner(tag);
         /* the note's id (the host's): its on and its off carry it; its on
          * the note it is made from ("during the parent's life": no flag) */
-        MidiSendNoteScope id(p.soundingId[note & 0x7F], parent, 0);
+        MidiSendNoteScope id(p.soundingId[note & 0x7F], parent, 0, follow, amount);
         const uint8_t mask = (p.interfaceMask == 0) ? 0x07 : p.interfaceMask;
         const uint8_t bytes[3] = { (uint8_t)((uint8_t)type | ((channel - 1) & 0x0F)),
                                    (uint8_t)(note & 0x7F),
@@ -516,7 +539,8 @@ namespace
         }
         const uint64_t stamp = timed ? stampFor(e.us) : 0;
         p.soundingId[e.note] = patternNewNoteId ? patternNewNoteId() : 0;
-        sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp, e.beats, e.gen, e.parent);
+        sendRaw(p, MidiMessage::Type::NoteOn, e.channel, e.note, e.velocity, timed, stamp, e.beats, e.gen, e.parent,
+                e.follow, e.amount);
         logSent(p, timed ? stamp : now, e.us, e.note, e.velocity, e.channel, e.step, timed, e.beats);
         setSounding(p, e.note, true, e.step);
         notesOn = notesOn + 1;
@@ -577,6 +601,8 @@ namespace
         e.beats = gen ? beats : -1;
         e.gen = gen;
         e.parent = 0;
+        e.follow = 0;
+        e.amount = 1.0f;
         e.exprKind = 0;
         e.exprValue = 0;
         return (&e);
@@ -749,8 +775,12 @@ namespace
             if (e) {
                 e->k = (int32_t)k;
                 e->sub = r;
-                /* made from the step's note, else the pattern's */
+                /* made from the step's note, else the pattern's; its
+                 * expressions followed as the step says, else the
+                 * pattern */
                 e->parent = s.parent ? s.parent : p.parent;
+                e->follow = (s.follow != 0xFF) ? s.follow : p.follow;
+                e->amount = (s.amount >= 0) ? s.amount : p.amount;
             }
             double endB = atB + subB;
             if ((r == ratchets - 1) && s.tie) {
@@ -890,6 +920,40 @@ namespace
         }
     }
 
+    /* (API 27) a free-running pattern's line: at freeAtUs at freeBeats, a
+     * step every 1 / rate seconds */
+    Timeline freeLine(const Pattern &p, uint32_t slackUs = 0)
+    {
+        return { p.freeAtUs, p.freeBeats, 1e6 / (p.rate * p.stepBeats), 0, slackUs };
+    }
+
+    /* the interrupt's part for a free-running pattern (rate): its steps
+     * from its start (step 1 at once), a step every 1 / rate seconds, the
+     * transport not looked at */
+    void advanceFree(uint8_t index, uint64_t now, bool timed)
+    {
+        Pattern &p = patterns[index];
+        if (!p.playing) {
+            return;
+        }
+        if (!p.synced) {
+            p.freeAtUs = now;
+            p.freeBeats = 0;
+            p.nextStep = 0;
+            p.floorBeats = 0;
+            p.lastOnsetBeats = 0;
+            p.synced = true;
+            p.fromEpoch = false;
+        }
+        const Timeline line = freeLine(p, periodFor(p, timed));
+        const uint64_t ahead = timed ? LookaheadUs : AheadUs;
+        const double horizon = beatsAt(line, now + ahead);
+        for (int made = 0; (made < 64) && (onsetBeats(p, p.nextStep) <= horizon); made++) {
+            makeStep(index, p.nextStep, line, now);
+            p.nextStep++;
+        }
+    }
+
     /* the interrupt's part for one pattern: the steps coming up made.
      * @p catchUpAt (not 0): from the follower, before the position moves
      * on at that time (pattern_beforeEpoch): the steps up to it made, the
@@ -904,6 +968,13 @@ namespace
                 flush(index, now);
             }
             p.synced = false;
+            return;
+        }
+        if (p.rate > 0) {
+            /* free running (no transport: no catch-up either) */
+            if (catchUpAt == 0) {
+                advanceFree(index, now, timed);
+            }
             return;
         }
         HostTransportAnchor anchor;
@@ -1252,6 +1323,26 @@ namespace
         lua_pop(L, 1);
     }
 
+    /* (API 27) follow = true | false | {"pitch", "pressure", "timbre"},
+     * amount = 0..1: into follow (the bits) and amount when given */
+    void readFollow(lua_State *L, int index, uint8_t &follow, float &amount)
+    {
+        index = lua_absindex(L, index);
+        lua_getfield(L, index, "follow");
+        if (!lua_isnil(L, -1)) {
+#ifdef ANTON_HOST
+            follow = midi_followMask(L, -1, "failed");
+#else
+            follow = 0;
+#endif
+        }
+        lua_pop(L, 1);
+        double v;
+        if (optNumber(L, index, "amount", v, 0, 1)) {
+            amount = (float)v;
+        }
+    }
+
     void readStep(lua_State *L, int index, Step &s, const Defaults &d, bool fresh)
     {
         index = lua_absindex(L, index);
@@ -1300,6 +1391,7 @@ namespace
         }
         optBoolean(L, index, "tie", s.tie);
         readParent(L, index, s.parent);
+        readFollow(L, index, s.follow, s.amount);
         readExpressions(L, index, s);
         activeGiven = optBoolean(L, index, "active", s.active);
         if (fresh && !activeGiven) {
@@ -1431,6 +1523,20 @@ namespace
         optBoolean(L, index, "mute", p.mute);
         optBoolean(L, index, "playing", p.playing);
         readParent(L, index, p.parent);
+        readFollow(L, index, p.follow, p.amount);
+        lua_getfield(L, index, "rate");
+        if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+            p.rate = 0;
+        } else if (!lua_isnil(L, -1)) {
+            const lua_Number r = luaL_checknumber(L, -1);
+            if (!(r >= 0.1 && r <= 100)) {
+                char text[80];
+                snprintf(text, sizeof text, "failed: rate %g is out of range (0.1-100 steps a second)", (double)r);
+                luaL_error(L, "%s", text);
+            }
+            p.rate = r;
+        }
+        lua_pop(L, 1);
         if (optNumber(L, index, "seed", v, 0, 4294967295.0)) {
             p.seed = (uint32_t)v;
         }
@@ -1573,12 +1679,23 @@ namespace
 
     /* --- the generators --- */
 
-    void pushStep(lua_State *L, int note, int velocity, double gate, uint32_t parent = 0)
+    void pushStep(lua_State *L, int note, int velocity, double gate, uint32_t parent = 0,
+                  int follow = -1, double amount = -1)
     {
-        lua_createtable(L, 0, 5);
+        lua_createtable(L, 0, 7);
         if (parent != 0) {
             lua_pushinteger(L, (lua_Integer)parent);
             lua_setfield(L, -2, "parent");
+        }
+#ifdef ANTON_HOST
+        if (follow >= 0) {
+            midi_pushFollow(L, (uint8_t)follow);
+            lua_setfield(L, -2, "follow");
+        }
+#endif
+        if (amount >= 0) {
+            lua_pushnumber(L, amount);
+            lua_setfield(L, -2, "amount");
         }
         if (note >= 0) {
             lua_pushinteger(L, note);
@@ -1774,6 +1891,11 @@ namespace
         optNumber(L, 1, "seed", seed, 0, 4294967295.0);
         const int channel = optInt(L, 1, "channel", 0, 0, 16);
         int fixedVelocity = optInt(L, 1, "velocity", -1, -1, 127);
+        /* (API 27) its steps follow their held notes' expressions: all
+         * three by default */
+        uint8_t follow = 0x0E;
+        float amount = 1.0f;
+        readFollow(L, 1, follow, amount);
         lua_getfield(L, 1, "mode");
         const char *mode = lua_isnil(L, -1) ? "up" : luaL_checkstring(L, -1);
         lua_pop(L, 1);
@@ -1886,7 +2008,9 @@ namespace
         lua_createtable(L, length, 0);
         for (int i = 0; i < length; i++) {
             const int velocity = (fixedVelocity >= 0) ? fixedVelocity : velocities[out[i] & 0xFF];
-            pushStep(L, noteOf(out[i]), std::max(1, velocity), gate, ids[out[i] & 0xFF]);
+            const uint32_t parent = ids[out[i] & 0xFF];
+            pushStep(L, noteOf(out[i]), std::max(1, velocity), gate, parent, parent ? follow : -1,
+                     parent ? amount : -1);
             lua_rawseti(L, -2, i + 1);
         }
         return (1);
@@ -1999,7 +2123,13 @@ namespace
         const bool muted = copy.mute && !p->mute;
         const bool stopped = !copy.playing && p->playing;
         const bool started = copy.playing && !p->playing;
-        const bool regrid = (copy.stepBeats != p->stepBeats) || (copy.swing != p->swing);
+        const bool regrid = (copy.stepBeats != p->stepBeats) || (copy.swing != p->swing)
+                            || ((copy.rate > 0) != (p->rate > 0));
+        /* free running, a new rate (or division): on from the next step at
+         * the time it was due (the steps made ahead before it stay) */
+        const bool retime = (copy.rate > 0) && (p->rate > 0) && p->synced && !started
+                            && ((copy.rate != p->rate) || (copy.stepBeats != p->stepBeats))
+                            && (copy.swing == p->swing);
         const bool shorter = copy.length < p->length;
         if (outputChanged || muted || stopped) {
             flush(index, now);
@@ -2007,7 +2137,7 @@ namespace
             releaseChanged(index, p->steps, p->length, copy.steps, copy.length, now);
         }
         /* what the interrupt keeps: kept */
-        copy.synced = p->synced && !regrid && !started;
+        copy.synced = p->synced && (!regrid || retime) && !started;
         copy.fromEpoch = false;
         copy.epoch = p->epoch;
         copy.nextStep = p->nextStep;
@@ -2017,7 +2147,17 @@ namespace
         copy.carriedFrom = p->carriedFrom;
         memcpy(copy.sounding, p->sounding, sizeof copy.sounding);
         memcpy(copy.soundingStep, p->soundingStep, sizeof copy.soundingStep);
-        if (regrid) {
+        copy.freeAtUs = p->freeAtUs;
+        copy.freeBeats = p->freeBeats;
+        if (retime) {
+            const double nextB = onsetBeats(*p, p->nextStep);
+            uint64_t at = timeAt(freeLine(*p), nextB);
+            at = std::max(at, now);
+            copy.freeAtUs = at;
+            copy.freeBeats = (double)copy.nextStep * copy.stepBeats;
+            copy.floorBeats = copy.freeBeats;
+            copy.lastOnsetBeats = copy.freeBeats;
+        } else if (regrid) {
             dropOns(index);
         }
         *p = copy;
@@ -2153,6 +2293,19 @@ namespace
         return (transport_beatsAt(context, transport_micros64(), rolling, nullptr));
     }
 
+    /* where the pattern is now: a free-running one's own line (rolling
+     * while it plays), else the transport's */
+    double patternBeatsNow(const Pattern &p, bool *rolling)
+    {
+        if (p.rate > 0) {
+            if (rolling) {
+                *rolling = p.playing && p.synced;
+            }
+            return (p.synced ? beatsAt(freeLine(p), transport_micros64()) : 0.0);
+        }
+        return (beatsNow(*p.owner, rolling));
+    }
+
     /* the step the transport is at (1-based), the bar (1-based, 4/4) and
      * the beats */
     int p_position(lua_State *L)
@@ -2162,7 +2315,7 @@ namespace
             lua_pushnil(L);
             return (1);
         }
-        const double beats = beatsNow(*p->owner, nullptr);
+        const double beats = patternBeatsNow(*p, nullptr);
         const int64_t k = (int64_t)floor(beats / p->stepBeats + 1e-9);
         lua_pushinteger(L, (lua_Integer)(((k % p->length) + p->length) % p->length) + 1);
         lua_pushinteger(L, (lua_Integer)floor(beats / 4.0 + 1e-9) + 1);
@@ -2271,6 +2424,16 @@ namespace
             lua_pushinteger(L, (lua_Integer)s.parent);
             lua_setfield(L, -2, "parent");
         }
+#ifdef ANTON_HOST
+        if (s.follow != 0xFF) {
+            midi_pushFollow(L, s.follow);
+            lua_setfield(L, -2, "follow");
+        }
+#endif
+        if (s.amount >= 0) {
+            lua_pushnumber(L, s.amount);
+            lua_setfield(L, -2, "amount");
+        }
         /* its expressions: a value, or the curve's points */
         for (uint8_t kind = 0; kind < ExprKinds; kind++) {
             const uint8_t n = s.exprPoints[kind];
@@ -2337,6 +2500,18 @@ namespace
             lua_pushinteger(L, (lua_Integer)p->parent);
             lua_setfield(L, -2, "parent");
         }
+#ifdef ANTON_HOST
+        midi_pushFollow(L, p->follow);
+        lua_setfield(L, -2, "follow");
+#endif
+        lua_pushnumber(L, p->amount);
+        lua_setfield(L, -2, "amount");
+        if (p->rate > 0) {
+            lua_pushnumber(L, p->rate);
+        } else {
+            lua_pushboolean(L, 0);
+        }
+        lua_setfield(L, -2, "rate");
         int sounding = 0;
         for (int n = 0; n < 128; n++) {
             sounding += isSounding(*p, (uint8_t)n) ? 1 : 0;
@@ -2447,7 +2622,7 @@ void pattern_run(void)
             continue;
         }
         bool rolling = false;
-        const double beats = beatsNow(*p.owner, &rolling);
+        const double beats = patternBeatsNow(p, &rolling);
         if (!rolling) {
             continue;
         }

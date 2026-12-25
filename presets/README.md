@@ -172,16 +172,20 @@ Anton (per-note modulation, API 26)").
 | --- | --- | --- |
 | MPE Monitor | the notes coming in on Port 1, each with its id, and the expressions reaching it (pressure from poly pressure; pitch, pressure and timbre from an MPE device's member channels); Thru plays each on, made from it (its parent), its expressions after it | Thru, Bend range (the widget's pitch scale) |
 | Expressive Steps | eight steps played by the engine on the transport (no Lua per step), each note with its own expression: a pressure swell over the note, a pitch glide of every second note, its timbre moved by an LFO (the modulation's `{expression = "timbre"}` target) | Root, Division, Channel; Swell, Glide (semitones), Wobble, Rate |
-| MPE Arp | the notes held on Port 1 arpeggiated; each arp note made from the held note it plays (**during the parent's life**: a host following parents gives it that note's modulation as it is now), the held note's pressure and pitch onto it while it sounds | Rate (steps a second), Gate, Mode (Up, Down, Order), Octaves, Channel |
+| MPE Arp | the notes held on Port 1 arpeggiated by the engine (API 27: a free-running pattern of `modulation.arp`'s steps, Rate steps a second from the first note held, no Lua per step); each arp note made from the held note it plays (**during the parent's life**), the held note's pitch, pressure and timbre passed on to it while it sounds by the host's audio thread, at the held note's frames (the arp's `follow`), its values as they are when the arp note starts | Rate (steps a second), Gate, Mode (Up, Down, Order), Octaves, Channel |
 | Echo | each note at once and 1-4 echoes, Time ms apart, softer by Feedback; each echo made from the note **from the parent's start** (`replay`: the record flag REPLAY), the note's expressions replayed onto each echo at the same time after its start (`midi.at`: at their frames on a timed output) | Time (50-2000 ms), Repeats, Feedback, Channel |
 | Per-Note Envelope | an ADSR envelope of **each note's own** (API 26: `modulation.envelope{ perNote = true }`), sent as that note's expression: its timbre, pressure or pitch (Range semitones at the peak), the note's velocity scaling its peak by Velocity; an optional per-note LFO on another expression, its phase from each note's start. Follow: **Thru** (the default) follows the notes in on Port 1 as the unit's thru plays them on (keyboard -> Anton -> MPE synth: the thru keeps their ids, so each envelope finds its note), **Played** plays each note itself (the thru off, each made from the note it plays) and follows the notes it sends. The widget: the envelope's shape and a bar for each voice. A Mini layout (Envelope, Target) | Attack, Decay, Sustain, Release, Velocity, Follow; Target (Timbre, Pressure, Pitch), Range (semitones), LFO (Off or its expression), LFO Rate, LFO Depth |
 
 Notes:
 
 - **Parents** are what the host can follow: zynthian's expander gives a derived note its
-  parent's lanes and expression (during the parent's life, or replayed from its start). With
-  plain MIDI the presets do it themselves: MPE Arp sends the held note's expression to its arp
-  notes, Echo replays the note's onto its echoes.
+  parent's lanes and expression (during the parent's life, or replayed from its start). Anton
+  follows parents itself too (API 27, docs/modulation.md "Parents followed"): MPE Arp's notes
+  take the held note's expressions in the audio thread (on MPE as each arp note's member channel's
+  bend, pressure and CC 74; on plain MIDI the pressure as poly pressure); Echo replays the note's
+  onto its echoes from Lua (a replay does not follow live). The library's sources only: the
+  standalone gives the input's ids at the firmware's delivery, where the audio thread does not
+  see them (and the sims have no audio thread).
 - **The thru:** MPE Arp and Echo play the input's notes themselves, so they turn the unit's
   router thru off for their notes (`midi.thru(false)`, API 25; the clock still passes): the next
   device or zynthian's chain gets the arp's notes, or Echo's dry note (made from the input) and

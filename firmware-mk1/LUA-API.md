@@ -557,7 +557,7 @@ docs/patterns.md in the host build.
 | `pattern(options)` | a `Pattern` (16 a preset, 64 in all) |
 | `euclid{hits, steps, rotate, note, velocity, gate}` | steps: `hits` spread evenly over `steps` (Bjorklund: E(3, 8) is `x..x..x.`), rotated right; rests `false` |
 | `random{steps, density, seed, notes, velocity, gate}` | steps: each a hit with probability `density`, its note one of `notes` (or `note`), `velocity` a number or `{low, high}`; the same seed, the same steps |
-| `arp{mode, octaves, gate, velocity, seed, channel, notes}` | steps: the notes held on the preset's input (or `notes`), `mode` `"up"`, `"down"`, `"updown"`, `"downup"`, `"order"` (as pressed), `"random"` (by the seed), over 1-4 `octaves`; empty when nothing is held. On the host each step from a held note has its id as `parent` (a number held twice: its first press, whose velocity it takes); its octaves' steps too |
+| `arp{mode, octaves, gate, velocity, seed, channel, notes, follow, amount}` | steps: the notes held on the preset's input (or `notes`), `mode` `"up"`, `"down"`, `"updown"`, `"downup"`, `"order"` (as pressed), `"random"` (by the seed), over 1-4 `octaves`; empty when nothing is held. On the host each step from a held note has its id as `parent` (a number held twice: its first press, whose velocity it takes); its octaves' steps too; and (API 27) `follow` (`true`, `false` or a list of `"pitch"`, `"pressure"`, `"timbre"`; default all three) and `amount` (0-1, default 1): its note takes the held note's expressions live ("Parents followed" below) |
 | `noteLog()` | the notes the preset's patterns sent since the last call: `{t, at, note, velocity, channel, step, timed}` (`t` when it went, `at` its time, ms on the `schedule.now()` clock; velocity 0 an off) |
 | `LOOKAHEAD` | how far ahead (ms) notes go out on a timed output |
 
@@ -579,13 +579,16 @@ Options of `pattern` and `set` (each optional):
 | `note`, `velocity`, `gate` | the defaults of a step that does not give them | 60, 100, 0.5 |
 | `onStep` | `function(step, bar)`, from the main loop, at most once a step while it plays | |
 | `parent` | the host's: a note's id (a held note's that triggered or transposed it); its notes are made from that note, during its life, unless their step has its own; `false` none. It ends with that note (below) | none |
+| `follow`, `amount` | (API 27) the host's: its notes take their parent's expressions live, `true`, `false` or a list of `"pitch"`, `"pressure"`, `"timbre"`, by `amount` (0-1); a step's own first ("Parents followed" below) | `false`, 1 |
+| `rate` | (API 27) free running: this many steps a second (0.1-100) from its start (made playing, `start()`), the transport not looked at; `false`: the transport again | `false` |
 
 A step is a note number, `false` (a rest) or a table: `note` (0-127), `velocity` (`vel`, 1-127;
 0 a rest), `gate` (a part of the step, 0-1), `probability` (`prob`, 0-1, drawn each time it
 comes), `ratchet` (1-4 notes in the step), `offset` (micro timing, -0.5 .. 0.5 step), `tie` (its
 note holds into the next step: no new note on when that one plays the same note, else it ends
 just after that one's note on), `active` (`false`: a rest that keeps its data), and on the host
-`parent` (a note's id its notes are made from; `false` none: the pattern's).
+`parent` (a note's id its notes are made from; `false` none: the pattern's), `follow` and
+`amount` (API 27: as the pattern's options, for its notes; left out: the pattern's).
 
 **Parents** (the host's; docs/note-ids-plan.md N2): each note on a pattern plays carries its
 step's `parent`, else the pattern's, as its parent (each ratchet's note and each pass; a tie's
@@ -596,6 +599,25 @@ messages on its channel, a System Reset; the pattern's and the steps' `parent` b
 notes made and not yet sent carry none either (a script filling from `arp` again gets the notes
 still held). `p:get()` and `p:get(i)` give `parent`, `p:render` lists it on a note's on.
 `modulation.stats()` adds `parents` (note ons with one) and `parentsEnded`.
+
+**Parents followed** (the host's, API 27; docs/modulation.md "Parents followed"): a note made
+from a note that came in with `follow` (the arp's steps by default; a pattern's or a step's
+`follow`; `midi.parent(id, { follow = ... })` for a script's notes) takes that note's expressions
+while both sound: its pitch, pressure and timbre (an MPE member channel's bend, channel pressure,
+CC 74; poly pressure) as they come in, passed on by the host's audio thread at the frames they
+came in at, not by Lua, and the parent's values as they are when the note starts, right after
+its note on; `amount` (0-1) of them. With the note's own expression (a per-note envelope on the
+notes out) the pitches add (the parent's bend in semitones on top of the note's own); its own
+pressure or timbre wins over the parent's once it has one. A replay's note (`midi.parent(id, {
+replay = true })`, an echo) does not follow: it takes the parent's modulation from its start. Up
+to 16 parents and 16 children each per source; on an output encoded plain the pressure goes as
+poly pressure, pitch and timbre are dropped (counted).
+
+**Free running** (API 27): with `rate` a pattern runs on its own clock, step 1 at once when it
+starts (made playing, `start()`, `set{rate}` from the transport), a step every 1 / `rate`
+seconds; `set{rate = r}` while it plays goes on from the next step at its time; `position()` and
+`onStep` follow its own steps, `stop()` ends its notes. MPE Arp (presets/MPE) is one over `arp`'s
+steps: it fills them again when the held notes change and starts it at the first note held.
 
 Methods of a `Pattern`:
 
@@ -696,6 +718,7 @@ follows it. docs/mpe-plan.md and docs/note-ids-plan.md in the host build. Check 
 | `sendMessage(...)` | a note on answers its id the same way |
 | `sendExpression(id, kind, value)` | an expression for a note the preset sent: `kind` `"pitch"` (`"bend"`; semitones off its key, -96..96), `"pressure"` or `"timbre"` (0..1), clamped; `true` when the note sounds (or is on its way out), `false` when not. `midi.at` holds it as a message |
 | `parent(id [, { replay = true }])` | the notes sent after it are made from note `id` (a received note's, a sent one's), until `parent()`: each note on carries it as its parent. Without `replay` the note takes its parent's modulation as it is during the parent's life (an arpeggio's step); with it, the parent's from its start, shifted to the note's start (an echo) |
+| `parent(id, { follow = true \| {kinds} [, amount = a] })` | (API 27) as `parent(id)`, and the notes take the parent's expressions live (a note that came in: its pitch, pressure, timbre; `true` all three, or a list of `"pitch"`, `"pressure"`, `"timbre"`), `amount` (0-1, default 1) of them, passed on by the host's audio thread at the parent's frames (modulation's "Parents followed"). Not with `replay` (raises): an echo replays its parent from its start, it does not follow it live. Without `follow` nothing is followed (Lua's default) |
 | `thru([on])` | (API 25) the unit's MIDI router's thru for this preset: `false` forwards none of the channel messages meant for it (notes, poly pressure, control and program changes, pitch bend, channel pressure), `true` (the default) as the unit's router settings say. The clock, Start, Stop, Song Position, the other system messages and SysEx are forwarded either way. Answers the setting it had; without an argument only that. Back to `true` when the script ends. For a preset that plays the notes itself from what comes in (an echo, an arpeggiator): with the thru on the next device would get the input's notes too |
 
 | Callback | |

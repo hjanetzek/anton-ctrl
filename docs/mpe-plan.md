@@ -1,6 +1,6 @@
 # Plan: MPE and per-note expression in Anton
 
-Status: plan (2026-12-23), approved by the owner; phase A built (API 22, branch `wip/mpe-a`: "As built (phase A)" below); phase B built (API 24, branch `wip/mpe-b`: "As built (phase B)" below); per-note modulation and the expression target made ahead built (API 26, branch `wip/per-note-mod`: "As built (per-note modulation)" below). Related: docs/note-ids-plan.md (N1/N2), docs/native-timing-plan.md (T1/T2, the timed output this builds on); zynmpe is zynthian-ui `zynlibs/zynmpe`, extracted from zynmod by electra-engine.
+Status: plan (2026-12-23), approved by the owner; phase A built (API 22, branch `wip/mpe-a`: "As built (phase A)" below); phase B built (API 24, branch `wip/mpe-b`: "As built (phase B)" below); per-note modulation and the expression target made ahead built (API 26, branch `wip/per-note-mod`: "As built (per-note modulation)" below). Parents followed in the audio thread, one note on per id and MPE Arp on the engine's arp built (API 27, branch `wip/arp-follow`: "As built (parents followed)" below). Related: docs/note-ids-plan.md (N1/N2), docs/native-timing-plan.md (T1/T2, the timed output this builds on); zynmpe is zynthian-ui `zynlibs/zynmpe`, extracted from zynmod by electra-engine.
 
 One note model for the standalone and zynthian. zynmpe (zones, decode, alloc, encode) is vendored when electra-engine has a first API; everything in phase A is built against interfaces and doesn't wait for it.
 
@@ -385,3 +385,63 @@ zynmpe's since zynthian-ui 67c70ced9 (c0c552b07), vendored here; Anton's workaro
 removed. Left as zynmpe has it (zynthian-ui docs/zynmpe.md "Later"): one sustain pedal for the
 decoder, a member's CC 120 / 123 still passed onto the master (`MPE_PASS_MASTER`; Anton does not
 use the decoder's pass).
+
+## As built (parents followed, API 27; 2026-12-25)
+
+docs/modulation.md "Parents followed", docs/note-ids-plan.md "As built: one note on per id" and
+"As built: parents followed", docs/patterns.md ("Free running"), LUA-API.md, include/anton.h API 27.
+
+- **Parents followed** (host/bsp/hostfollow.h `HostFollow`, in `MidiCycle::cycle`): the decoded
+  expressions of a note that came in (an MPE member channel's bend, pressure, CC 74, poly
+  pressure) passed on to the notes made from it with `follow` while both sound, at the parent's
+  frames in the cycle they came in, through the output's encoder (this phase's B3: each child's
+  member channel); a child's starting values (the parent's as they are at its note on) right
+  after its note on; `amount`; pitch added to a child's own (a per-note envelope on the notes
+  out, API 26), its own pressure and timbre winning. 16 parents, 16 children each, fixed. The
+  arp's steps follow by default; patterns and Lua when asked; a REPLAY child never (Echo's
+  replay stays in Lua). The library's sources (tagged input) only: the standalone's ids come
+  from the firmware's delivery.
+- **One note on per id** at every output encoded mpe (one voice per id) and the note ring's.
+- **MPE Arp** on the engine: a free-running pattern (`rate`, steps a second) of
+  `modulation.arp`'s steps, filled again by the script when the held notes change; the Lua
+  ticker and the Lua forwarding of the held note's expressions are gone (they ran on the firmware
+  thread: the arp notes' timing and the forwarded expressions a firmware period or more late and
+  jittery). Its controls and layout as before; `midi.thru(false)`.
+- **The cycle's cost** (`build/follow_rt_test`, this machine, MPE Arp at 32 steps a second over
+  gliding chords, two copies of every arp note into one chain, encoded mpe, presets loading
+  meanwhile): 4.6 us a cycle on average, 49 us at most (a 256-frame period is 5333 us); no
+  allocation, no lock.
+- **Tests:** `tests/mpe_test.py` (host-I/O: MPE Arp's notes under a gliding held note, every
+  parent bend on the sounding child's member channel at the parent's frame, exact to the LSB,
+  each child starting with the parent's bend and pressure; the Lua and pattern options, amount
+  0.5 on pitch only, nothing by default and for a replay, a per-note pitch envelope adding (+12
+  and +3: 15.000), its own pressure envelope winning, plain: pressure as poly pressure, pitch and
+  timbre dropped and counted; the dedupe: one voice), `tests/thru_ids_test.c` (the ring: one
+  record per note on, off and poly pressure), `tests/follow_rt_test.c`, `tests/follow.sim` (the
+  Lua API), `tests/mpe.sim` (MPE Arp on the engine in the standalone), `tests/mpe_jack_test.py
+  --jack` (the VM).
+- **The VM's figures** (`tools/vm-test.sh`, the quick set: Arch, arch-zynthian-20261222, 4 vCPUs,
+  jackd2's dummy driver at 48 kHz, 256 frames; every suite passed): MPE Arp encoded mpe over a
+  held A4 gliding 4 semitones (a bend every 10 ms): 16 arp notes on member channels, 21 of the held
+  note's bends on the arp notes sounding, each the parent's value exactly, every one the parent's
+  frame + 256 (one latency for all: the JACK graph's period between jacktest's output and its
+  input, the audio thread adding none), each arp note starting with the held note's bend (16 of
+  16); Surge XT (surge-xt-lv2 1.3.4 under zynthian's jalv) played by MPE Arp over a held A4
+  gliding an octave up (a 24-semitone member range): its notes at **440.0 / 440.1 Hz** before
+  the glide and **879.7-879.8 Hz** after it; no xrun, no MPE message without room. The other
+  figures as before (Expressive Steps worst 3.00 frames, Echo 250.001 / 249.978 ms, Per-Note
+  Envelope 786 / 784 frames within the dummy driver's drift, Surge XT 666.9 / 601.3 Hz).
+
+**Open (parents followed):**
+
+- The standalone (its JACK client, ALSA) and the sims do not follow: their input ids are given
+  at the firmware's delivery, which the audio thread does not see. The library's sources (JACK
+  clients, host-I/O ports) do.
+- On the "ids" encoding the followed values are plain's (poly pressure); zynthian's per-note
+  UMP expression records are N3.
+- A free-running pattern's step made within the lookahead (30 ms) before it stops has gone out:
+  MPE Arp can play one note on and its off at one frame just after the last held note's release.
+- MPE Arp's steps are filled again by its script when the held notes change (a millisecond or two
+  after the note, on the firmware thread); the steps' times are the engine's. A pattern mode
+  reading the held notes itself (the plan's live arpeggiator) is not built.
+

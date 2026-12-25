@@ -17,6 +17,10 @@
  *   forwarded again with the input's id;
  * - the chain's output encoded mpe: the forwarded note one voice (one note
  *   on, on a member channel);
+ * - (API 27) one note on per id: the port map routing midi1 and usbhost1
+ *   (where the router forwards Port 1 in) both into the chain: one record
+ *   per note on, one note off, one poly pressure (the copies dropped and
+ *   counted: anton_stats "dedupe");
  * - Echo (presets/MPE/Echo.eproj, midi.thru(false)): one input note -> the
  *   dry note (parent the input, during its life) and its three echoes
  *   (parent the input, REPLAY), each its own id, none the input's: four note
@@ -357,6 +361,40 @@ static long long mpeOutNotes(int slot)
     return v;
 }
 
+/* a figure of the source in slot's "hostio" stats: the number after key
+ * (a "%*d" in key skips a number) */
+static long long statOf(int slot, const char *key)
+{
+    char *json = NULL;
+    anton_stats(rt, &json);
+    long long v = -1;
+    const char *at = json;
+    for (int s = 0; at && s <= slot; s++) {
+        at = strstr(at + (s ? 1 : 0), "\"hostio\":{");
+    }
+    const char *skip = strstr(key, "%*d");
+    if (at && !skip) {
+        const char *p = strstr(at, key);
+        v = p ? atoll(p + strlen(key)) : -1;
+    } else if (at) {
+        char head[96];
+        snprintf(head, sizeof head, "%.*s", (int)(skip - key), key);
+        const char *p = strstr(at, head);
+        if (p) {
+            p += strlen(head);
+            while (*p == '-' || (*p >= '0' && *p <= '9')) {
+                p++;
+            }
+            const char *tail = skip + 3;
+            if (strncmp(p, tail, strlen(tail)) == 0) {
+                v = atoll(p + strlen(tail));
+            }
+        }
+    }
+    anton_free(json);
+    return v;
+}
+
 static uint32_t routerId(uint32_t counter)
 {
     return zynring_id_make(ZYNRING_ID_ROUTER, counter);
@@ -536,6 +574,46 @@ int main(int argc, char **argv)
         check(ons == 1 && channel >= 1 && mpeOutNotes(0) == before + 1, line);
         const zynring_midi *m[4];
         check(recordsOf(0, r0, 0x90, 66, m, 4) == 0, "mpe: nothing into Anton's note ring");
+    }
+    anton_source_ports(rt, 0, "{\"outputs\": {\"midi1\": {\"to\": \"chain\"}}}", 2000);
+
+    /* --- (API 27) one note on per id: the router forwards Port 1 in to
+     * MIDI 1 and USB HOST 1, the port map routes both into the chain: one
+     * record per note (the copy's on and off dropped), counted --- */
+    check(anton_source_ports(rt, 0,
+                             "{\"merge\": true, \"outputs\": {\"midi1\": {\"to\": \"chain\"}, "
+                             "\"usbhost1\": {\"to\": \"chain\"}}}",
+                             2000) == ANTON_OK,
+          "the port map: midi1 and usbhost1 to the chain (merge)");
+    usleep(100000);
+    {
+        const long long d0 = statOf(0, "\"dedupe\":{\"ons\":");
+        const uint32_t r6 = routerId(206);
+        r0 = atomic_load(&recordCount);
+        e0 = atomic_load(&eventCount);
+        route1(0, 0x90, 67, 100, 3, r6, TO_BOTH);
+        usleep(50000);
+        route1(0, 0xA0, 67, 40, 3, r6, TO_BOTH);
+        usleep(50000);
+        route1(0, 0x80, 67, 0, 3, r6, TO_BOTH);
+        usleep(100000);
+        const zynring_midi *on[4], *off[4], *poly[4];
+        const int ons = recordsOf(0, r0, 0x90, 67, on, 4);
+        const int offs = recordsOf(0, r0, 0x80, 67, off, 4);
+        const int polys = recordsOf(0, r0, 0xA0, 67, poly, 4);
+        char line[220];
+        snprintf(line, sizeof line,
+                 "two forwarded copies into one chain: one note on in the ring (%d) and on the "
+                 "port (%d), the router's id; one note off (%d); one poly pressure (%d)",
+                 ons, eventOns(0, e0, 67, NULL), offs, polys);
+        check(ons == 1 && on[0]->id == r6 && eventOns(0, e0, 67, NULL) == 1 && offs == 1
+                  && off[0]->id == r6 && polys == 1,
+              line);
+        const long long d1 = statOf(0, "\"dedupe\":{\"ons\":");
+        const long long f1 = statOf(0, "\"dedupe\":{\"ons\":%*d,\"offs\":");
+        snprintf(line, sizeof line, "anton_stats dedupe: the copy's note on dropped (%lld -> %lld), "
+                 "its off (%lld)", d0, d1, f1);
+        check(d1 == d0 + 1 && f1 >= 1, line);
     }
     anton_source_ports(rt, 0, "{\"outputs\": {\"midi1\": {\"to\": \"chain\"}}}", 2000);
 
