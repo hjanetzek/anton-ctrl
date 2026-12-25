@@ -14,8 +14,10 @@
  *   bytes, its frame the cycle's frame counter + the message's offset; the
  *   note played at once made from the input note (its parent, a stand-in
  *   id of the input stage, flags 0), each echo from it with REPLAY (0x20),
- *   every id Anton's (origin 4), each note's off its id, each poly pressure
- *   its note's id;
+ *   every id Anton's (origin 4), each note's off its id, each pressure its
+ *   note's id: N3 (API 28), a UMP poly pressure record (ZYNRING_MIDI_UMP,
+ *   zynring_ump_expr_decode) after its note's on where the port has the
+ *   poly pressure;
  * - the port map's "encoding": "plain" and "mpe" (MPE on member channels,
  *   API 24; tests/mpe_test.py)
  *   write no records, "ids" does again; anton_stats sources[].ports.outputs
@@ -34,6 +36,7 @@
 #include "anton_hostio.h"
 #include "../third_party/zynring/zynring.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -332,8 +335,20 @@ int main(int argc, char **argv)
     for (int i = 0; same && i < r1 - r0; i++) {
         const Record *rec = &records[r0 + i];
         const Event *ev = &events[e0 + i];
-        same = rec->r.size == ev->size && memcmp(rec->r.data, ev->bytes, ev->size) == 0
-               && rec->cycle == ev->cycle;
+        if (ev->size == 3 && (ev->bytes[0] & 0xF0) == 0xA0) {
+            /* (N3) a note's pressure: a UMP record, the port's poly
+             * pressure its 7 bits */
+            uint8_t note = 0;
+            double v = -1;
+            same = (rec->r.flags & ZYNRING_MIDI_UMP) && rec->r.size == 8
+                   && zynring_ump_expr_decode(rec->r.data, &note, &v) == ZYNRING_EXPR_PRESSURE
+                   && note == ev->bytes[1] && rec->r.src_key == ev->bytes[1]
+                   && rec->r.src_chan == (ev->bytes[0] & 0x0F)
+                   && fabs(v * 127.0 - ev->bytes[2]) <= 0.5 && rec->cycle == ev->cycle;
+        } else {
+            same = rec->r.size == ev->size && memcmp(rec->r.data, ev->bytes, ev->size) == 0
+                   && rec->cycle == ev->cycle;
+        }
         for (int j = i + 1; j < r1 - r0; j++) {
             if (records[r0 + j].cycle == rec->cycle) {
                 frames = frames
@@ -358,7 +373,8 @@ int main(int argc, char **argv)
     for (int i = r0; i < r1; i++) {
         const zynring_midi *m = &records[i].r;
         meta = meta && m->zmip == ZYNRING_MIDI_NO_ZMIP && m->zmop == ZYNRING_MIDI_NO_ZMOP
-               && m->src_chan == (m->data[0] & 0x0F) && m->src_key == m->data[1];
+               && ((m->flags & ZYNRING_MIDI_UMP)
+                   || (m->src_chan == (m->data[0] & 0x0F) && m->src_key == m->data[1]));
         if (isOn(m->data, m->size) && n < 8) {
             onIds[n] = m->id;
             parents[n] = m->parent;
@@ -372,13 +388,17 @@ int main(int argc, char **argv)
             }
             offOk = offOk && found && m->id != 0;
             offCount++;
-        } else if ((m->data[0] & 0xF0) == 0xA0) {
+        } else if (m->flags & ZYNRING_MIDI_UMP) {
+            /* (N3) after its note's on (found among the ons before it) */
             int found = 0;
             for (int j = 0; j < n; j++) {
                 found = found || onIds[j] == m->id;
             }
-            pressOk = pressOk && found;
+            pressOk = pressOk && found
+                      && zynring_ump_expr_decode(m->data, NULL, NULL) == ZYNRING_EXPR_PRESSURE;
             pressCount++;
+        } else if ((m->data[0] & 0xF0) == 0xA0) {
+            pressOk = 0; /* (no poly pressure records for a note's expression) */
         }
     }
     printf("(ids:");
@@ -401,7 +421,8 @@ int main(int argc, char **argv)
           "each echo made from the input note, from its start (REPLAY 0x20)");
     check(n == 3 && velocity[1] == 70 && velocity[2] == 49, "the echoes softer by the feedback");
     check(offOk && offCount == 3, "each note off carries its note's id");
-    check(pressOk && pressCount == 3, "each poly pressure carries its note's id");
+    check(pressOk && pressCount == 3,
+          "each pressure a UMP poly pressure record of its note's id, after its note on (N3)");
 
     char *json = stats();
     check(json && statOf(json, "\"noteIds\"", "notesOut") >= 3

@@ -236,6 +236,12 @@ void readMidi(void)
     PROFILE_END(MidiInIsr);
 }
 
+#ifdef ANTON_HOST
+/* MidiCallbacks.cpp: the expression the message being handled carries, to
+ * midi.onNoteExpression */
+void midiNoteExpressionIn(void);
+#endif
+
 /** Process MIDI messages form the L2 queue.
  */
 void processMidi(void)
@@ -249,6 +255,24 @@ void processMidi(void)
         MidiMessageTransport message = incomingQueueL2.shift();
         __enable_irq();
         PROFILE_BEGIN(MidiIn);
+
+#ifdef ANTON_HOST
+        /* a note's expression without a message (N3: a note ring's UMP
+         * record, host/bsp/hostmiditag.cpp): midi.onNoteExpression only */
+        if ((message.getType() == MidiMessage::Type::InvalidType)
+            && (message.exprKind != 0)) {
+            if (App::get()->enableMidi == true) {
+                MidiInTargetScope target(message.tag);
+                MidiInArrivalScope arrival(message.id);
+                MidiOwnerScope owner(message.tag);
+                MidiInNoteScope note(
+                    message.noteId, message.exprKind, message.exprValue);
+                midiNoteExpressionIn();
+            }
+            PROFILE_END(MidiIn);
+            continue;
+        }
+#endif
 
         // Indicate incoming data on the display
         App::get()->statusBar.indicate(message.getInterfaceType(),

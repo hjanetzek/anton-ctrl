@@ -2,8 +2,8 @@
 
 Status: plan (2026-12-23); N1 built with docs/mpe-plan.md phase A (API 22: its "As built";
 the output ring, ids and parents, FIFO note offs, REPLAY, flag 0x20, in zynring.h since
-zynthian-ui dd089e48e). N2 built (API 23, branch `wip/note-ids-n2`: "As built (N2)" below). N3,
-N4 open. One note on per id and parents followed in Anton's audio thread: API 27 ("As built: one
+zynthian-ui dd089e48e). N2 built (API 23, branch `wip/note-ids-n2`: "As built (N2)" below). N3
+built (API 28: "As built (N3)" below, a note's expression as a UMP record). N4 open. One note on per id and parents followed in Anton's audio thread: API 27 ("As built: one
 note on per id", "As built: parents followed" below). The zynthian side: zynthian-stuff
 `research/2026-12-22-note-ids-design.md` (its Q10: Anton, origin 4) and its phase 3 (branch
 `note-ids-phase3`, not on dev yet; zynthian-ui docs/architecture.md "Chain-to-chain MIDI" once it
@@ -66,7 +66,7 @@ dropped heuristic parents for this reason (the owner, 2026-12-23). So Anton writ
   stamping and the timed ring's records.
 - **Expression:** poly pressure carries its note's id now. Bend, pressure and CC74 per note need
   zynthian's planned id-addressed "expression" record kind (the record's UMP payload flag); until
-  then Anton sends none per note (or MPE, §5).
+  then Anton sends none per note (or MPE, §5). Built: N3 (API 28), "As built (N3)".
 
 ## 4. API
 
@@ -347,8 +347,123 @@ patterns' `follow`, free-running patterns), LUA-API.md (`midi.parent(id, {follow
 REPLAY child (mode 2, an echo) does not follow live: Echo keeps its Lua replay.
 
 **For zynthian's side:** the ring's records are unchanged (the parent and the REPLAY flag as
-before); the followed values go out as expressions through the encodings ("ids": as plain, poly
-pressure only, until N3's per-note UMP expression records; the expressions already reach
-`placeExpression` with the child's id and frame, where N3 writes its records). In an instrument
+before); the followed values go out as expressions through the encodings ("ids": since N3, API
+28, UMP expression records of the child's id, "As built (N3)"). In an instrument
 chain whose expander follows parents itself, a preset can leave `follow` off (patterns and Lua do
 by default; the arp's steps: `modulation.arp{follow = false}`).
+
+## As built (N3, API 28; 2026-12-25)
+
+zynthian's N3 (agreed with zynthian; zynring.h "Per-note expression", zyncoder f8159a4 =
+zynthian-ui dev 4a9bb4695, landed 2026-12-25): no new record layout. A
+zynring v2 record with `ZYNRING_MIDI_UMP` carries one 64-bit MIDI 2.0 UMP message in `data`
+(size 8, two native-order words, group and channel 0), addressed by the record's `id`; `src_key`
+and the UMP's note number are the sounding key. The kinds: **pitch** a per-note pitch bend, ±48
+semitones linear (`ZYNRING_UMP_BEND_SEMITONES`, centre 0x80000000), the offset from the note's own
+key, absolute (0 at the note on); **pressure** a UMP poly pressure; **timbre** registered per-note
+controller 74; each 0..1 over 32 bits. An id's expression records follow its note-on record; a
+consumer drops one for an id it does not know. Pressure goes as UMP only (no poly pressure
+records for a note's expression). A zone master's expression stays a channel message (MIDI 1.0,
+`ZYNRING_MIDI_MASTER`). Vendored: third_party/zynring/zynring.h and zynmpe's new `mpe_ump.[ch]`
+(third_party/zynmpe, the other eight files unchanged since 67c70ced9); `tests/vendored_test.py`
+pins both READMEs' commits.
+
+**Out** (host/linux/midicycle.cpp `placeExpression`, `ringExpression`; host/bsp/hostringexpr.h).
+On the note ring's output (midi_out encoded `"ids"`, or the default with a ring attached) every
+expression the audio thread places for a note with an id becomes a UMP record of that id at its
+frame (`zynring_ump_expr_encode`, the kinds mapped 1:1): Lua's `midi.sendExpression`, a pattern
+step's values and curves, the `{expression}` targets (mono and per-note, API 26), a followed
+parent's values passed on to its children (API 27), and the poly pressure a preset sends or the
+thru forwards for a note (its 7 bits as 0..1). The rules:
+
+- **After its note on:** the output keeps the ids whose note-on record it wrote (256, an ended
+  one's slot reused first, else the oldest). An expression for an id the ring has no note on for
+  yet waits (32 ids, the latest value of each kind) and goes right after the note on, at its
+  frame (`"waited"`); one whose note on does not come within 10 ms is dropped (`"unmatched"`).
+  An expression for a note whose note off the ring has is not written (`"ended"`: a per-note
+  envelope's release, which MPE keeps in the voice's tail, is not sent over the ring, as a
+  consumer would drop it).
+- **Frame-ordered:** records go out in the output's placing order (frames never go back), a
+  note on's waiting expressions at its frame after it.
+- **The clamp:** pitch beyond ±48 (Lua allows ±96) is written as ±48 and counted (`"clamped"`);
+  pressure and timbre are 0..1 already.
+- **The dedupe** (API 27) applies as before, before the ring: the same (id, kind, value) within a
+  millisecond is a copy's and not written.
+- **The JACK port** keeps MIDI 1.0 as today: pressure as poly aftertouch, pitch and timbre no
+  bytes. A poly pressure with no id stays a MIDI 1.0 record.
+- **The counters:** pitch and timbre on "ids" with a ring are no longer `expressionDropped`; they
+  are ring records (`"ring"` `"records"`, of them `"expressions"`). Without a ring ("ids" alone,
+  plain) they are dropped and counted as before.
+
+**In** (`takeRingIn`, N2's cursor). A UMP record of the router's ring (`zynring_ump_expr_decode`)
+is an expression of its id:
+
+- **known ids only:** the cursor keeps the ids whose note-on record it read (their channel and
+  key; ended by their note off, All Notes Off / All Sound Off on the channel, System Reset). A
+  record for an id not sounding there is dropped (`"ringIn"` `"unknown"`); another UMP message,
+  a reserved controller (#1, #7, #10, #11), `ZYNRING_MIDI_PARAM`: skipped (`"skipped"`);
+- **a pressure with its port copy:** the router's JACK edge carries a note's pressure as poly
+  pressure. A pressure record pairs with the port's poly pressure of its frame, its note's channel
+  and key (each record once; the values' resolutions differ, so not by bytes): the port event is
+  dropped as the record's copy (`"duplicates"`), the message comes as that poly pressure with
+  the router's id and the record's value (`onAfterTouchPoly`, then `onNoteExpression`, the thru
+  forwarding the poly pressure as before);
+- **the rest** (pitch, timbre, a pressure without a port copy) is an expression without a
+  message (length 0 in the input record, the note's channel and key with it): the firmware's
+  tagged input queues it in its place among the source's messages (`hostMidiInTaggedExpression`,
+  a message of no type, `MidiMessage::InvalidType`), processMidi hands it to
+  `midi.onNoteExpression` only (`midiNoteExpressionIn`), and the router's thru passes it on where
+  its note went (`hostNoteExpressionTo`: the thru's note keeps the input's id) unless the context
+  turned the thru off (`midi.thru(false)`);
+- **the follow table** (API 27) takes each of them as its parent's expression at its frame
+  (`inputExpression`), so a child made from a router note follows the router's per-note pitch,
+  pressure and timbre;
+- **per-note modulation "in"** (API 26) keys its voices by the notes in, which N2's records give;
+  the voices' values for such a note go out as above. A voice takes no expression in (there is no
+  such source), unchanged.
+
+**Stats** (anton_stats, a source's "jack" and "hostio"): `"ring"` `"expressions"`, `"clamped"`,
+`"waited"`, `"unmatched"`, `"ended"`; `"ringIn"` `"expressions"`, `"unknown"`.
+
+**API 28** (additive): the records above, the stats' members, anton.py's `ANTON_API_VERSION` 28.
+Behaviour: on the ring a note's pressure is a UMP record, no longer a poly pressure record; a
+note's pitch and timbre are written (they were dropped).
+
+**Tests.**
+
+- `build/note_expr_test` (ctest; tests/note_expr_test.c with tests/fixtures/noteexpr): a fake
+  zynthian on both sides with zynthian's own code (the router's expression records made by
+  zynmpe's `mpe_note_expr_to_ump`, Anton's decoded by `mpe_ump_to_note_expr`), through a host-I/O
+  port:
+  - in: a router note and its pitch 2.5, timbre 0.6, pressure 0.4 (with its port poly pressure)
+    and 0.3 (without) into `midi.onNoteExpression` with the router's id and the records' values,
+    one `onAfterTouchPoly`; an id never on and one ended: dropped, `"unknown"` 2, Lua none;
+  - the round trip: the thru's note on Anton's ring with the router's id and its four
+    expressions as UMP records after it (the poly pressure's 51/127);
+  - follow: the router's pitch record passed on as its child's record (the child's id);
+  - out: Lua's pitch 3.5, pressure 0.25, timbre 0.75, pitch 60, poly pressure 32 as five records
+    byte for byte `zynring_ump_expr_encode`'s, after the note on, flags UMP only, the note's
+    channel and key; the copy dropped (dedupe); the clamp counted; `expressionDropped`
+    unchanged; no poly pressure record; the port's poly pressure, no bend or CC 74;
+  - a free-running pattern's glide (0 -> 12) and pressure on each note, after its on, none after
+    its off; a per-note pitch envelope's values after its note's on, none after its off (the
+    release counted `"ended"`);
+  - every record in frame order; no allocation and no lock inside the cycle.
+- `build/ringexpr_unit_test` (ctest): hostringexpr.h's tables alone (the waiting expressions'
+  latest value, their order at the note on, the deadline, the table full).
+- `note_ring_test`, `thru_ids_test`: a note's pressure now a UMP record after its note on (Echo's
+  and the thru's); nothing else changed in them. `note_ring_in_test` unchanged (MIDI 1.0 poly
+  pressure records in still read: a router before N3).
+
+**For zynthian's side.**
+
+- Anton writes pitch, pressure and timbre for every note with an id on its ring, at frames, after
+  the note on; nothing after the note off (a per-note envelope's release tail is not sent).
+- Anton reads the router's expression records for the notes it read the note on of; a pressure
+  record pairs with the JACK edge's poly pressure by frame, channel and key (the router should
+  keep sending that poly pressure at the record's frame, or none: both work).
+- The thru passes a router note's expression records on as Anton's records of the router's id.
+- `ZYNRING_MIDI_PARAM` is not written and is skipped in.
+
+**Open (N3).** A pitch, timbre or pressure-only expression into the standalone or the sims (no
+ring there: no change); the expander's REPLAY history for Anton's records is zynthian's.

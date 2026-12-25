@@ -146,8 +146,8 @@ there.
 - The arp generator's and held-note patterns' parents: built with N2 (API 23,
   docs/note-ids-plan.md "As built (N2)": the held notes keep their ids, `arp`'s steps and a
   pattern's `parent`).
-- Expressions over the ring (N3: zynthian's expression record kind); until then pitch and
-  timbre reach zynthian only through MPE (B3).
+- ~~Expressions over the ring (N3: zynthian's expression record kind)~~: built (API 28,
+  docs/note-ids-plan.md "As built (N3)").
 - The standalone's input ids are given at the firmware's delivery (its JACK client hands bytes
   to the board's ports), the library's in the audio thread.
 
@@ -321,7 +321,8 @@ an Arch VM of the zynthian image (arch-zynthian-20261222, 4 vCPUs, jackd2's dumm
   Anton chain decodes as above when the router passes the member channels unchanged.
 - midi_out with two ports encoded mpe shares one encoder (one allocator, the lowest port's zone):
   two MPE streams merged onto one output.
-- Expressions over the note ring (N3) and MPE into zynthian's expander (phase C) unchanged.
+- Expressions over the note ring: N3 (API 28, docs/note-ids-plan.md "As built (N3)"); MPE into
+  zynthian's expander (phase C) unchanged.
 
 ## As built (per-note modulation, API 26; 2026-12-24)
 
@@ -437,8 +438,8 @@ docs/modulation.md "Parents followed", docs/note-ids-plan.md "As built: one note
 - The standalone (its JACK client, ALSA) and the sims do not follow: their input ids are given
   at the firmware's delivery, which the audio thread does not see. The library's sources (JACK
   clients, host-I/O ports) do.
-- On the "ids" encoding the followed values are plain's (poly pressure); zynthian's per-note
-  UMP expression records are N3.
+- ~~On the "ids" encoding the followed values are plain's~~: UMP expression records since N3
+  (API 28).
 - A free-running pattern's step made within the lookahead (30 ms) before it stops has gone out:
   MPE Arp can play one note on and its off at one frame just after the last held note's release.
 - MPE Arp's steps are filled again by its script when the held notes change (a millisecond or two

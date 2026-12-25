@@ -318,6 +318,26 @@ struct HostIdDedupe {
         return false;
     }
 
+    /* a note message noteOn/noteOff said to place that could not be placed
+     * (no room in the output buffer: it is tried again next cycle): undone,
+     * so the retry is not taken for a copy */
+    void unplaced(uint32_t id, bool on)
+    {
+        Entry *e = id ? find(id) : nullptr;
+        if (!e) {
+            return;
+        }
+        if (on) {
+            if (e->ons == 1 && e->offs == 0) {
+                *e = Entry();
+            } else if (e->ons > 0) {
+                e->ons--;
+            }
+        } else if (e->offs > 0) {
+            e->offs--;
+        }
+    }
+
     /* an expression of id at frame (a running count): true to place it */
     bool expression(uint32_t id, uint8_t kind, float value, uint64_t frame, uint64_t window)
     {

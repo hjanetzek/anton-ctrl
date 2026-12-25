@@ -297,8 +297,9 @@ decides when MIDI leaves). Which notes follow, and how much, is the sender's: th
 - **The output** goes through the encoders as any expression (`placeExpression`): MPE the
   child's member channel's bend, channel pressure, CC 74 (a value the channel has already is not
   sent again); plain pressure as poly pressure on the child's key, pitch and timbre dropped
-  (`expressionDropped`); "ids" as plain for now (zynthian's per-note UMP expression records on
-  the ring are N3: the expressions already reach `placeExpression` with the child's id).
+  (`expressionDropped`); "ids" (API 28, N3) each a UMP expression record of the child's id in the
+  note ring after its note on, the port's bytes as plain's (docs/note-ids-plan.md "As built
+  (N3)").
 - **Not covered:** the standalone's untagged input (its JACK client and ALSA: the firmware gives
   the ids at its delivery, the audio thread's stand-ins are not the firmware's), the sims (no
   audio thread), anton.lv2 (no note ids); a parent that is not a note that came in (a note the

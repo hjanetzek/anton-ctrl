@@ -2559,23 +2559,28 @@ std::string noteCycleJson(const MidiCycleStats &stats)
              ",\"idsIn\":%llu,\"expressionPlaced\":%llu,\"expressionDropped\":%llu,"
              "\"expressionOrphaned\":%llu,"
              "\"ring\":{\"attached\":%s,\"records\":%llu,\"dropped\":%llu,\"noReader\":%llu,"
-             "\"evicted\":%llu}",
+             "\"evicted\":%llu,\"expressions\":%llu,\"clamped\":%llu,\"waited\":%llu,"
+             "\"unmatched\":%llu,\"ended\":%llu}",
              (unsigned long long)stats.idsIn, (unsigned long long)stats.expressionPlaced,
              (unsigned long long)stats.expressionDropped,
              (unsigned long long)stats.expressionOrphaned, stats.ringAttached ? "true" : "false",
              (unsigned long long)stats.ringRecords, (unsigned long long)stats.ringDropped,
-             (unsigned long long)stats.ringNoReader, (unsigned long long)stats.ringEvicted);
+             (unsigned long long)stats.ringNoReader, (unsigned long long)stats.ringEvicted,
+             (unsigned long long)stats.ringExpressions, (unsigned long long)stats.ringClamped,
+             (unsigned long long)stats.ringWaited, (unsigned long long)stats.ringUnmatched,
+             (unsigned long long)stats.ringEnded);
     std::string out = text;
     /* the ring read (N2) */
     snprintf(text, sizeof text,
              ",\"ringIn\":{\"attached\":%s,\"live\":%s,\"records\":%llu,\"stale\":%llu,"
              "\"duplicates\":%llu,\"portOnly\":%llu,\"skipped\":%llu,\"resumes\":%llu,"
-             "\"refused\":%llu,\"detaches\":%llu}",
+             "\"refused\":%llu,\"detaches\":%llu,\"expressions\":%llu,\"unknown\":%llu}",
              stats.ringInAttached ? "true" : "false", stats.ringInLive ? "true" : "false",
              (unsigned long long)stats.ringInRecords, (unsigned long long)stats.ringInStale,
              (unsigned long long)stats.ringInDuplicates, (unsigned long long)stats.ringInPortOnly,
              (unsigned long long)stats.ringInSkipped, (unsigned long long)stats.ringInResumes,
-             (unsigned long long)stats.ringInRefused, (unsigned long long)stats.ringInDetaches);
+             (unsigned long long)stats.ringInRefused, (unsigned long long)stats.ringInDetaches,
+             (unsigned long long)stats.ringInExpressions, (unsigned long long)stats.ringInUnknown);
     out += text;
     /* MPE (API 24): the input stage's decoding, the outputs' encoding */
     snprintf(text, sizeof text,

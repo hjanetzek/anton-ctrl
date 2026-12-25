@@ -684,6 +684,19 @@ an.source_unload(0); an.read_log(); an.destroy()
   `"follow"` and `"dedupe"`. Tested in `tests/follow.sim`, `tests/mpe.sim`, `tests/mpe_test.py`,
   `tests/thru_ids_test.c`, `tests/follow_rt_test.c` (ctest, CI: no allocation or lock inside the
   cycle) and `tests/mpe_jack_test.py --jack` (the VM's `mpe` suite, Surge XT).
+- **Per-note expression on zynthian's note rings (N3, API 28; `docs/note-ids-plan.md` "As built
+  (N3)"):** a note's pitch, pressure and timbre travel as records of their own in the note rings,
+  one MIDI 2.0 UMP message addressed by the note's id (zynring.h "Per-note expression": a per-note
+  pitch bend over ±48 semitones, poly pressure, registered per-note controller 74; zyncoder
+  f8159a4, zynmpe's `mpe_ump` vendored). Out: every expression for a note on the chain's output
+  (Lua's `midi.sendExpression`, a pattern's step expression, the `{expression}` targets, a
+  followed parent's values) after its note's on, at its frame, none after its off, pitch clamped
+  to ±48; a note's pressure no longer a poly pressure record; the JACK port MIDI 1.0 as before.
+  In: the router's records for the notes Anton read reach `midi.onNoteExpression` with the
+  router's ids, the followed parents and the thru. anton_stats `"ring"` and `"ringIn"`
+  `"expressions"` and the rest. Tested in `tests/note_expr_test.c` (ctest, CI: zynthian's own
+  helpers on both sides, a round trip, no allocation or lock inside the cycle) and
+  `tests/ringexpr_unit_test.cpp`.
 - **Detail pages and the long press (API 15, S1b-1; `docs/native-sequencer-plan.md` §8):** a
   page a preset marks `"detail": true` is left out of the page navigation and shown by its
   script (`pages.showDetail(pageId)`, `closeDetail`, `getDetail`, `pages.onDetailChange`) as a

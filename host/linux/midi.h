@@ -46,6 +46,14 @@ bool midiFromOutsideTagged(int port, const uint8_t *bytes, size_t length, int ta
  * event's frame as the delivery thread hands it over: the clock, Start,
  * Stop, Continue and Song Position carry it into the firmware, whose
  * transport takes it as theirs, hostMidiInTaggedAt) */
+/* (N3, API 28) a note's expression without a message (a note ring's UMP
+ * record: zynthian's per-note pitch, pressure, timbre), meant for one preset
+ * context: midi.onNoteExpression for note id (channel 0-15 and key: the
+ * note's), and the thru's (where the note went) unless the context turned
+ * it off (hostMidiInTaggedExpression); false when the tagged queue is full */
+bool midiExpressionInTagged(int port, int tag, const char *source, uint64_t monotonicUs,
+                            uint32_t noteId, uint8_t channel, uint8_t key, uint8_t exprKind,
+                            float exprValue);
 /* the host transport's own clock, Start, Stop, Continue, Song Position into
  * a port (any thread): not dropped by midiDropClockIn */
 void midiFromTransport(int port, const uint8_t *bytes, size_t length);

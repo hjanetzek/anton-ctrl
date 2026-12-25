@@ -171,7 +171,10 @@ static void *process(void *arg)
             producerCycles++;
             continue;
         }
-        if (atomic_load(&pendingReady)) {
+        /* (taken once: what route() hands over after this point is the
+         * next cycle's, not cleared unwritten at this one's end) */
+        const int took = atomic_load(&pendingReady);
+        if (took) {
             for (int i = 0; i < pendingCount; i++) {
                 const RouterEvent *e = &pending[i];
                 if (e->to & TO_RING) {
@@ -237,7 +240,7 @@ static void *process(void *arg)
         const int result = anton_hostio_cycle(io, &args);
         inside = 0;
         atomic_store(&antonCycles, k + 1);
-        if (atomic_load(&pendingReady)) {
+        if (took) {
             atomic_store(&pendingReady, 0);
         }
         if (result != ANTON_OK) {
