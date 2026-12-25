@@ -42,6 +42,8 @@ also for `p:set{...}`:
 | `seed` | probability's draws (the same seed plays the same at the same place) | 1 |
 | `note`, `velocity`, `gate` | the steps' defaults (a step table without them) | 60, 100, 0.5 |
 | `onStep` | `function(step, bar)` from the main loop, at most once a step while it plays and the transport rolls (`false`: none) | |
+| `follow`, `amount` | (API 27) the host's: its notes take their parent's expressions live (`true`, `false` or a list of `"pitch"`, `"pressure"`, `"timbre"`), `amount` (0-1) of them ("Parents" below) | `false`, 1 |
+| `rate` | (API 27) free running: steps a second (0.1-100) from its start, not the transport ("Free running" below); `false` the transport | `false` |
 
 A step is a table, a note number (played, the defaults for the rest) or `false` (a rest):
 
@@ -55,6 +57,7 @@ A step is a table, a note number (played, the defaults for the rest) or `false` 
 | `offset` | micro timing: -0.5 .. 0.5 of a step | 0 |
 | `tie` | its note holds to the next step's onset; when that step plays the same note (once) it goes on through it with no new note on, else it ends just after that step's note on (legato) | `false` |
 | `active` | `false`: a rest that keeps its data | `true` (in a table) |
+| `parent`, `follow`, `amount` | the host's: the note its notes are made from, and (API 27) whether and how much they follow it ("Parents" below) | the pattern's |
 
 Methods: `set{step = i, ...}` (one step: the fields given change, the rest stay; `note` makes it
 play) or `set{...}` (the pattern's options); `fill(list)` (the steps from a list, the length its
@@ -77,9 +80,11 @@ changes.
   `rotate` steps; rests are `false`, hits tables (with the fields given).
 - `modulation.random{steps (16), density (0.5), seed (1), notes | note, velocity (n or {lo, hi}),
   gate}`: each step a hit with probability `density`, its note one of `notes`, all from the seed.
-- `modulation.arp{mode, octaves (1-4), gate (0.5), velocity, seed, channel, notes}`: over the notes
-  held on the preset's input (each number once; `notes = {...}` instead; on the host each step's
-  `parent` the held note's id, "Parents" below), `mode` `"up"`, `"down"`,
+- `modulation.arp{mode, octaves (1-4), gate (0.5), velocity, seed, channel, notes, follow
+  (true), amount (1)}`: over the notes held on the preset's input (each number once; `notes =
+  {...}` instead; on the host each step's `parent` the held note's id and, API 27, its `follow`
+  and `amount`: by default its note takes the held note's pitch, pressure and timbre live,
+  "Parents" below), `mode` `"up"`, `"down"`,
   `"updown"` (1 2 3 2), `"downup"`, `"order"` (as pressed), `"random"` (shuffled by the seed); a
   step each, at the velocity they were pressed with. Empty when nothing is held.
 
@@ -246,6 +251,31 @@ that id go to 0, and so do the events made from it and not sent; counted (`paren
 notes (two sources, overlapping notes) is made from the first press; a pattern triggered by a
 chord gets the parent its script gives (`whenNotes`' held notes carry `id`: of a number held
 twice, the newest press's).
+
+**Parents followed** (API 27, docs/modulation.md "Parents followed"). A note on with a parent
+and `follow` (its step's `follow`, else the pattern's; `amount` the same; the arp's steps: all
+three, 1) carries both with its id (`MidiSendNoteScope(id, parent, 0, follow, amount)`), and the
+host's audio thread passes the parent's expressions as they come in (an MPE member channel's
+bend, pressure, CC 74, poly pressure) on to the note while both sound, at the parent's frames;
+the parent's values as they are at the note's start right after its note on. A note made after
+its parent ended (`parentsEnded`) carries no parent and follows nothing. `p:get()`'s `follow`
+(a list of kinds, or `false`) and `amount`, `p:get(i)`'s when the step has them; `modulation.arp`'s
+steps have them.
+
+**Free running** (API 27). `rate = r` (0.1-100 steps a second) runs a pattern on its own clock
+instead of the transport: its line starts when it starts (made playing, `p:start()`, or `rate`
+set on a pattern that ran on the transport), step 1 at once, a step every 1 / `r` seconds
+(`division` and swing as they are: a step's length is 1 / `r` s, swing shifts every second step
+within it); the transport's start, stop and relocation do not touch it (it plays while stopped);
+the steps are made ahead on the timed output as on the transport (stamped, placed at their
+frames by time, gen 0). `set{rate = r2}` (or a new `division`) while it plays goes on from the
+next step at the time it was due (the steps made before stay); `p:stop()` ends its notes, a
+suspension stops it and it starts again at step 1 when resumed. `position()` and `onStep` follow its own
+steps. A step made within the lookahead (30 ms on a timed output) before a `stop()` has gone out
+already: its note off follows at once (a note on and its off at one frame). MPE Arp (presets/MPE)
+is a free-running pattern over `modulation.arp`'s steps: the script fills them again when the held
+notes change, starts the pattern at the first note held and stops it at the last off; the engine
+plays every step.
 
 **The main loop** (`pattern_run`, from `modulation_run`): the `onStep` callbacks, from the
 transport's position (at most one a step; a late main loop skips steps rather than calling twice).

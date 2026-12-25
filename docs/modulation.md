@@ -261,6 +261,53 @@ per-voice modulation in its own cycle):
   "modulation" the same (`"voices": {"started", "released", "stolen", "freed", "values",
   "unmatched", "revisions"}`).
 
+**Parents followed** (API 27; host/bsp/hostfollow.h, host/linux/midicycle.cpp). A note made
+from a note that came in (its parent: an arpeggio's held note) takes the parent's expressions
+while both sound, passed on by the source's audio thread in the cycle they came in, at their
+frames, with no Lua and no firmware thread in between (docs/native-timing-plan.md: Lua never
+decides when MIDI leaves). Which notes follow, and how much, is the sender's: the note on's
+`follow` (bits: pitch, pressure, timbre) and `amount` (0-1), carried with its id and parent
+(MidiOwner.h `MidiNoteMeta`) to the host's output:
+
+- **The options:** `modulation.arp`'s steps follow all three by default (`follow`, `amount` on the
+  generator); a pattern's `follow` and `amount` options and a step's fields (docs/patterns.md),
+  none by default; Lua's `midi.parent(id, { follow = true | {kinds}, amount = a })`, none by
+  default. A replay's note (`midi.parent(id, { replay = true })`: an echo, "from the parent's
+  start", docs/note-ids-plan.md §7) does not follow live (Echo keeps its Lua replay).
+- **The table** (`HostFollow`, fixed, the audio thread's, one per source): 16 parents (the notes
+  that came in, by the ids the input stage gave them: a router record's or Anton's stand-in, the
+  ids the firmware and Lua see), each with its latest pitch (semitones), pressure and timbre and
+  up to 16 sounding children (each its outputs, the port it went out on there, its channel and
+  key, the kinds it follows, its amount, its own latest values). A parent comes with its note on
+  (or its first expression), ends with its note off and is let go once its children have ended
+  too; full, the oldest ended one without children goes, else the oldest ended, else the oldest
+  (counted `evicted`). A 17th child of one parent is not followed (`full`). At most 256 parent
+  expressions a cycle (more: `overflow`).
+- **In the cycle:** the input stage hands each parent expression in at its frame (an MPE member
+  channel's bend, pressure, CC 74 decoded, poly pressure: `inputExpression`); each output's
+  placing, in frame order with the messages it places, passes them on (`apply`): every child
+  following that kind on that output gets the parent's value at the parent's frame. A child's
+  note on placed (with a parent and `follow`, not REPLAY) becomes a child (`childOn`) and gets
+  the parent's values as they are at its frame, right after its note on (`starts`); its note off
+  ends it there (`childOff`).
+- **Combining** with the child's own expression (a per-note envelope on the notes out, API 26):
+  pitch adds (the child's own value plus the parent's bend in semitones times the amount), as its
+  own values come and as the parent's do; pressure and timbre are the child's own once it has
+  one, the parent's (times the amount) until then.
+- **The output** goes through the encoders as any expression (`placeExpression`): MPE the
+  child's member channel's bend, channel pressure, CC 74 (a value the channel has already is not
+  sent again); plain pressure as poly pressure on the child's key, pitch and timbre dropped
+  (`expressionDropped`); "ids" as plain for now (zynthian's per-note UMP expression records on
+  the ring are N3: the expressions already reach `placeExpression` with the child's id).
+- **Not covered:** the standalone's untagged input (its JACK client and ALSA: the firmware gives
+  the ids at its delivery, the audio thread's stand-ins are not the firmware's), the sims (no
+  audio thread), anton.lv2 (no note ids); a parent that is not a note that came in (a note the
+  preset sends itself); a parent's starting values from before its note on (MPE's channel
+  values before a note: not delivered, docs/mpe-plan.md "Open (phase B)").
+- **Figures:** anton_stats, each source's "jack" and "hostio" `"follow": {"parents",
+  "evicted", "children", "full", "starts", "passed", "overflow", "sounding",
+  "soundingChildren"}`.
+
 **Paint purity.** Every call with a side effect (`modulation.lfo`, `envelope`, `steps`,
 `stopAll`, `m:set`, `stop`, `trigger`, `release`) checks `LUA_PAINT_PURITY`; `value`,
 `valueAt`, `get`, `isRunning`, `position`, `stats` are pure.
@@ -347,6 +394,13 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
   Steps' expressions all matched), `tests/pernote_rt_test.c` (ctest: no allocation or lock in the
   cycle, every value its voice's) and `tests/mpe_jack_test.py --jack` (the VM: JACK, the frame
   grid, Surge XT).
+- Parents followed (API 27): `tests/follow.sim` (tests/run.sh: the Lua API, its refusals, a
+  free-running pattern), `tests/mpe_test.py` (ctest: MPE Arp's notes taking a gliding held note's
+  bends at its frames and its values at their start, the Lua and pattern options, `amount`, none
+  by default and none for a replay, a per-note pitch envelope adding, its own pressure winning,
+  plain), `tests/follow_rt_test.c` (ctest: no allocation or lock in the cycle, MPE Arp over
+  gliding chords, every copy of its notes dropped) and `tests/mpe_jack_test.py --jack` (the VM:
+  one latency for every passed-on bend, Surge XT at the held note's pitch).
 - `tests/lane_lookahead_test.py` (ctest; no JACK: the transport and the notes through a host-I/O
   port) and `tests/lane_tryread_test.c` (ctest): the lane lookahead, see `docs/lane-lookahead-plan.md`
   "As built".
