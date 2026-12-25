@@ -291,6 +291,23 @@ decides when MIDI leaves). Which notes follow, and how much, is the sender's: th
   note on placed (with a parent and `follow`, not REPLAY) becomes a child (`childOn`) and gets
   the parent's values as they are at its frame, right after its note on (`starts`); its note off
   ends it there (`childOff`).
+- **Channel-wide expression** (API 28): a parent's expression is also its channel-wide part,
+  given with its note on by its group: its input's MPE zone (a member channel's note, or one played
+  on the zone's master channel itself) or, the input not MPE on that channel, its plain channel
+  (port and channel). The input stage hands in a zone master's bend, channel pressure and CC 74
+  (MPE 1.0: master messages apply to the whole zone; zynthian's router flags them
+  `ZYNRING_MIDI_MASTER`) and a plain channel's (`inputWide`), the bend in semitones over that
+  channel's range: zynmpe's `bend_range` (a master's and a plain channel's start at the port
+  map's `masterBendRange`, 2 by default, and RPN 0 on the channel sets its own), with MPE decoding
+  off too. Kept per group (16, the oldest let go when full: `wideEvicted`; `wide` counts them),
+  across cycles as a channel's state is. The parent's value is then: **pitch** its own per-note
+  pitch plus its group's bend (each 0 without one); **pressure** and **timbre** its own per-note
+  value once it has one, else its group's. A group's value passes on at its frame to every
+  sounding child of every parent of the group, through the same path and encoders, and starting
+  values include it. So a keygrid in channel mode (every note and its bend on channel 1, the device
+  marked MPE) and a plain keyboard's pitch wheel reach MPE Arp's notes; `midi.thru(false)` still
+  forwards none of the input's channel messages (following is what delivers them). Per-note
+  modulation's `notes = "in"` voices are unaffected.
 - **Children after the parent's end** (API 28, docs/note-ids-plan.md "As built: children after
   their parent's end"): a note on with a parent, not REPLAY, whose frame is at or after the
   frame its parent's note off time lands on at the outputs is not placed, nor its note off, poly
@@ -417,7 +434,11 @@ change in 5 ms. During loads the Lua LFO also sent fewer CCs than lane samples (
   plain), `tests/follow_rt_test.c` (ctest: no allocation or lock in the cycle, MPE Arp over
   gliding chords, every copy of its notes dropped; API 28: the release swept across the step, no
   note on and off at one frame, every arp note at the held note's pitch),
-  `tests/follow_unit_test.cpp` (ctest: a parent's end frame by frame), `tests/note_expr_test.c`
+  `tests/follow_unit_test.cpp` (ctest: a parent's end frame by frame; channel-wide values
+  added and falling back), `tests/follow_wide_test.c` (ctest, API 28: MPE Arp under a channel-mode
+  keygrid's master bend, a plain channel's bend, a member's bend plus the master's, the master's
+  pressure and timbre falling back, through the ring's UMP records and encoded mpe),
+  `tests/note_expr_test.c`
   (ctest: the release through the note ring) and `tests/mpe_jack_test.py --jack` (the VM: one
   latency for every passed-on bend, Surge XT at the held note's pitch).
 - `tests/lane_lookahead_test.py` (ctest; no JACK: the transport and the notes through a host-I/O

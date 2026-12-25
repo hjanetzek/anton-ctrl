@@ -567,15 +567,27 @@ MCM, and even with the port map's decoding `"off"`. Unmarked messages follow the
 are then (a channel keeps the role a mark gave it); a change of the port map's settings sets the
 zones afresh.
 
+**The master's messages followed** (API 28, after a user's test: a keygrid in channel mode, every
+note and its bend on channel 1, all flagged MASTER): a master's bend, channel pressure and CC 74 are
+no note's, so the follow table takes them as the zone's **channel-wide** values (host/bsp/
+hostmpe.h `HostMpeWide`, hostfollow.h `inputWide`): every parent of the zone (its member notes and
+the notes played on the master channel) passes them on to its children, pitch added to the
+parent's own per-note pitch, pressure and timbre where the parent has none of its own. A plain
+channel's (an input not MPE there) likewise, that channel's parents only. The bend's range is the
+channel's in zynmpe (`bend_range`: the master's from the port map's `masterBendRange`, 2 by
+default, until RPN 0 on the channel). docs/modulation.md "Parents followed".
+
 **Stats:** anton_stats, a source's "jack" and "hostio" `"mpe"` `"in"` `"marked"` (the channels
-whose role a mark set).
+whose role a mark set); `"follow"` `"wide"` (channel-wide values taken in), `"wideEvicted"`.
 
 **Tests:** `build/note_ring_in_test` (ctest), before any zone is set or learned: an unmarked
 member-channel bend no note's expression; marked MPE, a note on channel 8 with the router's id and
 its bend (+6 over 48), channel pressure and CC 74 the note's pitch, pressure, timbre in
 `midi.onNoteExpression`; a bend marked MASTER on channel 1 no note's, the lower zone known from it
 (`"zones"` 15, `"marked"` 2); with the port map's `"mpe": "off"`, a marked note's bend still its
-pitch (+12).
+pitch (+12). `build/follow_wide_test` (ctest): MPE Arp fed as zynthian feeds it in channel mode (RPN 0 of
+2, the held note and its bends on channel 1, every record MASTER-flagged): every arp note at
+exactly the master's semitones (+1, -0.5, +1.5), through the ring's UMP records and encoded mpe.
 
 **For zynthian's side:** mark every record of an MPE device (MPE on its member channels' records,
 MASTER on its master's): Anton needs no zone in its port map for a chain fed by the router.

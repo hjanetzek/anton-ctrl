@@ -454,4 +454,20 @@ docs/modulation.md "Parents followed", docs/note-ids-plan.md "As built: one note
 - MPE Arp's steps are filled again by its script when the held notes change (a millisecond or two
   after the note, on the firmware thread); the steps' times are the engine's. A pattern mode
   reading the held notes itself (the plan's live arpeggiator) is not built.
+- ~~A zone master's bend, pressure and CC 74 (and a plain keyboard's channel bend) never reach the
+  children: since API 28's marks a MASTER-flagged message is the zone's, no note's, and MPE Arp's
+  `midi.thru(false)` forwards none.~~ Fixed (API 28, a user's test with a keygrid in channel mode
+  under zynthian): **channel-wide expression follows too** (docs/modulation.md "Parents
+  followed"). A parent's channel-wide part is its MPE zone's master bend, channel pressure and
+  CC 74 (member notes and notes on the master channel itself: MPE 1.0's master messages apply to
+  the whole zone), or its own plain channel's on an input not MPE there (decoding off too). Pitch:
+  the master's or the channel's bend in semitones (zynmpe's `bend_range` of that channel: the port
+  map's `masterBendRange`, 2 by default, RPN 0 on the channel setting its own) added to the
+  parent's per-note pitch; pressure and timbre the parent's per-note value if it has one, else the
+  channel-wide one; times `amount`, combined with the child's own as before; at its frame to every
+  sounding child of every parent of the zone or channel, in the starting values too, through the
+  same encoders (MPE the member channel; plain pressure as poly pressure, the rest dropped and
+  counted; the ring UMP records). `midi.thru(false)` unchanged; per-note modulation's `"in"` voices
+  unaffected. anton_stats "follow" `"wide"`, `"wideEvicted"`. Tests: `tests/follow_wide_test.c`
+  (ctest), `tests/follow_unit_test.cpp`.
 

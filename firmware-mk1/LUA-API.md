@@ -613,7 +613,12 @@ CC 74; poly pressure) as they come in, passed on by the host's audio thread at t
 came in at, not by Lua, and the parent's values as they are when the note starts, right after
 its note on; `amount` (0-1) of them. With the note's own expression (a per-note envelope on the
 notes out) the pitches add (the parent's bend in semitones on top of the note's own); its own
-pressure or timbre wins over the parent's once it has one. A replay's note (`midi.parent(id, {
+pressure or timbre wins over the parent's once it has one. The parent's channel-wide expression
+follows too (API 28): its MPE zone master's bend, channel pressure and CC 74 (a member note's, or
+a note played on the master channel: a keygrid in channel mode), else its own plain channel's (a
+plain keyboard's pitch wheel); the bend in semitones over that channel's range is added to the
+parent's own pitch, the pressure and timbre are the parent's when it has none of its own. Lua's
+`midi.thru(false)` still forwards none of them. A replay's note (`midi.parent(id, {
 replay = true })`, an echo) does not follow: it takes the parent's modulation from its start. Up
 to 16 parents and 16 children each per source; on an output encoded plain the pressure goes as
 poly pressure, pitch and timbre are dropped (counted).
