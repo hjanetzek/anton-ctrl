@@ -143,7 +143,10 @@ static void *process(void *arg)
         const uint32_t frameTime = atomic_load(&frameBase) + (uint32_t)k * FRAMES;
         zynring *r = &inRing->header;
         int inCount = 0;
-        if (atomic_load(&pendingReady)) {
+        /* (taken once: what route() hands over after this point is the
+         * next cycle's, not cleared unwritten at this one's end) */
+        const int took = atomic_load(&pendingReady);
+        if (took) {
             for (int i = 0; i < pendingCount; i++) {
                 const RouterEvent *e = &pending[i];
                 if (e->to & TO_RING) {
@@ -184,7 +187,7 @@ static void *process(void *arg)
         const int result = anton_hostio_cycle(io, &args);
         inside = 0;
         atomic_store(&antonCycles, k + 1);
-        if (atomic_load(&pendingReady)) {
+        if (took) {
             atomic_store(&pendingReady, 0);
         }
         if (result != ANTON_OK) {
@@ -634,11 +637,23 @@ int main(int argc, char **argv)
         route1(msg(0x80, 60, 0, r1, TO_BOTH, 30));
         linesLike(l0, "NEX off 1 60", 1, 2000, NULL);
         route1(expr(MPE_DIM_PITCH, 0, 60, 1.0, r1, 30));
+        long long unknown = 0;
+        for (int i = 0; i < 100 && (unknown = RINGIN("unknown") - u0) < 2; i++) {
+            usleep(10000);
+        }
         waitCycles(20);
         usleep(50000);
-        check(RINGIN("unknown") - u0 == 2 && linesWith(l0, "NEX expr") == 0,
-              "in: a record for an id never on and one for a note ended dropped, counted "
-              "(ringIn unknown 2), Lua none");
+        unknown = RINGIN("unknown") - u0;
+        const int exprs = linesWith(l0, "NEX expr");
+        for (int i = l0; exprs && i < lineCount; i++) {
+            printf("(%s)\n", lines[i]);
+        }
+        char what[192];
+        snprintf(what, sizeof what,
+                 "in: a record for an id never on and one for a note ended dropped, counted "
+                 "(ringIn unknown %lld of 2), Lua none (%d)",
+                 unknown, exprs);
+        check(unknown == 2 && exprs == 0, what);
     }
 
     /* --- a followed parent --- */
