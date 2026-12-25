@@ -709,11 +709,13 @@ def mpe_arp():
     return {
         "name": "MPE Arp", "page": "Arp",
         "sources": ["mpe.lua", "mpe_arp.lua"],
-        "description": "The notes held on Port 1, arpeggiated (up, down or as pressed, over "
-                       "1-4 octaves). Each note of the arp is made from the held note it plays "
-                       "(its parent, during the parent's life), and the held note's pressure "
-                       "and pitch follow onto it while it sounds. Only the arp's notes go on: "
-                       "the unit's thru forwards none of the held ones (Anton's midi.thru).",
+        "description": "The notes held on Port 1, arpeggiated by Anton's engine (up, down or "
+                       "as pressed, over 1-4 octaves, Rate steps a second from the first note "
+                       "held). Each note of the arp is made from the held note it plays (its "
+                       "parent, during the parent's life), and the held note's pitch, pressure "
+                       "and timbre follow onto it while it sounds, at the held note's frames "
+                       "(the host's audio thread). Only the arp's notes go on: the unit's thru "
+                       "forwards none of the held ones (Anton's midi.thru).",
         "devices": [("Controls", 1), ("Notes", 1)],
         "grid": grid, "labels": labels, "header": MPE_HEADER,
     }
