@@ -16,6 +16,7 @@
  *   build/ringexpr_unit_test
  */
 #include "hostringexpr.h"
+#include "hostnotes.h"
 #include "../third_party/zynring/zynring.h"
 
 #include <stdio.h>
@@ -104,6 +105,20 @@ int main(void)
                   && pending.take(9, [](uint8_t, float) {}) == 1
                   && pending.take(11, [](uint8_t, float) {}) == 1,
               "pending: full, the one nearest its deadline let go (counted)");
+    }
+    /* the dedupe: a note on let through that found no room and is undone
+     * is placed on its retry, not taken for a copy (and its off is the
+     * first); a real copy is still dropped */
+    {
+        static HostIdDedupe<8> d;
+        check(d.noteOn(42), "dedupe: the first note on placed");
+        d.unplaced(42, true);
+        check(d.noteOn(42), "dedupe: the retry after no room placed");
+        check(!d.noteOn(42), "dedupe: a copy dropped");
+        check(d.noteOff(42), "dedupe: the first note off placed");
+        d.unplaced(42, false);
+        check(d.noteOff(42), "dedupe: the note off's retry placed");
+        check(!d.noteOff(42), "dedupe: a copy's note off dropped");
     }
     printf("%s (%d failures)\n", failures ? "FAILED" : "passed", failures);
     return failures ? 1 : 0;

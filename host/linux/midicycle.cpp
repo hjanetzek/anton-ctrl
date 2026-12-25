@@ -530,6 +530,20 @@ struct MidiCycle::Impl {
         }
         return false;
     }
+    /* a note message noteCopy let through that found no room and waits for
+     * the next cycle: its dedupe entry undone (else the retry is a "copy") */
+    void noteUnplaced(int p, uint8_t port, const uint8_t *data, uint32_t length, uint32_t id)
+    {
+        if (length < 3 || !id || !dedupes(p, port)) {
+            return;
+        }
+        const uint8_t type = data[0] & 0xF0;
+        if (type == 0x90 && data[2] > 0) {
+            dedupe[p].unplaced(id, true);
+        } else if (type == 0x80 || type == 0x90) {
+            dedupe[p].unplaced(id, false);
+        }
+    }
     void followNote(int p, uint8_t port, const uint8_t *data, uint32_t length, uint32_t id,
                     uint32_t parent, uint8_t flags, uint8_t follows, float amount, uint32_t offset,
                     uint32_t &last, uint32_t frameTime, MidiCycleReserve reserve, void *reserveArg);
@@ -1841,6 +1855,8 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                         self->droppedOut++;
                         continue;
                     }
+                    /* tried again next cycle: not a copy then */
+                    self->noteUnplaced(p, e.port, e.data, e.length, e.noteId);
                     break;
                 }
                 memcpy(room, e.data, e.length);
@@ -1932,6 +1948,12 @@ void MidiCycle::cycle(const MidiCycleTimes &times,
                     ring.pop(header);
                     self->droppedOut++;
                     continue;
+                }
+                if (header.length <= 3) {
+                    /* tried again next cycle: not a copy then */
+                    uint8_t bytes[3];
+                    ring.data(header, bytes);
+                    self->noteUnplaced(p, header.port, bytes, header.length, header.noteId);
                 }
                 break; /* the rest next cycle */
             }
