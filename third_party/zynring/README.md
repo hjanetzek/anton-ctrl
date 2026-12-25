@@ -6,12 +6,11 @@
 (`anton_source_note_rings`, include/anton.h; docs/note-ids-plan.md N1) and reads its chain's
 (N2). Change it there, not here: a layout change bumps `ZYNRING_VERSION` on both sides.
 
-Vendored at zyncoder **f8159a4** (`zynring.h: the UMP layouts' spec citations`), identical to
-zynthian-ui commit **1b31ade16** on branch `n3` (`zynlibs/zynring.h: zyncoder's spec citations`):
+Vendored at zyncoder **f8159a4** (`hjanetzek/testing`; `zynring.h: the UMP layouts' spec
+citations`), identical to zynthian-ui commit **4a9bb4695** (dev/testing, N3 landed 2026-12-25):
 N3's per-note expression records (`ZYNRING_MIDI_UMP`, `zynring_ump_expr_encode/_decode`,
-`ZYNRING_UMP_BEND_SEMITONES`; `ZYNRING_MIDI_PARAM`, which Anton does not write). **Both are branch
-commits, not on zynthian's dev yet** (2026-12-25): re-check the pins when they land (the merged
-commits' hashes differ if rebased; the file must not).
+`ZYNRING_UMP_BEND_SEMITONES`; `ZYNRING_MIDI_PARAM`, which Anton does not write). First vendored
+from the `n3` branch (zynthian-ui 1b31ade16), the same file.
 
 ```sh
 git -C ~/bastel/github/zyncoder show f8159a4:zynring.h > third_party/zynring/zynring.h

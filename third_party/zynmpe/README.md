@@ -5,8 +5,8 @@ electra-engine: `mpe_zones`, `mpe_decode`, `mpe_alloc`, `mpe_encode`, `mpe_ump`;
 real-time safe, GPL-3.0-or-later; its API: zynthian-ui `docs/zynmpe.md`). Anton's MPE decoding
 (docs/mpe-plan.md B2) and encoding (B3) are built on it (host/bsp/hostmpe.h), not written here.
 
-Vendored from zynthian-ui commit **1b31ade16** (branch `n3`, **not on zynthian's dev yet**,
-2026-12-25: re-check the pin when it lands), the `.c` and `.h` files only (not its
+Vendored from zynthian-ui commit **4a9bb4695** (dev/testing, N3 landed 2026-12-25; first from
+branch `n3` 1b31ade16, the same files), the `.c` and `.h` files only (not its
 `CMakeLists.txt` and `build.sh`). Since the previous pin 67c70ced9 (`zynmpe: zone-wide member RPN
 0, per-channel all notes off, the upper zone's encoding, a zones-changed signal`, c0c552b07; first
 vendored at 8e79c5ba3, `zynmpe: a shared MPE library`) only `mpe_ump.c` and `mpe_ump.h` are new
@@ -20,7 +20,7 @@ which `mpe_ump` wraps.
 ```sh
 for f in mpe_alloc mpe_decode mpe_encode mpe_zones mpe_ump; do
   for x in c h; do
-    git -C ~/bastel/github/zynthian-ui show 1b31ade16:zynlibs/zynmpe/$f.$x > third_party/zynmpe/$f.$x
+    git -C ~/bastel/github/zynthian-ui show 4a9bb4695:zynlibs/zynmpe/$f.$x > third_party/zynmpe/$f.$x
   done
 done
 ```

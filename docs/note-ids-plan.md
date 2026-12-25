@@ -355,7 +355,7 @@ by default; the arp's steps: `modulation.arp{follow = false}`).
 ## As built (N3, API 28; 2026-12-25)
 
 zynthian's N3 (agreed with zynthian; zynring.h "Per-note expression", zyncoder f8159a4 =
-zynthian-ui branch `n3` 1b31ade16, **not on zynthian's dev yet**): no new record layout. A
+zynthian-ui dev 4a9bb4695, landed 2026-12-25): no new record layout. A
 zynring v2 record with `ZYNRING_MIDI_UMP` carries one 64-bit MIDI 2.0 UMP message in `data`
 (size 8, two native-order words, group and channel 0), addressed by the record's `id`; `src_key`
 and the UMP's note number are the sounding key. The kinds: **pitch** a per-note pitch bend, ±48
