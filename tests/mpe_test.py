@@ -58,6 +58,9 @@ STEPS = REPO / "presets" / "MPE" / "Expressive_Steps.eproj"
 ECHO = REPO / "presets" / "MPE" / "Echo.eproj"
 PERNOTE = REPO / "tests" / "fixtures" / "pernote" / "pernote.epr"
 PER_NOTE_ENV = REPO / "presets" / "MPE" / "Per_Note_Envelope.eproj"
+ARP = REPO / "presets" / "MPE" / "MPE_Arp.eproj"
+FOLLOW = REPO / "tests" / "fixtures" / "follow" / "follow.epr"
+THRUIDS = REPO / "tests" / "fixtures" / "thruids" / "thruids.epr"
 INPUT_BIT = 0x08000000
 failures = []
 
@@ -753,22 +756,308 @@ def test_per_note_preset(an):
             an.source_layout(slot, "auto")
 
 
+# --- parents followed (API 27) and one note on per id ---
+
+MCM = [(0, b"\xB0\x65\x00"), (0, b"\xB0\x64\x06"), (0, b"\xB0\x06\x0F")]
+
+
+def bend14(semitones, bend_range=48):
+    return max(0, min(16383, int(round(8192 + semitones / bend_range * 8192))))
+
+
+def bend_bytes(ch, semitones):
+    v = bend14(semitones)
+    return bytes([0xE0 | ch, v & 0x7F, v >> 7])
+
+
+def glide(ch, t0, t1, st0, st1, step=10):
+    """a member channel's bends from st0 to st1 semitones, every step ms
+    from t0 to t1: [(ms, bytes)]"""
+    out = []
+    n = int((t1 - t0) / step)
+    for i in range(n + 1):
+        out.append((t0 + i * step, bend_bytes(ch, st0 + (st1 - st0) * i / n)))
+    return out
+
+
+def children_of(out, key):
+    """the note ons of key out and their offs: [(channel, on frame, off
+    frame)] in order"""
+    kids, open_ = [], {}
+    for f, d in out:
+        if is_on(d) and d[1] == key:
+            open_[d[0] & 15] = len(kids)
+            kids.append([d[0] & 15, f, None])
+        elif is_off(d) and d[1] == key and (d[0] & 15) in open_:
+            kids[open_.pop(d[0] & 15)][2] = f
+    return kids
+
+
+def channel_values(out, ch, status):
+    """[(frame, index in out, value)] of a member channel's bends (14 bits),
+    pressure or CC 74"""
+    vals = []
+    for i, (f, d) in enumerate(out):
+        if not d or d[0] >= 0xF0 or d[0] & 15 != ch:
+            continue
+        if status == 0xE0 and d[0] & 0xF0 == 0xE0:
+            vals.append((f, i, d[1] | d[2] << 7))
+        elif status == 0xD0 and d[0] & 0xF0 == 0xD0:
+            vals.append((f, i, d[1]))
+        elif status == 0xB0 and d[0] & 0xF0 == 0xB0 and d[1] == 74:
+            vals.append((f, i, d[2]))
+    return vals
+
+
+def value_after(out, ch, status, frame, index):
+    """the channel's value right after message index (at frame): the last
+    one at that frame after it, else before it"""
+    vals = channel_values(out, ch, status)
+    after = [v for f, i, v in vals if f == frame and i > index]
+    if after:
+        return after[-1]
+    before = [v for f, i, v in vals if i < index]
+    return before[-1] if before else None
+
+
+def parent_off(inputs, start, ch_in):
+    """the frame of the parent's note off"""
+    return next((start + int(round(t * RATE / 1000.0)) for t, d in inputs
+                 if d[0] == 0x80 | ch_in), 10 ** 12)
+
+
+def follow_checks(name, out, inputs, key, start, ch_in, amount=1.0):
+    """the children of key out made while their parent sounds against its
+    expressions in (on member channel ch_in, (frame, bytes)): each child's
+    bends at the parent's frames with the parent's values (times amount; a
+    value the channel has already is not sent again) -> (children, bends
+    compared, worst, missing)"""
+    ended = parent_off(inputs, start, ch_in)
+    kids = [k for k in children_of(out, key) if k[2] is not None and k[1] < ended]
+    parent = [(start + int(round(t * RATE / 1000.0)), d) for t, d in inputs]
+    pbends = [(f, ((d[1] | d[2] << 7) - 8192) / 8192.0 * 48) for f, d in parent
+              if d[0] == 0xE0 | ch_in]
+    compared, worst, missing = 0, 0.0, []
+    for ch, on, off in kids:
+        series = channel_values(out, ch, 0xE0)
+        mine = {f: v for f, _, v in series}
+        for f, st in pbends:
+            if on < f < off:
+                compared += 1
+                want = bend14(st * amount)
+                got = mine.get(f)
+                before = [v for g, _, v in series if g < f]
+                if got is None and (before[-1] if before else 8192) == want:
+                    continue  # (the channel has it)
+                if got is None:
+                    missing.append((ch + 1, f - start))
+                else:
+                    worst = max(worst, abs(got - want))
+    return kids, compared, worst, missing
+
+
+def test_arp_follow(an):
+    print("-- MPE Arp (API 27): the engine's arp, its notes following the held note")
+    s = Slot(an, 6, ARP)
+    texts = []
+    s.lua_lines = lambda: texts.extend(t for _, _, t in an.read_log()[0])
+    try:
+        s.run(400)
+        an.set_value(6, 1, 10)   # Rate: 10 steps a second
+        an.set_value(6, 2, 50)   # Gate 50 %
+        s.ports({"outputs": {"midi1": {"to": "chain", "encoding": "mpe"}}})
+        s.run(100)
+        f0 = source_of(an, 6)["hostio"]["follow"]
+        start = s.frame
+        # the held note on member channel 2: pressure, then a glide of two
+        # semitones up while the arp plays it, back, and its off
+        inputs = (MCM + [(20, b"\x91\x3C\x64"), (40, b"\xD1\x40")]
+                  + glide(1, 150, 650, 0, 2) + glide(1, 700, 900, 2, -1) + [(1000, b"\x81\x3C\x00")])
+        out = s.run(1300, inputs)
+        kids, compared, worst, missing = follow_checks("arp", out, inputs, 60, start, 1)
+        check(len(kids) >= 8 and len({k[0] for k in kids}) >= 2,
+              "the arp's notes (C4, 10 a second) on member channels: %d (%s)"
+              % (len(kids), sorted({k[0] + 1 for k in kids})))
+        ons = [k[1] for k in kids]
+        gaps = [b - a for a, b in zip(ons, ons[1:])]
+        # (placed by their times on CLOCK_MONOTONIC: a frame's time is the
+        # cycle's as this script's cycles keep to real time, a few frames of
+        # jitter; the JACK test's are the server's)
+        check(gaps and all(abs(g - 4800) <= 8 for g in gaps),
+              "the arp's steps 100 ms apart (4800 frames, at most 8 off: %s)" % sorted(set(gaps)))
+        check(compared >= 30 and not missing and worst <= 1,
+              "the held note's glide on its arp notes: every parent bend while a child sounds "
+              "(%d) on the child's member channel at the parent's frame, worst %d LSB (missing %s)"
+              % (compared, worst, missing[:4]))
+        # starting values: the parent's bend and pressure right after each
+        # child's note on
+        bad = []
+        pbend = [(start + int(round(t * RATE / 1000.0)), ((d[1] | d[2] << 7) - 8192) / 8192.0 * 48)
+                 for t, d in inputs if d[0] == 0xE1]
+        ppress = [(start + int(round(t * RATE / 1000.0)), d[1]) for t, d in inputs if d[0] == 0xD1]
+        for ch, on, off in kids:
+            idx = next(i for i, (f, d) in enumerate(out) if f == on and is_on(d) and d[0] & 15 == ch)
+            st = [v for f, v in pbend if f <= on]
+            want = bend14(st[-1]) if st else 8192
+            got = value_after(out, ch, 0xE0, on, idx)
+            pr = value_after(out, ch, 0xD0, on, idx)
+            pw = [v for f, v in ppress if f <= on]
+            if (got if got is not None else 8192) != want or (pr or 0) != (pw[-1] if pw else 0):
+                bad.append((ch + 1, on - start, got, want, pr))
+        check(not bad, "each arp note starts with the held note's bend and pressure, right after "
+              "its note on (%d; wrong: %s)" % (len(kids), bad[:3]))
+        f1 = source_of(an, 6)["hostio"]["follow"]
+        # (a step made within the lookahead before the release, sent before
+        # it came: no parent life left to follow)
+        late = [k for k in children_of(out, 60) if k[1] >= parent_off(inputs, start, 1)]
+        check(len(late) <= 1 and all(k[2] == k[1] for k in late),
+              "after the release at most a step the engine made before it (its note off at once: "
+              "%s)" % [(k[1] - start, k[2] - start) for k in late])
+        check(f1["children"] - f0["children"] == len(kids) and f1["passed"] > f0["passed"]
+              and f1["full"] == f0["full"] and f1["overflow"] == 0,
+              "anton_stats \"follow\": %s" % json.dumps(f1))
+        print("   arp follow: %d notes, %d parent bends compared, worst %d LSB" % (
+            len(kids), compared, worst))
+        errors = [t for t in texts if "attempt to" in t or "traceback" in t
+                  or "runLuaString: error" in t]
+        check(not errors, "no Lua error (%s)" % errors[:2])
+        return len(kids), compared, worst
+    finally:
+        s.close()
+
+
+def test_follow_fixture(an):
+    print("-- following parents (API 27): the Lua API and patterns (tests/fixtures/follow)")
+    s = Slot(an, 7, FOLLOW)
+    s.run(400)
+    s.ports({"outputs": {"midi1": {"to": "chain", "encoding": "mpe", "mpe": {"release": 50}}}})
+    s.run(100)
+
+    def play(mode, extra=(), length=500):
+        command(s, mode)
+        start = s.frame
+        inputs = (MCM + [(20, b"\x91\x3C\x64"), (30, b"\xD1\x30"), (30, b"\xB1\x4A\x50")]
+                  + glide(1, 100, 400, 0, 3) + list(extra) + [(length, b"\x81\x3C\x00")])
+        out = s.run(length + 200, inputs)
+        return start, inputs, out
+
+    results = {}
+    try:
+        for mode, what, amount in ((1, "midi.parent(id, {follow = true})", 1.0),
+                                   (2, "follow = {\"pitch\"}, amount = 0.5", 0.5),
+                                   (5, "a pattern's follow = true (free running)", 1.0)):
+            start, inputs, out = play(mode)
+            kids, compared, worst, missing = follow_checks(what, out, inputs, 72, start, 1, amount)
+            check(kids and compared >= 10 and not missing and worst <= 1,
+                  "%s: the parent's bends on its child at the parent's frames (x %.1f): %d "
+                  "compared, worst %d LSB, missing %s" % (what, amount, compared, worst, missing[:3]))
+            chans = {k[0] for k in kids}
+            press = [v for ch in chans for _, _, v in channel_values(out, ch, 0xD0)]
+            timbre = [v for ch in chans for _, _, v in channel_values(out, ch, 0xB0)]
+            if mode == 2:
+                check(not any(press) and not any(v != 64 for v in timbre),
+                      "%s: pressure and timbre not followed (%s, %s)" % (what, press[:3], timbre[:3]))
+            else:
+                check(0x30 in press and 0x50 in timbre,
+                      "%s: the parent's pressure and timbre on the child (%s, %s)"
+                      % (what, sorted(set(press)), sorted(set(timbre))))
+            results[mode] = (compared, worst)
+        for mode, what in ((3, "midi.parent(id) (Lua's default)"),
+                           (4, "midi.parent(id, {replay = true})"),
+                           (6, "a pattern's default")):
+            start, inputs, out = play(mode)
+            kids = children_of(out, 72)
+            bends = [v for k in kids for _, _, v in channel_values(out, k[0], 0xE0) if v != 8192]
+            check(kids and not bends, "%s: the child plays, nothing followed (%d children, %d "
+                  "bends)" % (what, len(kids), len(bends)))
+        # combined with the child's own per-note envelope: pitch adds (its
+        # +12 sustain and the parent's +3), its own pressure wins
+        start, inputs, out = play(7, length=700)
+        kids = children_of(out, 72)
+        last = [[x for x in channel_values(out, k[0], 0xE0) if x[0] < k[2]] for k in kids]
+        final = [((v[-1][2] - 8192) / 8192.0 * 48) if v else None for v in last]
+        check(kids and all(f is not None and abs(f - 15) <= 0.01 for f in final),
+              "a child's own pitch envelope (+12) and its parent's bend (+3) add: %s semitones"
+              % ["%.3f" % f for f in final if f is not None])
+        start, inputs, out = play(8, length=600)
+        kids = children_of(out, 72)
+        press = [[x for x in channel_values(out, k[0], 0xD0) if x[0] < k[2]] for k in kids]
+        tail = [v[-1][2] if v else None for v in press]
+        check(kids and all(t == 127 for t in tail),
+              "its own pressure envelope wins over the parent's pressure (the last %s, the "
+              "parent's 48)" % tail)
+        # plain: the parent's pressure as the child's poly pressure, pitch
+        # dropped and counted
+        s.ports({"outputs": {"midi1": {"to": "chain", "encoding": "plain"}}})
+        s.run(100)
+        d0 = source_of(an, 7)["hostio"]["expressionDropped"]
+        start, inputs, out = play(1)
+        poly = [d for _, d in out if d[0] == 0xA0 and d[1] == 72]
+        dropped = source_of(an, 7)["hostio"]["expressionDropped"] - d0
+        check(any(d[2] == 0x30 for d in poly) and dropped >= 20
+              and not any(d[0] & 0xF0 == 0xE0 for _, d in out),
+              "plain: the parent's pressure as the child's poly pressure (%d), pitch and timbre "
+              "dropped and counted (%d)" % (len(poly), dropped))
+    finally:
+        s.close()
+    return results
+
+
+def test_dedupe(an):
+    print("-- one note on per id (API 27): a forwarded note on two outputs into one chain")
+    s = Slot(an, 8, THRUIDS)
+    try:
+        s.run(300)
+        # the router forwards Port 1 in to MIDI 1 and USB HOST 1: both to
+        # the chain
+        s.ports({"merge": True, "outputs": {"midi1": {"to": "chain", "encoding": "mpe"},
+                                             "usbhost1": {"to": "chain", "encoding": "mpe"}}})
+        s.run(100)
+        d0 = source_of(an, 8)["hostio"]["dedupe"]
+        out = s.run(600, MCM + [(20, b"\x91\x3C\x64"), (60, b"\xD1\x40")]
+                    + glide(1, 100, 300, 0, 1) + [(400, b"\x81\x3C\x00")])
+        ons = [d for _, d in out if is_on(d)]
+        offs = [d for _, d in out if is_off(d)]
+        d1 = source_of(an, 8)["hostio"]["dedupe"]
+        check(len(ons) == 1 and len(offs) == 1,
+              "encoded mpe: the note one voice (one note on, one off: %s, %s)"
+              % ([hexes(d) for d in ons], [hexes(d) for d in offs]))
+        check(d1["ons"] - d0["ons"] == 1 and d1["offs"] - d0["offs"] == 1,
+              "anton_stats \"dedupe\": the copy's note on and off dropped (%s)" % json.dumps(d1))
+        # plain to the chain: as before (a MIDI 1.0 stream: no ids)
+        s.ports({"merge": True, "outputs": {"midi1": {"to": "chain", "encoding": "plain"},
+                                             "usbhost1": {"to": "chain", "encoding": "plain"}}})
+        s.run(100)
+        out = s.run(300, [(20, b"\x90\x3C\x64"), (100, b"\x80\x3C\x00")])
+        check(len([d for _, d in out if is_on(d)]) == 2,
+              "plain: both copies as the router sends them (no ids to keep apart)")
+    finally:
+        s.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--lib", default=str(REPO / "build" / "libanton.so"))
     parser.add_argument("--fixture", action="append")
     parser.add_argument("--per-note", action="store_true",
                         help="only the per-note checks (API 26)")
+    parser.add_argument("--follow", action="store_true",
+                        help="only the parent-following and dedupe checks (API 27)")
     args = parser.parse_args()
     an = z.anton(args.lib)
-    check(an.libanton.anton_api_version() >= 26, "API 26 or later")
+    check(an.libanton.anton_api_version() >= 27, "API 27 or later")
     work = tempfile.mkdtemp(prefix="mpe_test.")
     an.create(work, transport=z.ANTON_TRANSPORT_JACK)
     slots = []
-    if args.per_note:
+    if args.per_note or args.follow:
         try:
-            test_per_note(an)
-            test_per_note_preset(an)
+            if args.per_note:
+                test_per_note(an)
+                test_per_note_preset(an)
+            if args.follow:
+                test_arp_follow(an)
+                test_follow_fixture(an)
+                test_dedupe(an)
         finally:
             an.destroy()
         print("%d failed" % len(failures) if failures else "all passed")
@@ -808,6 +1097,9 @@ def main():
             slots.remove(e)
             test_per_note(an)
             test_per_note_preset(an)
+            test_arp_follow(an)
+            test_follow_fixture(an)
+            test_dedupe(an)
     finally:
         for s in slots:
             s.close()

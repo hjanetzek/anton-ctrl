@@ -103,7 +103,10 @@ expect port1 A0 30 ..
 expect port1 80 30 00
 lua 1 local s = modulation.stats() print("STEPS " .. tostring(s.expressions > 2))
 expect log lua: STEPS true
-# --- MPE Arp: the arp's notes made from the held notes, their pressure ---
+# --- MPE Arp (API 27): the engine's arp (modulation.arp's steps on a
+# free-running pattern, Rate steps a second), its notes made from the held
+# notes; their expressions followed by the host's audio thread (the
+# library's: mpe_test.py), none forwarded by Lua ---
 load presets/MPE/MPE_Arp.eproj 1
 expect log preset loaded: name='MPE Arp'
 wait 300
@@ -114,15 +117,17 @@ wait 50
 send port1 A0 3C 50
 wait 400
 lua 1 print("ARP " .. arp.describe())
-expect log lua: ARP held=C4,G4 steps=[0-9]+ forwarded=[0-9]+ sounding=(C4|G4)<48[0-9a-f]+
+expect log lua: ARP held=C4,G4 fills=[0-9]+ playing=true rate=8.0 sounding=[01] steps=C4<48[0-9a-f]+,G4<48[0-9a-f]+$
 expect port1 90 3C 64
 expect port1 90 43 64
-expect port1 A0 3C 50
+expect port1 90 3C 64
+lua 1 local s = modulation.arp{} print("ARPFOLLOW " .. rawlen(s) .. " " .. table.concat(s[1].follow, ",") .. " " .. s[1].amount .. " " .. tostring(modulation.arp{follow = false}[1].follow) .. " " .. table.concat(modulation.arp{follow = {"pitch"}, amount = 0.5}[2].follow, ",") .. " " .. modulation.arp{amount = 0.5}[1].amount)
+expect log lua: ARPFOLLOW 2 pitch,pressure,timbre 1.0 false pitch 0.5
 send port1 80 3C 00
 send port1 80 43 00
 wait 300
 lua 1 print("ARPOFF " .. arp.describe())
-expect log lua: ARPOFF held= steps=[0-9]+ forwarded=[0-9]+ sounding=$
+expect log lua: ARPOFF held= fills=[0-9]+ playing=false rate=8.0 sounding=0 steps=$
 lua 1 print("ARPTHRU " .. tostring(midi.thru()))
 expect log lua: ARPTHRU false
 # --- Echo: two echoes 100 ms apart, the note's pressure replayed onto each;

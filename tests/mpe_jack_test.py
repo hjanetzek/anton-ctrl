@@ -27,6 +27,11 @@ time on the server's clock (--times):
   each its own pitch envelope as its member channel's bends against the
   formula at their frames, one frame-exact latency for both, each bend on
   the 1 ms grid on the server's clock;
+- MPE Arp (API 27: the engine's arp) encoded mpe, an MPE note held and
+  gliding: every arp note on its member channel, the held note's bends on
+  each arp note sounding at the held note's frames plus one latency, the
+  same for every bend (frame-accurate: the audio thread passes them on in
+  the cycle they came in), each arp note starting with the held note's bend;
 - with a real MPE synth when the VM has one (Surge XT's LV2 under jalv, the
   zynthian image's surge-xt-lv2 and zynthian-jalv): its audio recorded
   (build/jackrec): mpethru's MPE out plays it (a note held, then its own
@@ -34,7 +39,9 @@ time on the server's clock (--times):
   pitch measured before and after, an octave apart if the synth takes the
   MCM and RPN 0; a plain synth would bend it 1 semitone), Expressive Steps
   and Echo sound (energy at the notes' times); Per-Note Envelope's two A4s
-  each at its own envelope's sustain pitch, by its velocity.
+  each at its own envelope's sustain pitch, by its velocity; MPE Arp over a
+  held A4 gliding an octave up: its notes at 440 Hz before the glide and at
+  880 Hz after it.
 
     tests/mpe_jack_test.py --jack [--lib build/libanton.so] [--no-synth]
 
@@ -407,6 +414,111 @@ def test_per_note_jack(an, work):
     return result
 
 
+ARP_CLIENT = "anton-mpe-arp"
+ARP_SLOT = 4
+
+
+def arp_play(path, glide_to=4.0):
+    """an MCM, A4 held on member channel 2 from 100 ms to 2000, its bend
+    gliding from 0 to glide_to semitones (over 48) every 10 ms from 600 to
+    1000 ms"""
+    events = mt.MCM + [(100, b"\x91\x45\x64")] + mt.glide(1, 600, 1000, 0, glide_to) + [
+        (2000, b"\x81\x45\x00")]
+    play_file(events, path)
+    return events
+
+
+def test_arp_jack(an, work):
+    print("-- JACK, MPE Arp (API 27) encoded mpe: a held note gliding under the arp")
+    path = os.path.join(work, "arp.play")
+    arp_play(path)
+    run = Jack(an, ARP_CLIENT, ["--times", "--play", path, "0.8:play"], 3.5)
+    played = run.played
+    ons = [(i, e) for i, e in enumerate(run.events) if mt.is_on(e["data"])]
+    held_on = next((f for f, d in played if d[:2] == b"\x91\x45"), None)
+    held_off = next((f for f, d in played if d[:2] == b"\x81\x45"), None)
+    kids = []
+    for i, on in ons:
+        ch = on["data"][0] & 15
+        off = next((e["frame"] for e in run.events[i + 1:] if mt.is_off(e["data"])
+                    and e["data"][0] & 15 == ch), None)
+        kids.append((i, ch, on["frame"], off))
+    check(len(kids) >= 12 and len({k[1] for k in kids}) >= 2,
+          "the arp's notes (A4, 8 a second) on member channels: %d" % len(kids))
+    # the latency in -> out: the held note's on to its first arp note's
+    # on is the firmware's; the bends' must be one, the same for all
+    pbends = [(f, d[1] | d[2] << 7) for f, d in played if d[0] == 0xE1]
+    lat = []
+    missing = 0
+    for f, v in pbends:
+        for i, ch, on, off in kids:
+            if off is None or not (on < f + 0 and f < off):
+                continue
+            hits = [e["frame"] - f for e in run.events[i + 1:]
+                    if e["data"][0] == 0xE0 | ch and (e["data"][1] | e["data"][2] << 7) == v
+                    and 0 <= e["frame"] - f <= 4096]
+            if hits:
+                lat.append(hits[0])
+            else:
+                missing += 1
+    ls = sorted(set(lat))
+    check(len(lat) >= 20 and len(ls) == 1 and missing <= 2,
+          "the held note's bends on the arp notes sounding: %d, each its parent's frame + %s "
+          "frames (one latency for all: frame-accurate; %d not found: a value the channel had)"
+          % (len(lat), ls, missing))
+    starts = []
+    for i, ch, on, off in kids:
+        if held_off is not None and on >= held_off:
+            continue
+        before = [v for f, v in pbends if f + (ls[0] if ls else 0) <= on]
+        want = before[-1] if before else 8192
+        got = next((e["data"][1] | e["data"][2] << 7 for e in run.events[i + 1:]
+                    if e["frame"] == on and e["data"][0] == 0xE0 | ch), 8192)
+        starts.append(got == want)
+    check(starts and all(starts), "each arp note starts with the held note's bend (%d of %d)"
+          % (sum(starts), len(starts)))
+    return {"notes": len(kids), "bends": len(lat), "latencyFrames": ls, "held": (held_on, held_off)}
+
+
+def test_arp_synth(an, work):
+    """Surge XT played by MPE Arp over a held A4 gliding an octave up: the
+    arp's notes at 440 Hz before the glide, at 880 Hz after it"""
+    print("-- Surge XT played by MPE Arp: a held A4 gliding an octave up under the arp")
+    path = os.path.join(work, "arp2.play")
+    arp_play(path, 12.0)
+    an.set_value(ARP_SLOT, 1, 4)   # Rate 4 steps a second
+    an.set_value(ARP_SLOT, 2, 90)  # Gate 90 %
+
+    def again():
+        an.source_ports(ARP_SLOT, json.dumps({"outputs": {"midi1": {"to": "chain", "encoding": "plain"}}}))
+        time.sleep(0.1)
+        an.source_ports(ARP_SLOT, json.dumps({"outputs": {"midi1": {
+            "to": "chain", "encoding": "mpe", "mpe": {"bendRange": 24}}}}))
+    samples, rate, start, run = record(an, work, "surge-mpe", ARP_CLIENT + ":midi_out", 3.5,
+                                       play=path, target=ARP_CLIENT, connected=again)
+    ons = [e["frame"] for e in run.events if mt.is_on(e["data"])]
+    held = next((f for f, d in run.played if d[:2] == b"\x91\x45"), None)
+    if not check(len(ons) >= 6 and held is not None, "the arp played (%d notes; %s)"
+                 % (len(ons), run.error[-200:])):
+        return {}
+    # the notes before the glide (it starts 500 ms after the held note) and
+    # those after it (from 900 ms after the held note)
+    before = [f for f in ons if f + int(0.2 * rate) < held + int(0.5 * rate)]
+    after = [f for f in ons if f > held + int(0.95 * rate) and f + int(0.2 * rate) < held + int(1.9 * rate)]
+    p0 = [pitch(samples, rate, f - start + int(0.06 * rate), 4096) for f in before]
+    p1 = [pitch(samples, rate, f - start + int(0.06 * rate), 4096) for f in after]
+    st = lambda f, w: 12 * math.log2(f / w) if f > 0 else 99  # noqa: E731
+    print("   before the glide %s Hz, after it %s Hz" % (["%.1f" % x for x in p0],
+                                                       ["%.1f" % x for x in p1]))
+    check(p0 and p1 and all(abs(st(x, 440.0)) <= 0.3 for x in p0)
+          and all(abs(st(x, 880.0)) <= 0.3 for x in p1),
+          "Surge XT: the arp's notes at the held note's pitch, A4 (%s Hz) and an octave up after "
+          "its glide (%s Hz)" % (["%.1f" % x for x in p0], ["%.1f" % x for x in p1]))
+    an.set_value(ARP_SLOT, 1, 8)
+    an.set_value(ARP_SLOT, 2, 50)
+    return {"beforeHz": p0, "afterHz": p1}
+
+
 def test_per_note_synth(an, work, jalv_path, bundle):
     """Surge XT played by Per-Note Envelope (pitch): each A4 at its own
     sustain pitch, by its velocity (the first alone, then the second alone)"""
@@ -603,6 +715,7 @@ def test_synth(an, work, surge):
               "Echo: Surge XT sounds the note and its %d echoes (rms %s)"
               % (len(ons) - 1, ["%.4f" % v for v in loud]))
         results["perNote"] = test_per_note_synth(an, work, jalv_path, bundle)
+        results["arp"] = test_arp_synth(an, work)
     finally:
         jalv.terminate()
         try:
@@ -633,6 +746,9 @@ def main():
         an.source_load(1, str(mt.STEPS), jackname="anton-mpe-steps")
         an.source_load(2, str(mt.ECHO), jackname="anton-mpe-echo")
         an.source_load(3, str(mt.PER_NOTE_ENV), jackname=PNE_CLIENT)
+        an.source_load(ARP_SLOT, str(mt.ARP), jackname=ARP_CLIENT)
+        an.source_ports(ARP_SLOT, json.dumps({"outputs": {"midi1": {"to": "chain",
+                                                                    "encoding": "mpe"}}}))
         an.source_ports(3, json.dumps({"outputs": {"midi1": {"to": "chain", "encoding": "mpe",
                                                              "mpe": {"release": 2000}}}}))
         time.sleep(0.5)
@@ -645,6 +761,7 @@ def main():
         summary["steps"] = test_steps(an)
         summary["echo"] = test_echo(an, work)
         summary["perNote"] = test_per_note_jack(an, work)
+        summary["arp"] = test_arp_jack(an, work)
         test_standalone(work)
         surge = None if args.no_synth else find_surge()
         if surge:
